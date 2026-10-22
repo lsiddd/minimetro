@@ -106,7 +106,10 @@ fn dispatch(world: &mut World) {
     });
     let mut restarted = false;
     for action in actions {
-        let state = *world.resource::<State<GameState>>().get();
+        let state = crate::game::state::command_state(
+            world.resource::<State<GameState>>(),
+            world.resource::<NextState<GameState>>(),
+        );
         if !policy::allowed(
             action,
             state,
@@ -114,8 +117,8 @@ fn dispatch(world: &mut World) {
         ) {
             continue;
         }
-        // Observers mutate resources synchronously. Each action therefore sees the
-        // previous action's changes; structural commands are applied after this batch.
+        // Include pending transitions so every action sees the preceding action's
+        // changes without running state entry/exit schedules in the middle of Update.
         match action {
             SessionAction::NewGame if !restarted => {
                 restarted = true;

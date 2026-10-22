@@ -16,7 +16,7 @@ struct Scene<'w, 's> {
     buttons: Query<'w, 's, (&'static UiButton, &'static GlobalTransform)>,
     stations: Query<'w, 's, (Entity, &'static Station)>,
     mode: Res<'w, ModeSelection>,
-    state: Res<'w, State<GameState>>,
+    state: crate::game::state::CommandState<'w>,
     editor: ResMut<'w, CreativeEditor>,
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,

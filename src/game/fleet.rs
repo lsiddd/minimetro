@@ -136,7 +136,7 @@ type PlacementQueries<'w, 's> = (
     Query<'w, 's, (Entity, &'static crate::game::transfers::PendingTransfer)>,
 );
 type FleetContext<'w> = (
-    Res<'w, State<GameState>>,
+    crate::game::state::CommandState<'w>,
     Res<'w, Network>,
     Res<'w, Fleet>,
     Res<'w, crate::game::progression::WeeklyProgress>,

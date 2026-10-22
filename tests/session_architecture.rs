@@ -9,7 +9,7 @@ use mini_metro::{
         modes::{GameMode, ModeSelection},
         network::Network,
         passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
-        state::{GameState, SessionStatus},
+        state::{GameClock, GameState, SessionStatus},
         stations::{Shape, Station},
         terrain::Terrain,
     },
@@ -109,8 +109,9 @@ fn mixed_actions_preserve_order_and_only_restart_once_per_batch() {
         run(&mut app, 2);
         let maps = app.world().resource::<MapSelection>();
         let modes = app.world().resource::<ModeSelection>();
-        assert_eq!(maps.selected, CityMap::London);
-        assert_eq!(modes.selected, GameMode::Endless);
+        // Selection commands after NewGame already belong to Playing and are rejected.
+        assert_eq!(maps.selected, maps.active);
+        assert_eq!(modes.selected, modes.active);
         assert_eq!(
             maps.active,
             if start_first {
@@ -154,5 +155,165 @@ fn leaving_the_map_releases_held_stock_before_the_next_game_update() {
     assert_eq!(
         *app.world().resource::<StockReservations>(),
         StockReservations::default()
+    );
+}
+
+fn playing() -> App {
+    let mut app = fixture();
+    app.world_mut().write_message(SessionAction::NewGame);
+    run(&mut app, 2);
+    app.world_mut().resource_mut::<PassengerDemand>().enabled = false;
+    app
+}
+
+#[test]
+fn opposite_pause_actions_observe_each_other_without_committing_state_mid_frame() {
+    for (initial, actions) in [
+        (
+            GameState::Playing,
+            [SessionAction::Pause, SessionAction::Resume],
+        ),
+        (
+            GameState::Paused,
+            [SessionAction::Resume, SessionAction::Pause],
+        ),
+    ] {
+        let mut app = playing();
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(initial);
+        app.update();
+        for action in actions {
+            app.world_mut().write_message(action);
+        }
+        app.update();
+        assert_eq!(*app.world().resource::<State<GameState>>().get(), initial);
+        assert!(
+            matches!(app.world().resource::<NextState<GameState>>(), NextState::Pending(state) if *state == initial)
+        );
+        app.update();
+        assert_eq!(*app.world().resource::<State<GameState>>().get(), initial);
+    }
+}
+
+#[test]
+fn a_modal_blocks_later_restart_and_fleet_requests_in_the_same_frame() {
+    for (open, expected) in [
+        (SessionAction::OpenGuide, GameState::Guide),
+        (SessionAction::OpenStatistics, GameState::Statistics),
+    ] {
+        let mut app = playing();
+        let world = app.world_mut();
+        world.resource_mut::<GameClock>().elapsed = 20.;
+        let stations = world
+            .query_filtered::<Entity, With<Station>>()
+            .iter(world)
+            .collect::<Vec<_>>();
+        world.resource_mut::<Network>().lines[0].stops = stations[..2].to_vec();
+        world.write_message(open);
+        world.write_message(SessionAction::NewGame);
+        world.write_message(SessionAction::DeployTrain);
+        // Independent adapters must also respect the pending modal.
+        world.write_message(mini_metro::game::transfers::VehicleCommand::Deploy(
+            mini_metro::game::transfers::RailPlacement {
+                line: 0,
+                from: stations[0],
+                to: stations[1],
+                distance: 0.,
+            },
+        ));
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(*world.resource::<State<GameState>>().get(), expected);
+        assert!(world.resource::<GameClock>().elapsed >= 20.);
+        assert!(
+            stations
+                .into_iter()
+                .all(|id| world.get::<Station>(id).is_some())
+        );
+        assert_eq!(
+            world
+                .query::<&mini_metro::game::simulation::Train>()
+                .iter(world)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn modals_return_to_the_preceding_actions_state_and_can_close_in_the_same_batch() {
+    for (open, close) in [
+        (SessionAction::OpenGuide, SessionAction::CloseGuide),
+        (
+            SessionAction::OpenStatistics,
+            SessionAction::CloseStatistics,
+        ),
+    ] {
+        let mut app = playing();
+        for action in [SessionAction::Pause, open] {
+            app.world_mut().write_message(action);
+        }
+        run(&mut app, 2);
+        app.world_mut().write_message(close);
+        run(&mut app, 2);
+        assert_eq!(
+            *app.world().resource::<State<GameState>>().get(),
+            GameState::Paused
+        );
+        for action in [open, close, SessionAction::Resume] {
+            app.world_mut().write_message(action);
+        }
+        run(&mut app, 2);
+        assert_eq!(
+            *app.world().resource::<State<GameState>>().get(),
+            GameState::Playing
+        );
+    }
+}
+
+#[test]
+fn a_pending_weekly_choice_is_applied_once_before_a_following_pause() {
+    use mini_metro::game::{
+        fleet::Fleet,
+        progression::{Upgrade, WeeklyProgress},
+    };
+    let mut app = playing();
+    let carriages = app.world().resource::<Fleet>().carriages;
+    app.world_mut().resource_mut::<WeeklyProgress>().offers =
+        Some([Upgrade::Carriage, Upgrade::Tunnels]);
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Upgrade);
+    for action in [
+        SessionAction::ChooseUpgrade(0),
+        SessionAction::ChooseUpgrade(0),
+        SessionAction::Pause,
+    ] {
+        app.world_mut().write_message(action);
+    }
+    run(&mut app, 2);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Paused
+    );
+    assert_eq!(app.world().resource::<Fleet>().carriages, carriages + 1);
+    assert!(app.world().resource::<WeeklyProgress>().offers.is_none());
+}
+
+#[test]
+fn photo_requests_cannot_override_a_modal_opened_in_the_same_batch() {
+    let mut app = playing();
+    app.add_plugins((
+        InteractionPlugin,
+        mini_metro::presentation::photo::PhotoPlugin,
+    ));
+    app.world_mut().write_message(SessionAction::OpenGuide);
+    app.world_mut().write_message(SessionAction::TakePhoto);
+    run(&mut app, 2);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Guide
     );
 }

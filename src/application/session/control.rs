@@ -22,13 +22,14 @@ pub(super) fn control_session(
     mut commands: Commands,
 ) {
     let (status, weekly, result) = session;
+    let state = crate::game::state::command_state(&state, &next);
     match event.0 {
-        SessionAction::Pause if *state.get() == GameState::Playing && result.station.is_none() => {
+        SessionAction::Pause if state == GameState::Playing && result.station.is_none() => {
             commands.trigger(InteractionRequest::Pause);
             next.set(GameState::Paused);
         }
         SessionAction::Resume
-            if matches!(state.get(), GameState::Paused | GameState::Menu)
+            if matches!(state, GameState::Paused | GameState::Menu)
                 && status.started
                 && result.station.is_none() =>
         {
@@ -42,9 +43,7 @@ pub(super) fn control_session(
             commands.trigger(InteractionRequest::LeaveMap);
             next.set(GameState::Menu);
         }
-        SessionAction::ToggleSpeed
-            if matches!(state.get(), GameState::Playing | GameState::Paused) =>
-        {
+        SessionAction::ToggleSpeed if matches!(state, GameState::Playing | GameState::Paused) => {
             let speed = if time.relative_speed() > 1.0 {
                 1.0
             } else {
@@ -67,7 +66,7 @@ pub(super) fn continue_endless(
     mut result: ResMut<GameResult>,
     mut next: ResMut<NextState<GameState>>,
 ) {
-    if *state.get() != GameState::GameOver {
+    if crate::game::state::command_state(&state, &next) != GameState::GameOver {
         return;
     }
     let (maps, stats, mut records) = record;

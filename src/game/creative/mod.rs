@@ -134,7 +134,10 @@ fn apply(world: &mut World) {
     });
     if world.resource::<ModeSelection>().active != GameMode::Creative
         || !matches!(
-            world.resource::<State<GameState>>().get(),
+            crate::game::state::command_state(
+                world.resource::<State<GameState>>(),
+                world.resource::<NextState<GameState>>(),
+            ),
             GameState::Playing | GameState::Paused
         )
         || world

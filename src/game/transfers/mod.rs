@@ -106,7 +106,10 @@ impl Plugin for TransfersPlugin {
 }
 fn allowed(world: &World) -> bool {
     matches!(
-        world.resource::<State<GameState>>().get(),
+        crate::game::state::command_state(
+            world.resource::<State<GameState>>(),
+            world.resource::<NextState<GameState>>(),
+        ),
         GameState::Playing | GameState::Paused
     ) && world
         .resource::<crate::game::progression::WeeklyProgress>()

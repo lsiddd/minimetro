@@ -111,7 +111,7 @@ struct Scene<'w, 's> {
     >,
     network: Res<'w, Network>,
     usage: Res<'w, FleetUsage>,
-    state: Res<'w, State<GameState>>,
+    state: crate::game::state::CommandState<'w>,
     weekly: Res<'w, crate::game::progression::WeeklyProgress>,
     pending: Query<'w, 's, &'static PendingTransfer>,
     pointer: Res<'w, crate::presentation::input::PointerState>,

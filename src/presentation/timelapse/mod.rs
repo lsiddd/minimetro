@@ -132,7 +132,10 @@ fn update(world: &mut World) {
             .read(world.resource::<Messages<SessionAction>>())
             .any(|action| *action == SessionAction::ExportTimelapse)
     });
-    let state = *world.resource::<State<GameState>>().get();
+    let state = crate::game::state::command_state(
+        world.resource::<State<GameState>>(),
+        world.resource::<NextState<GameState>>(),
+    );
     let allowed = matches!(
         state,
         GameState::Playing | GameState::Paused | GameState::GameOver

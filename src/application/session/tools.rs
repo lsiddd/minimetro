@@ -43,7 +43,7 @@ pub(super) fn settings(
 
 pub(super) fn creative(
     event: On<Creative>,
-    state: Res<State<GameState>>,
+    state: crate::game::state::CommandState,
     mode: Res<ModeSelection>,
     mut editor: ResMut<CreativeEditor>,
     mut demand: ResMut<PassengerDemand>,
@@ -71,7 +71,7 @@ pub(super) fn creative(
 
 pub(super) fn fleet(
     event: On<FleetAction>,
-    state: Res<State<GameState>>,
+    state: crate::game::state::CommandState,
     network: Res<Network>,
     mut requests: MessageWriter<FleetCommand>,
 ) {
@@ -99,7 +99,7 @@ pub(super) fn upgrade(
     mut commands: Commands,
 ) {
     let (mut fleet, mut network, mut tunnels, mut interchanges) = grants;
-    if *state.get() == GameState::Upgrade
+    if crate::game::state::command_state(&state, &next) == GameState::Upgrade
         && weekly.choose(
             event.0,
             &mut fleet,

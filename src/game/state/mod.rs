@@ -4,7 +4,7 @@ use crate::game::{
     simulation::{RailLeg, Train},
     stations::Station,
 };
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 pub const DAY_SECONDS: f32 = 12.0;
 /// The sector fills before the final, invisible rescue window expires.
@@ -25,6 +25,29 @@ pub enum GameState {
     Guide,
     Statistics,
     Photo,
+}
+
+/// State used to authorize commands before Bevy commits the frame's transition.
+/// Simulation and rendering still use `State<GameState>` and its normal schedules.
+pub fn command_state(current: &State<GameState>, next: &NextState<GameState>) -> GameState {
+    match next {
+        NextState::Pending(state) | NextState::PendingIfDifferent(state) => *state,
+        NextState::Unchanged => *current.get(),
+    }
+}
+
+#[derive(SystemParam)]
+pub struct CommandState<'w> {
+    current: Res<'w, State<GameState>>,
+    next: Res<'w, NextState<GameState>>,
+}
+impl CommandState<'_> {
+    pub fn get(&self) -> &GameState {
+        match &*self.next {
+            NextState::Pending(state) | NextState::PendingIfDifferent(state) => state,
+            NextState::Unchanged => self.current.get(),
+        }
+    }
 }
 
 #[derive(Resource, Default, Debug, Clone, serde::Serialize, serde::Deserialize)]

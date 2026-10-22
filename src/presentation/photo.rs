@@ -60,6 +60,10 @@ fn update(world: &mut World) {
             .any(|action| *action == SessionAction::TakePhoto)
     });
     let state = *world.resource::<State<GameState>>().get();
+    let requested_state = crate::game::state::command_state(
+        world.resource::<State<GameState>>(),
+        world.resource::<NextState<GameState>>(),
+    );
     let delta = world.resource::<Time<Real>>().delta_secs();
     {
         let mut photo = world.resource_mut::<Photo>();
@@ -72,7 +76,7 @@ fn update(world: &mut World) {
     }
     if requests
         && matches!(
-            state,
+            requested_state,
             GameState::Playing | GameState::Paused | GameState::GameOver
         )
         && world
@@ -99,7 +103,7 @@ fn update(world: &mut World) {
         } else {
             let return_to = world
                 .resource::<crate::game::state::GameResult>()
-                .return_state(state);
+                .return_state(requested_state);
             let mut photo = world.resource_mut::<Photo>();
             photo.return_to = return_to;
             photo.frames = 0;

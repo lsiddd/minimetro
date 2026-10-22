@@ -35,7 +35,7 @@ fn install(
     mut commands: Commands,
     mut requests: MessageReader<InstallInterchange>,
     context: (
-        Res<State<GameState>>,
+        crate::game::state::CommandState,
         Res<WeeklyProgress>,
         Res<InterchangeStock>,
         Res<crate::game::state::GameResult>,

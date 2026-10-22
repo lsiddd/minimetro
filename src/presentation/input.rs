@@ -90,7 +90,7 @@ impl Plugin for MapInputPlugin {
         app.add_systems(
             Update,
             edit_routes.in_set(MapInputSet).run_if(
-                |state: Res<State<GameState>>,
+                |state: crate::game::state::CommandState,
                  weekly: Option<Res<crate::game::progression::WeeklyProgress>>,
                  result: Option<Res<crate::game::state::GameResult>>| {
                     matches!(state.get(), GameState::Playing | GameState::Paused)
@@ -103,7 +103,7 @@ impl Plugin for MapInputPlugin {
 }
 
 fn cancel_inactive_draft(
-    state: Res<State<GameState>>,
+    state: crate::game::state::CommandState,
     weekly: Option<Res<crate::game::progression::WeeklyProgress>>,
     result: Option<Res<crate::game::state::GameResult>>,
     mut pointer: ResMut<PointerState>,

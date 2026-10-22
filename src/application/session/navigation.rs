@@ -26,48 +26,49 @@ pub(super) fn navigate(
     mut commands: Commands,
 ) {
     let (status, result) = session;
+    let state = crate::game::state::command_state(&state, &next);
     match event.0 {
-        SessionAction::ToggleStatistic(metric) if *state.get() == GameState::Statistics => {
+        SessionAction::ToggleStatistic(metric) if state == GameState::Statistics => {
             statistics.metric = metric;
             statistics.enabled[metric.index()] = !statistics.enabled[metric.index()];
         }
         SessionAction::NextStatistic
-            if matches!(state.get(), GameState::Statistics | GameState::GameOver) =>
+            if matches!(state, GameState::Statistics | GameState::GameOver) =>
         {
             statistics.metric = statistics.metric.next()
         }
         SessionAction::PreviousStatistic
-            if matches!(state.get(), GameState::Statistics | GameState::GameOver) =>
+            if matches!(state, GameState::Statistics | GameState::GameOver) =>
         {
             statistics.metric = statistics.metric.previous()
         }
         SessionAction::OpenStatistics
             if status.started
                 && matches!(
-                    state.get(),
+                    state,
                     GameState::Playing | GameState::Paused | GameState::GameOver
                 ) =>
         {
-            statistics.return_to = result.return_state(*state.get());
+            statistics.return_to = result.return_state(state);
             commands.trigger(InteractionRequest::LeaveMap);
             next.set(GameState::Statistics);
         }
-        SessionAction::CloseStatistics if *state.get() == GameState::Statistics => {
+        SessionAction::CloseStatistics if state == GameState::Statistics => {
             next.set(statistics.return_to)
         }
         SessionAction::OpenGuide
             if matches!(
-                state.get(),
+                state,
                 GameState::Menu | GameState::Playing | GameState::Paused | GameState::GameOver
             ) =>
         {
             guide.page = 0;
-            guide.return_to = result.return_state(*state.get());
+            guide.return_to = result.return_state(state);
             commands.trigger(InteractionRequest::LeaveMap);
             next.set(GameState::Guide);
         }
-        SessionAction::CloseGuide if *state.get() == GameState::Guide => next.set(guide.return_to),
-        SessionAction::GuidePage(forward) if *state.get() == GameState::Guide => {
+        SessionAction::CloseGuide if state == GameState::Guide => next.set(guide.return_to),
+        SessionAction::GuidePage(forward) if state == GameState::Guide => {
             guide.page = if forward {
                 (guide.page + 1).min(PAGES.len() - 1)
             } else {
@@ -83,7 +84,7 @@ pub(super) struct Selection(pub SessionAction);
 
 pub(super) fn select(
     event: On<Selection>,
-    state: Res<State<GameState>>,
+    state: crate::game::state::CommandState,
     mut maps: ResMut<MapSelection>,
     mut modes: ResMut<ModeSelection>,
 ) {
