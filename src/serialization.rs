@@ -146,7 +146,7 @@ pub(crate) mod demand_clocks {
     ) -> Result<HashMap<(Entity, Shape), f32>, D::Error> {
         let mut clocks = HashMap::new();
         for (id, shape, time) in Vec::<(Id, Shape, f32)>::deserialize(d)? {
-            if !time.is_finite() || time < 0. || clocks.insert((id.0, shape), time).is_some() {
+            if !(0. ..1.).contains(&time) || clocks.insert((id.0, shape), time).is_some() {
                 return Err(D::Error::custom("invalid demand clock"));
             }
         }

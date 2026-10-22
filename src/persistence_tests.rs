@@ -81,6 +81,35 @@ fn population(world: &mut World) -> usize {
 }
 
 #[test]
+fn invalid_demand_phases_cannot_replace_a_valid_save() {
+    let directory = directory("demand-phase");
+    let path = directory.join("session.ron");
+    let mut app = fixture();
+    app.update();
+    write(app.world_mut(), &path);
+    let before = std::fs::read(&path).unwrap();
+    let world = app.world_mut();
+    let station = world
+        .query_filtered::<Entity, With<Station>>()
+        .iter(world)
+        .next()
+        .unwrap();
+    for phase in [1., 1000., f32::MAX, f32::NAN, -0.01] {
+        world
+            .resource_mut::<PassengerDemand>()
+            .clocks
+            .insert((station, Shape::Square), phase);
+        let snapshot = Snapshot::capture(world);
+        assert!(
+            file::write(&path, &snapshot, &Arc::default(), 0).is_err(),
+            "Invalid phase {phase} was saved"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn a_second_world_restores_occupied_old_rails_trails_riders_and_pending_transfers() {
     let directory = directory("roundtrip");
     let path = directory.join("session.ron");

@@ -29,6 +29,20 @@ fn fixture() -> (App, [Entity; 3]) {
     .map(|(shape, position)| app.world_mut().spawn(Station { shape, position }).id());
     (app, ids)
 }
+
+#[test]
+fn saved_demand_rejects_phases_that_could_generate_unbounded_births() {
+    let station = Entity::from_bits(1);
+    for phase in [1., 1000., f32::MAX] {
+        let mut demand = PassengerDemand::seeded(42);
+        demand.clocks.insert((station, Shape::Square), phase);
+        let text = ron::to_string(&demand).unwrap();
+        assert!(
+            ron::from_str::<PassengerDemand>(&text).is_err(),
+            "Accepted invalid demand phase {phase}"
+        );
+    }
+}
 fn run(app: &mut App, frames: usize) {
     for _ in 0..frames {
         app.update();

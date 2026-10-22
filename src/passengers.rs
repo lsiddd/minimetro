@@ -100,7 +100,9 @@ pub struct PassengerDemand {
 }
 impl PassengerDemand {
     pub(crate) fn save_valid(&self) -> bool {
-        self.elapsed.is_finite() && self.elapsed >= 0.
+        self.elapsed.is_finite()
+            && self.elapsed >= 0.
+            && self.clocks.values().all(|phase| (0. ..1.).contains(phase))
     }
     pub fn seeded(seed: u64) -> Self {
         Self {
