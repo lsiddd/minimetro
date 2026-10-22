@@ -51,14 +51,14 @@ impl Network {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Draft {
     pub line: usize,
     pub route: Line,
     prepend: bool,
     insertion: Option<Insertion>,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Insertion {
     after: usize,
     tail: Entity,
