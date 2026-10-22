@@ -136,7 +136,7 @@ fn update_overcrowding(
     stats: Option<Res<PassengerStats>>,
     mut result: ResMut<GameResult>,
     mut next: ResMut<NextState<GameState>>,
-    mut stations: Query<(Entity, &StationQueue, &mut Overcrowding), With<Station>>,
+    mut stations: Query<(Entity, &Station, &StationQueue, &mut Overcrowding)>,
     trains: Query<(&Train, &RailLeg)>,
 ) {
     let (time, clock, mode) = context;
@@ -144,7 +144,7 @@ fn update_overcrowding(
         mode.active,
         crate::game::modes::GameMode::Endless | crate::game::modes::GameMode::Creative
     ) {
-        for (_, _, mut pressure) in &mut stations {
+        for (_, _, _, mut pressure) in &mut stations {
             if pressure.seconds != 0.0 {
                 pressure.seconds = 0.0;
             }
@@ -154,7 +154,8 @@ fn update_overcrowding(
     if result.station.is_some() {
         return;
     }
-    for (entity, queue, mut pressure) in &mut stations {
+    let mut defeated: Option<(Entity, Vec2)> = None;
+    for (entity, station, queue, mut pressure) in &mut stations {
         let dwelling = trains.iter().any(|(t, l)| {
             t.dwell > 0.0
                 && ((t.distance < 0.001 && l.from == entity)
@@ -172,14 +173,28 @@ fn update_overcrowding(
             pressure.seconds = seconds;
         }
         if seconds >= OVERCROWDING_DEFEAT_SECONDS {
-            *result = GameResult {
-                station: Some(entity),
-                delivered: stats.as_ref().map_or(0, |s| s.delivered),
-                days: clock.day(),
+            // Update every station in this tick, including the defeat tick.
+            // Archetype iteration order can change after restoring a save.
+            let precedes = |point: Vec2| {
+                station
+                    .position
+                    .x
+                    .total_cmp(&point.x)
+                    .then(station.position.y.total_cmp(&point.y))
+                    .is_lt()
             };
-            next.set(GameState::GameOver);
-            break;
+            if defeated.is_none_or(|(_, point)| precedes(point)) {
+                defeated = Some((entity, station.position));
+            }
         }
+    }
+    if let Some((entity, _)) = defeated {
+        *result = GameResult {
+            station: Some(entity),
+            delivered: stats.as_ref().map_or(0, |s| s.delivered),
+            days: clock.day(),
+        };
+        next.set(GameState::GameOver);
     }
 }
 

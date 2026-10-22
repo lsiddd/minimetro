@@ -132,6 +132,77 @@ fn sustained_overcrowding_causes_game_over_and_freezes_the_session() {
     let world = app.world_mut();
     assert_eq!(world.query::<&Station>().iter(world).count(), count);
 }
+
+#[test]
+fn the_defeat_tick_updates_every_station_independently_of_entity_order() {
+    fn pressure_after_defeat(reverse: bool, simultaneous: bool) -> (Vec<f32>, Vec2) {
+        let mut app = fixture();
+        action(&mut app, SessionAction::NewGame);
+        let world = app.world_mut();
+        world.resource_mut::<PassengerDemand>().enabled = false;
+        let old = world
+            .query_filtered::<Entity, With<Station>>()
+            .iter(world)
+            .collect::<Vec<_>>();
+        for entity in old {
+            world.despawn(entity);
+        }
+        let mut stations = vec![
+            (-200.0, OVERCROWDING_DEFEAT_SECONDS - 0.001),
+            (0.0, 10.0),
+            (200.0, 20.0),
+        ];
+        if simultaneous {
+            stations[2].1 = OVERCROWDING_DEFEAT_SECONDS - 0.001;
+        }
+        if reverse {
+            stations.reverse();
+        }
+        for (x, seconds) in stations {
+            world.spawn((
+                Station {
+                    shape: Shape::Circle,
+                    position: Vec2::new(x, 0.0),
+                },
+                StationQueue {
+                    passengers: [Passenger::new(Shape::Square); 7].into(),
+                    ..default()
+                },
+                Overcrowding { seconds },
+            ));
+        }
+        app.update();
+        let world = app.world_mut();
+        let defeated = world
+            .resource::<GameResult>()
+            .station
+            .expect("Defeat on the first tick");
+        let position = world.get::<Station>(defeated).unwrap().position;
+        let mut pressures = world
+            .query::<(&Station, &Overcrowding)>()
+            .iter(world)
+            .map(|(station, pressure)| (station.position.x, pressure.seconds))
+            .collect::<Vec<_>>();
+        pressures.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (
+            pressures.into_iter().map(|(_, seconds)| seconds).collect(),
+            position,
+        )
+    }
+    let forward = pressure_after_defeat(false, false);
+    let reverse = pressure_after_defeat(true, false);
+    assert_eq!(forward, reverse);
+    assert_eq!(forward.1, Vec2::new(-200.0, 0.0));
+    assert!((forward.0[1] - (10.0 + 1.0 / 60.0)).abs() < 0.0001);
+    assert!((forward.0[2] - (20.0 + 1.0 / 60.0)).abs() < 0.0001);
+    let forward = pressure_after_defeat(false, true);
+    let reverse = pressure_after_defeat(true, true);
+    assert_eq!(
+        forward, reverse,
+        "Simultaneous defeats must also select the same station"
+    );
+    assert_eq!(forward.1, Vec2::new(-200.0, 0.0));
+}
 #[test]
 fn reducing_queue_recovers_pressure_and_pause_freezes_clock_and_countdown() {
     let mut app = fixture();
