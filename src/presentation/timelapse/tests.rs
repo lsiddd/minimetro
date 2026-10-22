@@ -2,6 +2,40 @@ use super::*;
 use crate::application::media::{MAX_FRAMES, encode};
 
 #[test]
+fn a_rejected_export_is_not_replayed_when_the_modal_closes_in_the_same_batch() {
+    let mut app = crate::build_headless_app();
+    app.add_plugins(crate::presentation::interaction::InteractionPlugin)
+        .init_resource::<Photo>()
+        .init_resource::<Timelapse>();
+    let camera = app
+        .world_mut()
+        .spawn(Camera {
+            is_active: false,
+            ..default()
+        })
+        .id();
+    app.insert_resource(Target {
+        camera,
+        image: default(),
+    })
+    .add_systems(Last, update);
+    app.update();
+    app.world_mut().write_message(SessionAction::NewGame);
+    app.update();
+    app.update();
+    for action in [
+        SessionAction::OpenGuide,
+        SessionAction::ExportTimelapse,
+        SessionAction::CloseGuide,
+    ] {
+        app.world_mut().write_message(action);
+    }
+    app.update();
+    assert!(!app.world().resource::<Timelapse>().is_exporting());
+    assert!(app.world().resource::<Photo>().notice.is_none());
+}
+
+#[test]
 fn saved_history_keeps_pixels_elapsed_times_and_future_capture_cadence() {
     let mut history = History::default();
     for (elapsed, color) in [(0.5, 0), (12.5, 1), (24.5, 0)] {

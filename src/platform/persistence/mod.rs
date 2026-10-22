@@ -1,6 +1,6 @@
 //! One resumable session, atomically replaced on desktop exit and during play.
 use crate::{
-    application::session::SessionAction,
+    application::session::{SessionAction, SessionReset},
     game::state::{GameClock, GameResult, SessionStatus},
 };
 mod file;
@@ -42,6 +42,7 @@ impl Plugin for SessionPersistencePlugin {
         })
         // Initial station and rendering setup must finish before replacement.
         .add_systems(PostStartup, load)
+        .add_observer(|_: On<SessionReset>, mut store: ResMut<Store>| store.new_game = true)
         .add_systems(Last, update);
     }
 }
@@ -57,6 +58,7 @@ struct Store {
     blocked: bool,
     reported: bool,
     defeated: bool,
+    new_game: bool,
 }
 fn notice(world: &mut World, message: String) {
     warn!("{message}");
@@ -115,7 +117,7 @@ fn update(world: &mut World) {
             return;
         }
         let defeated = world.resource::<GameResult>().station.is_some();
-        let new_game = actions.contains(&SessionAction::NewGame);
+        let new_game = std::mem::take(&mut store.new_game);
         if new_game || (defeated && !store.defeated) {
             // The shared gate makes invalidation and publishing indivisible.
             let removal = file::invalidate(&path, &store.revision);
@@ -131,16 +133,16 @@ fn update(world: &mut World) {
         if defeated {
             return;
         }
-        let boundary = actions.iter().any(|action| {
-            matches!(
-                action,
-                SessionAction::NewGame
-                    | SessionAction::Menu
-                    | SessionAction::Pause
-                    | SessionAction::ChooseUpgrade(_)
-                    | SessionAction::ContinueEndless
-            )
-        });
+        let boundary = new_game
+            || actions.iter().any(|action| {
+                matches!(
+                    action,
+                    SessionAction::Menu
+                        | SessionAction::Pause
+                        | SessionAction::ChooseUpgrade(_)
+                        | SessionAction::ContinueEndless
+                )
+            });
         let now = world.resource::<Time<Real>>().elapsed_secs_f64();
         let elapsed = world.resource::<GameClock>().elapsed;
         if !exiting

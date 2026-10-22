@@ -317,3 +317,28 @@ fn photo_requests_cannot_override_a_modal_opened_in_the_same_batch() {
         GameState::Guide
     );
 }
+
+#[test]
+fn rejected_media_requests_are_not_replayed_after_a_later_state_change() {
+    for from_menu in [false, true] {
+        let mut app = if from_menu { fixture() } else { playing() };
+        app.add_plugins((
+            InteractionPlugin,
+            mini_metro::presentation::photo::PhotoPlugin,
+        ));
+        if !from_menu {
+            app.world_mut().write_message(SessionAction::OpenGuide);
+        }
+        app.world_mut().write_message(SessionAction::TakePhoto);
+        app.world_mut().write_message(if from_menu {
+            SessionAction::NewGame
+        } else {
+            SessionAction::CloseGuide
+        });
+        run(&mut app, 2);
+        assert_eq!(
+            *app.world().resource::<State<GameState>>().get(),
+            GameState::Playing
+        );
+    }
+}

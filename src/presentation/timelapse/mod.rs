@@ -2,7 +2,7 @@
 use crate::{
     application::{
         media::{CaptureHistory, HEIGHT, History, RestoreHistory, Sample, WIDTH},
-        session::SessionAction,
+        session::{MediaRequest, SessionAction},
     },
     game::state::GameState,
     platform::exports::write_file,
@@ -39,7 +39,7 @@ pub struct Timelapse {
     exporting: Option<Task<Result<PathBuf, String>>>,
     requested: bool,
     serial: u64,
-    requests: bevy::ecs::message::MessageCursor<SessionAction>,
+    requests: bevy::ecs::message::MessageCursor<MediaRequest>,
 }
 impl Timelapse {
     pub(crate) fn saved_history(&self) -> History {
@@ -129,8 +129,8 @@ fn update(world: &mut World) {
     let requested = world.resource_scope(|world, mut recording: Mut<Timelapse>| {
         recording
             .requests
-            .read(world.resource::<Messages<SessionAction>>())
-            .any(|action| *action == SessionAction::ExportTimelapse)
+            .read(world.resource::<Messages<MediaRequest>>())
+            .any(|request| request.0 == SessionAction::ExportTimelapse)
     });
     let state = crate::game::state::command_state(
         world.resource::<State<GameState>>(),

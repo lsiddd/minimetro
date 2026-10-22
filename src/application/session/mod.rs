@@ -52,6 +52,10 @@ pub enum SessionAction {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SessionActionsSet;
 
+/// Media adapters receive only requests accepted in their place in the action batch.
+#[derive(Message)]
+pub(crate) struct MediaRequest(pub SessionAction);
+
 /// A new session has reset the simulation. Adapters may discard transient history.
 #[derive(Event)]
 pub struct SessionReset;
@@ -78,6 +82,7 @@ impl Plugin for SessionPlugin {
         }
         super::configure_session(app);
         app.add_message::<SessionAction>()
+            .add_message::<MediaRequest>()
             .init_resource::<Requests>()
             .init_resource::<Guide>()
             .init_resource::<StatisticsView>()
@@ -155,7 +160,14 @@ fn dispatch(world: &mut World) {
             {
                 world.trigger(InteractionRequest::PlaceInterchange)
             }
-            // Media adapters consume the original message with their own capture guards.
+            SessionAction::TakePhoto | SessionAction::ExportTimelapse
+                if matches!(
+                    state,
+                    GameState::Playing | GameState::Paused | GameState::GameOver
+                ) =>
+            {
+                world.write_message(MediaRequest(action));
+            }
             _ => {}
         }
     }

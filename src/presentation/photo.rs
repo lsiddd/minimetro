@@ -1,5 +1,8 @@
 //! Clean map export: freeze the session, remove UI, capture, then restore its state.
-use crate::{application::session::SessionAction, game::state::GameState};
+use crate::{
+    application::session::{MediaRequest, SessionAction},
+    game::state::GameState,
+};
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
@@ -52,12 +55,12 @@ impl Plugin for PhotoPlugin {
     }
 }
 fn update(world: &mut World) {
-    // A private message cursor leaves session and UI consumers independent.
+    // The session filters requests before publishing them to media adapters.
     let requests = world.resource_scope(|world, mut cursor: Mut<PhotoRequests>| {
         cursor
             .0
-            .read(world.resource::<Messages<SessionAction>>())
-            .any(|action| *action == SessionAction::TakePhoto)
+            .read(world.resource::<Messages<MediaRequest>>())
+            .any(|request| request.0 == SessionAction::TakePhoto)
     });
     let state = *world.resource::<State<GameState>>().get();
     let requested_state = crate::game::state::command_state(
@@ -151,7 +154,7 @@ fn update(world: &mut World) {
     );
 }
 #[derive(Resource, Default)]
-pub struct PhotoRequests(bevy::ecs::message::MessageCursor<SessionAction>);
+pub struct PhotoRequests(bevy::ecs::message::MessageCursor<MediaRequest>);
 fn finish(world: &mut World, result: Result<PathBuf, String>) {
     world.resource_scope(|world, mut photo: Mut<Photo>| {
         complete(
