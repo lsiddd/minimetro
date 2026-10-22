@@ -5,6 +5,91 @@ import re
 import sys
 
 
+def code_tokens(source):
+    """Lex only the Rust tokens needed here, ignoring comments and literals."""
+    literal = re.compile(r'''
+        (?:b|c)?"(?:\\[\s\S]|[^"\\])*"
+        | b?'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\r\n])'
+    ''', re.X)
+    raw = re.compile(r'(?:br|cr|r)(\#*)"')
+    token = re.compile(r'r\#[A-Za-z_]\w*|[A-Za-z_]\w*|::|\S')
+    position = 0
+    while position < len(source):
+        if source[position].isspace():
+            position += 1
+        elif source.startswith("//", position):
+            end = source.find("\n", position)
+            position = len(source) if end == -1 else end + 1
+        elif source.startswith("/*", position):
+            depth = 1
+            position += 2
+            while depth:
+                boundary = re.search(r"/\*|\*/", source[position:])
+                if boundary is None:
+                    raise ValueError("unterminated block comment")
+                depth += 1 if boundary[0] == "/*" else -1
+                position += boundary.end()
+        elif match := raw.match(source, position):
+            closing = '"' + match[1]
+            end = source.find(closing, match.end())
+            if end == -1:
+                raise ValueError("unterminated raw string")
+            position = end + len(closing)
+            # A placeholder keeps a literal from joining two unrelated tokens.
+            yield "LITERAL"
+        elif match := literal.match(source, position):
+            position = match.end()
+            yield "LITERAL"
+        else:
+            match = token.match(source, position)
+            yield match[0]
+            position = match.end()
+
+
+def skip_group(tokens, start):
+    """Skip a balanced delimiter group; literals/comments have already been removed."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack = [pairs[tokens[start]]]
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token in pairs:
+            stack.append(pairs[token])
+        elif token in pairs.values():
+            if token != stack.pop():
+                raise ValueError("unbalanced Rust delimiters")
+            if not stack:
+                return index + 1
+        index += 1
+    raise ValueError("unterminated Rust delimiter group")
+
+
+def production_source(source):
+    """Remove only items explicitly guarded by #[cfg(test)], keeping later code."""
+    tokens = list(code_tokens(source))
+    attribute = ["#", "[", "cfg", "(", "test", ")", "]"]
+    production = []
+    index = 0
+    while index < len(tokens):
+        if tokens[index:index + len(attribute)] != attribute:
+            production.append(tokens[index])
+            index += 1
+            continue
+        index += len(attribute)
+        while index < len(tokens):
+            token = tokens[index]
+            if token == ";":
+                index += 1
+                break
+            if token in {"(", "[", "{"}:
+                index = skip_group(tokens, index)
+                if token == "{":
+                    break
+            else:
+                index += 1
+    return " ".join(production)
+
+
 def split_members(tree):
     depth = 0
     start = 0
@@ -38,11 +123,10 @@ def violations(root):
     }
     for layer, forbidden in rules.items():
         for path in sorted((root / "src" / layer).rglob("*.rs")):
-            if path.stem.endswith("tests") or path.name == "composition.rs":
+            if path.stem.endswith("tests") or path == root / "src/application/composition.rs":
                 continue
             # Test fixtures may intentionally assemble more than one layer.
-            source = path.read_text().split("#[cfg(test)]", 1)[0]
-            source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)
+            source = production_source(path.read_text())
             references = re.findall(r"\bcrate\s*::\s*(\w+)", source)
             for tree in re.findall(r"\buse\s+(crate\s*::[^;]+);", source):
                 for reference in expand_import(tree):
