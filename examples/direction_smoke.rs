@@ -1,4 +1,6 @@
 //! Pixel verification of pause-only direction markers on curved and reverse occupied legs.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -97,7 +99,7 @@ fn capture(world: &mut World, visible: bool, output: &'static str) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(output)
+                .save(artifacts::path(output))
                 .unwrap();
             scenario.captures += 1;
         },

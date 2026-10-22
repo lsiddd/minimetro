@@ -1,4 +1,6 @@
 //! Navigate the guide through the rendered buttons and keyboard in a real window.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -71,7 +73,9 @@ fn drive(world: &mut World) {
             );
             world
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk("/tmp/mini-metro-guide-compact.png"));
+                .observe(save_to_disk(artifacts::path(
+                    "/tmp/mini-metro-guide-compact.png",
+                )));
         }
         40 => click(world, SessionAction::GuidePage(true)),
         50 => assert_eq!(world.resource::<Guide>().page, 1),
@@ -104,7 +108,9 @@ fn drive(world: &mut World) {
             assert_eq!(world.resource::<Guide>().page, 3);
             world
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk("/tmp/mini-metro-guide-playing-compact.png"));
+                .observe(save_to_disk(artifacts::path(
+                    "/tmp/mini-metro-guide-playing-compact.png",
+                )));
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Escape);

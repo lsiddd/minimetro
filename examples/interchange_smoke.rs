@@ -1,4 +1,6 @@
 //! Native gallery, weekly integration choice, drag installation and live shape change.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -103,7 +105,7 @@ fn capture(
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(path)
+                .save(artifacts::path(path))
                 .unwrap();
             for center in &centers {
                 let mut ink = 0;

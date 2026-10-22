@@ -1,4 +1,6 @@
 //! Actual offscreen GPU frames, native GIF export, decoding and clean restart.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     asset::RenderAssetUsages,
     input::InputSystems,
@@ -111,7 +113,7 @@ fn verify(path: &std::path::Path) {
         )
         .try_into_dynamic()
         .unwrap()
-        .save(path)
+        .save(artifacts::path(path))
         .unwrap();
     }
     println!(

@@ -1,4 +1,6 @@
 //! Native regression for live growth beyond the former 24-station limit.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -120,11 +122,11 @@ fn capture(world: &mut World) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(if replacement.is_some() {
+                .save(artifacts::path(if replacement.is_some() {
                     "/tmp/mini-metro-station-replacement.png"
                 } else {
                     "/tmp/mini-metro-growth.png"
-                })
+                }))
                 .unwrap();
             scenario.captures += 1;
         },

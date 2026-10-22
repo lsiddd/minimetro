@@ -1,4 +1,6 @@
 //! Passenger forecasts account for an actual four-carriage consist blocking departure.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -70,7 +72,7 @@ fn capture(world: &mut World) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save("/tmp/mini-metro-convoy-journey.png")
+                .save(artifacts::path("/tmp/mini-metro-convoy-journey.png"))
                 .unwrap();
             scenario.captures += 1;
         },

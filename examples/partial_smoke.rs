@@ -1,4 +1,6 @@
 //! Express/local/partial lane sharing with different station IDs, running trains and edits.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -153,7 +155,7 @@ fn capture(world: &mut World, output: &'static str, probes: Vec<(Vec2, Option<Co
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(output)
+                .save(artifacts::path(output))
                 .unwrap();
             scenario.captures += 1;
         },

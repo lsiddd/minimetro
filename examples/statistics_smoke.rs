@@ -1,4 +1,6 @@
 //! Native daily-history result rendering, including night palette and session reset.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -56,14 +58,14 @@ fn capture(world: &mut World, night: bool) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(
+                .save(artifacts::path(
                     match (std::env::args().any(|arg| arg == "--small"), night) {
                         (true, true) => "/tmp/mini-metro-statistics-small-night.png",
                         (true, false) => "/tmp/mini-metro-statistics-small-day.png",
                         (false, true) => "/tmp/mini-metro-statistics-night.png",
                         (false, false) => "/tmp/mini-metro-statistics-day.png",
                     },
-                )
+                ))
                 .unwrap();
             scenario.captures += 1;
         },
@@ -342,7 +344,7 @@ fn capture_comparison(world: &mut World, path: &'static str) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(path)
+                .save(artifacts::path(path))
                 .unwrap();
             scenario.captures += 1;
         },

@@ -1,4 +1,6 @@
 //! Two native processes: create/close a run, then inspect Continue and resume it.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -63,7 +65,9 @@ fn keyboard(mut keys: ResMut<ButtonInput<KeyCode>>, mut frame: Local<usize>) {
 fn screenshot(world: &mut World, path: &'static str) {
     world
         .spawn(Screenshot::primary_window())
-        .observe(bevy::render::view::screenshot::save_to_disk(path))
+        .observe(bevy::render::view::screenshot::save_to_disk(
+            artifacts::path(path),
+        ))
         .observe(
             |_: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| scenario.captures += 1,
         );

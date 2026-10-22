@@ -1,4 +1,6 @@
 //! Native demonstration of waiting for an imminent express instead of boarding a detour.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -74,7 +76,7 @@ fn capture(world: &mut World, output: &'static str, point: Vec3) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(output)
+                .save(artifacts::path(output))
                 .unwrap();
             scenario.captures += 1;
         },

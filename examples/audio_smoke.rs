@@ -1,4 +1,6 @@
 //! Native playback, real UI mute controls, pause, delivery and restart checks.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -208,7 +210,7 @@ fn drive(world: &mut World) {
                         .clone()
                         .try_into_dynamic()
                         .unwrap()
-                        .save("/tmp/mini-metro-audio.png")
+                        .save(artifacts::path("/tmp/mini-metro-audio.png"))
                         .unwrap();
                     scenario.captured = true;
                 },

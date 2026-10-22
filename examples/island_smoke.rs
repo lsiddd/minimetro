@@ -1,4 +1,6 @@
 //! Native island land/water pixels, shores, tunnel reservations and passenger delivery.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -102,7 +104,7 @@ fn capture(world: &mut World) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save("/tmp/mini-metro-islands.png")
+                .save(artifacts::path("/tmp/mini-metro-islands.png"))
                 .unwrap();
             scenario.captured = true;
         },

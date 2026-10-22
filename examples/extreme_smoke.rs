@@ -1,4 +1,6 @@
 //! Real mouse/keyboard checks for permanent routes and rolling stock.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -241,7 +243,7 @@ fn drive(world: &mut World) {
                         .clone()
                         .try_into_dynamic()
                         .unwrap()
-                        .save("/tmp/mini-metro-extreme.png")
+                        .save(artifacts::path("/tmp/mini-metro-extreme.png"))
                         .unwrap();
                     scenario.captured = true;
                 },

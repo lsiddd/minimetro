@@ -1,4 +1,6 @@
 //! Rail-drag insertion, occupied paths, tunnel rejection, cancellation and loops.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -161,7 +163,7 @@ fn drive(world: &mut World) {
                         .clone()
                         .try_into_dynamic()
                         .unwrap()
-                        .save("/tmp/mini-metro-insert-preview.png")
+                        .save(artifacts::path("/tmp/mini-metro-insert-preview.png"))
                         .unwrap();
                     scenario.captures += 1;
                 },
@@ -247,7 +249,7 @@ fn drive(world: &mut World) {
                         .clone()
                         .try_into_dynamic()
                         .unwrap()
-                        .save("/tmp/mini-metro-insert.png")
+                        .save(artifacts::path("/tmp/mini-metro-insert.png"))
                         .unwrap();
                     scenario.captures += 1;
                 },

@@ -1,4 +1,6 @@
 //! Drag both coloured terminal handles and inspect their transverse bars by pixels.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -116,7 +118,7 @@ fn drive(world: &mut World) {
                         .clone()
                         .try_into_dynamic()
                         .unwrap()
-                        .save("/tmp/mini-metro-terminal-preview.png")
+                        .save(artifacts::path("/tmp/mini-metro-terminal-preview.png"))
                         .unwrap();
                     scenario.captures += 1;
                 },
@@ -175,7 +177,7 @@ fn drive(world: &mut World) {
                         .clone()
                         .try_into_dynamic()
                         .unwrap()
-                        .save("/tmp/mini-metro-terminals.png")
+                        .save(artifacts::path("/tmp/mini-metro-terminals.png"))
                         .unwrap();
                     scenario.captures += 1;
                 },

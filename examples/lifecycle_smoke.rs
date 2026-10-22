@@ -1,4 +1,6 @@
 //! Native UI regression: click Play, inspect HUD/ring, pause, lose and restart.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -120,7 +122,7 @@ fn capture(commands: &mut Commands, path: &'static str, center: Vec2, ring: Opti
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(&output)
+                .save(artifacts::path(&output))
                 .unwrap();
             let mut ink = 0;
             for y in (center.y as u32).saturating_sub(25)

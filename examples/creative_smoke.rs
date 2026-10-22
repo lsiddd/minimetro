@@ -1,4 +1,6 @@
 //! Exercises every editor tool through the production mouse/keyboard UI.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -68,7 +70,7 @@ fn capture(world: &mut World, path: &'static str) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(path)
+                .save(artifacts::path(path))
                 .unwrap();
             scenario.captures += 1;
         },

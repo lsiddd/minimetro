@@ -1,4 +1,6 @@
 //! Native hollow bypass pixels, explicit reconnection and passenger conservation.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -120,7 +122,7 @@ fn capture(world: &mut World, hollow: bool, night: bool) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(output)
+                .save(artifacts::path(output))
                 .unwrap();
             scenario.captures += 1;
         },

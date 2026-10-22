@@ -1,4 +1,6 @@
 //! Native drags exercise stock placement, cancellation and occupied vehicle transfers.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -103,7 +105,7 @@ fn capture(commands: &mut Commands, path: &'static str, blue: Vec2) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(path)
+                .save(artifacts::path(path))
                 .unwrap();
             let c = image
                 .get_color_at(blue.x as u32, blue.y as u32)

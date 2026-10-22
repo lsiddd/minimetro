@@ -50,6 +50,8 @@ struct SavedTrain {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Snapshot {
+    #[serde(default)]
+    seed: crate::game::random::SessionSeed,
     stations: Vec<SavedStation>,
     trains: Vec<SavedTrain>,
     network: Network,
@@ -128,6 +130,7 @@ impl Snapshot {
             .clocks
             .retain(|(id, _), _| stations.iter().any(|station| station.id == *id));
         Self {
+            seed: *world.resource::<crate::game::random::SessionSeed>(),
             stations,
             trains,
             network: world.resource::<Network>().clone(),
@@ -360,6 +363,7 @@ impl Snapshot {
             }
         });
         world.insert_resource(self.network);
+        world.insert_resource(self.seed);
         world.insert_resource(self.fleet);
         world.insert_resource(self.clock);
         world.insert_resource(self.stats);

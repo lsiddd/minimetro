@@ -1,4 +1,6 @@
 //! Native camera expansion, fixed-size HUD, pointer projection and restart regression.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -106,7 +108,7 @@ fn capture(world: &mut World, output: &'static str) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(output)
+                .save(artifacts::path(output))
                 .unwrap();
             scenario.captures += 1;
         },

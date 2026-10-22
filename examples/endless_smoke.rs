@@ -1,5 +1,7 @@
 //! Clicks mode selection, earns an efficiency reward with actual deliveries,
 //! then continues a defeated Normal city without losing its queue.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -66,7 +68,7 @@ fn capture(world: &mut World, path: &'static str) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(path)
+                .save(artifacts::path(path))
                 .unwrap();
             scenario.captures += 1;
         },

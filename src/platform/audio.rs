@@ -29,14 +29,19 @@ pub(crate) struct Output {
     pub(crate) device: Option<MixerDeviceSink>,
 }
 fn open_device(world: &mut World) {
-    let device = match DeviceSinkBuilder::open_default_sink() {
-        Ok(mut device) => {
-            device.log_on_drop(false);
-            Some(device)
-        }
-        Err(error) => {
-            warn!("Audio output unavailable: {error}");
-            None
+    // Virtual display test hosts must never open the user's sound device.
+    let device = if std::env::var_os("MINIMETRO_DISABLE_AUDIO").is_some() {
+        None
+    } else {
+        match DeviceSinkBuilder::open_default_sink() {
+            Ok(mut device) => {
+                device.log_on_drop(false);
+                Some(device)
+            }
+            Err(error) => {
+                warn!("Audio output unavailable: {error}");
+                None
+            }
         }
     };
     world.resource_mut::<AudioTelemetry>().device_available = device.is_some();

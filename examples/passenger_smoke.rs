@@ -1,4 +1,6 @@
 //! End-to-end capacity, rendered queue and two-line transfer scenario.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -103,7 +105,7 @@ fn run_scenario(
                     .clone()
                     .try_into_dynamic()
                     .unwrap()
-                    .save("/tmp/mini-metro-stage4.png")
+                    .save(artifacts::path("/tmp/mini-metro-stage4.png"))
                     .unwrap();
                 let color = image
                     .get_color_at(center.x as u32, center.y as u32)

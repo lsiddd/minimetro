@@ -1,4 +1,6 @@
 //! Native day/night pixels, keyboard/button interaction, new scene assets and preference persistence.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -123,7 +125,7 @@ fn capture(world: &mut World, output: &'static str, map: bool, stroke: bool) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(output)
+                .save(artifacts::path(output))
                 .unwrap();
             scenario.captures += 1;
         },

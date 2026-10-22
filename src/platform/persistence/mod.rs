@@ -17,6 +17,23 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// Synchronously write a validated session to an explicit isolated destination.
+/// Useful for checkpoints and failure diagnostics in device-free hosts.
+pub fn save_session(world: &mut World, path: &std::path::Path) -> Result<(), String> {
+    let snapshot = Snapshot::capture(world);
+    file::write(path, &snapshot, &Arc::new(Mutex::new(0)), 0).map(|_| ())
+}
+
+/// Restore an explicit checkpoint, frozen at the menu until Resume is requested.
+pub fn load_session(world: &mut World, path: &std::path::Path) -> Result<bool, String> {
+    if let Some(snapshot) = file::load(path)? {
+        snapshot.restore(world);
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
 /// Desktop-only persistence; library fixtures do not access a user's save file.
 pub struct SessionPersistencePlugin {
     path: Option<PathBuf>,

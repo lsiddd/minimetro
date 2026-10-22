@@ -1,4 +1,6 @@
 //! Runs the actual fixed-step simulation and validates a rendered train.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -71,7 +73,7 @@ fn check_simulation(
             .observe(move |capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
                 // The rendered train's dark body extends beyond the colored rail.
                 let image=&capture.image;
-                image.clone().try_into_dynamic().unwrap().save("/tmp/mini-metro-stage3.png").unwrap();
+                image.clone().try_into_dynamic().unwrap().save(artifacts::path("/tmp/mini-metro-stage3.png")).unwrap();
                 let mut dark=0;
                 for y in (center.y as u32).saturating_sub(14)..=(center.y as u32+14).min(image.height()-1) {
                     for x in (center.x as u32).saturating_sub(20)..=(center.x as u32+20).min(image.width()-1) {

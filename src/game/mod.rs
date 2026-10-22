@@ -39,6 +39,7 @@ pub struct GameResourcesPlugin;
 impl Plugin for GameResourcesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<network::Network>()
+            .init_resource::<random::SessionSeed>()
             .init_resource::<state::GameClock>()
             .init_resource::<state::GameResult>()
             .init_resource::<state::SessionStatus>()

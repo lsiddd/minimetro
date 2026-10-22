@@ -1,6 +1,21 @@
 //! Small reproducible generator for procedural gameplay; never used for security.
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Optional reproducible session seed. Kept across NewGame and save/restore.
+/// None preserves the normal clock-seeded desktop behavior.
+#[derive(
+    bevy::prelude::Resource,
+    Default,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+pub struct SessionSeed(pub Option<u64>);
+
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "u64", into = "u64")]
 pub struct Random(u64);

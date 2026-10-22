@@ -1,4 +1,6 @@
 //! Exercises map selection, resume, restart, and terrain rendering in a real window.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -295,7 +297,7 @@ fn capture(world: &mut World, path: &'static str) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(&output)
+                .save(artifacts::path(&output))
                 .unwrap();
         });
 }

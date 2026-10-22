@@ -1,4 +1,6 @@
 //! Native verification of full-line stock/moving-train rejection and same-line moves.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -206,7 +208,7 @@ fn drive(world: &mut World) {
                         .clone()
                         .try_into_dynamic()
                         .unwrap()
-                        .save("/tmp/mini-metro-line-limit.png")
+                        .save(artifacts::path("/tmp/mini-metro-line-limit.png"))
                         .unwrap();
                     scenario.captured = true;
                 },

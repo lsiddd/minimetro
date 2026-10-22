@@ -1,4 +1,6 @@
 //! Run twice with an isolated MINIMETRO_CONFIG_DIR: first `write`, then `read`.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{app::AppExit, prelude::*};
 use mini_metro::application::{
     session::SessionAction,
@@ -56,7 +58,7 @@ fn drive(world: &mut World, mut frame: Local<usize>) {
         world
             .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
             .observe(bevy::render::view::screenshot::save_to_disk(
-                "/tmp/mini-metro-record-menu.png",
+                artifacts::path("/tmp/mini-metro-record-menu.png"),
             ))
             .observe(
                 |_: On<bevy::render::view::screenshot::ScreenshotCaptured>,

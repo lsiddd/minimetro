@@ -4,7 +4,7 @@ pub mod game;
 pub mod platform;
 pub mod presentation;
 
-pub use application::composition::{build_app, build_headless_app};
+pub use application::composition::{build_app, build_headless_app, build_seeded_headless_app};
 
 #[cfg(test)]
 mod test_support;

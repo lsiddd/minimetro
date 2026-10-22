@@ -55,6 +55,12 @@ impl Timelapse {
     pub fn is_exporting(&self) -> bool {
         self.requested || self.exporting.is_some()
     }
+    /// Outstanding capture/processing/export work, useful for stability diagnostics.
+    pub fn pending_work(&self) -> usize {
+        usize::from(self.capture.is_some())
+            + usize::from(self.processing.is_some())
+            + usize::from(self.exporting.is_some())
+    }
     pub(crate) fn reset(&mut self) {
         self.history = default();
         self.capture = None;

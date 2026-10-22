@@ -1,4 +1,6 @@
 //! Pixel-check all seven alternative rail colours in an actual game window.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -124,11 +126,11 @@ fn capture(world: &mut World, alternative: bool) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(if alternative {
+                .save(artifacts::path(if alternative {
                     "/tmp/mini-metro-alternative-colors.png"
                 } else {
                     "/tmp/mini-metro-standard-colors.png"
-                })
+                }))
                 .unwrap();
             scenario.captures += 1;
         },

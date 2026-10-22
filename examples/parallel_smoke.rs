@@ -1,4 +1,6 @@
 //! Verifies lane pixels, reverse running, input projection, legacy rails and tunnel accounting.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -141,7 +143,7 @@ fn capture(world: &mut World, path: &'static str, probes: Vec<(Vec2, Option<Colo
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(path)
+                .save(artifacts::path(path))
                 .unwrap();
             scenario.captures += 1;
         },

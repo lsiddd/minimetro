@@ -29,6 +29,15 @@ pub fn build_app() -> App {
         PresentationPlugin,
         crate::platform::audio::AudioPlaybackPlugin,
     ));
+    if let Some(seed) = std::env::var_os("MINIMETRO_SEED") {
+        configure_seed(
+            &mut app,
+            seed.to_str()
+                .expect("MINIMETRO_SEED must be UTF-8")
+                .parse()
+                .expect("MINIMETRO_SEED must be a u64"),
+        );
+    }
     configure_presentation(&mut app);
     app
 }
@@ -45,6 +54,25 @@ pub fn build_headless_app() -> App {
         ApplicationPlugin,
     ));
     app
+}
+
+/// A deterministic host, including initial station placement and subsequent restarts.
+/// Explicit resources inserted by the caller afterwards retain their usual precedence.
+pub fn build_seeded_headless_app(seed: u64) -> App {
+    let mut app = build_headless_app();
+    configure_seed(&mut app, seed);
+    app
+}
+
+fn configure_seed(app: &mut App, seed: u64) {
+    use crate::game::{
+        passengers::PassengerDemand, progression::WeeklyProgress, random::SessionSeed,
+        stations::CityGenerator,
+    };
+    app.insert_resource(SessionSeed(Some(seed)))
+        .insert_resource(CityGenerator::seeded(seed))
+        .insert_resource(PassengerDemand::seeded(seed))
+        .insert_resource(WeeklyProgress::seeded(seed));
 }
 
 fn configure_presentation(app: &mut App) {

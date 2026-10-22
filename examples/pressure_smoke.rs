@@ -1,4 +1,6 @@
 //! Native pixels for clockwise overload sectors and unobscured station interiors.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -72,11 +74,11 @@ fn capture(world: &mut World, night: bool) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(if night {
+                .save(artifacts::path(if night {
                     "/tmp/mini-metro-pressure-night.png"
                 } else {
                     "/tmp/mini-metro-pressure-day.png"
-                })
+                }))
                 .unwrap();
             scenario.captures += 1;
         },

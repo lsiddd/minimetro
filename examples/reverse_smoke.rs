@@ -1,4 +1,6 @@
 //! Choose reverse circulation with Shift during a real stock drag onto a loop.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -143,7 +145,9 @@ fn drive(world: &mut World) {
             );
             world
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk("/tmp/mini-metro-reverse-loop.png"));
+                .observe(save_to_disk(artifacts::path(
+                    "/tmp/mini-metro-reverse-loop.png",
+                )));
         }
         100 => {
             println!(

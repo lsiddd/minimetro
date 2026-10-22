@@ -1,4 +1,6 @@
 //! Exercises the actual window-to-world input path and captures the resulting map.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -58,7 +60,7 @@ fn drive_pointer(
         );
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk("/tmp/mini-metro-stage2.png"))
+            .observe(save_to_disk(artifacts::path("/tmp/mini-metro-stage2.png")))
             .observe(verify_map);
     }
     assert!(*frames < 3000, "Input smoke test timed out");

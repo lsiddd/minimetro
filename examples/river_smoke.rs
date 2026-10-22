@@ -1,4 +1,6 @@
 //! Actual pointer edits exercise tunnel rejection, ghost reservations and reuse.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -129,7 +131,7 @@ fn drive(
                         .clone()
                         .try_into_dynamic()
                         .unwrap()
-                        .save("/tmp/mini-metro-river.png")
+                        .save(artifacts::path("/tmp/mini-metro-river.png"))
                         .unwrap();
                     let color = image
                         .get_color_at(water.x as u32, water.y as u32)

@@ -39,6 +39,7 @@ pub(super) struct ResetResources<'w> {
     fleet: ResMut<'w, Fleet>,
     weekly: ResMut<'w, WeeklyProgress>,
     interchanges: ResMut<'w, InterchangeStock>,
+    seed: Res<'w, crate::game::random::SessionSeed>,
 }
 type SessionEntities = Or<(With<Station>, With<Train>)>;
 
@@ -67,10 +68,16 @@ pub(super) fn reset_session(
     *resources.network = default();
     resources.tunnels.total = resources.maps.active.rules().initial_tunnels;
     *resources.fleet = default();
-    *resources.weekly = default();
     *resources.interchanges = default();
-    *resources.generator = default();
-    *resources.demand = default();
+    if let Some(seed) = resources.seed.0 {
+        *resources.weekly = WeeklyProgress::seeded(seed);
+        *resources.generator = CityGenerator::seeded(seed);
+        *resources.demand = PassengerDemand::seeded(seed);
+    } else {
+        *resources.weekly = default();
+        *resources.generator = default();
+        *resources.demand = default();
+    }
     *resources.stats = default();
     *resources.history = default();
     *resources.routing = default();

@@ -1,4 +1,6 @@
 //! Native weekly choices, carriage attachment, extra train and fourth-line unlock.
+#[path = "support/artifacts.rs"]
+mod artifacts;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -96,7 +98,7 @@ fn capture(commands: &mut Commands, path: &'static str, centers: Vec<Vec2>) {
                 .clone()
                 .try_into_dynamic()
                 .unwrap()
-                .save(path)
+                .save(artifacts::path(path))
                 .unwrap();
             for center in &centers {
                 let mut ink = 0;
