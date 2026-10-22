@@ -1,6 +1,9 @@
 //! Native train queue with coupled cars, station dwell, curves and real passengers.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -25,7 +28,6 @@ use mini_metro::{
 use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     ids: Vec<Entity>,
     leader: Option<Entity>,
     follower: Option<Entity>,
@@ -34,6 +36,7 @@ struct Scenario {
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(AudioSettings {
@@ -44,7 +47,7 @@ fn main() {
             1. / 60.,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn spawn_vehicle(
@@ -154,13 +157,28 @@ fn verify(world: &mut World) {
     assert_eq!(stats.generated, stats.delivered + (queued + riding) as u64);
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if frame > 20 {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure city",
+        "press Space",
+        "release Space",
+        "record frozen state",
+        "capture traffic queue",
+        "press Space (2)",
+        "release Space (2)",
+        "capture traffic curve",
+        "verify deliveries",
+    ]);
+
+    if stage != "configure city" {
         verify(world);
     }
-    match frame {
-        20 => {
+    match stage {
+        "configure city" => {
             world.resource_mut::<PassengerDemand>().enabled = false;
             let mut old = world.query_filtered::<Entity, Or<(With<Station>, With<Train>)>>();
             let entities = old.iter(world).collect::<Vec<_>>();
@@ -185,30 +203,47 @@ fn drive(world: &mut World) {
             scenario.leader = Some(leader);
             scenario.follower = Some(follower);
         }
-        100 => {
+        "press Space" => {
+            let follower = world.resource::<Scenario>().follower.unwrap();
+            await_condition!(
+                flow,
+                (world.get::<Train>(follower).unwrap().distance
+                    - (280.0 - HEADWAY - 2.0 * CARRIAGE_SPACING))
+                    .abs()
+                    < 0.001
+            );
+
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Space);
         }
-        101 => {
+        "release Space" | "release Space (2)" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::Space);
         }
-        110 => {
-            world.resource_mut::<Scenario>().paused_clock = world.resource::<GameClock>().elapsed;
-        }
-        130 => {
-            assert_eq!(
+        "record frozen state" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Paused
             );
-            assert_eq!(
+            world.resource_mut::<Scenario>().paused_clock = world.resource::<GameClock>().elapsed;
+        }
+        "capture traffic queue" => {
+            await_equal!(
+                flow,
+                *world.resource::<State<GameState>>().get(),
+                GameState::Paused
+            );
+            await_equal!(
+                flow,
                 world.resource::<GameClock>().elapsed,
                 world.resource::<Scenario>().paused_clock
             );
             let follower = world.resource::<Scenario>().follower.unwrap();
-            assert!(
+            await_condition!(
+                flow,
                 (world.get::<Train>(follower).unwrap().distance
                     - (280. - HEADWAY - 2. * CARRIAGE_SPACING))
                     .abs()
@@ -216,29 +251,25 @@ fn drive(world: &mut World) {
             );
             capture(world, "/tmp/mini-metro-traffic-queue.png");
         }
-        140 => {
+        "press Space (2)" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Space);
         }
-        141 => {
-            world
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .release(KeyCode::Space);
-        }
-        290 => {
+        "capture traffic curve" => {
             let follower = world.resource::<Scenario>().follower.unwrap();
-            assert!(world.get::<Train>(follower).unwrap().distance > 200.);
+            await_condition!(flow, world.get::<Train>(follower).unwrap().distance > 200.);
             capture(world, "/tmp/mini-metro-traffic-curve.png");
         }
-        800 => {
-            assert_eq!(world.resource::<PassengerStats>().delivered, 8);
-            assert_eq!(world.resource::<Scenario>().captures, 2);
+        "verify deliveries" => {
+            await_equal!(flow, world.resource::<PassengerStats>().delivered, 8);
+            await_equal!(flow, world.resource::<Scenario>().captures, 2);
             println!(
                 "Verified same-line following behind two carriages, station boundary spacing, pause/resume, curved consist history and all eight deliveries"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

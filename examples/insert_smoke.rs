@@ -1,6 +1,9 @@
 //! Rail-drag insertion, occupied paths, tunnel rejection, cancellation and loops.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -24,13 +27,13 @@ use mini_metro::{
 use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     ids: Vec<Entity>,
     train: Option<Entity>,
     captures: usize,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(AudioSettings {
             enabled: false,
@@ -40,7 +43,7 @@ fn main() {
             0.05,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn point(world: &mut World, position: Option<Vec2>) {
@@ -90,18 +93,49 @@ fn conserved(world: &mut World) {
     assert_eq!(stats.generated, stats.delivered + (queued + riding) as u64);
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if frame > 20 {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure city",
+        "verify passengers",
+        "begin drag",
+        "aim pointer",
+        "release Left",
+        "apply fixture change",
+        "begin drag (2)",
+        "aim pointer (2)",
+        "capture insert preview",
+        "release Left (2)",
+        "verify passengers (2)",
+        "apply fixture change (2)",
+        "aim pointer (3)",
+        "press Escape",
+        "release Left (3)",
+        "release Escape",
+        "press Left",
+        "aim pointer (4)",
+        "release Left (4)",
+        "begin drag (3)",
+        "aim pointer (5)",
+        "release Left (5)",
+        "verify state",
+        "apply fixture change (3)",
+        "aim pointer (6)",
+        "release Left (6)",
+        "verify state (2)",
+        "capture insert",
+        "verify state (3)",
+    ]);
+
+    if stage != "configure city" {
         conserved(world);
     }
-    if matches!(frame, 52 | 73 | 83 | 92 | 112 | 132) {
-        world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left);
-    }
-    match frame {
-        20 => {
+
+    match stage {
+        "configure city" => {
             world.resource_mut::<PassengerDemand>().enabled = false;
             let mut old = world.query_filtered::<Entity, Or<(With<Station>, With<Train>)>>();
             let entities = old.iter(world).collect::<Vec<_>>();
@@ -138,24 +172,53 @@ fn drive(world: &mut World) {
                 .push_back(Passenger::new(Shape::Triangle));
             world.resource_mut::<PassengerStats>().generated = 9;
         }
-        40 => {
+        "verify passengers" => {
             let mut trains = world.query_filtered::<Entity, With<Train>>();
             let train = trains.single(world).unwrap();
-            assert_eq!(world.get::<Onboard>(train).unwrap().passengers.len(), 6);
+            await_equal!(
+                flow,
+                world.get::<Onboard>(train).unwrap().passengers.len(),
+                6
+            );
             world.resource_mut::<Scenario>().train = Some(train);
         }
-        50 | 70 | 110 => press(world, Vec2::new(0., 70.)),
-        51 | 71 => at(world, 1),
-        52 => {
-            assert_eq!(world.resource::<Network>().lines[0].stops.len(), 2);
-            assert!(world.resource::<PointerState>().error.is_some());
+        "begin drag" | "begin drag (2)" => press(world, Vec2::new(0., 70.)),
+        "begin drag (3)" => {
+            let occupied = world
+                .query_filtered::<&Transform, With<Train>>()
+                .iter(world)
+                .map(|t| t.translation.truncate())
+                .collect::<Vec<_>>();
+            let point = [
+                Vec2::new(66.0, 70.0),
+                Vec2::new(-66.0, 70.0),
+                Vec2::new(0.0, 70.0),
+            ]
+            .into_iter()
+            .find(|p| occupied.iter().all(|q| p.distance(*q) > 35.0));
+            let Some(point) = point else {
+                return;
+            };
+            press(world, point);
         }
-        60 => {
+        "aim pointer" | "aim pointer (2)" => at(world, 1),
+        "release Left" => {
+            {
+                world
+                    .resource_mut::<ButtonInput<MouseButton>>()
+                    .release(MouseButton::Left);
+            }
+            {
+                await_equal!(flow, world.resource::<Network>().lines[0].stops.len(), 2);
+                await_condition!(flow, world.resource::<PointerState>().error.is_some());
+            }
+        }
+        "apply fixture change" => {
             world.resource_mut::<TunnelBudget>().total = 2;
         }
-        72 => {
-            assert!(world.resource::<PointerState>().error.is_none());
-            assert!(world.resource::<PointerState>().draft.is_some());
+        "capture insert preview" => {
+            await_condition!(flow, world.resource::<PointerState>().error.is_none());
+            await_condition!(flow, world.resource::<PointerState>().draft.is_some());
             world.spawn(Screenshot::primary_window()).observe(
                 |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
                     event
@@ -169,62 +232,73 @@ fn drive(world: &mut World) {
                 },
             );
         }
-        75 => {
+        "release Left (2)" | "release Left (3)" | "release Left (4)" | "release Left (5)"
+        | "release Left (6)" => {
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+        }
+        "verify passengers (2)" => {
             let ids = &world.resource::<Scenario>().ids;
-            assert_eq!(world.resource::<Network>().lines[0].stops, ids[..3]);
+            await_equal!(flow, world.resource::<Network>().lines[0].stops, ids[..3]);
             let train = world.resource::<Scenario>().train.unwrap();
             let leg = world.get::<RailLeg>(train).unwrap();
-            assert_eq!((leg.from, leg.to), (ids[0], ids[2]));
-            assert_eq!(leg.path.length, 440.);
-            assert_eq!(world.get::<Onboard>(train).unwrap().passengers.len(), 6);
+            await_equal!(flow, (leg.from, leg.to), (ids[0], ids[2]));
+            await_equal!(flow, leg.path.length, 440.);
+            await_equal!(
+                flow,
+                world.get::<Onboard>(train).unwrap().passengers.len(),
+                6
+            );
         }
-        80 => {
+        "apply fixture change (2)" | "apply fixture change (3)" => {
             let position = rail(world, 0, 1);
             press(world, position);
         }
-        81 => at(world, 3),
-        82 => {
+        "aim pointer (3)" => at(world, 3),
+        "aim pointer (5)" => {
+            await_condition!(flow, world.resource::<PointerState>().draft.is_some());
+            at(world, 3);
+        }
+        "press Escape" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Escape);
         }
-        84 => {
+        "release Escape" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::Escape);
-            assert!(world.resource::<PointerState>().draft.is_none());
-            assert_eq!(
+            await_condition!(flow, world.resource::<PointerState>().draft.is_none());
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Playing
             );
-            assert_eq!(world.resource::<Network>().lines[0].stops.len(), 3);
+            await_equal!(flow, world.resource::<Network>().lines[0].stops.len(), 3);
         }
-        90 => {
+        "press Left" => {
             at(world, 2);
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .press(MouseButton::Left);
         }
-        91 => at(world, 0),
-        111 => at(world, 3),
-        120 => {
-            assert!(world.resource::<Network>().lines[0].closed);
-            assert_eq!(
+        "aim pointer (4)" => at(world, 0),
+        "verify state" => {
+            await_condition!(flow, world.resource::<Network>().lines[0].closed);
+            await_equal!(
+                flow,
                 world.resource::<Network>().lines[0].stops,
                 world.resource::<Scenario>().ids
             );
         }
-        130 => {
-            let position = rail(world, 0, 1);
-            press(world, position);
-        }
-        131 => point(world, None),
-        133 => {
-            assert!(world.resource::<PointerState>().draft.is_none());
+        "aim pointer (6)" => point(world, None),
+        "verify state (2)" => {
+            await_condition!(flow, world.resource::<PointerState>().draft.is_none());
             point(world, Some(Vec2::new(0., 70.)));
         }
-        800 => {
-            assert_eq!(world.resource::<PassengerStats>().delivered, 9);
+        "capture insert" => {
+            await_equal!(flow, world.resource::<PassengerStats>().delivered, 9);
             let mut cameras =
                 world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
             let (camera, global) = cameras.single(world).unwrap();
@@ -255,13 +329,14 @@ fn drive(world: &mut World) {
                 },
             );
         }
-        850 => {
-            assert_eq!(world.resource::<Scenario>().captures, 2);
+        "verify state (3)" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 2);
             println!(
                 "Verified rail insertion, two-tunnel validation, loaded-leg preservation, Esc/cursor cancellation, closing-edge insertion, all nine deliveries and old-rail cleanup"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

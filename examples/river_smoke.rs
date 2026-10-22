@@ -1,6 +1,9 @@
 //! Actual pointer edits exercise tunnel rejection, ghost reservations and reuse.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -23,7 +26,6 @@ use mini_metro::{
 use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     captures: usize,
 }
 #[derive(SystemParam)]
@@ -42,6 +44,7 @@ fn main() {
     let mut demand = PassengerDemand::seeded(42);
     demand.enabled = false;
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(demand)
         .insert_resource(Terrain {
@@ -56,7 +59,7 @@ fn main() {
             1.0 / 60.0,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn move_pointer(scene: &mut Scene, p: Vec2) {
@@ -67,16 +70,45 @@ fn move_pointer(scene: &mut Scene, p: Vec2) {
     window.set_cursor_position(Some(cursor));
 }
 fn drive(
-    mut scenario: ResMut<Scenario>,
+    scenario: Res<Scenario>,
     mut scene: Scene,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
+    mut flow: ResMut<scenario::Flow>,
 ) {
-    scenario.frame += 1;
+    scene.window.bypass_change_detection().focused = true;
+    let stage = flow.step(&[
+        "configure city",
+        "press Left",
+        "release Digit1",
+        "release Left",
+        "verify state",
+        "press Left (2)",
+        "release Digit1 (2)",
+        "release Left (2)",
+        "verify state (2)",
+        "press Left (3)",
+        "release Digit1 (3)",
+        "capture river",
+        "release Left (3)",
+        "press Digit1",
+        "release Digit1 (4)",
+        "verify state (3)",
+        "press Left (4)",
+        "release Digit1 (5)",
+        "release Left (4)",
+        "verify state (4)",
+        "verify state (5)",
+        "press Left (5)",
+        "release Digit1 (6)",
+        "release Left (5)",
+        "verify state (6)",
+    ]);
+
     let from = Vec2::new(-100.0, -100.0);
     let to = Vec2::new(100.0, 100.0);
-    match scenario.frame {
-        5 => {
+    match stage {
+        "configure city" => {
             for e in &scene.stations {
                 commands.entity(e).despawn();
             }
@@ -88,8 +120,9 @@ fn drive(
                 commands.spawn(Station { position, shape });
             }
         }
-        20 | 40 | 70 | 86 | 350 => {
-            scene.keys.press(if scenario.frame == 20 {
+        "press Left" | "press Left (2)" | "press Left (3)" | "press Left (4)"
+        | "press Left (5)" => {
+            scene.keys.press(if stage == "press Left" {
                 KeyCode::Digit1
             } else {
                 KeyCode::Digit2
@@ -97,23 +130,25 @@ fn drive(
             move_pointer(&mut scene, from);
             scene.mouse.press(MouseButton::Left);
         }
-        21 | 41 | 71 | 87 | 351 => {
+        "release Digit1" | "release Digit1 (2)" | "release Digit1 (3)" | "release Digit1 (5)"
+        | "release Digit1 (6)" => {
             scene.keys.release(KeyCode::Digit1);
             scene.keys.release(KeyCode::Digit2);
             move_pointer(&mut scene, to);
         }
-        22 | 42 | 74 | 88 | 352 => scene.mouse.release(MouseButton::Left),
-        30 => {
-            assert_eq!(scene.network.lines[0].stops.len(), 2);
-            assert_eq!((scene.usage.used, scene.usage.available), (1, 0));
+        "release Left" | "release Left (2)" | "release Left (3)" | "release Left (4)"
+        | "release Left (5)" => scene.mouse.release(MouseButton::Left),
+        "verify state" => {
+            await_equal!(flow, scene.network.lines[0].stops.len(), 2);
+            await_equal!(flow, (scene.usage.used, scene.usage.available), (1, 0));
         }
-        50 => {
-            assert!(scene.network.lines[1].stops.is_empty());
-            assert_eq!(scene.network.lines[0].stops.len(), 2);
-            assert!(scene.pointer.error.is_some());
+        "verify state (2)" => {
+            await_condition!(flow, scene.network.lines[1].stops.is_empty());
+            await_equal!(flow, scene.network.lines[0].stops.len(), 2);
+            await_condition!(flow, scene.pointer.error.is_some());
         }
-        72 => {
-            assert!(scene.pointer.error.is_some());
+        "capture river" => {
+            await_condition!(flow, scene.pointer.error.is_some());
             let (camera, global) = *scene.camera;
             let scale = scene.window.scale_factor();
             let water = camera
@@ -155,39 +190,39 @@ fn drive(
                 },
             );
         }
-        80 => {
+        "press Digit1" => {
             scene.keys.press(KeyCode::Digit1);
             scene.keys.press(KeyCode::Backspace);
         }
-        81 => {
+        "release Digit1 (4)" => {
             scene.keys.release(KeyCode::Digit1);
             scene.keys.release(KeyCode::Backspace);
         }
-        85 => {
-            assert!(scene.network.lines[0].stops.is_empty());
-            assert_eq!(scene.usage.used, 1);
-            assert_eq!(scene.trains.iter().count(), 1);
+        "verify state (3)" => {
+            await_condition!(flow, scene.network.lines[0].stops.is_empty());
+            await_equal!(flow, scene.usage.used, 1);
+            await_equal!(flow, scene.trains.iter().count(), 1);
         }
-        95 => {
-            assert!(scene.network.lines[1].stops.is_empty());
-            assert!(scene.pointer.error.is_some());
+        "verify state (4)" => {
+            await_condition!(flow, scene.network.lines[1].stops.is_empty());
+            await_condition!(flow, scene.pointer.error.is_some());
         }
-        340 => {
-            assert_eq!(scene.usage.used, 0);
-            assert_eq!(scene.usage.available, 1);
-            assert_eq!(scene.trains.iter().count(), 0);
+        "verify state (5)" => {
+            await_equal!(flow, scene.usage.used, 0);
+            await_equal!(flow, scene.usage.available, 1);
+            await_equal!(flow, scene.trains.iter().count(), 0);
         }
-        380 => {
-            assert_eq!(scene.network.lines[1].stops.len(), 2);
-            assert!(scene.pointer.error.is_none());
-            assert_eq!(scene.usage.used, 1);
-            assert_eq!(scenario.captures, 1);
+        "verify state (6)" => {
+            await_equal!(flow, scene.network.lines[1].stops.len(), 2);
+            await_condition!(flow, scene.pointer.error.is_none());
+            await_equal!(flow, scene.usage.used, 1);
+            await_equal!(flow, scenario.captures, 1);
             println!(
                 "Verified river pixels and tunnel portals; rejected over-budget drags, retained occupied crossing and reused tunnel only after train retirement"
             );
             exit.write(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
-    assert!(scenario.frame < 600, "River scenario timed out");
+    flow.advance();
 }

@@ -1,6 +1,9 @@
 //! Choose reverse circulation with Shift during a real stock drag onto a loop.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -18,15 +21,20 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     first: Option<Entity>,
     rail: Vec2,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems))
+        .add_systems(
+            PreUpdate,
+            drive
+                .after(bevy::input::InputSystems)
+                .run_if(scenario::ready),
+        )
         .run();
 }
 fn pointer(world: &mut World, point: Vec2) {
@@ -41,9 +49,25 @@ fn pointer(world: &mut World, point: Vec2) {
     window.set_cursor_position(Some(screen));
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    match world.resource::<Scenario>().frame {
-        20 => {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure city",
+        "apply fixture change",
+        "press Left",
+        "press ShiftLeft",
+        "verify state",
+        "release Left",
+        "release ShiftLeft",
+        "capture reverse loop",
+        "apply fixture change (2)",
+    ]);
+
+    match stage {
+        "configure city" => {
             for entity in world
                 .query_filtered::<Entity, With<Station>>()
                 .iter(world)
@@ -73,14 +97,14 @@ fn drive(world: &mut World) {
             .unwrap();
             world.resource_mut::<Scenario>().rail = path.sample(path.length * 0.5).0;
         }
-        35 => {
+        "apply fixture change" => {
             let entity = world
                 .query_filtered::<Entity, With<Train>>()
                 .single(world)
                 .unwrap();
             world.resource_mut::<Scenario>().first = Some(entity);
         }
-        40 => {
+        "press Left" => {
             let position = world
                 .query::<(&UiButton, &GlobalTransform)>()
                 .iter(world)
@@ -94,13 +118,13 @@ fn drive(world: &mut World) {
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .press(MouseButton::Left);
         }
-        41 => {
+        "press ShiftLeft" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::ShiftLeft);
             pointer(world, world.resource::<Scenario>().rail);
         }
-        43 => {
+        "verify state" => {
             let target = world
                 .resource::<mini_metro::presentation::vehicle_input::VehicleDragState>()
                 .drag
@@ -111,23 +135,28 @@ fn drive(world: &mut World) {
             else {
                 panic!("Missing reverse preview")
             };
-            assert_eq!(placement.direction(world.resource::<Network>()), Some(-1));
+            await_equal!(
+                flow,
+                placement.direction(world.resource::<Network>()),
+                Some(-1)
+            );
         }
-        45 => world
+        "release Left" => world
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left),
-        47 => world
+        "release ShiftLeft" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::ShiftLeft),
-        70 => {
+        "capture reverse loop" => {
             let first = world.resource::<Scenario>().first.unwrap();
             let trains = world
                 .query::<(Entity, &Train, &RailLeg)>()
                 .iter(world)
                 .map(|(entity, train, leg)| (entity, train.direction, leg.from, leg.to))
                 .collect::<Vec<_>>();
-            assert_eq!(trains.len(), 2);
-            assert_eq!(
+            await_equal!(flow, trains.len(), 2);
+            await_equal!(
+                flow,
                 trains
                     .iter()
                     .find(|(entity, _, _, _)| *entity == first)
@@ -135,7 +164,8 @@ fn drive(world: &mut World) {
                     .1,
                 1
             );
-            assert_eq!(
+            await_equal!(
+                flow,
                 trains
                     .iter()
                     .find(|(entity, _, _, _)| *entity != first)
@@ -149,12 +179,13 @@ fn drive(world: &mut World) {
                     "/tmp/mini-metro-reverse-loop.png",
                 )));
         }
-        100 => {
+        "apply fixture change (2)" => {
             println!(
                 "Verified Shift stock drag, reverse preview and two locomotives circulating in opposite directions on a loop"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

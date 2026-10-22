@@ -1,6 +1,9 @@
 //! Pixel verification of pause-only direction markers on curved and reverse occupied legs.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -22,7 +25,6 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     trains: Vec<Entity>,
     frozen: Vec<(f32, Vec3)>,
     clock: f32,
@@ -30,6 +32,7 @@ struct Scenario {
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Paused)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(AudioSettings {
@@ -42,7 +45,9 @@ fn main() {
         .init_resource::<Scenario>()
         .add_systems(
             Update,
-            drive.after(mini_metro::application::session::SessionActionsSet),
+            drive
+                .after(mini_metro::application::session::SessionActionsSet)
+                .run_if(scenario::ready),
         )
         .run();
 }
@@ -106,9 +111,23 @@ fn capture(world: &mut World, visible: bool, output: &'static str) {
     );
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    match world.resource::<Scenario>().frame {
-        20 => {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure city",
+        "capture directions paused",
+        "apply Resume",
+        "capture directions running",
+        "apply Pause",
+        "capture directions repaused",
+        "verify state",
+    ]);
+
+    match stage {
+        "configure city" => {
             let old = world
                 .query_filtered::<Entity, With<Station>>()
                 .iter(world)
@@ -157,7 +176,7 @@ fn drive(world: &mut World) {
             }
             world.resource_mut::<Scenario>().trains = entities;
         }
-        40 => {
+        "capture directions paused" => {
             let entities = world.resource::<Scenario>().trains.clone();
             world.resource_mut::<Scenario>().frozen = entities
                 .iter()
@@ -171,27 +190,52 @@ fn drive(world: &mut World) {
             world.resource_mut::<Scenario>().clock = world.resource::<GameClock>().elapsed;
             capture(world, true, "/tmp/mini-metro-directions-paused.png");
         }
-        60 => {
+        "apply Resume" => {
             let scenario = world.resource::<Scenario>();
             assert_eq!(world.resource::<GameClock>().elapsed, scenario.clock);
             for (entity, (distance, point)) in scenario.trains.iter().zip(&scenario.frozen) {
                 assert_eq!(world.get::<Train>(*entity).unwrap().distance, *distance);
                 assert_eq!(world.get::<Transform>(*entity).unwrap().translation, *point);
             }
+            if !flow.observe_for(
+                world.resource::<Time<Real>>().delta(),
+                std::time::Duration::from_secs(1),
+            ) {
+                return;
+            }
             world.write_message(SessionAction::Resume);
         }
-        70 => capture(world, false, "/tmp/mini-metro-directions-running.png"),
-        80 => {
+        "capture directions running" => {
+            await_equal!(
+                flow,
+                *world.resource::<State<GameState>>().get(),
+                GameState::Playing
+            );
+            await_condition!(
+                flow,
+                world.resource::<GameClock>().elapsed > world.resource::<Scenario>().clock
+            );
+            capture(world, false, "/tmp/mini-metro-directions-running.png")
+        }
+        "apply Pause" => {
             world.write_message(SessionAction::Pause);
         }
-        90 => capture(world, true, "/tmp/mini-metro-directions-repaused.png"),
-        110 => {
-            assert_eq!(world.resource::<Scenario>().captures, 3);
+        "capture directions repaused" => {
+            await_equal!(
+                flow,
+                *world.resource::<State<GameState>>().get(),
+                GameState::Paused
+            );
+            capture(world, true, "/tmp/mini-metro-directions-repaused.png")
+        }
+        "verify state" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 3);
             println!(
                 "Verified paused direction pixels on a curve and a reverse leg, frozen train poses/clock, hide on resume and reveal on pause"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

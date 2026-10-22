@@ -1,6 +1,9 @@
 //! Native hollow bypass pixels, explicit reconnection and passenger conservation.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -19,22 +22,23 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     stations: Vec<Entity>,
     captures: usize,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Paused)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_millis(50),
         ))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, select.after(bevy::input::InputSystems))
         .add_systems(
-            Update,
-            drive.after(mini_metro::application::session::SessionActionsSet),
+            PreUpdate,
+            drive
+                .after(bevy::input::InputSystems)
+                .run_if(scenario::ready),
         )
         .run();
 }
@@ -129,13 +133,29 @@ fn capture(world: &mut World, hollow: bool, night: bool) {
     );
 }
 fn drive(world: &mut World) {
-    let frame = {
-        let mut s = world.resource_mut::<Scenario>();
-        s.frame += 1;
-        s.frame
-    };
-    match frame {
-        5 => {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure bypass city",
+        "highlight first line",
+        "release highlight",
+        "capture daytime bypass",
+        "enable night",
+        "capture nighttime bypass",
+        "connect bypass station",
+        "capture connected station",
+        "clear highlight",
+        "release clear highlight",
+        "verify paused map",
+        "seed bypass passengers and play",
+        "verify conserved bypass journey",
+    ]);
+
+    match stage {
+        "configure bypass city" => {
             let old = world
                 .query_filtered::<Entity, With<Station>>()
                 .iter(world)
@@ -163,27 +183,41 @@ fn drive(world: &mut World) {
             world.resource_mut::<Network>().lines[0].stops = vec![stations[0], stations[1]];
             world.resource_mut::<Scenario>().stations = stations.to_vec();
         }
-        60 => capture(world, true, false),
-        100 => world.resource_mut::<Appearance>().night = true,
-        130 => capture(world, true, true),
-        160 => {
+        "highlight first line" => world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Digit1),
+        "release highlight" => world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::Digit1),
+        "capture daytime bypass" => capture(world, true, false),
+        "enable night" => world.resource_mut::<Appearance>().night = true,
+        "capture nighttime bypass" => capture(world, true, true),
+        "connect bypass station" => {
             world.resource_mut::<Appearance>().night = false;
             let s = world.resource::<Scenario>().stations.clone();
             world.resource_mut::<Network>().lines[0].stops = vec![s[0], s[2], s[1]];
         }
-        200 => capture(world, false, false),
-        220 => {
-            assert!(
+        "capture connected station" => capture(world, false, false),
+        "clear highlight" => world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape),
+        "release clear highlight" => world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::Escape),
+        "verify paused map" => {
+            await_condition!(
+                flow,
                 !world
                     .resource::<mini_metro::presentation::input::PointerState>()
                     .highlight_line
             );
-            assert_eq!(
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Paused
             );
         }
-        230 => {
+        "seed bypass passengers and play" => {
             let s = world.resource::<Scenario>().stations.clone();
             world.resource_mut::<Network>().lines[0].stops = vec![s[0], s[1]];
             world
@@ -199,12 +233,17 @@ fn drive(world: &mut World) {
                 .resource_mut::<NextState<GameState>>()
                 .set(GameState::Playing);
         }
-        400 => {
+        "verify conserved bypass journey" => {
             let s = world.resource::<Scenario>().stations.clone();
-            assert_eq!(world.resource::<Scenario>().captures, 3);
-            assert_eq!(world.resource::<PassengerStats>().delivered, 1);
-            assert_eq!(world.get::<StationQueue>(s[0]).unwrap().passengers.len(), 1);
-            assert!(
+            await_equal!(flow, world.resource::<Scenario>().captures, 3);
+            await_equal!(flow, world.resource::<PassengerStats>().delivered, 1);
+            await_equal!(
+                flow,
+                world.get::<StationQueue>(s[0]).unwrap().passengers.len(),
+                1
+            );
+            await_condition!(
+                flow,
                 world
                     .get::<StationQueue>(s[2])
                     .unwrap()
@@ -216,32 +255,18 @@ fn drive(world: &mut World) {
                 .iter(world)
                 .map(|o| o.passengers.len())
                 .sum::<usize>();
-            assert_eq!(riding, 0);
-            assert_eq!(world.resource::<Network>().lines[0].stops, vec![s[0], s[1]]);
+            await_equal!(flow, riding, 0);
+            await_equal!(
+                flow,
+                world.resource::<Network>().lines[0].stops,
+                vec![s[0], s[1]]
+            );
             println!(
                 "Verified hollow bypass edges/day/night, solid explicit connection, unchanged stops and both passengers conserved"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
-}
-
-fn select(world: &mut World, mut frame: Local<usize>) {
-    *frame += 1;
-    match *frame {
-        30 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Digit1),
-        31 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::Digit1),
-        215 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Escape),
-        216 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::Escape),
-        _ => {}
-    }
+    flow.advance();
 }

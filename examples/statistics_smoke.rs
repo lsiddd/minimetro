@@ -1,6 +1,9 @@
 //! Native daily-history result rendering, including night palette and session reset.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -17,19 +20,24 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     captures: usize,
     frozen_clock: f32,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_millis(20),
         ))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems))
+        .add_systems(
+            PreUpdate,
+            drive
+                .after(bevy::input::InputSystems)
+                .run_if(scenario::ready),
+        )
         .run();
 }
 fn capture(world: &mut World, night: bool) {
@@ -72,13 +80,50 @@ fn capture(world: &mut World, night: bool) {
     );
 }
 fn drive(world: &mut World) {
-    let frame = {
-        let mut scenario = world.resource_mut::<Scenario>();
-        scenario.frame += 1;
-        scenario.frame
-    };
-    match frame {
-        5 => {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure statistics view",
+        "record day 1",
+        "record day 2",
+        "record day 3",
+        "record day 4",
+        "record day 5",
+        "open comparison by key",
+        "release comparison key",
+        "verify comparison modal",
+        "press next metric",
+        "release next metric",
+        "press metric toggle",
+        "release metric toggle",
+        "verify metric selection",
+        "click transfers toggle",
+        "release transfers toggle",
+        "click trips toggle",
+        "release trips toggle",
+        "verify active metrics",
+        "capture comparison",
+        "click comparison close",
+        "release comparison close",
+        "verify resumed statistics",
+        "verify recorded days",
+        "capture daytime statistics",
+        "next statistic",
+        "enable night",
+        "open night comparison",
+        "release night comparison key",
+        "capture night comparison",
+        "close night comparison",
+        "capture night statistics",
+        "restart statistics session",
+        "verify clean statistics",
+    ]);
+
+    match stage {
+        "configure statistics view" => {
             world.resource_mut::<PassengerDemand>().enabled = false;
             if std::env::args().any(|arg| arg == "--small") {
                 let scale = world
@@ -96,8 +141,12 @@ fn drive(world: &mut World) {
                 });
             }
         }
-        10 | 20 | 30 | 40 | 50 => {
-            let day = frame / 10;
+        "record day 1" | "record day 2" | "record day 3" | "record day 4" | "record day 5" => {
+            let day = stage
+                .strip_prefix("record day ")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
             world.resource_mut::<GameClock>().elapsed = (day as f32 - 1.) * DAY_SECONDS + 6.;
             let delivered = (day * (day + 1)) as u64;
             let waiting = day * 2;
@@ -117,97 +166,113 @@ fn drive(world: &mut World) {
             stats.delivered_transfers = (day * (day + 1) / 2) as u64;
             stats.generated = delivered + waiting as u64;
         }
-        55 => world
+        "open comparison by key" | "open night comparison" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyG),
-        56 => world
+        "release comparison key" | "release night comparison key" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::KeyG),
-        60 => {
-            assert_eq!(
+        "verify comparison modal" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Statistics
             );
             world.resource_mut::<Scenario>().frozen_clock = world.resource::<GameClock>().elapsed;
         }
-        65 => world
+        "press next metric" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::ArrowRight),
-        66 => world
+        "release next metric" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::ArrowRight),
-        67 => world
+        "press metric toggle" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::Space),
-        68 => world
+        "release metric toggle" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::Space),
-        70 => {
-            assert_eq!(
+        "verify metric selection" => {
+            await_equal!(
+                flow,
                 world
                     .resource::<mini_metro::application::statistics::StatisticsView>()
                     .metric,
                 mini_metro::game::statistics::GraphMetric::Waiting
             );
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .query::<&Text2d>()
                     .iter(world)
                     .any(|text| text.0 == "ESPERA MÉDIA")
             );
         }
-        72 => click(
+        "click transfers toggle" => await_click!(
+            flow,
             world,
             SessionAction::ToggleStatistic(mini_metro::game::statistics::GraphMetric::Transfers),
         ),
-        73 => world
+        "release transfers toggle" | "release trips toggle" | "release comparison close" => world
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left),
-        77 => {
-            assert_eq!(
+        "click trips toggle" => await_click!(
+            flow,
+            world,
+            SessionAction::ToggleStatistic(mini_metro::game::statistics::GraphMetric::DailyTrips),
+        ),
+        "verify active metrics" => {
+            await_equal!(
+                flow,
                 world
                     .resource::<mini_metro::application::statistics::StatisticsView>()
                     .metric,
                 mini_metro::game::statistics::GraphMetric::DailyTrips
             );
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .query::<&Text2d>()
                     .iter(world)
                     .any(|text| text.0 == "BALDEAÇÕES POR VIAGEM")
             );
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .resource::<mini_metro::application::statistics::StatisticsView>()
                     .enabled[mini_metro::game::statistics::GraphMetric::Transfers.index()]
             );
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .resource::<mini_metro::application::statistics::StatisticsView>()
                     .enabled[mini_metro::game::statistics::GraphMetric::Waiting.index()]
             );
         }
-        74 => click(
-            world,
-            SessionAction::ToggleStatistic(mini_metro::game::statistics::GraphMetric::DailyTrips),
-        ),
-        75 => world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left),
-        80 => {
+        "capture comparison" => {
             let view = world.resource::<mini_metro::application::statistics::StatisticsView>();
-            assert_eq!(
+            await_equal!(
+                flow,
                 view.metric,
                 mini_metro::game::statistics::GraphMetric::DailyTrips
             );
-            assert!(view.enabled[mini_metro::game::statistics::GraphMetric::DailyTrips.index()]);
+            await_condition!(
+                flow,
+                view.enabled[mini_metro::game::statistics::GraphMetric::DailyTrips.index()]
+            );
             let history = world.resource::<SessionHistory>();
-            assert_eq!(history.value(history.days.len() - 1, view.metric), 10.);
-            assert_eq!(
+            await_equal!(
+                flow,
+                history.value(history.days.len() - 1, view.metric),
+                10.
+            );
+            await_equal!(
+                flow,
                 world.resource::<GameClock>().elapsed,
                 world.resource::<Scenario>().frozen_clock
             );
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .query::<&Text2d>()
                     .iter(world)
@@ -215,7 +280,7 @@ fn drive(world: &mut World) {
             );
             capture_comparison(world, "/tmp/mini-metro-statistics-during-play.png");
         }
-        85 => {
+        "click comparison close" => {
             let position = world
                 .query::<(
                     &mini_metro::presentation::interaction::UiButton,
@@ -238,26 +303,25 @@ fn drive(world: &mut World) {
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .press(MouseButton::Left);
         }
-        86 => world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left),
-        95 => {
-            assert_eq!(
+        "verify resumed statistics" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Playing
             );
-            assert!(
+            await_condition!(
+                flow,
                 world.resource::<GameClock>().elapsed > world.resource::<Scenario>().frozen_clock
             );
         }
-        100 => {
+        "verify recorded days" => {
             let history = world.resource::<SessionHistory>();
-            assert_eq!(history.days.len(), 5);
-            assert_eq!(history.daily_deliveries(4), 10);
-            assert!((history.daily_trip_distance(4) - 90.).abs() < 0.001);
-            assert!((history.daily_waiting(4) - 3.6).abs() < 0.001);
-            assert!((history.daily_transfers(4) - 0.5).abs() < 0.001);
-            assert_eq!(history.peak_station_queue, 10);
+            await_equal!(flow, history.days.len(), 5);
+            await_equal!(flow, history.daily_deliveries(4), 10);
+            await_condition!(flow, (history.daily_trip_distance(4) - 90.).abs() < 0.001);
+            await_condition!(flow, (history.daily_waiting(4) - 3.6).abs() < 0.001);
+            await_condition!(flow, (history.daily_transfers(4) - 0.5).abs() < 0.001);
+            await_equal!(flow, history.peak_station_queue, 10);
             *world.resource_mut::<GameResult>() = GameResult {
                 delivered: 30,
                 days: 5,
@@ -267,38 +331,49 @@ fn drive(world: &mut World) {
                 .resource_mut::<NextState<GameState>>()
                 .set(GameState::GameOver);
         }
-        120 => capture(world, false),
-        130 => {
+        "capture daytime statistics" => capture(world, false),
+        "next statistic" => {
             world.write_message(SessionAction::NextStatistic);
         }
-        150 => world.resource_mut::<Appearance>().night = true,
-        160 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyG),
-        161 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::KeyG),
-        190 => capture_comparison(world, "/tmp/mini-metro-statistics-comparison-night.png"),
-        200 => {
+        "enable night" => world.resource_mut::<Appearance>().night = true,
+        "capture night comparison" => {
+            capture_comparison(world, "/tmp/mini-metro-statistics-comparison-night.png")
+        }
+        "close night comparison" => {
             world.write_message(SessionAction::CloseStatistics);
         }
-        225 => capture(world, true),
-        250 => {
-            assert_eq!(world.resource::<Scenario>().captures, 4);
+        "capture night statistics" => {
+            await_equal!(
+                flow,
+                *world.resource::<State<GameState>>().get(),
+                GameState::GameOver
+            );
+            await_condition!(
+                flow,
+                world
+                    .query::<&Text2d>()
+                    .iter(world)
+                    .any(|t| t.0 == "EVOLUÇÃO DA REDE")
+            );
+            capture(world, true);
+        }
+        "restart statistics session" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 4);
             world.write_message(SessionAction::NewGame);
         }
-        260 => {
+        "verify clean statistics" => {
             let history = world.resource::<SessionHistory>();
-            assert_eq!(history.days.len(), 1);
-            assert_eq!(history.days[0].delivered, 0);
-            assert_eq!(history.peak_station_queue, 0);
+            await_equal!(flow, history.days.len(), 1);
+            await_equal!(flow, history.days[0].delivered, 0);
+            await_equal!(flow, history.peak_station_queue, 0);
             println!(
                 "Verified five daily samples, daily delivery deltas, peak queue, result graphs in both themes and clean restart"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }
 
 fn click(world: &mut World, action: SessionAction) {

@@ -1,6 +1,9 @@
 //! Verifies lane pixels, reverse running, input projection, legacy rails and tunnel accounting.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -31,14 +34,14 @@ use mini_metro::{
 use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     ids: Vec<Entity>,
     captures: usize,
     old_blue: Option<TrackPath>,
-    last_red: Option<(Entity, Entity, f32, f32)>,
+    last_red: Option<(Entity, Entity, f32, f32, f32)>,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(AudioSettings {
@@ -50,7 +53,7 @@ fn main() {
             0.05,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn path(world: &World, line: usize, from: usize, to: usize) -> TrackPath {
@@ -161,7 +164,15 @@ fn verify(world: &mut World) {
                 < 0.01
         );
         if train.line == 0 {
-            red = Some((leg.from, leg.to, train.distance, train.dwell));
+            red = Some((
+                leg.from,
+                leg.to,
+                train.distance,
+                train.dwell,
+                world
+                    .resource::<mini_metro::game::state::GameClock>()
+                    .elapsed,
+            ));
         }
     }
     if let (Some(before), Some(after)) = (world.resource::<Scenario>().last_red, red)
@@ -171,7 +182,9 @@ fn verify(world: &mut World) {
         && after.3 == 0.
     {
         assert!(
-            (after.2 - before.2 - 3.25).abs() < 0.01,
+            (after.2 - before.2 - mini_metro::game::simulation::TRAIN_SPEED * (after.4 - before.4))
+                .abs()
+                < 0.01,
             "Lane geometry must preserve constant speed"
         );
     }
@@ -190,18 +203,42 @@ fn verify(world: &mut World) {
     assert_eq!(stats.generated, stats.delivered + (queued + aboard) as u64);
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if frame > 21 {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure city",
+        "verify state",
+        "capture parallel",
+        "apply fixture change",
+        "apply AttachCarriage",
+        "apply fixture change (2)",
+        "verify state (2)",
+        "release Left",
+        "verify state (3)",
+        "apply fixture change (3)",
+        "apply DeployTrain",
+        "apply fixture change (4)",
+        "verify state (4)",
+        "release Left (2)",
+        "verify state (5)",
+        "apply fixture change (5)",
+        "apply fixture change (6)",
+        "verify state (6)",
+        "release Left (3)",
+        "verify state (7)",
+        "capture parallel edited",
+        "verify passengers",
+    ]);
+
+    if stage != "configure city" {
         verify(world);
     }
-    if matches!(frame, 105 | 143 | 172) {
-        world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left);
-    }
-    match frame {
-        20 => {
+
+    match stage {
+        "configure city" => {
             world.resource_mut::<PassengerDemand>().enabled = false;
             let mut old = world.query_filtered::<Entity, Or<(With<Station>, With<Train>)>>();
             let old = old.iter(world).collect::<Vec<_>>();
@@ -237,10 +274,10 @@ fn drive(world: &mut World) {
                 .extend([Passenger::new(Shape::Triangle); 8]);
             world.resource_mut::<PassengerStats>().generated = 8;
         }
-        50 => {
-            assert_eq!(world.resource::<TunnelUsage>().used, 3);
+        "verify state" => {
+            await_equal!(flow, world.resource::<TunnelUsage>().used, 3);
         }
-        100 => {
+        "capture parallel" => {
             let probes = (0..3)
                 .map(|line| {
                     let lane = path(world, line, 0, 1);
@@ -249,11 +286,11 @@ fn drive(world: &mut World) {
                 .collect();
             capture(world, "/tmp/mini-metro-parallel.png", probes);
         }
-        101 => {
+        "apply fixture change" => {
             world.resource_mut::<Fleet>().carriages = 1;
         }
-        102 => press_button(world, SessionAction::AttachCarriage),
-        103 => {
+        "apply AttachCarriage" => press_button(world, SessionAction::AttachCarriage),
+        "apply fixture change (2)" => {
             let mut trains = world.query::<(&Train, &Transform)>();
             let yellow = trains
                 .iter(world)
@@ -266,7 +303,7 @@ fn drive(world: &mut World) {
             let distance = blue.project(yellow).0;
             point(world, blue.sample(distance).0);
         }
-        104 => {
+        "verify state (2)" => {
             let target = world
                 .resource::<VehicleDragState>()
                 .drag
@@ -276,15 +313,22 @@ fn drive(world: &mut World) {
             let VehicleTarget::Train(entity) = target else {
                 panic!("Expected a carriage target");
             };
-            assert_eq!(
+            await_equal!(
+                flow,
                 world.get::<Train>(entity).unwrap().line,
                 2,
                 "Adjacent yellow locomotive must not steal a blue-lane drop"
             );
         }
-        108 => {
+        "release Left" | "release Left (2)" | "release Left (3)" => {
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+        }
+        "verify state (3)" => {
             let mut trains = world.query::<(&Train, &mini_metro::game::fleet::RollingStock)>();
-            assert_eq!(
+            await_equal!(
+                flow,
                 trains
                     .iter(world)
                     .find(|(train, _)| train.line == 2)
@@ -293,7 +337,8 @@ fn drive(world: &mut World) {
                     .carriages,
                 1
             );
-            assert_eq!(
+            await_equal!(
+                flow,
                 trains
                     .iter(world)
                     .find(|(train, _)| train.line == 1)
@@ -303,40 +348,55 @@ fn drive(world: &mut World) {
                 0
             );
         }
-        130 => {
+        "apply fixture change (3)" => {
             world.resource_mut::<Fleet>().locomotives = 4;
         }
-        140 => press_button(world, SessionAction::DeployTrain),
-        141 => {
+        "apply DeployTrain" => press_button(world, SessionAction::DeployTrain),
+        "apply fixture change (4)" => {
             let lane = path(world, 2, 1, 0);
             point(world, lane.sample(lane.length * 0.65).0);
         }
-        142 => {
-            assert!(
+        "verify state (4)" => {
+            await_condition!(
+                flow,
                 matches!(world.resource::<VehicleDragState>().drag.unwrap().target, Some(VehicleTarget::Rail(target)) if target.line == 2)
             );
         }
-        145 => {
+        "verify state (5)" => {
             let mut trains = world.query::<(&Train, &RailLeg)>();
-            assert_eq!(trains.iter(world).count(), 4);
+            await_equal!(flow, trains.iter(world).count(), 4);
             let expected = path(world, 2, 1, 0);
-            assert!(
+            await_condition!(
+                flow,
                 trains
                     .iter(world)
                     .filter(|(train, _)| train.line == 2)
                     .all(|(_, leg)| leg.path.points == expected.points)
             );
         }
-        160 => {
+        "apply fixture change (5)" => {
             world.resource_mut::<TunnelBudget>().total = 5;
         }
-        170 => {
+        "apply fixture change (6)" => {
             let lane = path(world, 2, 1, 0);
             world.resource_mut::<Scenario>().old_blue = Some(lane.clone());
-            press(world, lane.sample(lane.length * 0.3).0);
+            let occupied = world
+                .query_filtered::<&Transform, With<Train>>()
+                .iter(world)
+                .map(|t| t.translation.truncate())
+                .collect::<Vec<_>>();
+            let point = (2..=8)
+                .map(|n| lane.sample(lane.length * n as f32 / 10.0).0)
+                .find(|p| occupied.iter().all(|q| p.distance(*q) > 65.0));
+            let Some(point) = point else {
+                return;
+            };
+            press(world, point);
         }
-        171 => {
-            assert_eq!(
+        "verify state (6)" => {
+            await_condition!(flow, world.resource::<PointerState>().draft.is_some());
+            await_equal!(
+                flow,
                 world
                     .resource::<PointerState>()
                     .draft
@@ -348,21 +408,23 @@ fn drive(world: &mut World) {
             let station = world.resource::<Scenario>().ids[3];
             point(world, world.get::<Station>(station).unwrap().position);
         }
-        175 => {
+        "verify state (7)" => {
             let ids = &world.resource::<Scenario>().ids;
-            assert_eq!(
+            await_equal!(
+                flow,
                 world.resource::<Network>().lines[2].stops,
                 vec![ids[1], ids[3], ids[0]]
             );
-            assert_eq!(
+            await_equal!(
+                flow,
                 world.resource::<TunnelUsage>().used,
                 4,
                 "Occupied old crossing remains reserved"
             );
         }
-        500 => {
-            assert_eq!(world.resource::<PassengerStats>().delivered, 8);
-            assert_eq!(world.resource::<TunnelUsage>().used, 3);
+        "capture parallel edited" => {
+            await_equal!(flow, world.resource::<PassengerStats>().delivered, 8);
+            await_equal!(flow, world.resource::<TunnelUsage>().used, 3);
             let old = world
                 .resource::<Scenario>()
                 .old_blue
@@ -392,16 +454,17 @@ fn drive(world: &mut World) {
                 })
                 .map(|point| (point, None))
                 .collect::<Vec<_>>();
-            assert!(!probes.is_empty());
+            await_condition!(flow, !probes.is_empty());
             capture(world, "/tmp/mini-metro-parallel-edited.png", probes);
         }
-        530 => {
-            assert_eq!(world.resource::<Scenario>().captures, 2);
+        "verify passengers" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 2);
             println!(
                 "Verified three parallel colours on a curve, train alignment/speed, reversed blue lane, locomotive/carriage lane hit testing, route selection, conserved passengers and old crossing release"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

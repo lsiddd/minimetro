@@ -1,6 +1,9 @@
 //! Express/local/partial lane sharing with different station IDs, running trains and edits.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -30,13 +33,13 @@ use mini_metro::{
 use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     ids: Vec<Entity>,
     captures: usize,
     old_local: Option<Vec<Vec2>>,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(AudioSettings {
@@ -48,7 +51,7 @@ fn main() {
             0.05,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .add_systems(PostUpdate, verify_arrivals)
         .run();
 }
@@ -186,18 +189,44 @@ fn verify(world: &mut World) {
     assert_eq!(stats.generated, stats.delivered + (queued + riding) as u64);
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if frame > 21 {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure city",
+        "verify state",
+        "capture partial",
+        "apply fixture change",
+        "verify state (2)",
+        "apply DeployTrain",
+        "apply fixture change (2)",
+        "verify state (3)",
+        "release Left",
+        "begin drag",
+        "press Escape",
+        "release Escape",
+        "release Left (2)",
+        "press Digit2",
+        "release Digit2",
+        "press Right",
+        "release Right",
+        "verify state (4)",
+        "press Digit3",
+        "release Digit3",
+        "press Backspace",
+        "release Backspace",
+        "capture partial edited",
+        "verify state (5)",
+    ]);
+
+    if stage != "configure city" {
         verify(world);
     }
-    if matches!(frame, 143 | 153) {
-        world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left);
-    }
-    match frame {
-        20 => {
+
+    match stage {
+        "configure city" => {
             world.resource_mut::<PassengerDemand>().enabled = false;
             let mut old = world.query_filtered::<Entity, Or<(With<Station>, With<Train>)>>();
             let old = old.iter(world).collect::<Vec<_>>();
@@ -234,8 +263,8 @@ fn drive(world: &mut World) {
                 .extend([Passenger::new(Shape::Triangle); 4]);
             world.resource_mut::<PassengerStats>().generated = 8;
         }
-        50 => assert_eq!(world.resource::<TunnelUsage>().used, 2),
-        100 => {
+        "verify state" => await_equal!(flow, world.resource::<TunnelUsage>().used, 2),
+        "capture partial" => {
             let probes = [(0, 0, 2), (1, 1, 2), (2, 3, 4)]
                 .into_iter()
                 .map(|(line, from, to)| {
@@ -249,34 +278,41 @@ fn drive(world: &mut World) {
                 .collect();
             capture(world, "/tmp/mini-metro-partial.png", probes);
         }
-        130 => {
+        "apply fixture change" => {
             world.resource_mut::<Fleet>().locomotives = 4;
         }
-        135 => {
+        "verify state (2)" => {
             let ids = world.resource::<Scenario>().ids.clone();
             let mut trains = world.query::<(&Train, &RailLeg, &Transform)>();
             let (train, leg, transform) = trains
                 .iter(world)
                 .find(|(train, _, _)| train.line == 0)
                 .unwrap();
-            assert_eq!((leg.from, leg.to), (ids[0], ids[2]));
-            assert_eq!(train.dwell, 0.);
-            assert!(transform.translation.x > -40.);
+            await_equal!(flow, (leg.from, leg.to), (ids[0], ids[2]));
+            await_equal!(flow, train.dwell, 0.);
+            await_condition!(flow, transform.translation.x > -40.);
         }
-        140 => press_button(world, SessionAction::DeployTrain),
-        141 => {
+        "apply DeployTrain" => press_button(world, SessionAction::DeployTrain),
+        "apply fixture change (2)" => {
             let lane = path(world, 2, 4, 3);
             let distance = lane.project(Vec2::new(40., -86.)).0;
             point(world, lane.sample(distance).0);
         }
-        142 => {
-            assert!(
+        "verify state (3)" => {
+            await_condition!(
+                flow,
                 matches!(world.resource::<VehicleDragState>().drag.unwrap().target, Some(VehicleTarget::Rail(target)) if target.line == 2)
             );
         }
-        150 => press(world, Vec2::new(60., -86.)),
-        151 => {
-            assert_eq!(
+        "release Left" | "release Left (2)" => {
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+        }
+        "begin drag" => press(world, Vec2::new(60., -86.)),
+        "press Escape" => {
+            await_equal!(
+                flow,
                 world
                     .resource::<PointerState>()
                     .draft
@@ -289,12 +325,12 @@ fn drive(world: &mut World) {
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Escape);
         }
-        152 => {
+        "release Escape" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::Escape);
         }
-        160 => {
+        "press Digit2" => {
             let mut trains = world.query::<(&Train, &RailLeg)>();
             let old = trains
                 .iter(world)
@@ -309,25 +345,26 @@ fn drive(world: &mut World) {
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Digit2);
         }
-        161 => {
+        "release Digit2" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::Digit2);
         }
-        170 => {
+        "press Right" => {
             point(world, Vec2::new(-40., -100.));
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .press(MouseButton::Right);
         }
-        171 => {
+        "release Right" => {
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .release(MouseButton::Right);
         }
-        175 => {
+        "verify state (4)" => {
             let ids = world.resource::<Scenario>().ids.clone();
-            assert_eq!(
+            await_equal!(
+                flow,
                 world.resource::<Network>().lines[1].stops,
                 vec![ids[0], ids[2]]
             );
@@ -336,51 +373,53 @@ fn drive(world: &mut World) {
                 .iter(world)
                 .find(|(train, _)| train.line == 1)
                 .unwrap();
-            assert_eq!(old.from, ids[1]);
-            assert_eq!(
+            await_equal!(flow, old.from, ids[1]);
+            await_equal!(
+                flow,
                 old.path.points,
                 *world.resource::<Scenario>().old_local.as_ref().unwrap()
             );
         }
-        240 => {
+        "press Digit3" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Digit3);
         }
-        241 => {
+        "release Digit3" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::Digit3);
         }
-        250 => {
+        "press Backspace" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Backspace);
         }
-        251 => {
+        "release Backspace" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::Backspace);
         }
-        500 => {
-            assert_eq!(world.resource::<PassengerStats>().delivered, 8);
-            assert!(world.resource::<Network>().lines[2].stops.is_empty());
+        "capture partial edited" => {
+            await_equal!(flow, world.resource::<PassengerStats>().delivered, 8);
+            await_condition!(flow, world.resource::<Network>().lines[2].stops.is_empty());
             let mut trains = world.query::<&Train>();
-            assert_eq!(trains.iter(world).count(), 2);
-            assert_eq!(world.resource::<TunnelUsage>().used, 2);
+            await_equal!(flow, trains.iter(world).count(), 2);
+            await_equal!(flow, world.resource::<TunnelUsage>().used, 2);
             capture(
                 world,
                 "/tmp/mini-metro-partial-edited.png",
                 vec![(Vec2::new(40., -86.), None)],
             );
         }
-        530 => {
-            assert_eq!(world.resource::<Scenario>().captures, 2);
+        "verify state (5)" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 2);
             println!(
                 "Verified partial/express/local lane pixels, physical train paths, express bypass, stock and route picking, stable occupied paths, eight deliveries and obsolete lane cleanup"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

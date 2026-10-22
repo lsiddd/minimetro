@@ -1,6 +1,9 @@
 //! Real mouse/keyboard checks for permanent routes and rolling stock.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -25,15 +28,15 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     ids: Vec<Entity>,
     train: Option<Entity>,
     captured: bool,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn point(world: &mut World, position: Vec2) {
@@ -73,23 +76,78 @@ fn press(world: &mut World, index: usize) {
         .press(MouseButton::Left);
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if matches!(frame, 11 | 21 | 31 | 52 | 63 | 84 | 152 | 162 | 172 | 202) {
-        world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left);
-    }
-    match frame {
-        10 | 20 => click(world, SessionAction::NextMode),
-        30 => {
-            assert_eq!(
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "apply NextMode",
+        "release Left",
+        "apply NextMode (2)",
+        "release Left (2)",
+        "apply NewGame",
+        "release Left (3)",
+        "configure city",
+        "begin drag",
+        "aim pointer",
+        "release Left (4)",
+        "verify state",
+        "begin drag (2)",
+        "aim pointer (2)",
+        "release Left (5)",
+        "press Backspace",
+        "release Backspace",
+        "press Right",
+        "release Right",
+        "verify state (2)",
+        "aim pointer (3)",
+        "aim pointer (4)",
+        "aim pointer (5)",
+        "release Left (6)",
+        "verify state (3)",
+        "press Left",
+        "verify state (4)",
+        "release Left (7)",
+        "press KeyX",
+        "release KeyX",
+        "begin drag (3)",
+        "aim pointer (6)",
+        "release Left (8)",
+        "verify state (5)",
+        "verify state (6)",
+        "release Left (9)",
+        "press Space",
+        "release Space",
+        "press Digit2",
+        "release Digit2",
+        "begin drag (4)",
+        "aim pointer (7)",
+        "release Left (10)",
+        "apply RecallTrain",
+        "verify state (7)",
+    ]);
+
+    match stage {
+        "apply NextMode" | "apply NextMode (2)" => {
+            await_click!(flow, world, SessionAction::NextMode)
+        }
+        "release Left" | "release Left (2)" | "release Left (3)" | "release Left (4)"
+        | "release Left (5)" | "release Left (6)" | "release Left (7)" | "release Left (8)"
+        | "release Left (9)" | "release Left (10)" => {
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+        }
+        "apply NewGame" => {
+            await_equal!(
+                flow,
                 world.resource::<ModeSelection>().selected,
                 GameMode::Extreme
             );
-            click(world, SessionAction::NewGame);
+            await_click!(flow, world, SessionAction::NewGame);
         }
-        40 => {
+        "configure city" => {
             world.resource_mut::<PassengerDemand>().enabled = false;
             let mut old = world.query_filtered::<Entity, Or<(With<Station>, With<Train>)>>();
             let entities = old.iter(world).collect::<Vec<_>>();
@@ -106,55 +164,61 @@ fn drive(world: &mut World) {
             .map(|(shape, position)| world.spawn(Station { shape, position }).id());
             world.resource_mut::<Scenario>().ids = ids.to_vec();
         }
-        50 => press(world, 0),
-        51 => at_station(world, 1),
-        60 => {
-            assert_eq!(
+        "begin drag" => press(world, 0),
+        "aim pointer" => at_station(world, 1),
+        "verify state" => {
+            await_equal!(
+                flow,
                 world.resource::<Network>().lines[0].stops,
                 world.resource::<Scenario>().ids[..2]
             );
             let mut trains = world.query_filtered::<Entity, With<Train>>();
-            world.resource_mut::<Scenario>().train = Some(trains.iter(world).next().unwrap());
+            let Some(train) = trains.iter(world).next() else {
+                return;
+            };
+            world.resource_mut::<Scenario>().train = Some(train);
         }
-        61 => press(world, 1),
-        62 => at_station(world, 0),
-        70 => {
+        "begin drag (2)" => press(world, 1),
+        "aim pointer (2)" | "aim pointer (6)" => at_station(world, 0),
+        "press Backspace" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Backspace);
         }
-        71 => {
+        "release Backspace" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::Backspace);
         }
-        75 => {
+        "press Right" => {
             at_station(world, 1);
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .press(MouseButton::Right);
         }
-        76 => {
+        "release Right" => {
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .release(MouseButton::Right);
         }
-        80 => {
-            assert_eq!(
+        "verify state (2)" => {
+            await_equal!(
+                flow,
                 world.resource::<Network>().lines[0].stops,
                 world.resource::<Scenario>().ids[..2]
             );
             press(world, 1);
         }
-        81 | 83 => at_station(world, 2),
-        82 => at_station(world, 3),
-        90 => {
-            assert_eq!(
+        "aim pointer (3)" | "aim pointer (5)" | "aim pointer (7)" => at_station(world, 2),
+        "aim pointer (4)" => at_station(world, 3),
+        "verify state (3)" => {
+            await_equal!(
+                flow,
                 world.resource::<Network>().lines[0].stops,
                 world.resource::<Scenario>().ids[..3]
             );
         }
-        150 => {
+        "press Left" => {
             let entity = world.resource::<Scenario>().train.unwrap();
             let position = world
                 .get::<Transform>(entity)
@@ -166,72 +230,73 @@ fn drive(world: &mut World) {
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .press(MouseButton::Left);
         }
-        151 => {
-            assert!(world.resource::<VehicleDragState>().drag.is_none());
+        "verify state (4)" => {
+            await_condition!(flow, world.resource::<VehicleDragState>().drag.is_none());
             point(world, Vec2::new(-225., -265.));
         }
-        155 => {
+        "press KeyX" => {
             let entity = world.resource::<Scenario>().train.unwrap();
-            assert_eq!(world.get::<Train>(entity).unwrap().line, 0);
-            assert!(world.get::<PendingTransfer>(entity).is_none());
+            await_equal!(flow, world.get::<Train>(entity).unwrap().line, 0);
+            await_condition!(flow, world.get::<PendingTransfer>(entity).is_none());
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::KeyX);
         }
-        156 => {
+        "release KeyX" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::KeyX);
         }
-        160 => press(world, 2),
-        161 => at_station(world, 0),
-        170 => {
-            assert!(world.resource::<Network>().lines[0].closed);
+        "begin drag (3)" => press(world, 2),
+        "verify state (5)" => {
+            await_condition!(flow, world.resource::<Network>().lines[0].closed);
             press(world, 0);
         }
-        171 => {
+        "verify state (6)" => {
             at_station(world, 3);
-            assert!(world.resource::<PointerState>().draft.is_none());
+            await_condition!(flow, world.resource::<PointerState>().draft.is_none());
         }
-        190 => {
+        "press Space" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Space);
         }
-        191 => {
+        "release Space" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::Space);
         }
-        195 => {
+        "press Digit2" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Digit2);
         }
-        196 => {
+        "release Digit2" => {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::Digit2);
         }
-        200 => press(world, 3),
-        201 => at_station(world, 2),
-        220 => {
+        "begin drag (4)" => press(world, 3),
+        "apply RecallTrain" => {
             let ids = &world.resource::<Scenario>().ids;
-            assert_eq!(world.resource::<Network>().lines[0].stops, ids[..3]);
-            assert!(world.resource::<Network>().lines[0].closed);
-            assert_eq!(
+            await_equal!(flow, world.resource::<Network>().lines[0].stops, ids[..3]);
+            await_condition!(flow, world.resource::<Network>().lines[0].closed);
+            await_equal!(
+                flow,
                 world.resource::<Network>().lines[1].stops,
                 vec![ids[3], ids[2]]
             );
             let entity = world.resource::<Scenario>().train.unwrap();
-            assert!(world.get::<Train>(entity).is_some());
-            assert!(
+            await_condition!(flow, world.get::<Train>(entity).is_some());
+            await_condition!(
+                flow,
                 world
                     .get::<mini_metro::game::simulation::RetiringTrain>(entity)
                     .is_none()
             );
             let mut buttons = world.query::<&UiButton>();
-            assert!(
+            await_condition!(
+                flow,
                 !buttons
                     .iter(world)
                     .any(|button| button.action == SessionAction::RecallTrain)
@@ -249,13 +314,14 @@ fn drive(world: &mut World) {
                 },
             );
         }
-        250 => {
-            assert!(world.resource::<Scenario>().captured);
+        "verify state (7)" => {
+            await_condition!(flow, world.resource::<Scenario>().captured);
             println!(
                 "Verified Extreme selection, permanent stops/circuits/vehicles, extension undo, and building while paused"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

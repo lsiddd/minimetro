@@ -1,6 +1,9 @@
 //! Native day/night pixels, keyboard/button interaction, new scene assets and preference persistence.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -25,11 +28,12 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     captures: usize,
+    audit_initial_session: bool,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(AudioSettings {
@@ -40,7 +44,7 @@ fn main() {
             std::time::Duration::from_secs_f64(0.05),
         ))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn click_theme(world: &mut World) {
@@ -132,9 +136,30 @@ fn capture(world: &mut World, output: &'static str, map: bool, stroke: bool) {
     );
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if frame > 20 && frame < 150 {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure city",
+        "press KeyN",
+        "release KeyN",
+        "capture night",
+        "apply Menu",
+        "apply fixture change",
+        "release Left",
+        "capture day menu",
+        "apply Resume",
+        "capture day restored",
+        "press KeyN (2)",
+        "release KeyN (2)",
+        "apply NewGame",
+        "capture night restart",
+        "verify state",
+    ]);
+
+    if world.resource::<Scenario>().audit_initial_session {
         let waiting: usize = world
             .query::<&StationQueue>()
             .iter(world)
@@ -150,8 +175,8 @@ fn drive(world: &mut World) {
             3
         );
     }
-    match frame {
-        20 => {
+    match stage {
+        "configure city" => {
             let old = world
                 .query_filtered::<Entity, With<Station>>()
                 .iter(world)
@@ -182,47 +207,51 @@ fn drive(world: &mut World) {
                 .passengers
                 .extend([Passenger::new(Shape::Square); 3]);
             world.resource_mut::<PassengerStats>().generated = 3;
+            world.resource_mut::<Scenario>().audit_initial_session = true;
         }
-        40 | 140 => world
+        "press KeyN" | "press KeyN (2)" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyN),
-        41 | 141 => world
+        "release KeyN" | "release KeyN (2)" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::KeyN),
-        50 => {
-            assert!(world.resource::<Appearance>().night);
+        "capture night" => {
+            await_condition!(flow, scenario::stations_revealed(world));
+            await_condition!(flow, world.resource::<Appearance>().night);
             capture(world, "/tmp/mini-metro-night.png", true, true);
         }
-        70 => {
+        "apply Menu" => {
             world.write_message(SessionAction::Menu);
         }
-        80 => click_theme(world),
-        81 => world
+        "apply fixture change" => click_theme(world),
+        "release Left" => world
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left),
-        90 => {
-            assert!(!world.resource::<Appearance>().night);
+        "capture day menu" => {
+            await_condition!(flow, !world.resource::<Appearance>().night);
             capture(world, "/tmp/mini-metro-day-menu.png", false, false);
         }
-        100 => {
+        "apply Resume" => {
             world.write_message(SessionAction::Resume);
         }
-        110 => capture(world, "/tmp/mini-metro-day-restored.png", true, true),
-        150 => {
-            assert!(world.resource::<Appearance>().night);
+        "capture day restored" => capture(world, "/tmp/mini-metro-day-restored.png", true, true),
+        "apply NewGame" => {
+            await_condition!(flow, world.resource::<Appearance>().night);
+            world.resource_mut::<Scenario>().audit_initial_session = false;
             world.write_message(SessionAction::NewGame);
         }
-        165 => {
-            assert!(world.resource::<Appearance>().night);
+        "capture night restart" => {
+            await_condition!(flow, world.resource::<Appearance>().night);
             capture(world, "/tmp/mini-metro-night-restart.png", true, false);
         }
-        190 => {
-            assert_eq!(world.resource::<Scenario>().captures, 4);
+        "verify state" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 4);
             println!(
                 "Verified day/night background, water, island, station and line pixels, real button/N input, conservation and preference across restart"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

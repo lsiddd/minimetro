@@ -1,6 +1,9 @@
 //! Native weekly choices, carriage attachment, extra train and fourth-line unlock.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -26,7 +29,6 @@ use mini_metro::{
 use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     captures: usize,
     frozen: f32,
 }
@@ -48,6 +50,7 @@ struct Scene<'w, 's> {
         ),
     >,
     clock: ResMut<'w, GameClock>,
+    real: Res<'w, Time<Real>>,
     network: ResMut<'w, Network>,
     weekly: Res<'w, WeeklyProgress>,
     fleet: Res<'w, Fleet>,
@@ -61,6 +64,7 @@ fn main() {
     let mut demand = PassengerDemand::seeded(1);
     demand.enabled = false;
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(Terrain::default())
@@ -70,7 +74,7 @@ fn main() {
             1.0 / 60.0,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn point(scene: &mut Scene, p: Vec2) {
@@ -129,13 +133,113 @@ fn screen(scene: &Scene, p: Vec2) -> Vec2 {
 }
 fn drive(
     mut scenario: ResMut<Scenario>,
+    mut flow: ResMut<scenario::Flow>,
     mut scene: Scene,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
-    scenario.frame += 1;
-    match scenario.frame {
-        5 => {
+    scene.window.bypass_change_detection().focused = true;
+    let stage = flow.step(&[
+        "create city",
+        "build route",
+        "press locked line",
+        "release locked line",
+        "verify locked line",
+        "reach first week",
+        "weekly modal applied",
+        "capture weekly modal",
+        "verify frozen clock",
+        "choose carriage",
+        "release carriage choice",
+        "carriage stock available",
+        "attach carriage",
+        "release attach",
+        "carriage attached",
+        "seed queue during origin service",
+        "carriage loaded",
+        "deploy second train",
+        "release deploy",
+        "second train available",
+        "capture following carriage",
+        "reach second week",
+        "choose fourth line",
+        "release line choice",
+        "fourth line available",
+        "begin fourth route",
+        "extend fourth route",
+        "commit fourth route",
+        "fourth route applied",
+        "recall fourth train",
+        "release recall",
+        "verify recalled inventory",
+    ]);
+    if !match stage {
+        "build route" => {
+            scene.stations.iter().count() == 3
+                && scene
+                    .stations
+                    .iter()
+                    .any(|(_, s, _)| s.position == Vec2::new(-220.0, -80.0))
+        }
+        "weekly modal applied" => {
+            *scene.state.get() == GameState::Upgrade && scene.weekly.offers.is_some()
+        }
+        "choose carriage" => {
+            scene
+                .weekly
+                .offers
+                .is_some_and(|o| o.contains(&Upgrade::Carriage))
+                && scene
+                    .buttons
+                    .iter()
+                    .any(|(b, _)| matches!(b.action, SessionAction::ChooseUpgrade(_)))
+        }
+        "carriage stock available" => {
+            *scene.state.get() == GameState::Playing && scene.usage.carriages_free == 1
+        }
+        "carriage loaded" => scene
+            .trains
+            .iter()
+            .any(|(_, s, o, _, _)| s.carriages == 1 && o.passengers.len() == 12),
+        "second train available" => scene.trains.iter().count() == 2,
+        "capture following carriage" => scene.trains.iter().any(|(_, s, o, trail, t)| {
+            s.carriages == 1
+                && o.passengers.len() == 12
+                && trail
+                    .pose(
+                        31.0,
+                        t.translation.truncate(),
+                        t.rotation.to_euler(EulerRot::XYZ).2,
+                    )
+                    .0
+                    .distance(t.translation.truncate())
+                    > 25.0
+        }),
+        "choose fourth line" => {
+            *scene.state.get() == GameState::Upgrade
+                && scene
+                    .weekly
+                    .offers
+                    .is_some_and(|o| o.contains(&Upgrade::Line))
+        }
+        "fourth line available" => {
+            scene.network.unlocked == 4 && *scene.state.get() == GameState::Playing
+        }
+        "fourth route applied" => {
+            scene.network.lines[3].stops.len() == 2
+                && scene.trains.iter().any(|(t, _, _, _, _)| t.line == 3)
+        }
+        "verify recalled inventory" => {
+            !scene.trains.iter().any(|(t, _, _, _, _)| t.line == 3)
+                && scene.usage.locomotives_free == 3
+                && scenario.captures == 2
+        }
+        _ => true,
+    } {
+        return;
+    }
+    match stage {
+        "create city" => {
             for (e, _, _) in &scene.stations {
                 commands.entity(e).despawn();
             }
@@ -147,7 +251,7 @@ fn drive(
                 commands.spawn(Station { position, shape });
             }
         }
-        10 => {
+        "build route" => {
             let find = |shape| {
                 scene
                     .stations
@@ -160,6 +264,79 @@ fn drive(
             let middle = find(Shape::Triangle);
             let end = find(Shape::Square);
             scene.network.lines[0].stops = vec![origin, middle, end];
+        }
+        "press locked line" => scene.keys.press(KeyCode::Digit4),
+        "release locked line" => scene.keys.release(KeyCode::Digit4),
+        "verify locked line" => {
+            await_equal!(
+                flow,
+                scene.network.selected,
+                0,
+                "Locked lines cannot be selected"
+            )
+        }
+        "reach first week" => scene.clock.elapsed = WEEK_SECONDS - 0.001,
+        "weekly modal applied" => {
+            await_equal!(flow, *scene.state.get(), GameState::Upgrade);
+            await_equal!(flow, scene.fleet.locomotives, 4);
+            scenario.frozen = scene.clock.elapsed;
+        }
+        "capture weekly modal" => capture(
+            &mut commands,
+            "/tmp/mini-metro-weekly.png",
+            vec![screen(&scene, Vec2::new(0.0, 130.0))],
+        ),
+        "verify frozen clock" => {
+            assert_eq!(scene.clock.elapsed, scenario.frozen);
+            if !flow.observe_for(scene.real.delta(), Duration::from_secs(1)) {
+                return;
+            }
+        }
+        "choose carriage" => {
+            let i = scene
+                .weekly
+                .offers
+                .unwrap()
+                .iter()
+                .position(|u| *u == Upgrade::Carriage)
+                .unwrap();
+            await_scene_click!(flow, scene, SessionAction::ChooseUpgrade(i));
+        }
+        "release carriage choice"
+        | "release attach"
+        | "release deploy"
+        | "release line choice"
+        | "release recall" => scene.mouse.release(MouseButton::Left),
+        "carriage stock available" => {
+            await_equal!(flow, *scene.state.get(), GameState::Playing);
+            await_equal!(flow, scene.usage.carriages_free, 1);
+        }
+        "attach carriage" => await_scene_click!(flow, scene, SessionAction::AttachCarriage),
+        "carriage attached" => {
+            let Ok((_, stock, onboard, _, _)) = scene.trains.single() else {
+                return;
+            };
+            await_equal!(flow, stock.carriages, 1);
+            assert_eq!(onboard.capacity, 12);
+        }
+        "seed queue during origin service" => {
+            let origin = scene
+                .stations
+                .iter()
+                .find(|(_, station, _)| station.position == Vec2::new(-220.0, -80.0))
+                .map(|(id, _, _)| id)
+                .unwrap();
+            let (train, _, onboard, _, transform) = scene.trains.single().unwrap();
+            await_condition!(
+                flow,
+                train.dwell > 0.0
+                    && onboard.passengers.is_empty()
+                    && transform
+                        .translation
+                        .truncate()
+                        .distance(Vec2::new(-220.0, -80.0))
+                        < 0.1
+            );
             scene
                 .stations
                 .get_mut(origin)
@@ -169,55 +346,27 @@ fn drive(
                 .extend([Passenger::new(Shape::Triangle); 12]);
             scene.stats.generated = 12;
         }
-        15 => scene.keys.press(KeyCode::Digit4),
-        16 => scene.keys.release(KeyCode::Digit4),
-        17 => assert_eq!(scene.network.selected, 0, "Locked lines cannot be selected"),
-        20 => scene.clock.elapsed = WEEK_SECONDS - 0.001,
-        35 => {
-            assert_eq!(*scene.state.get(), GameState::Upgrade);
-            assert_eq!(scene.fleet.locomotives, 4);
-            scenario.frozen = scene.clock.elapsed;
-        }
-        60 => capture(
-            &mut commands,
-            "/tmp/mini-metro-weekly.png",
-            vec![screen(&scene, Vec2::new(0.0, 130.0))],
-        ),
-        70 => assert_eq!(scene.clock.elapsed, scenario.frozen),
-        80 => {
-            let i = scene
-                .weekly
-                .offers
-                .unwrap()
-                .iter()
-                .position(|u| *u == Upgrade::Carriage)
-                .unwrap();
-            click(&mut scene, SessionAction::ChooseUpgrade(i));
-        }
-        81 | 101 | 141 | 281 | 331 => scene.mouse.release(MouseButton::Left),
-        95 => {
-            assert_eq!(*scene.state.get(), GameState::Playing);
-            assert_eq!(scene.usage.carriages_free, 1);
-        }
-        100 => click(&mut scene, SessionAction::AttachCarriage),
-        110 => {
+        "carriage loaded" => {
             let (_, stock, onboard, _, _) = scene.trains.single().unwrap();
-            assert_eq!(stock.carriages, 1);
-            assert_eq!(onboard.capacity, 12);
-            assert_eq!(onboard.passengers.len(), 12);
+            await_equal!(flow, stock.carriages, 1);
+            await_equal!(flow, onboard.capacity, 12);
+            await_equal!(flow, onboard.passengers.len(), 12);
         }
-        140 => click(&mut scene, SessionAction::DeployTrain),
-        155 => assert_eq!(scene.trains.iter().count(), 2),
-        200 => {
+        "deploy second train" => await_scene_click!(flow, scene, SessionAction::DeployTrain),
+        "second train available" => await_equal!(flow, scene.trains.iter().count(), 2),
+        "capture following carriage" => {
             let (_, _, onboard, trail, transform) = scene
                 .trains
                 .iter()
                 .find(|(_, s, _, _, _)| s.carriages == 1)
                 .unwrap();
-            assert_eq!(onboard.passengers.len(), 12);
+            await_equal!(flow, onboard.passengers.len(), 12);
             let angle = transform.rotation.to_euler(EulerRot::XYZ).2;
             let carriage = trail.pose(31.0, transform.translation.truncate(), angle).0;
-            assert!(carriage.distance(transform.translation.truncate()) > 25.0);
+            await_condition!(
+                flow,
+                carriage.distance(transform.translation.truncate()) > 25.0
+            );
             capture(
                 &mut commands,
                 "/tmp/mini-metro-carriage.png",
@@ -227,9 +376,9 @@ fn drive(
                 ],
             );
         }
-        230 => scene.clock.elapsed = WEEK_SECONDS * 2.0 - 0.001,
-        280 => {
-            assert_eq!(scene.fleet.locomotives, 5);
+        "reach second week" => scene.clock.elapsed = WEEK_SECONDS * 2.0 - 0.001,
+        "choose fourth line" => {
+            await_equal!(flow, scene.fleet.locomotives, 5);
             let i = scene
                 .weekly
                 .offers
@@ -237,30 +386,33 @@ fn drive(
                 .iter()
                 .position(|u| *u == Upgrade::Line)
                 .unwrap();
-            click(&mut scene, SessionAction::ChooseUpgrade(i));
+            await_scene_click!(flow, scene, SessionAction::ChooseUpgrade(i));
         }
-        290 => assert_eq!(scene.network.unlocked, 4),
-        300 => {
+        "fourth line available" => await_equal!(flow, scene.network.unlocked, 4),
+        "begin fourth route" => {
             scene.keys.press(KeyCode::Digit4);
             point(&mut scene, Vec2::new(-220.0, -80.0));
             scene.mouse.press(MouseButton::Left);
         }
-        301 => {
+        "extend fourth route" => {
             scene.keys.release(KeyCode::Digit4);
             point(&mut scene, Vec2::new(260.0, 150.0));
         }
-        302 => scene.mouse.release(MouseButton::Left),
-        320 => {
-            assert_eq!(scene.network.selected, 3);
-            assert_eq!(scene.network.lines[3].stops.len(), 2);
-            assert!(scene.trains.iter().any(|(t, _, _, _, _)| t.line == 3));
-            assert_eq!(scene.trains.iter().count(), 3);
+        "commit fourth route" => scene.mouse.release(MouseButton::Left),
+        "fourth route applied" => {
+            await_equal!(flow, scene.network.selected, 3);
+            await_equal!(flow, scene.network.lines[3].stops.len(), 2);
+            await_condition!(flow, scene.trains.iter().any(|(t, _, _, _, _)| t.line == 3));
+            await_equal!(flow, scene.trains.iter().count(), 3);
         }
-        330 => click(&mut scene, SessionAction::RecallTrain),
-        345 => {
-            assert!(!scene.trains.iter().any(|(t, _, _, _, _)| t.line == 3));
-            assert_eq!(scene.usage.locomotives_free, 3);
-            assert_eq!(scenario.captures, 2);
+        "recall fourth train" => await_scene_click!(flow, scene, SessionAction::RecallTrain),
+        "verify recalled inventory" => {
+            await_condition!(
+                flow,
+                !scene.trains.iter().any(|(t, _, _, _, _)| t.line == 3)
+            );
+            await_equal!(flow, scene.usage.locomotives_free, 3);
+            await_equal!(flow, scenario.captures, 2);
             println!(
                 "Verified weekly modal and choice clicks, frozen time, 12-seat carriage with visible following body, extra train, fourth-line drawing and safe vehicle recall"
             );
@@ -268,5 +420,5 @@ fn drive(
         }
         _ => {}
     }
-    assert!(scenario.frame < 600, "Weekly native scenario timed out");
+    flow.advance();
 }

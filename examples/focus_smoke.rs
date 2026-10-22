@@ -1,4 +1,9 @@
 //! Exercise desktop focus policy with synthetic focus flags in a real window.
+#[path = "support/artifacts.rs"]
+mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{app::AppExit, prelude::*};
 use mini_metro::{
     application::session::SessionAction,
@@ -6,37 +11,70 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     frozen: Option<f32>,
+    lost_focus: bool,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .add_plugins(mini_metro::platform::focus::FocusPausePlugin)
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems))
+        .add_systems(
+            PreUpdate,
+            drive
+                .after(bevy::input::InputSystems)
+                .run_if(scenario::ready),
+        )
         .run();
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    let mut windows = world.query::<&mut Window>();
-    windows.single_mut(world).unwrap().focused = !(50..95).contains(&frame);
-    match frame {
-        20 => {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    let stage = flow.step(&[
+        "start session",
+        "observe running clock",
+        "lose focus",
+        "observe paused state",
+        "verify focus loss freeze",
+        "regain focus",
+        "verify focus return preserves pause",
+        "press resume key",
+        "release resume key",
+        "observe resumed clock",
+    ]);
+    let lost = world.resource::<Scenario>().lost_focus;
+    world
+        .query::<&mut Window>()
+        .single_mut(world)
+        .unwrap()
+        .bypass_change_detection()
+        .focused = !lost;
+    match stage {
+        "start session" => {
             world.write_message(SessionAction::NewGame);
         }
-        40 => assert_eq!(
-            *world.resource::<State<GameState>>().get(),
-            GameState::Playing
-        ),
-        60 => {
-            assert_eq!(
+        "observe running clock" => {
+            await_equal!(
+                flow,
+                *world.resource::<State<GameState>>().get(),
+                GameState::Playing
+            );
+            await_condition!(flow, world.resource::<GameClock>().elapsed > 0.0);
+        }
+        "lose focus" => {
+            world.resource_mut::<Scenario>().lost_focus = true;
+        }
+        "observe paused state" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Paused
             );
             world.resource_mut::<Scenario>().frozen = Some(world.resource::<GameClock>().elapsed);
         }
-        90 | 100 => {
+        "verify focus loss freeze" | "verify focus return preserves pause" => {
             assert_eq!(
                 *world.resource::<State<GameState>>().get(),
                 GameState::Paused
@@ -45,33 +83,50 @@ fn drive(world: &mut World) {
                 world.resource::<GameClock>().elapsed,
                 world.resource::<Scenario>().frozen.unwrap()
             );
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .query::<&Text2d>()
                     .iter(world)
                     .any(|text| text.0 == "PAUSA")
             );
+            if !flow.observe_for(
+                world.resource::<Time<Real>>().delta(),
+                std::time::Duration::from_secs(1),
+            ) {
+                return;
+            }
         }
-        110 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Space),
-        112 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::Space),
-        140 => {
-            assert_eq!(
+        "regain focus" => {
+            world.resource_mut::<Scenario>().lost_focus = false;
+        }
+        "press resume key" => {
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Space);
+        }
+        "release resume key" => {
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::Space);
+        }
+        "observe resumed clock" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Playing
             );
-            assert!(
+            await_condition!(
+                flow,
                 world.resource::<GameClock>().elapsed
                     > world.resource::<Scenario>().frozen.unwrap()
             );
             println!(
-                "Verified synthetic focus loss pauses the real window, focus return preserves pause and Space resumes the clock"
+                "Verified focus loss pauses, focus return preserves pause and Space resumes the real window"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

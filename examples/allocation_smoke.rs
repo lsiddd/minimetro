@@ -1,6 +1,9 @@
 //! Native verification of full-line stock/moving-train rejection and same-line moves.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -29,7 +32,6 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     ids: Vec<Entity>,
     red: Option<Entity>,
     yellow: Option<Entity>,
@@ -37,6 +39,7 @@ struct Scenario {
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Paused)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(AudioSettings {
@@ -47,7 +50,7 @@ fn main() {
             std::time::Duration::from_secs_f64(0.05),
         ))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn point(world: &mut World, point: Vec2) {
@@ -111,9 +114,33 @@ fn verify(world: &mut World) {
     assert_eq!(world.resource::<FleetUsage>().line_load.0[..2], [4, 1]);
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    match world.resource::<Scenario>().frame {
-        20 => {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure city",
+        "verify state",
+        "begin drag",
+        "aim pointer",
+        "capture line limit",
+        "apply fixture change",
+        "verify state (2)",
+        "begin drag (2)",
+        "aim pointer (2)",
+        "verify state (3)",
+        "apply fixture change (2)",
+        "verify state (4)",
+        "begin drag (3)",
+        "aim pointer (3)",
+        "verify state (5)",
+        "apply fixture change (3)",
+        "verify state (6)",
+    ]);
+
+    match stage {
+        "configure city" => {
             let old = world
                 .query_filtered::<Entity, With<Station>>()
                 .iter(world)
@@ -150,7 +177,7 @@ fn drive(world: &mut World) {
             }));
             world.resource_mut::<Scenario>().ids = ids;
         }
-        40 => {
+        "verify state" => {
             verify(world);
             let vehicles = world
                 .query::<(Entity, &Train)>()
@@ -166,17 +193,19 @@ fn drive(world: &mut World) {
             );
             world.resource_mut::<Scenario>().yellow =
                 Some(vehicles.iter().find(|(_, line, _)| *line == 1).unwrap().0);
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .query::<&Text2d>()
                     .iter(world)
                     .any(|text| text.0 == "Linha 1: 4/4 locomotivas")
             );
         }
-        50 => press_stock(world),
-        51 => point(world, Vec2::new(150., 0.)),
-        52 => {
-            assert!(
+        "begin drag" => press_stock(world),
+        "aim pointer" | "aim pointer (2)" | "aim pointer (3)" => point(world, Vec2::new(150., 0.)),
+        "capture line limit" => {
+            await_condition!(
+                flow,
                 world
                     .resource::<VehicleDragState>()
                     .drag
@@ -214,14 +243,16 @@ fn drive(world: &mut World) {
                 },
             );
         }
-        53 => release(world),
-        60 => {
-            verify(world);
-            assert_eq!(world.resource::<FleetUsage>().locomotives_free, 7);
+        "apply fixture change" | "apply fixture change (2)" | "apply fixture change (3)" => {
+            release(world)
         }
-        70 => vehicle(world, world.resource::<Scenario>().yellow.unwrap()),
-        71 => point(world, Vec2::new(150., 0.)),
-        72 => assert!(
+        "verify state (2)" => {
+            verify(world);
+            await_equal!(flow, world.resource::<FleetUsage>().locomotives_free, 7);
+        }
+        "begin drag (2)" => vehicle(world, world.resource::<Scenario>().yellow.unwrap()),
+        "verify state (3)" => await_condition!(
+            flow,
             world
                 .resource::<VehicleDragState>()
                 .drag
@@ -229,10 +260,10 @@ fn drive(world: &mut World) {
                 .target
                 .is_none()
         ),
-        73 => release(world),
-        78 => {
+        "verify state (4)" => {
             verify(world);
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .query::<&PendingTransfer>()
                     .iter(world)
@@ -240,25 +271,26 @@ fn drive(world: &mut World) {
                     .is_none()
             );
         }
-        80 => vehicle(world, world.resource::<Scenario>().red.unwrap()),
-        81 => point(world, Vec2::new(150., 0.)),
-        82 => assert!(
+        "begin drag (3)" => vehicle(world, world.resource::<Scenario>().red.unwrap()),
+        "verify state (5)" => await_condition!(
+            flow,
             matches!(world.resource::<VehicleDragState>().drag.unwrap().target, Some(VehicleTarget::Rail(target)) if target.line == 0)
         ),
-        83 => release(world),
-        90 => {
+        "verify state (6)" => {
             verify(world);
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .get::<PendingTransfer>(world.resource::<Scenario>().red.unwrap())
                     .is_some()
             );
-            assert!(world.resource::<Scenario>().captured);
+            await_condition!(flow, world.resource::<Scenario>().captured);
             println!(
                 "Verified four-slot HUD, fifth locomotive rejection, full-line stock and vehicle drag previews, same-line repositioning and conserved inventory"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

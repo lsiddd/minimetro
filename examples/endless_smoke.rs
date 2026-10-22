@@ -2,6 +2,9 @@
 //! then continues a defeated Normal city without losing its queue.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -27,17 +30,17 @@ use mini_metro::{
 use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     captures: usize,
     station: Option<Entity>,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             0.25,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn click(world: &mut World, action: SessionAction) {
@@ -75,24 +78,62 @@ fn capture(world: &mut World, path: &'static str) {
     );
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if matches!(frame, 11 | 31 | 281 | 321 | 331 | 335 | 339 | 341 | 381) {
-        world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left);
-    }
-    match frame {
-        10 => click(world, SessionAction::NextMode),
-        20 => {
-            assert_eq!(
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "apply NextMode",
+        "release Left",
+        "capture endless menu",
+        "apply NewGame",
+        "release Left (2)",
+        "apply fixture change",
+        "verify deliveries",
+        "capture endless upgrade",
+        "apply ChooseUpgrade",
+        "release Left (3)",
+        "capture endless",
+        "apply Menu",
+        "release Left (4)",
+        "apply NextMode (2)",
+        "release Left (5)",
+        "apply NextMode (3)",
+        "release Left (6)",
+        "apply NextMode (4)",
+        "release Left (7)",
+        "apply NewGame (2)",
+        "release Left (8)",
+        "verify passengers",
+        "capture continue endless",
+        "apply ContinueEndless",
+        "release Left (9)",
+        "verify passengers (2)",
+        "verify deliveries (2)",
+    ]);
+
+    match stage {
+        "apply NextMode" | "apply NextMode (2)" | "apply NextMode (3)" | "apply NextMode (4)" => {
+            await_click!(flow, world, SessionAction::NextMode)
+        }
+        "release Left" | "release Left (2)" | "release Left (3)" | "release Left (4)"
+        | "release Left (5)" | "release Left (6)" | "release Left (7)" | "release Left (8)"
+        | "release Left (9)" => {
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+        }
+        "capture endless menu" => {
+            await_equal!(
+                flow,
                 world.resource::<ModeSelection>().selected,
                 GameMode::Endless
             );
             capture(world, "/tmp/mini-metro-endless-menu.png");
         }
-        30 => click(world, SessionAction::NewGame),
-        40 => {
+        "apply NewGame" | "apply NewGame (2)" => await_click!(flow, world, SessionAction::NewGame),
+        "apply fixture change" => {
             world.resource_mut::<PassengerDemand>().enabled = false;
             let mut old = world.query_filtered::<Entity, Or<(With<Station>, With<Train>)>>();
             let entities = old.iter(world).collect::<Vec<_>>();
@@ -122,36 +163,45 @@ fn drive(world: &mut World) {
             world.resource_mut::<Network>().lines[0].stops = vec![from, to];
             world.resource_mut::<Scenario>().station = Some(from);
         }
-        260 => {
-            assert_eq!(
+        "verify deliveries" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Upgrade
             );
-            assert_eq!(world.resource::<PassengerStats>().delivered, 28);
-            assert_eq!(world.resource::<Efficiency>().rewards, 1);
-            assert_eq!(world.resource::<Fleet>().locomotives, 4);
+            await_equal!(flow, world.resource::<PassengerStats>().delivered, 28);
+            await_equal!(flow, world.resource::<Efficiency>().rewards, 1);
+            await_equal!(flow, world.resource::<Fleet>().locomotives, 4);
             let station = world.resource::<Scenario>().station.unwrap();
-            assert_eq!(world.get::<Overcrowding>(station).unwrap().seconds, 0.);
+            await_equal!(
+                flow,
+                world.get::<Overcrowding>(station).unwrap().seconds,
+                0.
+            );
         }
-        270 => capture(world, "/tmp/mini-metro-endless-upgrade.png"),
-        280 => click(world, SessionAction::ChooseUpgrade(0)),
-        300 => {
-            assert_eq!(
+        "capture endless upgrade" => capture(world, "/tmp/mini-metro-endless-upgrade.png"),
+        "apply ChooseUpgrade" => await_click!(flow, world, SessionAction::ChooseUpgrade(0)),
+        "capture endless" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Playing
             );
             let mut texts = world.query::<&Text2d>();
-            assert!(texts.iter(world).any(|text| text.0 == "EFICIÊNCIA / DIA"));
+            await_condition!(
+                flow,
+                texts.iter(world).any(|text| text.0 == "EFICIÊNCIA / DIA")
+            );
             capture(world, "/tmp/mini-metro-endless.png");
         }
-        320 => click(world, SessionAction::Menu),
-        330 => click(world, SessionAction::NextMode),
-        334 => click(world, SessionAction::NextMode),
-        338 => click(world, SessionAction::NextMode),
-        340 => click(world, SessionAction::NewGame),
-        350 => {
+        "apply Menu" => await_click!(flow, world, SessionAction::Menu),
+        "verify passengers" => {
             world.resource_mut::<PassengerDemand>().enabled = false;
-            assert_eq!(world.resource::<ModeSelection>().active, GameMode::Normal);
+            await_equal!(
+                flow,
+                world.resource::<ModeSelection>().active,
+                GameMode::Normal
+            );
             let mut stations = world.query_filtered::<Entity, With<Station>>();
             let station = stations.iter(world).next().unwrap();
             world.resource_mut::<Scenario>().station = Some(station);
@@ -163,39 +213,52 @@ fn drive(world: &mut World) {
             world.resource_mut::<PassengerStats>().generated += 7;
             world.get_mut::<Overcrowding>(station).unwrap().seconds = OVERCROWDING_DEFEAT_SECONDS;
         }
-        365 => {
-            assert_eq!(
+        "capture continue endless" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::GameOver
             );
             capture(world, "/tmp/mini-metro-continue-endless.png");
         }
-        380 => click(world, SessionAction::ContinueEndless),
-        400 => {
-            assert_eq!(
+        "apply ContinueEndless" => await_click!(flow, world, SessionAction::ContinueEndless),
+        "verify passengers (2)" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Playing
             );
-            assert_eq!(world.resource::<ModeSelection>().active, GameMode::Endless);
-            assert!(world.resource::<GameResult>().station.is_none());
+            await_equal!(
+                flow,
+                world.resource::<ModeSelection>().active,
+                GameMode::Endless
+            );
+            await_condition!(flow, world.resource::<GameResult>().station.is_none());
             let station = world.resource::<Scenario>().station.unwrap();
-            assert_eq!(
+            await_equal!(
+                flow,
                 world.get::<StationQueue>(station).unwrap().passengers.len(),
                 7
             );
-            assert_eq!(world.get::<Overcrowding>(station).unwrap().seconds, 0.);
-            assert_eq!(
+            await_equal!(
+                flow,
+                world.get::<Overcrowding>(station).unwrap().seconds,
+                0.
+            );
+            await_equal!(
+                flow,
                 world.resource::<MapSelection>().active,
                 world.resource::<MapSelection>().selected
             );
         }
-        430 => {
-            assert_eq!(world.resource::<Scenario>().captures, 4);
+        "verify deliveries (2)" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 4);
             println!(
                 "Verified Endless menu, 28 delivered passengers, efficiency upgrade, HUD and continuing after defeat"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

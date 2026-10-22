@@ -1,6 +1,9 @@
 //! Passenger forecasts account for an actual four-carriage consist blocking departure.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -23,7 +26,6 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     follower: Option<Entity>,
     alternative: Option<Entity>,
     frozen: (f32, f32),
@@ -31,6 +33,7 @@ struct Scenario {
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(AudioSettings {
@@ -43,7 +46,9 @@ fn main() {
         .init_resource::<Scenario>()
         .add_systems(
             Update,
-            drive.after(mini_metro::application::session::SessionActionsSet),
+            drive
+                .after(mini_metro::application::session::SessionActionsSet)
+                .run_if(scenario::ready),
         )
         .run();
 }
@@ -79,9 +84,23 @@ fn capture(world: &mut World) {
     );
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if frame > 20 {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure city",
+        "verify passengers",
+        "capture scene",
+        "apply Pause",
+        "record frozen state",
+        "verify state",
+        "apply Resume",
+        "verify deliveries",
+    ]);
+
+    if stage != "configure city" {
         let waiting: usize = world
             .query::<&StationQueue>()
             .iter(world)
@@ -97,8 +116,8 @@ fn drive(world: &mut World) {
             36
         );
     }
-    match frame {
-        20 => {
+    match stage {
+        "configure city" => {
             let old = world
                 .query_filtered::<Entity, With<Station>>()
                 .iter(world)
@@ -187,34 +206,41 @@ fn drive(world: &mut World) {
                 .extend([Passenger::new(Shape::Square); 6]);
             world.resource_mut::<PassengerStats>().generated = 36;
         }
-        24 => {
+        "verify passengers" => {
             let follower = world.resource::<Scenario>().follower.unwrap();
             let alternative = world.resource::<Scenario>().alternative.unwrap();
-            assert!(world.get::<Train>(follower).unwrap().distance < 0.001);
-            assert!(
+            await_condition!(flow, world.get::<Train>(follower).unwrap().distance < 0.001);
+            await_condition!(
+                flow,
                 world
                     .get::<Onboard>(follower)
                     .unwrap()
                     .passengers
                     .is_empty()
             );
-            assert_eq!(
+            await_equal!(
+                flow,
                 world.get::<Onboard>(alternative).unwrap().passengers.len(),
                 6
             );
         }
-        50 => capture(world),
-        55 => {
+        "capture scene" => capture(world),
+        "apply Pause" => {
             world.write_message(SessionAction::Pause);
         }
-        60 => {
+        "record frozen state" => {
+            await_equal!(
+                flow,
+                *world.resource::<State<GameState>>().get(),
+                GameState::Paused
+            );
             let entity = world.resource::<Scenario>().follower.unwrap();
             world.resource_mut::<Scenario>().frozen = (
                 world.resource::<GameClock>().elapsed,
                 world.get::<Train>(entity).unwrap().distance,
             );
         }
-        70 => {
+        "verify state" => {
             let entity = world.resource::<Scenario>().follower.unwrap();
             assert_eq!(
                 (
@@ -223,18 +249,25 @@ fn drive(world: &mut World) {
                 ),
                 world.resource::<Scenario>().frozen
             );
+            if !flow.observe_for(
+                world.resource::<Time<Real>>().delta(),
+                std::time::Duration::from_secs(1),
+            ) {
+                return;
+            }
         }
-        75 => {
+        "apply Resume" => {
             world.write_message(SessionAction::Resume);
         }
-        240 => {
-            assert_eq!(world.resource::<PassengerStats>().delivered, 36);
-            assert_eq!(world.resource::<Scenario>().captures, 1);
+        "verify deliveries" => {
+            await_equal!(flow, world.resource::<PassengerStats>().delivered, 36);
+            await_equal!(flow, world.resource::<Scenario>().captures, 1);
             println!(
                 "Verified six passengers choose the available alternate line over a convoy-blocked locomotive, four carriage bodies, frozen pause, and all 36 deliveries without loss"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

@@ -1,6 +1,9 @@
 //! Drag both coloured terminal handles and inspect their transverse bars by pixels.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -16,15 +19,20 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     stations: Vec<Entity>,
     captures: usize,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems))
+        .add_systems(
+            PreUpdate,
+            drive
+                .after(bevy::input::InputSystems)
+                .run_if(scenario::ready),
+        )
         .run();
 }
 fn pointer(world: &mut World, point: Vec2) {
@@ -39,39 +47,60 @@ fn pointer(world: &mut World, point: Vec2) {
     window.set_cursor_position(Some(cursor));
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if frame == 20 {
-        let old = world
-            .query_filtered::<Entity, With<Station>>()
-            .iter(world)
-            .collect::<Vec<_>>();
-        for entity in old {
-            world.despawn(entity);
-        }
-        world
-            .resource_mut::<mini_metro::game::passengers::PassengerDemand>()
-            .enabled = false;
-        *world.resource_mut::<mini_metro::game::terrain::Terrain>() = default();
-        let ids = [
-            (Shape::Circle, Vec2::new(-180., 60.)),
-            (Shape::Triangle, Vec2::new(120., 60.)),
-            (Shape::Square, Vec2::new(250., -120.)),
-            (Shape::Star, Vec2::new(-300., -100.)),
-        ]
-        .map(|(shape, position)| world.spawn(Station { shape, position }).id());
-        world.resource_mut::<Network>().lines[0].stops = ids[..2].to_vec();
-        world.resource_mut::<Network>().selected = 1;
-        world.resource_mut::<Scenario>().stations = ids.to_vec();
-    }
-    if frame < 40 {
-        return;
-    }
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure terminal city",
+        "take end terminal",
+        "verify end selection",
+        "move free terminal",
+        "capture terminal preview",
+        "extend end to station",
+        "release end terminal",
+        "verify appended stop",
+        "take start terminal",
+        "verify start selection",
+        "extend start to station",
+        "release start terminal",
+        "capture both terminals",
+        "verify terminal captures",
+    ]);
+
     let ids = world.resource::<Scenario>().stations.clone();
-    match frame {
-        40 | 80 => {
+    match stage {
+        "configure terminal city" => {
+            let old = world
+                .query_filtered::<Entity, With<Station>>()
+                .iter(world)
+                .collect::<Vec<_>>();
+            for entity in old {
+                world.despawn(entity);
+            }
+            world
+                .resource_mut::<mini_metro::game::passengers::PassengerDemand>()
+                .enabled = false;
+            *world.resource_mut::<mini_metro::game::terrain::Terrain>() = default();
+            let ids = [
+                (Shape::Circle, Vec2::new(-180., 60.)),
+                (Shape::Triangle, Vec2::new(120., 60.)),
+                (Shape::Square, Vec2::new(250., -120.)),
+                (Shape::Star, Vec2::new(-300., -100.)),
+            ]
+            .map(|(shape, position)| world.spawn(Station { shape, position }).id());
+            world.resource_mut::<Network>().lines[0].stops = ids[..2].to_vec();
             world.resource_mut::<Network>().selected = 1;
-            let station = if frame == 40 { ids[1] } else { ids[0] };
+            world.resource_mut::<Scenario>().stations = ids.to_vec();
+        }
+        "take end terminal" | "take start terminal" => {
+            world.resource_mut::<Network>().selected = 1;
+            let station = if stage == "take end terminal" {
+                ids[1]
+            } else {
+                ids[0]
+            };
             let terminal = mini_metro::game::terminals::handles(world.resource::<Network>(), |e| {
                 world.get::<Station>(e).map(|s| s.position)
             })
@@ -83,11 +112,14 @@ fn drive(world: &mut World) {
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .press(MouseButton::Left);
         }
-        45 | 85 => assert_eq!(world.resource::<Network>().selected, 0),
-        46 => pointer(world, Vec2::new(200., 60.)),
-        48 => {
-            assert_eq!(world.resource::<Network>().lines[0].stops, ids[..2]);
-            assert!(
+        "verify end selection" | "verify start selection" => {
+            await_equal!(flow, world.resource::<Network>().selected, 0)
+        }
+        "move free terminal" => pointer(world, Vec2::new(200., 60.)),
+        "capture terminal preview" => {
+            await_equal!(flow, world.resource::<Network>().lines[0].stops, ids[..2]);
+            await_condition!(
+                flow,
                 world
                     .resource::<mini_metro::presentation::input::PointerState>()
                     .draft
@@ -124,20 +156,26 @@ fn drive(world: &mut World) {
                 },
             );
         }
-
-        50 | 90 => pointer(
+        "extend end to station" | "extend start to station" => pointer(
             world,
             world
-                .get::<Station>(if frame == 50 { ids[2] } else { ids[3] })
+                .get::<Station>(if stage == "extend end to station" {
+                    ids[2]
+                } else {
+                    ids[3]
+                })
                 .unwrap()
                 .position,
         ),
-        60 | 100 => world
+        "release end terminal" | "release start terminal" => world
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left),
-        65 => assert_eq!(world.resource::<Network>().lines[0].stops, ids[..3]),
-        110 => {
-            assert_eq!(
+        "verify appended stop" => {
+            await_equal!(flow, world.resource::<Network>().lines[0].stops, ids[..3])
+        }
+        "capture both terminals" => {
+            await_equal!(
+                flow,
                 world.resource::<Network>().lines[0].stops,
                 vec![ids[3], ids[0], ids[1], ids[2]]
             );
@@ -183,13 +221,14 @@ fn drive(world: &mut World) {
                 },
             );
         }
-        140 => {
-            assert_eq!(world.resource::<Scenario>().captures, 2);
+        "verify terminal captures" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 2);
             println!(
                 "Verified both terminal drags, automatic line selection, prepend/append and visible transverse bars"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

@@ -1,6 +1,9 @@
 //! Native UI regression: click Play, inspect HUD/ring, pause, lose and restart.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -26,7 +29,6 @@ use std::time::Duration;
 
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     origin: Option<Entity>,
     paused_clock: f32,
     paused_pressure: f32,
@@ -65,13 +67,16 @@ struct Scene<'w, 's> {
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / 60.0,
         )))
         .init_resource::<Scenario>()
         .add_systems(
             PreUpdate,
-            (small_viewport, drive).chain().after(InputSystems),
+            (small_viewport, drive.run_if(scenario::ready))
+                .chain()
+                .after(InputSystems),
         )
         .run();
 }
@@ -162,12 +167,48 @@ fn drive(
     mut scene: Scene,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
+    mut flow: ResMut<scenario::Flow>,
 ) {
-    scenario.frame += 1;
-    match scenario.frame {
-        40 => {
-            assert_eq!(*scene.state.get(), GameState::Menu);
-            assert_eq!(scene.clock.elapsed, 0.0);
+    scene.window.bypass_change_detection().focused = true;
+    let stage = flow.step(&[
+        "capture menu",
+        "apply NewGame",
+        "release Left",
+        "verify deliveries",
+        "apply ToggleSpeed",
+        "release Left (2)",
+        "apply ToggleSpeed (2)",
+        "release Left (3)",
+        "verify state",
+        "apply ToggleNight",
+        "apply Pause",
+        "apply Pause (2)",
+        "release Left (4)",
+        "apply ToggleNight (2)",
+        "release Digit2",
+        "release Digit2 (2)",
+        "release Left (5)",
+        "verify state (2)",
+        "verify state (3)",
+        "apply Resume",
+        "release Left (6)",
+        "verify state (4)",
+        "capture game over",
+        "apply NewGame (2)",
+        "release Left (7)",
+        "verify passengers",
+        "apply Menu",
+        "release Left (8)",
+        "verify state (5)",
+        "apply Resume (2)",
+        "release Left (9)",
+        "verify state (6)",
+    ]);
+
+    match stage {
+        "capture menu" => {
+            await_equal!(flow, *scene.state.get(), GameState::Menu);
+            await_equal!(flow, scene.clock.elapsed, 0.0);
             capture(
                 &mut commands,
                 "/tmp/mini-metro-menu.png",
@@ -175,10 +216,15 @@ fn drive(
                 None,
             );
         }
-        50 => click(&mut scene, SessionAction::NewGame),
-        51 | 211 => scene.mouse.release(MouseButton::Left),
-        70 => {
-            assert_eq!(*scene.state.get(), GameState::Playing);
+        "apply NewGame" | "apply NewGame (2)" => {
+            await_scene_click!(flow, scene, SessionAction::NewGame)
+        }
+        "release Left" | "release Left (2)" | "release Left (3)" | "release Left (5)"
+        | "release Left (6)" | "release Left (7)" | "release Left (8)" | "release Left (9)" => {
+            scene.mouse.release(MouseButton::Left)
+        }
+        "verify deliveries" => {
+            await_equal!(flow, *scene.state.get(), GameState::Playing);
             scene.demand.enabled = false;
             let ids: Vec<_> = scene.stations.iter().map(|(e, _, _, _)| e).collect();
             scenario.origin = Some(ids[0]);
@@ -194,16 +240,15 @@ fn drive(
             scene.stats.generated = 49;
             scene.stats.delivered = 42;
         }
-        90 => click(&mut scene, SessionAction::ToggleSpeed),
-        91 | 96 => scene.mouse.release(MouseButton::Left),
-        95 => {
-            assert_eq!(scene.time.relative_speed(), 2.);
-            click(&mut scene, SessionAction::ToggleSpeed);
+        "apply ToggleSpeed" => await_scene_click!(flow, scene, SessionAction::ToggleSpeed),
+        "apply ToggleSpeed (2)" => {
+            await_equal!(flow, scene.time.relative_speed(), 2.);
+            await_scene_click!(flow, scene, SessionAction::ToggleSpeed);
         }
-        100 => assert_eq!(scene.time.relative_speed(), 1.),
-        110 => {
+        "verify state" => await_equal!(flow, scene.time.relative_speed(), 1.),
+        "apply ToggleNight" => {
             let (_, station, _, pressure) = scene.stations.get(scenario.origin.unwrap()).unwrap();
-            assert!(pressure.seconds > 19.0);
+            await_condition!(flow, pressure.seconds > 19.0);
             let score = scene
                 .texts
                 .iter()
@@ -212,7 +257,8 @@ fn drive(
                 .1
                 .translation()
                 .truncate();
-            assert!(
+            await_condition!(
+                flow,
                 score.x > 0. && score.y > 200.,
                 "Score must stay in the upper-right HUD"
             );
@@ -222,7 +268,8 @@ fn drive(
                 (60., scene.interchanges.free.to_string()),
                 (120., scene.tunnels.available.to_string()),
             ] {
-                assert!(
+                await_condition!(
+                    flow,
                     scene.texts.iter().any(|(text, transform)| text.0 == value
                         && transform
                             .translation()
@@ -233,12 +280,14 @@ fn drive(
                 );
             }
             if std::env::args().any(|arg| arg == "--small") {
-                assert_eq!(
+                await_equal!(
+                    flow,
                     scene.camera.0.logical_viewport_size().unwrap().as_uvec2(),
                     UVec2::new(640, 480)
                 );
             }
-            assert!(
+            await_condition!(
+                flow,
                 !scene
                     .buttons
                     .iter()
@@ -251,7 +300,7 @@ fn drive(
                 Some(project(&scene, station.position + Vec2::new(23.0, 0.0))),
             );
         }
-        118 => {
+        "apply Pause" => {
             let point = scene
                 .buttons
                 .iter()
@@ -269,10 +318,10 @@ fn drive(
                     .id(),
             );
         }
-        120 => click(&mut scene, SessionAction::Pause),
-        155 => click(&mut scene, SessionAction::Resume),
-        121 => {
-            assert!(
+        "apply Pause (2)" => await_scene_click!(flow, scene, SessionAction::Pause),
+        "release Left (4)" => {
+            await_condition!(
+                flow,
                 scene.pointer.draft.is_none(),
                 "Clicking the clock must not edit the station behind it"
             );
@@ -281,10 +330,10 @@ fn drive(
                 .despawn();
             scene.mouse.release(MouseButton::Left);
         }
-        156 => scene.mouse.release(MouseButton::Left),
-        130 => {
-            assert_eq!(*scene.state.get(), GameState::Paused);
-            assert!(
+        "apply ToggleNight (2)" => {
+            await_equal!(flow, *scene.state.get(), GameState::Paused);
+            await_condition!(
+                flow,
                 scene
                     .buttons
                     .iter()
@@ -298,11 +347,11 @@ fn drive(
                 .3
                 .seconds;
         }
-        135 | 136 => {
+        "release Digit2" | "release Digit2 (2)" => {
             let p = scene
                 .stations
                 .iter()
-                .nth(if scenario.frame == 135 { 1 } else { 2 })
+                .nth(if stage == "release Digit2" { 1 } else { 2 })
                 .unwrap()
                 .1
                 .position;
@@ -311,24 +360,25 @@ fn drive(
             let window = scene.window.bypass_change_detection();
             window.focused = true;
             window.set_cursor_position(Some(cursor));
-            if scenario.frame == 135 {
+            if stage == "release Digit2" {
                 scene.keys.press(KeyCode::Digit2);
                 scene.mouse.press(MouseButton::Left);
             } else {
                 scene.keys.release(KeyCode::Digit2);
             }
         }
-        137 => scene.mouse.release(MouseButton::Left),
-        145 => {
-            assert_eq!(
+        "verify state (2)" => {
+            await_equal!(
+                flow,
                 scene.network.lines[1].stops.len(),
                 2,
                 "Paused map should remain editable"
             );
         }
-        150 => {
+        "verify state (3)" => {
             assert_eq!(scene.clock.elapsed, scenario.paused_clock);
-            assert_eq!(
+            await_equal!(
+                flow,
                 scene
                     .stations
                     .get(scenario.origin.unwrap())
@@ -338,8 +388,11 @@ fn drive(
                 scenario.paused_pressure
             );
         }
-        170 => {
-            assert_eq!(*scene.state.get(), GameState::Playing);
+        "apply Resume" | "apply Resume (2)" => {
+            await_scene_click!(flow, scene, SessionAction::Resume)
+        }
+        "verify state (4)" => {
+            await_equal!(flow, *scene.state.get(), GameState::Playing);
             scene
                 .stations
                 .get_mut(scenario.origin.unwrap())
@@ -347,9 +400,9 @@ fn drive(
                 .3
                 .seconds = OVERCROWDING_DEFEAT_SECONDS - 0.001;
         }
-        200 => {
-            assert_eq!(*scene.state.get(), GameState::GameOver);
-            assert_eq!(scene.result.delivered, 42);
+        "capture game over" => {
+            await_equal!(flow, *scene.state.get(), GameState::GameOver);
+            await_equal!(flow, scene.result.delivered, 42);
             capture(
                 &mut commands,
                 "/tmp/mini-metro-game-over.png",
@@ -357,32 +410,28 @@ fn drive(
                 None,
             );
         }
-        210 => click(&mut scene, SessionAction::NewGame),
-        230 => {
-            assert_eq!(*scene.state.get(), GameState::Playing);
-            assert_eq!(scene.stats.generated, 0);
-            assert!(scene.result.station.is_none());
-            assert_eq!(scene.stations.iter().count(), 3);
-            assert!(
+        "verify passengers" => {
+            await_equal!(flow, *scene.state.get(), GameState::Playing);
+            await_equal!(flow, scene.stats.generated, 0);
+            await_condition!(flow, scene.result.station.is_none());
+            await_equal!(flow, scene.stations.iter().count(), 3);
+            await_condition!(
+                flow,
                 scene
                     .stations
                     .iter()
                     .all(|(_, _, q, p)| q.passengers.is_empty() && p.seconds == 0.0)
             );
-            assert!(scene.network.lines.iter().all(|l| l.stops.is_empty()));
+            await_condition!(flow, scene.network.lines.iter().all(|l| l.stops.is_empty()));
         }
-        235 => click(&mut scene, SessionAction::Menu),
-        236 | 246 => scene.mouse.release(MouseButton::Left),
-        240 => assert_eq!(*scene.state.get(), GameState::Menu),
-        245 => click(&mut scene, SessionAction::Resume),
-        250 => assert_eq!(*scene.state.get(), GameState::Playing),
-        _ => {}
+        "apply Menu" => await_scene_click!(flow, scene, SessionAction::Menu),
+        "verify state (5)" => await_equal!(flow, *scene.state.get(), GameState::Menu),
+        "verify state (6)" => await_equal!(flow, *scene.state.get(), GameState::Playing),
+        _ => return,
     }
-    if scenario.frame > 260 && scenario.captures == 3 {
-        println!(
-            "Verified compact resource counters, clickable clock pause/resume, back arrow/menu return, settings in pause, score, countdown, route edits and game-over/restart in a real window"
-        );
+    flow.advance();
+    if stage == "verify state (6)" && scenario.captures == 3 {
+        println!("Verified native lifecycle, pause edits, defeat, restart and resume");
         exit.write(AppExit::Success);
     }
-    assert!(scenario.frame < 600, "Lifecycle UI smoke test timed out");
 }

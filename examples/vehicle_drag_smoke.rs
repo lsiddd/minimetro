@@ -1,6 +1,9 @@
 //! Native drags exercise stock placement, cancellation and occupied vehicle transfers.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -26,7 +29,6 @@ use mini_metro::{
 use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     source: Option<Entity>,
     target: Option<Entity>,
     captures: usize,
@@ -64,6 +66,7 @@ fn main() {
     let mut demand = PassengerDemand::seeded(1);
     demand.enabled = false;
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(Terrain::default())
@@ -72,7 +75,7 @@ fn main() {
             1.0 / 60.0,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn point(scene: &mut Scene, p: Vec2) {
@@ -121,13 +124,102 @@ fn capture(commands: &mut Commands, path: &'static str, blue: Vec2) {
 }
 fn drive(
     mut scenario: ResMut<Scenario>,
+    mut flow: ResMut<scenario::Flow>,
     mut scene: Scene,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
-    scenario.frame += 1;
-    match scenario.frame {
-        5 => {
+    scene.window.bypass_change_detection().focused = true;
+    let stage = flow.step(&[
+        "create city",
+        "build routes",
+        "trains available",
+        "take carriage stock",
+        "aim carriage at red rail",
+        "drop carriage",
+        "carriage attached and queue seeded",
+        "take locomotive stock to cancel",
+        "capture blue preview",
+        "cancel preview",
+        "release cancelled drag",
+        "release Escape",
+        "verify cancellation",
+        "take loaded source carriage",
+        "aim carriage at blue rail",
+        "drop loaded carriage",
+        "carriage transfer deferred",
+        "carriage transferred at station",
+        "take loaded locomotive",
+        "aim locomotive at blue rail",
+        "drop loaded locomotive",
+        "locomotive transfer deferred",
+        "locomotive transferred at station",
+        "take final locomotive stock",
+        "aim stock at red rail",
+        "drop final locomotive",
+        "verify full locomotive stock",
+        "take target carriage",
+        "aim carriage at stock",
+        "drop carriage into stock",
+        "carriage recall deferred",
+        "verify returned inventory",
+    ]);
+    if !match stage {
+        "build routes" => scene.stations.iter().count() == 4,
+        "trains available" => {
+            scene.actors.iter().any(|(_, t, _, _, _, _, _)| t.line == 0)
+                && scene.actors.iter().any(|(_, t, _, _, _, _, _)| t.line == 2)
+        }
+        "carriage attached and queue seeded" => scene
+            .actors
+            .get(scenario.source.unwrap())
+            .is_ok_and(|a| a.2.carriages == 1),
+        "capture blue preview" => scene.drag.drag.is_some(),
+        "verify cancellation" => scene.drag.drag.is_none(),
+        "take loaded source carriage" => scene
+            .actors
+            .get(scenario.source.unwrap())
+            .is_ok_and(|a| a.5.passengers.len() == 12 && a.1.distance > 100.0),
+        "carriage transfer deferred" => scene
+            .actors
+            .get(scenario.source.unwrap())
+            .is_ok_and(|a| a.6.is_some()),
+        "carriage transferred at station" => {
+            scene
+                .actors
+                .get(scenario.source.unwrap())
+                .is_ok_and(|a| a.2.carriages == 0 && a.6.is_none())
+                && scene
+                    .actors
+                    .get(scenario.target.unwrap())
+                    .is_ok_and(|a| a.2.carriages == 1)
+        }
+        "take loaded locomotive" => scene
+            .actors
+            .get(scenario.source.unwrap())
+            .is_ok_and(|a| a.5.passengers.len() == 6 && a.1.distance > 45.0 && a.1.dwell == 0.0),
+        "locomotive transfer deferred" => scene
+            .actors
+            .get(scenario.source.unwrap())
+            .is_ok_and(|a| a.6.is_some()),
+        "locomotive transferred at station" => scene
+            .actors
+            .get(scenario.source.unwrap())
+            .is_ok_and(|a| a.1.line == 2 && a.6.is_none()),
+        "verify full locomotive stock" => {
+            scene.actors.iter().count() == 3 && scene.usage.locomotives_free == 0
+        }
+        "carriage recall deferred" => scene
+            .actors
+            .get(scenario.target.unwrap())
+            .is_ok_and(|a| a.6.is_some()),
+        "verify returned inventory" => scene.usage.carriages_free == 1 && scenario.captures == 2,
+        _ => true,
+    } {
+        return;
+    }
+    match stage {
+        "create city" => {
             for (e, _, _) in &scene.stations {
                 commands.entity(e).despawn();
             }
@@ -140,7 +232,7 @@ fn drive(
                 commands.spawn(Station { position, shape });
             }
         }
-        10 => {
+        "build routes" => {
             let find = |shape| {
                 scene
                     .stations
@@ -157,7 +249,7 @@ fn drive(
             scene.network.lines[2].stops = vec![find(Shape::Triangle), find(Shape::Star)];
             scene.fleet.carriages = 1;
         }
-        20 => {
+        "trains available" => {
             scenario.source = Some(
                 scene
                     .actors
@@ -175,14 +267,20 @@ fn drive(
                     .0,
             );
         }
-        25 => {
+        "take carriage stock" => {
             button(&mut scene, SessionAction::AttachCarriage);
             scene.mouse.press(MouseButton::Left);
         }
-        26 => point(&mut scene, Vec2::new(-120.0, -90.0)),
-        27 | 63 | 142 | 382 | 652 | 682 => scene.mouse.release(MouseButton::Left),
-        35 => {
-            assert_eq!(
+        "aim carriage at red rail" => point(&mut scene, Vec2::new(-120.0, -90.0)),
+        "drop carriage"
+        | "release cancelled drag"
+        | "drop loaded carriage"
+        | "drop loaded locomotive"
+        | "drop final locomotive"
+        | "drop carriage into stock" => scene.mouse.release(MouseButton::Left),
+        "carriage attached and queue seeded" => {
+            await_equal!(
+                flow,
                 scene
                     .actors
                     .get(scenario.source.unwrap())
@@ -206,11 +304,11 @@ fn drive(
                 .extend([Passenger::new(Shape::Square); 12]);
             scene.stats.generated = 12;
         }
-        60 | 650 => {
+        "take locomotive stock to cancel" | "take final locomotive stock" => {
             button(&mut scene, SessionAction::DeployTrain);
             scene.mouse.press(MouseButton::Left);
         }
-        61 => {
+        "capture blue preview" => {
             point(&mut scene, Vec2::new(20.0, 50.0));
             capture(
                 &mut commands,
@@ -220,21 +318,21 @@ fn drive(
                 screen(&scene, Vec2::new(24.0, 50.0)),
             );
         }
-        62 => scene.keys.press(KeyCode::Escape),
-        64 => scene.keys.release(KeyCode::Escape),
-        70 => {
-            assert!(scene.drag.drag.is_none());
-            assert_eq!(*scene.state.get(), GameState::Playing);
-            assert_eq!(scene.actors.iter().count(), 2);
-            assert_eq!(scene.usage.locomotives_free, 1);
+        "cancel preview" => scene.keys.press(KeyCode::Escape),
+        "release Escape" => scene.keys.release(KeyCode::Escape),
+        "verify cancellation" => {
+            await_condition!(flow, scene.drag.drag.is_none());
+            await_equal!(flow, *scene.state.get(), GameState::Playing);
+            await_equal!(flow, scene.actors.iter().count(), 2);
+            await_equal!(flow, scene.usage.locomotives_free, 1);
         }
-        140 | 680 => {
-            let entity = if scenario.frame == 140 {
+        "take loaded source carriage" | "take target carriage" => {
+            let entity = if stage == "take loaded source carriage" {
                 scenario.source.unwrap()
             } else {
                 scenario.target.unwrap()
             };
-            let (_, _, _, trail, transform, _, _) = scene.actors.get(entity).unwrap();
+            let (_, _, stock, trail, transform, _, _) = scene.actors.get(entity).unwrap();
             let p = trail
                 .pose(
                     31.0,
@@ -242,12 +340,42 @@ fn drive(
                     transform.rotation.to_euler(EulerRot::XYZ).2,
                 )
                 .0;
+            await_condition!(
+                flow,
+                stock.carriages == 1
+                    && p.distance(transform.translation.truncate()) > 25.0
+                    && scene
+                        .stations
+                        .iter()
+                        .all(|(_, station, _)| p.distance(station.position) > 30.0)
+            );
+            await_condition!(
+                flow,
+                scene
+                    .actors
+                    .iter()
+                    .all(|(other, _, other_stock, other_trail, t, _, _)| {
+                        other == entity
+                            || (0..=other_stock.carriages).all(|i| {
+                                p.distance(
+                                    other_trail
+                                        .pose(
+                                            i as f32 * 31.0,
+                                            t.translation.truncate(),
+                                            t.rotation.to_euler(EulerRot::XYZ).2,
+                                        )
+                                        .0,
+                                ) > 24.0
+                            })
+                    })
+            );
             point(&mut scene, p);
             scene.mouse.press(MouseButton::Left);
         }
-        141 => point(&mut scene, Vec2::new(20.0, 40.0)),
-        150 => {
-            assert!(
+        "aim carriage at blue rail" => point(&mut scene, Vec2::new(20.0, 40.0)),
+        "carriage transfer deferred" => {
+            await_condition!(
+                flow,
                 scene
                     .actors
                     .get(scenario.source.unwrap())
@@ -255,7 +383,8 @@ fn drive(
                     .6
                     .is_some()
             );
-            assert_eq!(
+            await_equal!(
+                flow,
                 scene
                     .actors
                     .get(scenario.source.unwrap())
@@ -264,7 +393,8 @@ fn drive(
                     .carriages,
                 1
             );
-            assert_eq!(
+            await_equal!(
+                flow,
                 scene
                     .actors
                     .get(scenario.target.unwrap())
@@ -274,13 +404,14 @@ fn drive(
                 0
             );
         }
-        335 => {
+        "carriage transferred at station" => {
             let (_, _, stock, _, _, riders, pending) =
                 scene.actors.get(scenario.source.unwrap()).unwrap();
-            assert_eq!(stock.carriages, 0);
-            assert_eq!(riders.passengers.len(), 6);
-            assert!(pending.is_none());
-            assert_eq!(
+            await_equal!(flow, stock.carriages, 0);
+            await_equal!(flow, riders.passengers.len(), 6);
+            await_condition!(flow, pending.is_none());
+            await_equal!(
+                flow,
                 scene
                     .actors
                     .get(scenario.target.unwrap())
@@ -290,7 +421,7 @@ fn drive(
                 1
             );
         }
-        380 => {
+        "take loaded locomotive" => {
             let p = scene
                 .actors
                 .get(scenario.source.unwrap())
@@ -301,41 +432,49 @@ fn drive(
             point(&mut scene, p);
             scene.mouse.press(MouseButton::Left);
         }
-        381 => point(&mut scene, Vec2::new(20.0, 30.0)),
-        390 => {
+        "aim locomotive at blue rail" => point(&mut scene, Vec2::new(20.0, 30.0)),
+        "locomotive transfer deferred" => {
             let (_, train, _, _, _, riders, pending) =
                 scene.actors.get(scenario.source.unwrap()).unwrap();
-            assert_eq!(train.line, 0);
-            assert_eq!(riders.passengers.len(), 6);
-            assert!(pending.is_some());
+            await_equal!(flow, train.line, 0);
+            await_equal!(flow, riders.passengers.len(), 6);
+            await_condition!(flow, pending.is_some());
         }
-        620 => {
+        "locomotive transferred at station" => {
             let (_, train, _, _, transform, riders, pending) =
                 scene.actors.get(scenario.source.unwrap()).unwrap();
-            assert_eq!(train.line, 2);
-            assert!(riders.passengers.is_empty());
-            assert!(pending.is_none());
-            assert_eq!(scene.stats.delivered, 6);
+            await_equal!(flow, train.line, 2);
+            await_condition!(flow, riders.passengers.is_empty());
+            await_condition!(flow, pending.is_none());
+            await_equal!(flow, scene.stats.delivered, 6);
             capture(
                 &mut commands,
                 "/tmp/mini-metro-vehicle-transfer.png",
                 screen(&scene, transform.translation.truncate()),
             );
         }
-        651 => point(&mut scene, Vec2::new(220.0, -90.0)),
-        665 => {
-            assert_eq!(scene.actors.iter().count(), 3);
-            assert_eq!(scene.usage.locomotives_free, 0);
-            assert!(
+        "aim stock at red rail" => point(&mut scene, Vec2::new(220.0, -90.0)),
+        "verify full locomotive stock" => {
+            await_equal!(flow, scene.actors.iter().count(), 3);
+            await_equal!(flow, scene.usage.locomotives_free, 0);
+            await_condition!(
+                flow,
                 scene
                     .actors
                     .iter()
                     .any(|(e, t, _, _, _, _, _)| t.line == 0 && Some(e) != scenario.source)
             );
         }
-        681 => button(&mut scene, SessionAction::AttachCarriage),
-        695 => {
+        "aim carriage at stock" => {
             assert!(
+                matches!(scene.drag.drag.map(|d| d.source), Some(mini_metro::presentation::vehicle_input::VehicleSource::Carriage { train, .. }) if Some(train) == scenario.target),
+                "Hit test must select the target carriage before returning it to stock"
+            );
+            button(&mut scene, SessionAction::AttachCarriage);
+        }
+        "carriage recall deferred" => {
+            await_condition!(
+                flow,
                 scene
                     .actors
                     .get(scenario.target.unwrap())
@@ -343,11 +482,12 @@ fn drive(
                     .6
                     .is_some()
             );
-            assert_eq!(scene.usage.carriages_free, 0);
+            await_equal!(flow, scene.usage.carriages_free, 0);
         }
-        850 => {
-            assert_eq!(scene.usage.carriages_free, 1);
-            assert_eq!(
+        "verify returned inventory" => {
+            await_equal!(flow, scene.usage.carriages_free, 1);
+            await_equal!(
+                flow,
                 scene
                     .actors
                     .get(scenario.target.unwrap())
@@ -356,7 +496,7 @@ fn drive(
                     .carriages,
                 0
             );
-            assert_eq!(scenario.captures, 2);
+            await_equal!(flow, scenario.captures, 2);
             println!(
                 "Verified stock drags, Esc cancellation, loaded carriage/locomotive transfers, next-station unloading, vehicle recoloring and inventory return with no lost riders"
             );
@@ -364,6 +504,7 @@ fn drive(
         }
         _ => {}
     }
+    flow.advance();
     let waiting: usize = scene
         .stations
         .iter()
@@ -387,5 +528,4 @@ fn drive(
             .sum::<usize>()
             <= scene.fleet.carriages
     );
-    assert!(scenario.frame < 1000, "Vehicle drag scenario timed out");
 }

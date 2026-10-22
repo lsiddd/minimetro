@@ -1,4 +1,9 @@
 //! Opens a real window, verifies a GPU-rendered frame, then exits.
+#[path = "support/artifacts.rs"]
+mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -7,18 +12,23 @@ use bevy::{
 
 fn main() {
     mini_metro::build_app()
-        .add_systems(Update, capture_once)
+        .add_plugins(scenario::SupportPlugin)
+        .add_systems(Update, capture_once.run_if(scenario::ready))
         .run();
 }
 
-fn capture_once(mut commands: Commands, mut frames: Local<u32>) {
-    *frames += 1;
-    if *frames == 10 {
+fn capture_once(mut commands: Commands, mut flow: ResMut<scenario::Flow>) {
+    if flow.step(&["request usable rendered frame", "await pixel verification"])
+        == "request usable rendered frame"
+    {
         commands
             .spawn(Screenshot::primary_window())
+            .observe(bevy::render::view::screenshot::save_to_disk(
+                artifacts::path("smoke.png"),
+            ))
             .observe(verify_frame);
+        flow.advance();
     }
-    assert!(*frames < 3000, "Timed out waiting for the rendered frame");
 }
 
 fn verify_frame(capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>) {

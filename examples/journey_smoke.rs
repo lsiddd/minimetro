@@ -1,6 +1,9 @@
 //! Native demonstration of waiting for an imminent express instead of boarding a detour.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -22,7 +25,6 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     origin: Option<Entity>,
     local: Option<Entity>,
     express: Option<Entity>,
@@ -37,6 +39,7 @@ fn total() -> u64 {
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(AudioSettings {
@@ -49,7 +52,9 @@ fn main() {
         .init_resource::<Scenario>()
         .add_systems(
             Update,
-            drive.after(mini_metro::application::session::SessionActionsSet),
+            drive
+                .after(mini_metro::application::session::SessionActionsSet)
+                .run_if(scenario::ready),
         )
         .run();
 }
@@ -99,13 +104,23 @@ fn conserved(world: &mut World) {
     );
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if frame > 20 {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "configure local and express journey",
+        "capture initial boarding choice",
+        "capture loaded express",
+        "verify all deliveries and distance",
+    ]);
+
+    if stage != "configure local and express journey" {
         conserved(world);
     }
-    match frame {
-        20 => {
+    match stage {
+        "configure local and express journey" => {
             let old = world
                 .query_filtered::<Entity, With<Station>>()
                 .iter(world)
@@ -151,7 +166,7 @@ fn drive(world: &mut World) {
                 let distance = if line == 0 || overflow() {
                     0.
                 } else {
-                    path.length - TRAIN_SPEED * 0.3
+                    path.length - TRAIN_SPEED * 1.0
                 };
                 let (point, angle) = path.sample(distance);
                 trains.push(
@@ -188,44 +203,65 @@ fn drive(world: &mut World) {
             world.resource_mut::<Scenario>().local = Some(trains[0]);
             world.resource_mut::<Scenario>().express = Some(trains[1]);
         }
-        24 if overflow() => {
-            let origin = world.resource::<Scenario>().origin.unwrap();
-            let local = world.resource::<Scenario>().local.unwrap();
-            let express = world.resource::<Scenario>().express.unwrap();
-            assert!(
-                world
-                    .get::<StationQueue>(origin)
-                    .unwrap()
-                    .passengers
-                    .is_empty()
-            );
-            assert_eq!(world.get::<Onboard>(local).unwrap().passengers.len(), 2);
-            assert_eq!(world.get::<Onboard>(express).unwrap().passengers.len(), 6);
-            capture(
-                world,
-                "/tmp/mini-metro-journey-overflow.png",
-                world.get::<Transform>(local).unwrap().translation,
-            );
+        "capture initial boarding choice" => {
+            if overflow() {
+                let origin = world.resource::<Scenario>().origin.unwrap();
+                let local = world.resource::<Scenario>().local.unwrap();
+                let express = world.resource::<Scenario>().express.unwrap();
+                await_condition!(
+                    flow,
+                    world
+                        .get::<StationQueue>(origin)
+                        .unwrap()
+                        .passengers
+                        .is_empty()
+                );
+                await_equal!(
+                    flow,
+                    world.get::<Onboard>(local).unwrap().passengers.len(),
+                    2
+                );
+                await_equal!(
+                    flow,
+                    world.get::<Onboard>(express).unwrap().passengers.len(),
+                    6
+                );
+                capture(
+                    world,
+                    "/tmp/mini-metro-journey-overflow.png",
+                    world.get::<Transform>(local).unwrap().translation,
+                );
+            } else {
+                let origin = world.resource::<Scenario>().origin.unwrap();
+                await_condition!(flow, scenario::queue_revealed(world, origin));
+                let local = world.resource::<Scenario>().local.unwrap();
+                await_equal!(
+                    flow,
+                    world.get::<StationQueue>(origin).unwrap().passengers.len(),
+                    6
+                );
+                await_condition!(
+                    flow,
+                    world.get::<Onboard>(local).unwrap().passengers.is_empty()
+                );
+                capture(
+                    world,
+                    "/tmp/mini-metro-journey-wait.png",
+                    world.get::<Station>(origin).unwrap().position.extend(3.)
+                        + Vec3::new(45., 8., 0.),
+                );
+            }
         }
-        24 => {
-            let origin = world.resource::<Scenario>().origin.unwrap();
+        "capture loaded express" => {
+            let express = world.resource::<Scenario>().express.unwrap();
             let local = world.resource::<Scenario>().local.unwrap();
-            assert_eq!(
-                world.get::<StationQueue>(origin).unwrap().passengers.len(),
+            await_equal!(
+                flow,
+                world.get::<Onboard>(express).unwrap().passengers.len(),
                 6
             );
-            assert!(world.get::<Onboard>(local).unwrap().passengers.is_empty());
-            capture(
-                world,
-                "/tmp/mini-metro-journey-wait.png",
-                world.get::<Station>(origin).unwrap().position.extend(3.) + Vec3::new(45., 8., 0.),
-            );
-        }
-        55 => {
-            let express = world.resource::<Scenario>().express.unwrap();
-            let local = world.resource::<Scenario>().local.unwrap();
-            assert_eq!(world.get::<Onboard>(express).unwrap().passengers.len(), 6);
-            assert_eq!(
+            await_equal!(
+                flow,
                 world.get::<Onboard>(local).unwrap().passengers.len(),
                 if overflow() { 2 } else { 0 }
             );
@@ -239,22 +275,24 @@ fn drive(world: &mut World) {
                 world.get::<Transform>(express).unwrap().translation,
             );
         }
-        240 | 280 if frame == if overflow() { 280 } else { 240 } => {
-            assert_eq!(world.resource::<PassengerStats>().delivered, total());
-            assert!(
+        "verify all deliveries and distance" => {
+            await_equal!(flow, world.resource::<PassengerStats>().delivered, total());
+            await_condition!(
+                flow,
                 (world.resource::<PassengerStats>().delivered_distance
                     - world.resource::<Scenario>().expected_distance)
                     .abs()
                     < 0.15,
                 "Completed trip distances differ from the actual tracks"
             );
-            assert_eq!(world.resource::<Scenario>().captures, 2);
+            await_equal!(flow, world.resource::<Scenario>().captures, 2);
             println!(
                 "Verified {} passengers, correct local/express allocation, rendered vehicles and complete delivery without loss",
                 total()
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

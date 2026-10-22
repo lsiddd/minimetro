@@ -1,6 +1,9 @@
 //! Two native processes: create/close a run, then inspect Continue and resume it.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -39,29 +42,16 @@ fn main() {
         "Choose write or read"
     );
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .add_plugins(SessionPersistencePlugin::at(directory.join("session.ron")))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1. / 60.,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, keyboard.after(InputSystems))
-        .add_systems(
-            Update,
-            drive.after(mini_metro::application::session::SessionActionsSet),
-        )
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
-fn keyboard(mut keys: ResMut<ButtonInput<KeyCode>>, mut frame: Local<usize>) {
-    *frame += 1;
-    if std::env::args().any(|arg| arg == "read") {
-        if *frame == 45 {
-            keys.press(KeyCode::Enter);
-        }
-        if *frame == 46 {
-            keys.release(KeyCode::Enter);
-        }
-    }
-}
+
 fn screenshot(world: &mut World, path: &'static str) {
     world
         .spawn(Screenshot::primary_window())
@@ -144,12 +134,35 @@ fn fingerprint(world: &mut World) -> String {
     }
     rows.join("\n")
 }
-fn drive(world: &mut World, mut frame: Local<usize>) {
-    *frame += 1;
+fn drive(world: &mut World) {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
     let writing = std::env::args().any(|arg| arg == "write");
     let directory = PathBuf::from(std::env::var_os("MINIMETRO_CONFIG_DIR").unwrap());
-    if writing {
-        if *frame == 10 {
+    let state = *world.resource::<State<GameState>>().get();
+    let stages: &[&str] = if writing {
+        &[
+            "start London Endless",
+            "configure journey",
+            "attach carriage",
+            "await moving recorded session",
+            "pause session",
+            "verify saved session",
+        ]
+    } else {
+        &[
+            "inspect restored menu",
+            "press Continue",
+            "release Continue",
+            "capture resumed session",
+            "await screenshots",
+        ]
+    };
+    match flow.step(stages) {
+        "start London Endless" => {
             assert!(
                 !world.resource::<SessionStatus>().started,
                 "Use an empty test directory"
@@ -158,12 +171,14 @@ fn drive(world: &mut World, mut frame: Local<usize>) {
             world.resource_mut::<ModeSelection>().selected = GameMode::Endless;
             world.write_message(SessionAction::NewGame);
         }
-        if *frame == 15 {
+        "configure journey" => {
+            await_equal!(flow, state, GameState::Playing);
             let mut nodes = world
                 .query::<(Entity, &Station)>()
                 .iter(world)
                 .map(|(id, s)| (id, s.shape))
                 .collect::<Vec<_>>();
+            await_equal!(flow, nodes.len(), 3);
             nodes.sort_by_key(|(_, shape)| *shape as u8);
             let ids = nodes.iter().map(|n| n.0).collect::<Vec<_>>();
             world.resource_mut::<Network>().lines[0].stops = ids.clone();
@@ -173,29 +188,20 @@ fn drive(world: &mut World, mut frame: Local<usize>) {
             world.get_mut::<StationQueue>(ids[0]).unwrap().capacity = 18;
             world.resource_mut::<InterchangeStock>().total = 1;
             world.resource_mut::<PassengerDemand>().enabled = false;
-            for _ in 0..8 {
-                world
-                    .get_mut::<StationQueue>(ids[0])
-                    .unwrap()
-                    .passengers
-                    .push_back(Passenger::new(Shape::Square));
-            }
+            world
+                .get_mut::<StationQueue>(ids[0])
+                .unwrap()
+                .passengers
+                .extend([Passenger::new(Shape::Square); 8]);
             world.resource_mut::<PassengerStats>().generated = 8;
         }
-        if *frame == 25 {
+        "attach carriage" => {
+            await_equal!(flow, world.query::<&Train>().iter(world).count(), 2);
             world.write_message(FleetCommand::Attach(0));
         }
-        if *frame == 100 {
-            world.write_message(SessionAction::Pause);
-        }
-        if *frame == 130 {
-            assert_eq!(
-                *world.resource::<State<GameState>>().get(),
-                GameState::Paused
-            );
-            assert!(world.resource::<Timelapse>().frame_count() > 0);
-            assert_eq!(world.query::<&Train>().iter(world).count(), 2);
-            assert_eq!(
+        "await moving recorded session" => {
+            await_equal!(
+                flow,
                 world
                     .query::<&RollingStock>()
                     .iter(world)
@@ -203,35 +209,63 @@ fn drive(world: &mut World, mut frame: Local<usize>) {
                     .sum::<usize>(),
                 1
             );
+            await_condition!(flow, world.resource::<Timelapse>().frame_count() > 0);
+            await_condition!(
+                flow,
+                world
+                    .query::<&Train>()
+                    .iter(world)
+                    .any(|t| t.distance > 10.0)
+            );
+        }
+        "pause session" => {
+            world.write_message(SessionAction::Pause);
+        }
+        "verify saved session" => {
+            await_equal!(flow, state, GameState::Paused);
+            await_equal!(flow, world.resource::<Timelapse>().pending_work(), 0);
+            await_condition!(flow, directory.join("session.ron").is_file());
+            // Compare the actual adapter output, not only the in-memory snapshot.
+            let bytes = std::fs::read(directory.join("session.ron")).unwrap();
+            await_condition!(flow, !bytes.is_empty());
             std::fs::write(directory.join("expected.txt"), fingerprint(world)).unwrap();
             println!(
                 "Verified native session saved with moving trains, passengers, carriage, interchange and GIF history"
             );
             world.write_message(AppExit::Success);
         }
-    } else {
-        if *frame == 20 {
-            assert!(world.resource::<SessionStatus>().started);
-            assert_eq!(*world.resource::<State<GameState>>().get(), GameState::Menu);
+        "inspect restored menu" => {
+            await_condition!(flow, world.resource::<SessionStatus>().started);
+            await_equal!(flow, state, GameState::Menu);
+            await_condition!(
+                flow,
+                world
+                    .query::<&UiButton>()
+                    .iter(world)
+                    .any(|b| b.action == SessionAction::Resume)
+            );
             assert_eq!(
                 fingerprint(world),
                 std::fs::read_to_string(directory.join("expected.txt")).unwrap()
             );
-            assert!(
-                world
-                    .query::<&UiButton>()
-                    .iter(world)
-                    .any(|button| button.action == SessionAction::Resume)
-            );
             world.resource_mut::<Scenario>().loaded_clock = world.resource::<GameClock>().elapsed;
-            screenshot(world, "/tmp/mini-metro-resume-menu.png");
+            screenshot(world, "mini-metro-resume-menu.png");
         }
-        if *frame == 80 {
-            assert_eq!(
-                *world.resource::<State<GameState>>().get(),
-                GameState::Playing
-            );
-            assert!(
+        "press Continue" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 1);
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Enter);
+        }
+        "release Continue" => {
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::Enter);
+        }
+        "capture resumed session" => {
+            await_equal!(flow, state, GameState::Playing);
+            await_condition!(
+                flow,
                 world.resource::<GameClock>().elapsed > world.resource::<Scenario>().loaded_clock
             );
             let waiting = world
@@ -248,14 +282,16 @@ fn drive(world: &mut World, mut frame: Local<usize>) {
                 waiting + riding + world.resource::<PassengerStats>().delivered as usize,
                 8
             );
-            screenshot(world, "/tmp/mini-metro-resume-playing.png");
+            screenshot(world, "mini-metro-resume-playing.png");
         }
-        if *frame > 100 && world.resource::<Scenario>().captures == 2 {
+        "await screenshots" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 2);
             println!(
                 "Verified native Continue restores exact simulation data in another process and resumes via Enter"
             );
             world.write_message(AppExit::Success);
         }
+        _ => return,
     }
-    assert!(*frame < 300, "Native resume scenario timed out");
+    flow.advance();
 }

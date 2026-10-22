@@ -1,6 +1,9 @@
 //! Pixel-check all seven alternative rail colours in an actual game window.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -13,16 +16,18 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     captures: usize,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .init_resource::<Scenario>()
         .add_systems(
             Update,
-            drive.after(mini_metro::application::session::SessionActionsSet),
+            drive
+                .after(mini_metro::application::session::SessionActionsSet)
+                .run_if(scenario::ready),
         )
         .run();
 }
@@ -137,9 +142,26 @@ fn capture(world: &mut World, alternative: bool) {
     );
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    match world.resource::<Scenario>().frame {
-        20 => {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "apply fixture change",
+        "apply ToggleLineColors",
+        "verify state",
+        "apply ToggleNight",
+        "capture scene",
+        "apply ToggleLineColors (2)",
+        "capture scene (2)",
+        "apply ToggleNight (2)",
+        "capture scene (3)",
+        "verify state (2)",
+    ]);
+
+    match stage {
+        "apply fixture change" => {
             if std::env::args().any(|argument| argument == "--paris") {
                 world
                     .resource_mut::<mini_metro::game::maps::MapSelection>()
@@ -177,32 +199,26 @@ fn drive(world: &mut World) {
                 line.stops = vec![ids[0], ids[1]];
             }
         }
-        40 => {
+        "apply ToggleLineColors" | "apply ToggleLineColors (2)" => {
             world.write_message(SessionAction::ToggleLineColors);
         }
-        60 => {
-            assert!(world.resource::<Appearance>().alternative_lines);
+        "verify state" => {
+            await_condition!(flow, world.resource::<Appearance>().alternative_lines);
             capture(world, true);
         }
-        80 => {
+        "apply ToggleNight" | "apply ToggleNight (2)" => {
             world.write_message(SessionAction::ToggleNight);
         }
-        100 => capture(world, true),
-        120 => {
-            world.write_message(SessionAction::ToggleLineColors);
-        }
-        140 => capture(world, false),
-        150 => {
-            world.write_message(SessionAction::ToggleNight);
-        }
-        170 => capture(world, false),
-        200 => {
-            assert_eq!(world.resource::<Scenario>().captures, 4);
+        "capture scene" => capture(world, true),
+        "capture scene (2)" | "capture scene (3)" => capture(world, false),
+        "verify state (2)" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 4);
             println!(
                 "Verified seven rail colours, night compatibility and reversible standard palette by pixels"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

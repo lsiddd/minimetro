@@ -1,6 +1,9 @@
 //! Native pixels for clockwise overload sectors and unobscured station interiors.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -16,14 +19,14 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     captures: usize,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Paused)
         .init_resource::<Scenario>()
-        .add_systems(Update, drive)
+        .add_systems(Update, drive.run_if(scenario::ready))
         .run();
 }
 fn capture(world: &mut World, night: bool) {
@@ -85,13 +88,21 @@ fn capture(world: &mut World, night: bool) {
     );
 }
 fn drive(world: &mut World) {
-    let frame = {
-        let mut s = world.resource_mut::<Scenario>();
-        s.frame += 1;
-        s.frame
-    };
-    match frame {
-        5 => {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "apply fixture change",
+        "capture scene",
+        "verify state",
+        "capture scene (2)",
+        "verify state (2)",
+    ]);
+
+    match stage {
+        "apply fixture change" => {
             let mut stations = world.query_filtered::<Entity, With<Station>>();
             let old = stations.iter(world).collect::<Vec<_>>();
             for entity in old {
@@ -109,18 +120,22 @@ fn drive(world: &mut World) {
                 ));
             }
         }
-        100 => capture(world, false),
-        150 => {
-            assert_eq!(world.resource::<Scenario>().captures, 1);
+        "capture scene" => {
+            await_condition!(flow, scenario::stations_revealed(world));
+            capture(world, false);
+        }
+        "verify state" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 1);
             world.resource_mut::<Appearance>().night = true;
         }
-        180 => capture(world, true),
-        230 => {
-            assert_eq!(world.resource::<Scenario>().captures, 2);
+        "capture scene (2)" => capture(world, true),
+        "verify state (2)" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 2);
             let mut pressures = world.query::<&Overcrowding>();
             let mut values = pressures.iter(world).map(|p| p.seconds).collect::<Vec<_>>();
             values.sort_by(f32::total_cmp);
-            assert_eq!(
+            await_equal!(
+                flow,
                 values,
                 vec![
                     0.25 * OVERCROWDING_SECONDS,
@@ -133,6 +148,7 @@ fn drive(world: &mut World) {
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

@@ -81,6 +81,7 @@ def main():
     parser.add_argument("--timeout", type=float, default=150., help="Execution timeout, excluding compilation")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-build", action="store_true", help="Use an already compiled debug example")
+    parser.add_argument("--fail-exports", action="store_true", help="Make the isolated photo path a regular file to test write errors")
     parser.add_argument("example", nargs="?", default="smoke")
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -102,6 +103,10 @@ def main():
     logs = artifacts / "runs" / str(time.time_ns())
     logs.mkdir(parents=True)
     env = isolated_environment(artifacts, drivers[0], args.seed)
+    if args.fail_exports:
+        blocked = artifacts / "blocked-export"
+        blocked.write_text("This regular file deliberately prevents creating an export directory.\n")
+        env["MINIMETRO_PHOTO_DIR"] = str(blocked)
     arguments = args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments
     metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"], cwd=project))
     binary = Path(metadata["target_directory"]) / "debug" / "examples" / args.example
@@ -112,10 +117,23 @@ def main():
                 "driver_sha256": hashlib.sha256(drivers[0].read_bytes()).hexdigest(),
                 "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
                 "git": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=project, text=True).strip(),
-                "resolution": "1280x800", "scale": 1, "audio": False}
+                "resolution": "1280x800", "scale": 1, "audio": False,
+                "fail_exports": args.fail_exports}
+    sources = [project / "Cargo.lock", project / "Cargo.toml", project / "rust-toolchain.toml",
+               project / "examples" / (args.example + ".rs")]
+    sources += sorted((project / "src").rglob("*.rs"))
+    sources += sorted((project / "examples/support").glob("*.rs"))
+    digest = hashlib.sha256()
+    for source in sources:
+        digest.update(str(source.relative_to(project)).encode() + b"\0" + source.read_bytes())
+    manifest["source_sha256"] = digest.hexdigest()
+    manifest["git_dirty"] = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=project))
     (logs / "run.json").write_text(json.dumps(manifest, indent=2) + "\n")
     replay = ["python3", "scripts/graphics_smoke.py", "--seed", str(args.seed),
-              "--timeout", str(args.timeout), args.example, "--", *arguments]
+              "--timeout", str(args.timeout)]
+    if args.fail_exports:
+        replay.append("--fail-exports")
+    replay += [args.example, "--", *arguments]
     (logs / "reproduce.json").write_text(json.dumps(replay, indent=2) + "\n")
     (logs / "reproduce.sh").write_text(shlex.join(replay) + "\n")
     print(f"Artifacts: {artifacts}", flush=True)

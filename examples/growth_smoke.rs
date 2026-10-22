@@ -1,6 +1,9 @@
 //! Native regression for live growth beyond the former 24-station limit.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -20,18 +23,18 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     initial: Vec<Entity>,
     frozen: (usize, f32),
     captures: usize,
     previous: Vec<(Entity, Shape, Vec2)>,
-    replacement: Option<(Entity, Shape, usize)>,
+    replacement: Option<(Entity, Shape)>,
 }
 fn replacement_mode() -> bool {
     std::env::args().any(|arg| arg == "--replacement")
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(ModeSelection {
@@ -49,7 +52,9 @@ fn main() {
         .init_resource::<Scenario>()
         .add_systems(
             Update,
-            drive.after(mini_metro::application::session::SessionActionsSet),
+            drive
+                .after(mini_metro::application::session::SessionActionsSet)
+                .run_if(scenario::ready),
         )
         .run();
 }
@@ -90,9 +95,7 @@ fn capture(world: &mut World) {
         .query::<(Entity, &Station)>()
         .iter(world)
         .find(|(entity, _)| {
-            replacement.map_or(!initial.contains(entity), |(target, _, _)| {
-                target == *entity
-            })
+            replacement.map_or(!initial.contains(entity), |(target, _)| target == *entity)
         })
         .unwrap()
         .1
@@ -133,14 +136,37 @@ fn capture(world: &mut World) {
     );
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if replacement_mode() && frame > 20 {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stages: &[&str] = if replacement_mode() {
+        &[
+            "configure seeded city",
+            "observe live square replacement",
+            "capture replacement glyph",
+            "verify replacement capture",
+        ]
+    } else {
+        &[
+            "configure seeded city",
+            "observe growth past 24 stations",
+            "capture new station",
+            "pause growth",
+            "record paused city",
+            "observe frozen growth",
+            "resume growth",
+            "verify resumed growth",
+        ]
+    };
+    let stage = flow.step(stages);
+    if stage != "configure seeded city" && replacement_mode() {
         let previous = world.resource::<Scenario>().previous.clone();
         let current = world
             .query::<(Entity, &Station)>()
             .iter(world)
-            .map(|(entity, station)| (entity, station.shape, station.position))
+            .map(|(id, station)| (id, station.shape, station.position))
             .collect::<Vec<_>>();
         for (entity, old, position) in previous {
             let (_, shape, point) = current.iter().find(|(id, _, _)| *id == entity).unwrap();
@@ -149,29 +175,14 @@ fn drive(world: &mut World) {
                 assert!(!old.is_special());
                 assert!(matches!(shape, Shape::Star | Shape::Cross | Shape::Wedge));
                 if old == Shape::Square && world.resource::<Scenario>().replacement.is_none() {
-                    world.resource_mut::<Scenario>().replacement = Some((entity, *shape, frame));
+                    world.resource_mut::<Scenario>().replacement = Some((entity, *shape));
                 }
             }
         }
         world.resource_mut::<Scenario>().previous = current;
-        if let Some((entity, shape, changed_at)) = world.resource::<Scenario>().replacement {
-            if frame == changed_at + 3 {
-                assert_eq!(world.get::<Station>(entity).unwrap().shape, shape);
-                verify(world);
-                capture(world);
-            }
-            if frame > changed_at + 10 && world.resource::<Scenario>().captures == 1 {
-                println!(
-                    "Verified live Square -> {shape:?} replacement, same entity/position, preserved queues and rendered special glyph"
-                );
-                world.write_message(AppExit::Success);
-            }
-        }
-        assert!(frame < 2000, "No live square replacement was observed");
-        return;
     }
-    match frame {
-        20 => {
+    match stage {
+        "configure seeded city" => {
             let old = world
                 .query_filtered::<Entity, With<Station>>()
                 .iter(world)
@@ -216,21 +227,40 @@ fn drive(world: &mut World) {
                 .collect();
             world.resource_mut::<Scenario>().previous = previous;
         }
-        130 => {
+        "observe live square replacement" => {
+            await_condition!(flow, world.resource::<Scenario>().replacement.is_some());
+        }
+        "observe growth past 24 stations" => {
+            await_condition!(flow, positions(world).len() > 24);
+        }
+        "capture replacement glyph" | "capture new station" => {
             verify(world);
-            assert!(positions(world).len() > 24);
             capture(world);
         }
-        150 => {
+        "verify replacement capture" => {
+            await_equal!(flow, world.resource::<Scenario>().captures, 1);
+            let (entity, shape) = world.resource::<Scenario>().replacement.unwrap();
+            assert_eq!(world.get::<Station>(entity).unwrap().shape, shape);
+            println!(
+                "Verified live Square replacement, preserved entity/position/queues and rendered special glyph"
+            );
+            world.write_message(AppExit::Success);
+        }
+        "pause growth" => {
             world.write_message(SessionAction::Pause);
         }
-        155 => {
+        "record paused city" => {
+            await_equal!(
+                flow,
+                *world.resource::<State<GameState>>().get(),
+                GameState::Paused
+            );
             world.resource_mut::<Scenario>().frozen = (
                 positions(world).len(),
                 world.resource::<GameClock>().elapsed,
             );
         }
-        240 => {
+        "observe frozen growth" => {
             assert_eq!(
                 (
                     positions(world).len(),
@@ -238,18 +268,34 @@ fn drive(world: &mut World) {
                 ),
                 world.resource::<Scenario>().frozen
             );
+            if !flow.observe_for(
+                world.resource::<Time<Real>>().delta(),
+                std::time::Duration::from_secs(1),
+            ) {
+                return;
+            }
+        }
+        "resume growth" => {
             world.write_message(SessionAction::Resume);
         }
-        340 => {
+        "verify resumed growth" => {
+            await_equal!(
+                flow,
+                *world.resource::<State<GameState>>().get(),
+                GameState::Playing
+            );
+            await_condition!(
+                flow,
+                world.resource::<GameClock>().elapsed > world.resource::<Scenario>().frozen.1
+            );
+            await_equal!(flow, world.resource::<Scenario>().captures, 1);
             verify(world);
-            assert!(positions(world).len() > 24);
-            assert!(world.resource::<GameClock>().elapsed > world.resource::<Scenario>().frozen.1);
-            assert_eq!(world.resource::<Scenario>().captures, 1);
             println!(
-                "Verified live growth past 24 stations, rendered new glyph, land clearance, spacing, pause and resume"
+                "Verified growth past 24 stations, rendered glyphs, land clearance, spacing, pause and resume"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

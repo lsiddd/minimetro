@@ -1,6 +1,9 @@
 //! Native island land/water pixels, shores, tunnel reservations and passenger delivery.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -21,11 +24,11 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     captured: bool,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(AudioSettings {
@@ -38,7 +41,9 @@ fn main() {
         .init_resource::<Scenario>()
         .add_systems(
             Update,
-            drive.after(mini_metro::application::session::SessionActionsSet),
+            drive
+                .after(mini_metro::application::session::SessionActionsSet)
+                .run_if(scenario::ready),
         )
         .run();
 }
@@ -61,15 +66,19 @@ fn capture(world: &mut World) {
         )
     });
     let portal = camera
-        .world_to_viewport(
-            global,
-            (paris_point(670., 347.) + Vec2::new(5., -1.)).extend(2.),
-        )
+        .world_to_viewport(global, paris_point(670., 347.).extend(2.))
         .unwrap();
     let mut windows = world.query::<&Window>();
     let scale = windows.single(world).unwrap().scale_factor();
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
+            event
+                .image
+                .clone()
+                .try_into_dynamic()
+                .unwrap()
+                .save(artifacts::path("mini-metro-islands.png"))
+                .unwrap();
             for (point, water) in probes {
                 let point = point * scale;
                 let color = event
@@ -90,30 +99,38 @@ fn capture(world: &mut World) {
                 }
             }
             let portal = portal * scale;
-            let color = event
-                .image
-                .get_color_at(portal.x as u32, portal.y as u32)
-                .unwrap()
-                .to_srgba();
+            // The narrow portal bar is antialiased; measure its interior region
+            // rather than one edge pixel. Water and the yellow track fail this ink test.
+            let mut ink = 0;
+            for y in (portal.y as u32).saturating_sub(4)
+                ..=(portal.y as u32 + 4).min(event.image.height() - 1)
+            {
+                for x in (portal.x as u32).saturating_sub(9)
+                    ..=(portal.x as u32 + 9).min(event.image.width() - 1)
+                {
+                    let color = event.image.get_color_at(x, y).unwrap().to_srgba();
+                    if color.red < 0.45 && color.green < 0.5 && color.blue < 0.5 {
+                        ink += 1;
+                    }
+                }
+            }
             assert!(
-                color.red < 0.45 && color.green < 0.5 && color.blue < 0.5,
-                "Island shore portal missing: {color:?}"
+                ink >= 5,
+                "Island shore portal missing near {portal:?}: {ink} ink pixels"
             );
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path("/tmp/mini-metro-islands.png"))
-                .unwrap();
             scenario.captured = true;
         },
     );
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
-    if frame > 20 {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&["configure city", "verify state", "verify deliveries"]);
+
+    if stage != "configure city" {
         let waiting: usize = world
             .query::<&StationQueue>()
             .iter(world)
@@ -129,8 +146,8 @@ fn drive(world: &mut World) {
             3
         );
     }
-    match frame {
-        20 => {
+    match stage {
+        "configure city" => {
             let old = world
                 .query_filtered::<Entity, With<Station>>()
                 .iter(world)
@@ -162,19 +179,27 @@ fn drive(world: &mut World) {
                 .extend([Passenger::new(Shape::Square); 3]);
             world.resource_mut::<PassengerStats>().generated = 3;
         }
-        60 => {
-            assert_eq!(world.resource::<TunnelUsage>().used, 2);
-            assert_eq!(world.resource::<TunnelUsage>().available, 0);
+        "verify state" => {
+            await_condition!(
+                flow,
+                world
+                    .query_filtered::<&Transform, With<Station>>()
+                    .iter(world)
+                    .all(|t| t.scale.x >= 0.999)
+            );
+            await_equal!(flow, world.resource::<TunnelUsage>().used, 2);
+            await_equal!(flow, world.resource::<TunnelUsage>().available, 0);
             capture(world);
         }
-        250 => {
-            assert_eq!(world.resource::<PassengerStats>().delivered, 3);
-            assert!(world.resource::<Scenario>().captured);
+        "verify deliveries" => {
+            await_equal!(flow, world.resource::<PassengerStats>().delivered, 3);
+            await_condition!(flow, world.resource::<Scenario>().captured);
             println!(
                 "Verified two Paris islands and water channels, safe stations, two island access tunnels and all three deliveries without loss"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

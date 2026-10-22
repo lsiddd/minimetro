@@ -1,6 +1,9 @@
 //! Navigate the guide through the rendered buttons and keyboard in a real window.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -14,17 +17,22 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
     frozen: f32,
 }
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_resource(bevy::winit::WinitSettings::continuous())
         .insert_resource(TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_secs_f64(0.05),
         ))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems))
+        .add_systems(
+            PreUpdate,
+            drive
+                .after(bevy::input::InputSystems)
+                .run_if(scenario::ready),
+        )
         .run();
 }
 fn click(world: &mut World, action: SessionAction) {
@@ -48,26 +56,72 @@ fn click(world: &mut World, action: SessionAction) {
         .press(MouseButton::Left);
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "resize window",
+        "await compact camera",
+        "apply OpenGuide",
+        "release Left",
+        "capture guide compact",
+        "apply GuidePage",
+        "release Left (2)",
+        "verify state",
+        "apply GuidePage (2)",
+        "release Left (3)",
+        "verify state (2)",
+        "apply CloseGuide",
+        "release Left (4)",
+        "apply NewGame",
+        "press KeyH",
+        "release Left (5)",
+        "verify state (3)",
+        "apply GuidePage (3)",
+        "release Left (6)",
+        "apply GuidePage (4)",
+        "release Left (7)",
+        "apply GuidePage (5)",
+        "release Left (8)",
+        "press Escape",
+        "release Escape",
+        "verify state (4)",
+    ]);
+
     // Release between clicks, allowing Bevy's InputPlugin to clear edge flags.
-    if matches!(frame, 21 | 41 | 61 | 81 | 101 | 121 | 141 | 161) {
-        world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left);
-    }
-    if frame == 10 {
-        let mut windows = world.query::<&mut Window>();
-        windows
-            .single_mut(world)
-            .unwrap()
-            .resolution
-            .set(640., 480.);
-    }
-    match frame {
-        20 => click(world, SessionAction::OpenGuide),
-        30 => {
-            assert_eq!(
+
+    match stage {
+        "await compact camera" => {
+            await_condition!(
+                flow,
+                world
+                    .query_filtered::<&Camera, With<MapCamera>>()
+                    .iter(world)
+                    .any(|c| c
+                        .logical_viewport_size()
+                        .is_some_and(|v| v.as_uvec2() == UVec2::new(640, 480)))
+            );
+        }
+        "resize window" => {
+            let mut windows = world.query::<&mut Window>();
+            windows
+                .single_mut(world)
+                .unwrap()
+                .resolution
+                .set(640., 480.);
+        }
+        "apply OpenGuide" => await_click!(flow, world, SessionAction::OpenGuide),
+        "release Left" | "release Left (2)" | "release Left (3)" | "release Left (4)"
+        | "release Left (6)" | "release Left (7)" | "release Left (8)" => {
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+        }
+        "capture guide compact" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Guide
             );
@@ -77,35 +131,50 @@ fn drive(world: &mut World) {
                     "/tmp/mini-metro-guide-compact.png",
                 )));
         }
-        40 => click(world, SessionAction::GuidePage(true)),
-        50 => assert_eq!(world.resource::<Guide>().page, 1),
-        60 => click(world, SessionAction::GuidePage(false)),
-        70 => assert_eq!(world.resource::<Guide>().page, 0),
-        80 => click(world, SessionAction::CloseGuide),
-        90 => {
-            assert_eq!(*world.resource::<State<GameState>>().get(), GameState::Menu);
+        "apply GuidePage"
+        | "apply GuidePage (3)"
+        | "apply GuidePage (4)"
+        | "apply GuidePage (5)" => await_click!(flow, world, SessionAction::GuidePage(true)),
+        "verify state" => await_equal!(flow, world.resource::<Guide>().page, 1),
+        "apply GuidePage (2)" => await_click!(flow, world, SessionAction::GuidePage(false)),
+        "verify state (2)" => await_equal!(flow, world.resource::<Guide>().page, 0),
+        "apply CloseGuide" => await_click!(flow, world, SessionAction::CloseGuide),
+        "apply NewGame" => {
+            await_equal!(
+                flow,
+                *world.resource::<State<GameState>>().get(),
+                GameState::Menu
+            );
             world.write_message(SessionAction::NewGame);
         }
-        100 => world
+        "press KeyH" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyH),
-        101 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::KeyH),
-        110 => {
-            assert_eq!(
+        "release Left (5)" => {
+            {
+                world
+                    .resource_mut::<ButtonInput<MouseButton>>()
+                    .release(MouseButton::Left);
+            }
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::KeyH)
+        }
+        "verify state (3)" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Guide
             );
             world.resource_mut::<Scenario>().frozen = world.resource::<GameClock>().elapsed;
         }
-        120 | 140 | 160 => click(world, SessionAction::GuidePage(true)),
-        180 => {
-            assert_eq!(
+        "press Escape" => {
+            await_equal!(
+                flow,
                 world.resource::<GameClock>().elapsed,
                 world.resource::<Scenario>().frozen
             );
-            assert_eq!(world.resource::<Guide>().page, 3);
+            await_equal!(flow, world.resource::<Guide>().page, 3);
             world
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(artifacts::path(
@@ -115,20 +184,25 @@ fn drive(world: &mut World) {
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Escape);
         }
-        182 => world
+        "release Escape" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::Escape),
-        195 => {
-            assert_eq!(
+        "verify state (4)" => {
+            await_equal!(
+                flow,
                 *world.resource::<State<GameState>>().get(),
                 GameState::Playing
             );
-            assert!(world.resource::<GameClock>().elapsed > world.resource::<Scenario>().frozen);
+            await_condition!(
+                flow,
+                world.resource::<GameClock>().elapsed > world.resource::<Scenario>().frozen
+            );
             println!(
                 "Verified guide menu entry, rendered page navigation, frozen live city, Escape return and resumed clock"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

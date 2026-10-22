@@ -1,6 +1,9 @@
 //! Actual offscreen GPU frames, native GIF export, decoding and clean restart.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     asset::RenderAssetUsages,
     input::InputSystems,
@@ -25,11 +28,8 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: usize,
-    stage: usize,
     stations: Vec<Entity>,
     frozen: f32,
-    finished_at: usize,
     history_count: usize,
 }
 fn main() {
@@ -38,8 +38,9 @@ fn main() {
         "Use an isolated export directory"
     );
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
-        .insert_resource(SessionStatus { started: true })
+        .insert_resource(SessionStatus { started: false })
         .insert_resource(AudioSettings {
             enabled: false,
             ..default()
@@ -48,7 +49,10 @@ fn main() {
             std::time::Duration::from_millis(50),
         ))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(
+            PreUpdate,
+            drive.after(InputSystems).run_if(scenario::initialized),
+        )
         .run();
 }
 fn verify(path: &std::path::Path) {
@@ -148,80 +152,103 @@ fn click_export(world: &mut World) {
         .press(MouseButton::Left);
 }
 fn drive(world: &mut World) {
-    world.resource_mut::<Scenario>().frame += 1;
-    let frame = world.resource::<Scenario>().frame;
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
     let keyboard = std::env::args().any(|arg| arg == "--keyboard");
-    assert!(
-        frame < 2000,
-        "Timelapse smoke timed out at stage {}",
-        world.resource::<Scenario>().stage
-    );
-    if frame == 5 {
-        world.resource_mut::<PassengerDemand>().enabled = false;
-        *world.resource_mut::<Terrain>() = default();
-        let old = world
-            .query_filtered::<Entity, With<Station>>()
-            .iter(world)
-            .collect::<Vec<_>>();
-        for entity in old {
-            world.despawn(entity);
+    let state = *world.resource::<State<GameState>>().get();
+    match flow.step(&[
+        "configure recorded city",
+        "await first map frame",
+        "await second map frame",
+        "await night map frame",
+        "request export",
+        "release export input",
+        "await export completion",
+        "verify clean restart",
+    ]) {
+        "configure recorded city" => {
+            world.resource_mut::<PassengerDemand>().enabled = false;
+            *world.resource_mut::<Terrain>() = default();
+            let old = world
+                .query_filtered::<Entity, With<Station>>()
+                .iter(world)
+                .collect::<Vec<_>>();
+            for entity in old {
+                world.despawn(entity);
+            }
+            let stations = [
+                (
+                    mini_metro::game::stations::Shape::Circle,
+                    Vec2::new(-220., 80.),
+                ),
+                (
+                    mini_metro::game::stations::Shape::Square,
+                    Vec2::new(0., 80.),
+                ),
+            ]
+            .map(|(shape, position)| world.spawn(Station { shape, position }).id())
+            .to_vec();
+            world.resource_mut::<Network>().lines[0].stops = stations.clone();
+            world.resource_mut::<Scenario>().stations = stations;
+
+            world.resource_mut::<SessionStatus>().started = true;
         }
-        let stations = [
-            (
-                mini_metro::game::stations::Shape::Circle,
-                Vec2::new(-220., 80.),
-            ),
-            (
-                mini_metro::game::stations::Shape::Square,
-                Vec2::new(0., 80.),
-            ),
-        ]
-        .map(|(shape, position)| world.spawn(Station { shape, position }).id())
-        .to_vec();
-        world.resource_mut::<Network>().lines[0].stops = stations.clone();
-        world.resource_mut::<Scenario>().stations = stations;
-    }
-    match world.resource::<Scenario>().stage {
-        0 if world.resource::<Timelapse>().frame_count() >= 1 && frame > 30 => {
+        "await first map frame" => {
+            await_condition!(
+                flow,
+                world.resource::<Timelapse>().frame_count() >= 1
+                    && world.resource::<Timelapse>().pending_work() == 0
+            );
             let station = world
                 .spawn(Station {
                     shape: mini_metro::game::stations::Shape::Triangle,
-                    position: Vec2::new(220., -100.),
+                    position: Vec2::new(220.0, -100.0),
                 })
                 .id();
             world.resource_mut::<Scenario>().stations.push(station);
             world.resource_mut::<Network>().lines[0].stops.push(station);
-            world.resource_mut::<GameClock>().elapsed = 13.;
-            world.resource_mut::<Scenario>().stage = 1;
+            world.resource_mut::<GameClock>().elapsed = 13.0;
         }
-        1 if world.resource::<Timelapse>().frame_count() >= 2 => {
+        "await second map frame" => {
+            await_condition!(
+                flow,
+                world.resource::<Timelapse>().frame_count() >= 2
+                    && world.resource::<Timelapse>().pending_work() == 0
+            );
             world.resource_mut::<Appearance>().night = true;
             let station = world
                 .spawn(Station {
                     shape: mini_metro::game::stations::Shape::Star,
-                    position: Vec2::new(-200., -120.),
+                    position: Vec2::new(-200.0, -120.0),
                 })
                 .id();
             let circle = world.resource::<Scenario>().stations[0];
             world.resource_mut::<Network>().lines[1].stops = vec![circle, station];
-            world.resource_mut::<GameClock>().elapsed = 26.;
-            world.resource_mut::<Scenario>().stage = 2;
+            world.resource_mut::<GameClock>().elapsed = 26.0;
         }
-        2 if world.resource::<Timelapse>().frame_count() >= 3 => {
+        "await night map frame" => {
+            await_condition!(
+                flow,
+                world.resource::<Timelapse>().frame_count() >= 3
+                    && world.resource::<Timelapse>().pending_work() == 0
+            );
             if !keyboard {
                 world.write_message(SessionAction::Pause);
             }
-            world.resource_mut::<Scenario>().stage = 3;
         }
-        3 if keyboard || *world.resource::<State<GameState>>().get() == GameState::Paused => {
-            // Wait until the new pause controls have been built and transformed.
-            if !keyboard
-                && !world
-                    .query::<&mini_metro::presentation::interaction::UiButton>()
-                    .iter(world)
-                    .any(|button| button.action == SessionAction::ExportTimelapse)
-            {
-                return;
+        "request export" => {
+            if !keyboard {
+                await_equal!(flow, state, GameState::Paused);
+                await_condition!(
+                    flow,
+                    world
+                        .query::<&mini_metro::presentation::interaction::UiButton>()
+                        .iter(world)
+                        .any(|b| b.action == SessionAction::ExportTimelapse)
+                );
             }
             world.resource_mut::<Scenario>().frozen = world.resource::<GameClock>().elapsed;
             world.resource_mut::<Scenario>().history_count =
@@ -233,15 +260,24 @@ fn drive(world: &mut World) {
             } else {
                 click_export(world);
             }
-            world.resource_mut::<Scenario>().stage = 4;
         }
-        4 => {
+        "release export input" => {
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .release(MouseButton::Left);
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .release(KeyCode::F11);
+        }
+        "await export completion" => {
+            assert_eq!(
+                state,
+                if keyboard {
+                    GameState::Playing
+                } else {
+                    GameState::Paused
+                }
+            );
             if keyboard {
                 assert!(
                     world.resource::<GameClock>().elapsed > world.resource::<Scenario>().frozen
@@ -252,50 +288,52 @@ fn drive(world: &mut World) {
                     world.resource::<Scenario>().frozen
                 );
             }
-            assert_eq!(
-                *world.resource::<State<GameState>>().get(),
-                if keyboard {
-                    GameState::Playing
-                } else {
-                    GameState::Paused
-                }
-            );
             let failed = world
                 .resource::<Photo>()
                 .notice
                 .as_ref()
-                .is_some_and(|message| message.starts_with("Falha ao salvar animação:"));
-            if std::env::args().any(|arg| arg == "--expect-failure") && failed {
+                .is_some_and(|n| n.starts_with("Falha ao salvar animação:"));
+            if std::env::args().any(|a| a == "--expect-failure") {
+                await_condition!(flow, failed);
                 assert!(world.resource::<Timelapse>().last_path.is_none());
                 assert!(world.resource::<Timelapse>().frame_count() >= 3);
                 assert!(!world.resource::<Timelapse>().is_exporting());
-                println!(
-                    "Verified failed GIF export preserves the paused session and recorded history"
-                );
+                println!("Verified failed GIF export preserves play/pause and recorded history");
                 world.write_message(bevy::app::AppExit::Success);
-            } else if let Some(path) = world.resource::<Timelapse>().last_path.clone() {
-                assert_eq!(
-                    world.resource::<Timelapse>().frame_count(),
-                    world.resource::<Scenario>().history_count,
-                    "Export must not alter the automatic recording cadence"
-                );
-                verify(&path);
-                world.write_message(SessionAction::NewGame);
-                world.resource_mut::<Scenario>().finished_at = frame;
-                world.resource_mut::<Scenario>().stage = 5;
+                return;
             }
-        }
-        5 if frame >= world.resource::<Scenario>().finished_at + 3 => {
-            assert_eq!(world.resource::<Timelapse>().frame_count(), 0);
+            let Some(path) = world.resource::<Timelapse>().last_path.clone() else {
+                return;
+            };
             assert_eq!(
-                *world.resource::<State<GameState>>().get(),
-                GameState::Playing
+                world.resource::<Timelapse>().frame_count(),
+                world.resource::<Scenario>().history_count,
+                "Export changed recording cadence"
             );
+            verify(&path);
+            world.write_message(SessionAction::NewGame);
+        }
+        "verify clean restart" => {
+            await_equal!(flow, state, GameState::Playing);
+            await_condition!(
+                flow,
+                world
+                    .resource::<Network>()
+                    .lines
+                    .iter()
+                    .all(|l| l.stops.is_empty())
+            );
+            assert!(
+                world.resource::<GameClock>().elapsed < 0.5,
+                "Restart was not observed before the first new recording"
+            );
+            assert_eq!(world.resource::<Timelapse>().frame_count(), 0);
             println!(
-                "Verified GPU recording, network changes, GIF decoding, day/night, hidden HUD, export through button/F11, preserved play/pause and clean restart"
+                "Verified GPU recording, network changes, GIF decoding, day/night, hidden HUD, button/F11 export and clean restart"
             );
             world.write_message(bevy::app::AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }

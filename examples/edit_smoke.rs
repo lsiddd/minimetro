@@ -1,8 +1,12 @@
 //! Exercises the actual window-to-world input path and captures the resulting map.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
+    ecs::system::SystemParam,
     input::InputSystems,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
@@ -16,54 +20,101 @@ use mini_metro::{
     presentation::scene::MapCamera,
 };
 
+#[derive(SystemParam)]
+struct View<'w, 's> {
+    window: Single<'w, 's, &'static mut Window, With<PrimaryWindow>>,
+    camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<MapCamera>>,
+}
+
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(mini_metro::game::state::GameState::Playing)
         .insert_resource(CityGenerator::seeded(42))
-        .add_systems(PreUpdate, drive_pointer.after(InputSystems))
+        .add_systems(
+            PreUpdate,
+            drive_pointer.after(InputSystems).run_if(scenario::ready),
+        )
         .run();
 }
 
 fn drive_pointer(
-    mut frames: Local<u32>,
-    mut window: Single<&mut Window, With<PrimaryWindow>>,
-    camera: Single<(&Camera, &GlobalTransform), With<MapCamera>>,
+    mut flow: ResMut<scenario::Flow>,
+    view: View,
     stations: Query<(Entity, &Station)>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
-    network: Res<Network>,
+    model: (
+        Res<Network>,
+        Res<mini_metro::presentation::input::PointerState>,
+    ),
     mut commands: Commands,
 ) {
-    *frames += 1;
+    let View { mut window, camera } = view;
+    let (network, pointer) = model;
+    let stage = flow.step(&[
+        "begin route",
+        "extend to middle",
+        "extend to end",
+        "release route",
+        "capture committed route",
+    ]);
     let mut stations: Vec<_> = stations.iter().collect();
     stations.sort_by_key(|(e, _)| e.to_bits());
-    if (10..=12).contains(&*frames) {
-        let (_, station) = stations[(*frames - 10) as usize];
+    await_equal!(flow, stations.len(), 3);
+    let target = match stage {
+        "begin route" => Some(0),
+        "extend to middle" => {
+            await_condition!(flow, pointer.draft.is_some());
+            Some(1)
+        }
+        "extend to end" => {
+            await_condition!(
+                flow,
+                pointer
+                    .draft
+                    .as_ref()
+                    .is_some_and(|d| d.route.stops.len() == 2)
+            );
+            Some(2)
+        }
+        "release route" => {
+            await_condition!(
+                flow,
+                pointer
+                    .draft
+                    .as_ref()
+                    .is_some_and(|d| d.route.stops.len() == 3)
+            );
+            mouse.release(MouseButton::Left);
+            None
+        }
+        "capture committed route" => {
+            await_equal!(
+                flow,
+                network.lines[0].stops,
+                stations.iter().map(|(e, _)| *e).collect::<Vec<_>>()
+            );
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(artifacts::path("mini-metro-stage2.png")))
+                .observe(verify_map);
+            None
+        }
+        _ => return,
+    };
+    if let Some(index) = target {
         let (camera, transform) = *camera;
         let p = camera
-            .world_to_viewport(transform, station.position.extend(0.0))
+            .world_to_viewport(transform, stations[index].1.position.extend(0.0))
             .expect("Project station");
-        // Inject logical input without requesting an OS cursor warp (unsupported on Wayland).
         let window = window.bypass_change_detection();
         window.focused = true;
         window.set_cursor_position(Some(p));
-        if *frames == 10 {
+        if stage == "begin route" {
             mouse.press(MouseButton::Left);
         }
     }
-    if *frames == 13 {
-        mouse.release(MouseButton::Left);
-    }
-    if *frames == 40 {
-        assert_eq!(
-            network.lines[0].stops,
-            stations.iter().map(|(e, _)| *e).collect::<Vec<_>>()
-        );
-        commands
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(artifacts::path("/tmp/mini-metro-stage2.png")))
-            .observe(verify_map);
-    }
-    assert!(*frames < 3000, "Input smoke test timed out");
+    flow.advance();
 }
 
 fn verify_map(capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>) {

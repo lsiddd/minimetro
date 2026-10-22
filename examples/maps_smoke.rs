@@ -1,13 +1,16 @@
 //! Exercises map selection, resume, restart, and terrain rendering in a real window.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use mini_metro::{
-    application::session::{SessionAction, SessionActionsSet},
+    application::session::SessionAction,
     game::{
         interchanges::{InstallInterchange, InterchangeStock},
         maps::{CityMap, MapSelection},
@@ -19,17 +22,60 @@ use mini_metro::{
 };
 fn main() {
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_secs_f64(0.05),
         ))
-        .add_systems(PreUpdate, navigate.after(bevy::input::InputSystems))
-        .add_systems(Update, scenario.after(SessionActionsSet))
+        .add_systems(
+            PreUpdate,
+            scenario
+                .after(bevy::input::InputSystems)
+                .run_if(scenario::ready),
+        )
         .run();
 }
-fn scenario(world: &mut World, mut frame: Local<u32>) {
-    *frame += 1;
-    match *frame {
-        5 if std::env::args().any(|arg| arg == "--compact") => {
+fn scenario(world: &mut World) {
+    world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));
+}
+
+fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
+    scenario::focus(world);
+    let stage = flow.step(&[
+        "resize viewport if requested",
+        "select London",
+        "capture city transition",
+        "capture London menu",
+        "start London",
+        "verify London rules",
+        "return to map menu",
+        "press previous city key",
+        "release previous city key",
+        "verify procedural selection",
+        "press next city key",
+        "release next city key",
+        "select Paris",
+        "click previous city",
+        "release previous city click",
+        "click next city",
+        "release next city click",
+        "verify Paris selection",
+        "resume London",
+        "return from London",
+        "capture Paris menu",
+        "start Paris",
+        "verify Paris rules and seed pressure",
+        "capture fidgeting queue",
+        "install interchange",
+        "verify expanded queue",
+        "finish",
+    ]);
+
+    if stage == "resize viewport if requested" && !std::env::args().any(|a| a == "--compact") {
+        flow.advance();
+        return;
+    }
+    match stage {
+        "resize viewport if requested" if std::env::args().any(|arg| arg == "--compact") => {
             let dpi = world
                 .query::<&Window>()
                 .single(world)
@@ -44,20 +90,29 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
                 ..default()
             });
         }
-        15 => {
+        "select London" | "select Paris" => {
             world.write_message(SessionAction::NextMap);
         }
-        17 => capture(world, "/tmp/mini-metro-city-transition.png"),
-        25 => {
-            assert_eq!(world.resource::<MapSelection>().selected, CityMap::London);
+        "capture city transition" => capture(world, "/tmp/mini-metro-city-transition.png"),
+        "capture London menu" => {
+            await_equal!(
+                flow,
+                world.resource::<MapSelection>().selected,
+                CityMap::London
+            );
             capture(world, "/tmp/mini-metro-map-menu.png");
         }
-        35 => {
+        "start London" | "start Paris" => {
             world.write_message(SessionAction::NewGame);
         }
-        50 => {
-            assert_eq!(world.resource::<MapSelection>().active, CityMap::London);
-            assert_eq!(
+        "verify London rules" => {
+            await_equal!(
+                flow,
+                world.resource::<MapSelection>().active,
+                CityMap::London
+            );
+            await_equal!(
+                flow,
                 world
                     .resource::<Terrain>()
                     .river
@@ -66,8 +121,9 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
                     .half_width,
                 18.
             );
-            assert_eq!(world.resource::<TunnelBudget>().total, 3);
-            assert!(
+            await_equal!(flow, world.resource::<TunnelBudget>().total, 3);
+            await_condition!(
+                flow,
                 world
                     .query::<&StationQueue>()
                     .iter(world)
@@ -76,32 +132,90 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
             world.resource_mut::<PassengerDemand>().enabled = false;
             capture(world, "/tmp/mini-metro-london.png");
         }
-        65 => {
+        "return to map menu" => {
             world.write_message(SessionAction::Menu);
         }
-        72 => {
-            assert_eq!(
+        "press previous city key" => world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowLeft),
+        "release previous city key" => world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ArrowLeft),
+        "verify procedural selection" => {
+            await_equal!(
+                flow,
                 world.resource::<MapSelection>().selected,
                 CityMap::Procedural
             );
-            assert_eq!(world.resource::<MapSelection>().active, CityMap::London);
+            await_equal!(
+                flow,
+                world.resource::<MapSelection>().active,
+                CityMap::London
+            );
         }
-        82 => {
-            assert_eq!(world.resource::<MapSelection>().selected, CityMap::Paris);
-            assert_eq!(world.resource::<MapSelection>().active, CityMap::London);
+        "press next city key" => world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowRight),
+        "release next city key" => world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ArrowRight),
+        "click previous city" | "click next city" => {
+            let action = if stage == "click previous city" {
+                SessionAction::PreviousMap
+            } else {
+                SessionAction::NextMap
+            };
+            let position = world
+                .query::<(
+                    &mini_metro::presentation::interaction::UiButton,
+                    &GlobalTransform,
+                )>()
+                .iter(world)
+                .find(|(button, _)| button.action == action && button.size.x < 60.)
+                .unwrap()
+                .1
+                .translation();
+            let mut cameras=world.query_filtered::<(&Camera,&GlobalTransform),With<mini_metro::presentation::scene::MapCamera>>();
+            let (camera, transform) = cameras.single(world).unwrap();
+            let screen = camera.world_to_viewport(transform, position).unwrap();
+            world
+                .query::<&mut Window>()
+                .single_mut(world)
+                .unwrap()
+                .set_cursor_position(Some(screen));
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
         }
-        75 => {
-            world.write_message(SessionAction::NextMap);
+        "release previous city click" | "release next city click" => world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left),
+        "verify Paris selection" => {
+            await_equal!(
+                flow,
+                world.resource::<MapSelection>().selected,
+                CityMap::Paris
+            );
+            await_equal!(
+                flow,
+                world.resource::<MapSelection>().active,
+                CityMap::London
+            );
         }
-        85 => {
+        "resume London" => {
             world.write_message(SessionAction::Resume);
         }
-        95 => {
-            assert_eq!(world.resource::<MapSelection>().active, CityMap::London);
+        "return from London" => {
+            await_equal!(
+                flow,
+                world.resource::<MapSelection>().active,
+                CityMap::London
+            );
             world.write_message(SessionAction::Menu);
         }
-        100 => {
-            assert!(
+        "capture Paris menu" => {
+            await_condition!(
+                flow,
                 world
                     .query::<&Text2d>()
                     .iter(world)
@@ -109,12 +223,14 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
             );
             capture(world, "/tmp/mini-metro-paris-menu.png");
         }
-        105 => {
-            world.write_message(SessionAction::NewGame);
-        }
-        120 => {
-            assert_eq!(world.resource::<MapSelection>().active, CityMap::Paris);
-            assert_eq!(
+        "verify Paris rules and seed pressure" => {
+            await_equal!(
+                flow,
+                world.resource::<MapSelection>().active,
+                CityMap::Paris
+            );
+            await_equal!(
+                flow,
                 world
                     .resource::<Terrain>()
                     .river
@@ -123,8 +239,9 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
                     .half_width,
                 40.
             );
-            assert_eq!(world.resource::<TunnelBudget>().total, 4);
-            assert!(
+            await_equal!(flow, world.resource::<TunnelBudget>().total, 4);
+            await_condition!(
+                flow,
                 world
                     .query::<&StationQueue>()
                     .iter(world)
@@ -145,8 +262,9 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
             world.resource_mut::<PassengerStats>().generated += 5;
             capture(world, "/tmp/mini-metro-paris.png");
         }
-        300 => {
-            assert!(
+        "capture fidgeting queue" => {
+            await_condition!(
+                flow,
                 world
                     .query::<&Overcrowding>()
                     .iter(world)
@@ -165,13 +283,15 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
                     parent.parent() == station && transform.rotation != Quat::IDENTITY
                 })
                 .count();
-            assert_eq!(
-                moving, 5,
+            await_equal!(
+                flow,
+                moving,
+                5,
                 "All five waiting symbols should fidget under pressure"
             );
             capture(world, "/tmp/mini-metro-paris-pressure.png");
         }
-        310 => {
+        "install interchange" => {
             let station = world
                 .query::<(Entity, &Overcrowding)>()
                 .iter(world)
@@ -181,8 +301,9 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
             world.resource_mut::<InterchangeStock>().total = 1;
             world.write_message(InstallInterchange(station));
         }
-        320 => {
-            assert!(
+        "verify expanded queue" => {
+            await_condition!(
+                flow,
                 world
                     .query::<&StationQueue>()
                     .iter(world)
@@ -194,7 +315,8 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
                 .find(|(_, q)| q.capacity == 18)
                 .unwrap()
                 .0;
-            assert!(
+            await_condition!(
+                flow,
                 world
                     .query::<(&ChildOf, &Transform)>()
                     .iter(world)
@@ -202,14 +324,15 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
                     .all(|(_, transform)| transform.rotation == Quat::IDENTITY)
             );
         }
-        350 => {
+        "finish" => {
             println!(
                 "Verified map selection/resume, city-specific menu text, Paris four-place platforms and four tunnels, five-person pressure, and eighteen-place integration"
             );
             world.write_message(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
+    flow.advance();
 }
 fn capture(world: &mut World, path: &'static str) {
     let probes = if path.contains("menu") {
@@ -300,54 +423,4 @@ fn capture(world: &mut World, path: &'static str) {
                 .save(artifacts::path(&output))
                 .unwrap();
         });
-}
-
-fn navigate(world: &mut World, mut frame: Local<u32>) {
-    *frame += 1;
-    match *frame {
-        70 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::ArrowLeft),
-        71 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::ArrowLeft),
-        73 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::ArrowRight),
-        74 => world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .release(KeyCode::ArrowRight),
-        78 | 80 => {
-            let action = if *frame == 78 {
-                SessionAction::PreviousMap
-            } else {
-                SessionAction::NextMap
-            };
-            let position = world
-                .query::<(
-                    &mini_metro::presentation::interaction::UiButton,
-                    &GlobalTransform,
-                )>()
-                .iter(world)
-                .find(|(button, _)| button.action == action && button.size.x < 60.)
-                .unwrap()
-                .1
-                .translation();
-            let mut cameras=world.query_filtered::<(&Camera,&GlobalTransform),With<mini_metro::presentation::scene::MapCamera>>();
-            let (camera, transform) = cameras.single(world).unwrap();
-            let screen = camera.world_to_viewport(transform, position).unwrap();
-            world
-                .query::<&mut Window>()
-                .single_mut(world)
-                .unwrap()
-                .set_cursor_position(Some(screen));
-            world
-                .resource_mut::<ButtonInput<MouseButton>>()
-                .press(MouseButton::Left);
-        }
-        79 | 81 => world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .release(MouseButton::Left),
-        _ => {}
-    }
 }

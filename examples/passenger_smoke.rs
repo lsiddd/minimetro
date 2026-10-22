@@ -1,6 +1,9 @@
 //! End-to-end capacity, rendered queue and two-line transfer scenario.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -20,7 +23,6 @@ use std::time::Duration;
 
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     origin: Option<Entity>,
     image_verified: bool,
 }
@@ -30,6 +32,7 @@ struct Scene<'w, 's> {
     network: ResMut<'w, Network>,
     stations: Query<'w, 's, (Entity, &'static Station, &'static mut StationQueue)>,
     trains: Query<'w, 's, &'static Onboard>,
+    glyphs: Query<'w, 's, (&'static ChildOf, &'static Transform)>,
     stats: ResMut<'w, PassengerStats>,
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<MapCamera>>,
     window: Single<'w, 's, &'static Window>,
@@ -38,6 +41,7 @@ fn main() {
     let mut demand = PassengerDemand::seeded(42);
     demand.enabled = false;
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(mini_metro::game::state::GameState::Playing)
         .insert_resource(CityGenerator::seeded(42))
         .insert_resource(demand)
@@ -45,17 +49,23 @@ fn main() {
             1.0 / 60.0,
         )))
         .init_resource::<Scenario>()
-        .add_systems(Update, run_scenario)
+        .add_systems(Update, run_scenario.run_if(scenario::ready))
         .run();
 }
 fn run_scenario(
     mut scenario: ResMut<Scenario>,
+    mut flow: ResMut<scenario::Flow>,
     mut scene: Scene,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
-    scenario.frame += 1;
-    if scenario.frame == 5 {
+    let stage = flow.step(&[
+        "seed transfer journey",
+        "capture full train and remaining queue",
+        "await all deliveries",
+    ]);
+    if stage == "seed transfer journey" {
+        await_equal!(flow, scene.stations.iter().count(), 3);
         let id = |shape| {
             scene
                 .stations
@@ -79,7 +89,26 @@ fn run_scenario(
             .extend([Passenger::new(Shape::Square); 8]);
         scene.stats.generated = 8;
     }
-    if scenario.frame == 180 {
+    if stage == "capture full train and remaining queue" {
+        await_condition!(
+            flow,
+            scene
+                .glyphs
+                .iter()
+                .any(|(parent, t)| Some(parent.parent()) == scenario.origin
+                    && t.translation.x == 24.0
+                    && t.translation.y == 8.0
+                    && t.scale.x >= 6.39)
+        );
+        await_equal!(
+            flow,
+            scene
+                .trains
+                .iter()
+                .map(|t| t.passengers.len())
+                .sum::<usize>(),
+            6
+        );
         assert_eq!(
             scene
                 .trains
@@ -119,7 +148,8 @@ fn run_scenario(
             },
         );
     }
-    if scenario.frame > 180 && scene.stats.delivered == 8 && scenario.image_verified {
+    if stage == "await all deliveries" {
+        await_condition!(flow, scene.stats.delivered == 8 && scenario.image_verified);
         assert!(scene.trains.iter().all(|t| t.passengers.is_empty()));
         assert!(
             scene
@@ -132,8 +162,5 @@ fn run_scenario(
         );
         exit.write(AppExit::Success);
     }
-    assert!(
-        scenario.frame < 3600,
-        "Passenger transfer scenario did not complete"
-    );
+    flow.advance();
 }

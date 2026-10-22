@@ -1,6 +1,9 @@
 //! Native gallery, weekly integration choice, drag installation and live shape change.
 #[path = "support/artifacts.rs"]
 mod artifacts;
+#[macro_use]
+#[path = "support/scenario.rs"]
+mod scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -24,7 +27,6 @@ use mini_metro::{
 use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
-    frame: u32,
     captures: usize,
     origin: Option<Entity>,
     extra: Option<Entity>,
@@ -44,6 +46,7 @@ struct Scene<'w, 's> {
             &'static mut Overcrowding,
         ),
     >,
+    visuals: Query<'w, 's, &'static Transform, With<Station>>,
     installed: Query<'w, 's, Entity, With<Interchange>>,
     clock: ResMut<'w, GameClock>,
     weekly: Res<'w, WeeklyProgress>,
@@ -57,6 +60,7 @@ fn main() {
     let mut demand = PassengerDemand::seeded(6);
     demand.enabled = false;
     mini_metro::build_app()
+        .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(Terrain::default())
@@ -66,7 +70,7 @@ fn main() {
             1.0 / 60.0,
         )))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems))
+        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
 }
 fn point(scene: &mut Scene, p: Vec2) {
@@ -145,12 +149,32 @@ fn drive(
     mut scene: Scene,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
+    mut flow: ResMut<scenario::Flow>,
 ) {
-    scenario.frame += 1;
+    scene.window.bypass_change_detection().focused = true;
+    let stage = flow.step(&[
+        "configure city",
+        "apply fixture change",
+        "capture special shapes",
+        "advance game clock",
+        "apply ChooseUpgrade",
+        "release Left",
+        "verify passengers",
+        "apply PlaceInterchange",
+        "aim pointer",
+        "release Left (2)",
+        "verify state",
+        "apply fixture change (2)",
+        "capture interchange",
+        "apply fixture change (3)",
+        "capture shape change",
+        "verify passengers (2)",
+    ]);
+
     let origin = Vec2::new(-360.0, 120.0);
     let extra = Vec2::new(0.0, 260.0);
-    match scenario.frame {
-        5 => {
+    match stage {
+        "configure city" => {
             for (e, _, _, _) in &scene.stations {
                 commands.entity(e).despawn();
             }
@@ -166,7 +190,7 @@ fn drive(
                 position: extra,
             });
         }
-        10 => {
+        "apply fixture change" => {
             let ids: Vec<_> = scene
                 .stations
                 .iter()
@@ -192,8 +216,9 @@ fn drive(
             }
             scene.stats.generated = 10;
         }
-        60 => {
-            assert_eq!(scene.stations.iter().count(), 11);
+        "capture special shapes" => {
+            await_condition!(flow, scene.visuals.iter().all(|t| t.scale.x >= 0.999));
+            await_equal!(flow, scene.stations.iter().count(), 11);
             let centers = scene
                 .stations
                 .iter()
@@ -206,9 +231,9 @@ fn drive(
                 vec![(screen(&scene, extra + Vec2::new(13.0, 0.0)), true)],
             );
         }
-        70 => scene.clock.elapsed = WEEK_SECONDS - 0.001,
-        100 => {
-            assert_eq!(*scene.state.get(), GameState::Upgrade);
+        "advance game clock" => scene.clock.elapsed = WEEK_SECONDS - 0.001,
+        "apply ChooseUpgrade" => {
+            await_equal!(flow, *scene.state.get(), GameState::Upgrade);
             let i = scene
                 .weekly
                 .offers
@@ -216,12 +241,12 @@ fn drive(
                 .iter()
                 .position(|u| *u == Upgrade::Interchange)
                 .unwrap();
-            click(&mut scene, SessionAction::ChooseUpgrade(i));
+            await_scene_click!(flow, scene, SessionAction::ChooseUpgrade(i));
         }
-        101 | 122 => scene.mouse.release(MouseButton::Left),
-        115 => {
-            assert_eq!(scene.stock.total, 1);
-            assert_eq!(scene.usage.free, 1);
+        "release Left" | "release Left (2)" => scene.mouse.release(MouseButton::Left),
+        "verify passengers" => {
+            await_equal!(flow, scene.stock.total, 1);
+            await_equal!(flow, scene.usage.free, 1);
             let (_, _, mut queue, mut pressure) =
                 scene.stations.get_mut(scenario.origin.unwrap()).unwrap();
             queue
@@ -230,12 +255,15 @@ fn drive(
             pressure.seconds = 8.0;
             scene.stats.generated += 9;
         }
-        120 => click(&mut scene, SessionAction::PlaceInterchange),
-        121 => point(&mut scene, origin),
-        135 => {
-            assert!(scene.installed.contains(scenario.origin.unwrap()));
-            assert_eq!(scene.usage.free, 0);
-            assert_eq!(
+        "apply PlaceInterchange" => {
+            await_scene_click!(flow, scene, SessionAction::PlaceInterchange)
+        }
+        "aim pointer" => point(&mut scene, origin),
+        "verify state" => {
+            await_condition!(flow, scene.installed.contains(scenario.origin.unwrap()));
+            await_equal!(flow, scene.usage.free, 0);
+            await_equal!(
+                flow,
                 scene
                     .stations
                     .get(scenario.origin.unwrap())
@@ -245,7 +273,7 @@ fn drive(
                 18
             );
         }
-        140 => {
+        "apply fixture change (2)" => {
             let other = scene
                 .stations
                 .iter()
@@ -255,11 +283,11 @@ fn drive(
             commands.write_message(InstallInterchange(other));
             commands.write_message(InstallInterchange(scenario.origin.unwrap()));
         }
-        160 => {
-            assert_eq!(scene.installed.iter().count(), 1);
+        "capture interchange" => {
+            await_equal!(flow, scene.installed.iter().count(), 1);
             let (_, _, queue, pressure) = scene.stations.get(scenario.origin.unwrap()).unwrap();
-            assert_eq!(queue.passengers.len(), 10);
-            assert!(pressure.seconds < 8.0);
+            await_equal!(flow, queue.passengers.len(), 10);
+            await_condition!(flow, pressure.seconds < 8.0);
             capture(
                 &mut commands,
                 "/tmp/mini-metro-interchange.png",
@@ -267,7 +295,7 @@ fn drive(
                 vec![(screen(&scene, origin + Vec2::new(20.0, 0.0)), true)],
             );
         }
-        170 => {
+        "apply fixture change (3)" => {
             scene
                 .stations
                 .get_mut(scenario.extra.unwrap())
@@ -275,15 +303,16 @@ fn drive(
                 .1
                 .shape = Shape::Triangle
         }
-        195 => capture(
+        "capture shape change" => capture(
             &mut commands,
             "/tmp/mini-metro-shape-change.png",
             vec![screen(&scene, extra)],
             vec![(screen(&scene, extra + Vec2::new(13.0, 0.0)), false)],
         ),
-        220 => {
-            assert_eq!(scenario.captures, 3);
-            assert_eq!(
+        "verify passengers (2)" => {
+            await_equal!(flow, scenario.captures, 3);
+            await_equal!(
+                flow,
                 scene
                     .stations
                     .get(scenario.origin.unwrap())
@@ -298,7 +327,7 @@ fn drive(
             );
             exit.write(AppExit::Success);
         }
-        _ => {}
+        _ => return,
     }
-    assert!(scenario.frame < 500, "Integration scenario timed out");
+    flow.advance();
 }
