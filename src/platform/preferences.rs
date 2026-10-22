@@ -1,6 +1,6 @@
 //! Small versioned preference file, independent of the simulation and save games.
 use crate::application::settings::{Appearance, AudioSettings};
-use bevy::{ecs::system::SystemParam, prelude::*};
+use bevy::{app::AppExit, ecs::system::SystemParam, prelude::*};
 use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Values {
@@ -59,6 +59,7 @@ struct Store {
     reload: Option<Values>,
     retry_at: f64,
     reported: bool,
+    record_save_at: f64,
 }
 pub(crate) fn config_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("MINIMETRO_CONFIG_DIR").filter(|p| !p.is_empty()) {
@@ -83,6 +84,7 @@ impl Plugin for PreferencesPlugin {
     }
 }
 const RETRY_SECONDS: f64 = 5.;
+const RECORD_SAVE_SECONDS: f64 = 1.;
 
 #[derive(SystemParam)]
 struct Settings<'w> {
@@ -187,9 +189,11 @@ fn save(
     mut settings: Settings,
     mut commands: Commands,
     time: Res<Time<Real>>,
+    mut exits: MessageReader<AppExit>,
 ) {
     let now = time.elapsed_secs_f64();
-    if store.protected || now < store.retry_at {
+    let exiting = exits.read().next().is_some();
+    if store.protected || (!exiting && now < store.retry_at) {
         return;
     }
     if store.reload.is_some() {
@@ -203,6 +207,14 @@ fn save(
     if store.saved == Some(values) {
         return;
     }
+    let settings_unchanged = store.saved.is_some_and(|saved| {
+        saved.sound == values.sound
+            && saved.night == values.night
+            && saved.alternative_lines == values.alternative_lines
+    });
+    if !exiting && settings_unchanged && now < store.record_save_at {
+        return;
+    }
     let Some(path) = store.path.as_ref() else {
         return;
     };
@@ -211,6 +223,7 @@ fn save(
             store.saved = Some(values);
             store.retry_at = 0.;
             store.reported = false;
+            store.record_save_at = now + RECORD_SAVE_SECONDS;
         }
         Err(error) => report(
             &mut store,
@@ -335,6 +348,101 @@ mod tests {
         }
     }
     #[test]
+    fn frequent_records_are_coalesced_and_exit_flushes_the_latest_score() {
+        let directory = directory("coalesce");
+        let path = directory.join("preferences");
+        let mut app = fixture(path.clone());
+        app.update();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )));
+        for score in 1..=9 {
+            app.world_mut()
+                .resource_mut::<crate::game::records::Records>()
+                .0[0] = score;
+            app.update();
+            let saved = Values::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(saved.records.0[0], 0);
+        }
+        app.world_mut()
+            .resource_mut::<crate::game::records::Records>()
+            .0[0] = 10;
+        app.update();
+        assert_eq!(
+            Values::parse(&std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .records
+                .0[0],
+            10
+        );
+        app.world_mut()
+            .resource_mut::<crate::game::records::Records>()
+            .0[0] = 11;
+        app.update();
+        assert_eq!(
+            Values::parse(&std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .records
+                .0[0],
+            10
+        );
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        assert_eq!(
+            Values::parse(&std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .records
+                .0[0],
+            11
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn settings_changes_save_immediately_with_pending_records() {
+        let directory = directory("immediate-settings");
+        let path = directory.join("preferences");
+        let mut app = fixture(path.clone());
+        app.update();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(1)));
+        app.world_mut()
+            .resource_mut::<crate::game::records::Records>()
+            .0[0] = 123;
+        app.update();
+        assert_eq!(
+            Values::parse(&std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .records
+                .0[0],
+            0
+        );
+        app.world_mut().resource_mut::<Appearance>().night = true;
+        app.update();
+        let saved = Values::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(saved.night);
+        assert_eq!(saved.records.0[0], 123);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn exit_attempts_pending_io_even_during_the_retry_interval() {
+        let directory = directory("exit-retry");
+        let path = directory.join("preferences");
+        let mut app = fixture(path.clone());
+        app.update();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        app.world_mut().resource_mut::<AudioSettings>().enabled = false;
+        app.update();
+        std::fs::remove_dir(&path).unwrap();
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        assert!(
+            !Values::parse(&std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .sound
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
     fn changes_survive_a_new_app_and_unknown_files_remain_untouched() {
         let directory =
             std::env::temp_dir().join(format!("minimetro-preferences-{}", std::process::id()));
@@ -398,6 +506,54 @@ mod tests {
                 };
                 assert_eq!(Values::parse(&values.encode()), Some(values));
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual preference I/O timing"]
+    fn measure_record_update_io() {
+        use std::time::Instant;
+        for increasing_score in [false, true] {
+            let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("target")
+                .join(format!(
+                    "preferences-bench-{}-{increasing_score}",
+                    std::process::id()
+                ));
+            std::fs::create_dir_all(&directory).unwrap();
+            let mut app = fixture(directory.join("preferences"));
+            app.update();
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                1. / 60.,
+            )));
+            let mut writes = 0;
+            let mut previous = app.world().resource::<Store>().saved;
+            let mut times = Vec::new();
+            for score in 1..=600 {
+                if increasing_score {
+                    app.world_mut()
+                        .resource_mut::<crate::game::records::Records>()
+                        .0[0] = score;
+                }
+                let started = Instant::now();
+                app.update();
+                times.push(started.elapsed().as_nanos());
+                let saved = app.world().resource::<Store>().saved;
+                if saved != previous {
+                    writes += 1;
+                    previous = saved;
+                }
+            }
+            let total = times.iter().sum::<u128>();
+            times.sort_unstable();
+            eprintln!(
+                "increasing_score={increasing_score}: writes={writes}/600, total={:.2} ms, p50={:.2} us, p95={:.2} us, p99={:.2} us",
+                total as f64 / 1e6,
+                times[300] as f64 / 1e3,
+                times[570] as f64 / 1e3,
+                times[594] as f64 / 1e3
+            );
+            std::fs::remove_dir_all(directory).unwrap();
         }
     }
 }
