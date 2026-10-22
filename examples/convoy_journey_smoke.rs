@@ -1,0 +1,234 @@
+//! Passenger forecasts account for an actual four-carriage consist blocking departure.
+use bevy::{
+    app::AppExit,
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    time::TimeUpdateStrategy,
+};
+use mini_metro::{
+    audio::AudioSettings,
+    fleet::{Fleet, RollingStock, TrainTrail},
+    network::Network,
+    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+    rendering::MapCamera,
+    session::{SessionAction, SessionStatus},
+    simulation::{RailLeg, STATION_DWELL, Train},
+    state::{GameClock, GameState},
+    stations::{Shape, Station},
+    terrain::Terrain,
+    tracks::path_for,
+};
+#[derive(Resource, Default)]
+struct Scenario {
+    frame: usize,
+    follower: Option<Entity>,
+    alternative: Option<Entity>,
+    frozen: (f32, f32),
+    captures: usize,
+}
+fn main() {
+    mini_metro::build_app()
+        .insert_state(GameState::Playing)
+        .insert_resource(SessionStatus { started: true })
+        .insert_resource(AudioSettings {
+            enabled: false,
+            ..default()
+        })
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(0.05),
+        ))
+        .init_resource::<Scenario>()
+        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .run();
+}
+fn capture(world: &mut World) {
+    let entity = world.resource::<Scenario>().alternative.unwrap();
+    let position = world.get::<Transform>(entity).unwrap().translation;
+    let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
+    let (camera, global) = cameras.single(world).unwrap();
+    let point = camera.world_to_viewport(global, position).unwrap();
+    let mut windows = world.query::<&Window>();
+    let point = point * windows.single(world).unwrap().scale_factor();
+    world.spawn(Screenshot::primary_window()).observe(
+        move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
+            let mut dark = 0;
+            for y in point.y as u32 - 12..=point.y as u32 + 12 {
+                for x in point.x as u32 - 18..=point.x as u32 + 18 {
+                    let color = event.image.get_color_at(x, y).unwrap().to_srgba();
+                    if color.red < 0.4 && color.green < 0.4 && color.blue < 0.4 {
+                        dark += 1;
+                    }
+                }
+            }
+            assert!(dark > 10, "Alternative train did not render");
+            event
+                .image
+                .clone()
+                .try_into_dynamic()
+                .unwrap()
+                .save("/tmp/mini-metro-convoy-journey.png")
+                .unwrap();
+            scenario.captures += 1;
+        },
+    );
+}
+fn drive(world: &mut World) {
+    world.resource_mut::<Scenario>().frame += 1;
+    let frame = world.resource::<Scenario>().frame;
+    if frame > 20 {
+        let waiting: usize = world
+            .query::<&StationQueue>()
+            .iter(world)
+            .map(|queue| queue.passengers.len())
+            .sum();
+        let riding: usize = world
+            .query::<&Onboard>()
+            .iter(world)
+            .map(|onboard| onboard.passengers.len())
+            .sum();
+        assert_eq!(
+            world.resource::<PassengerStats>().delivered + (waiting + riding) as u64,
+            36
+        );
+    }
+    match frame {
+        20 => {
+            let old = world
+                .query_filtered::<Entity, With<Station>>()
+                .iter(world)
+                .collect::<Vec<_>>();
+            for entity in old {
+                world.despawn(entity);
+            }
+            *world.resource_mut::<Terrain>() = Terrain { river: None };
+            world.resource_mut::<PassengerDemand>().enabled = false;
+            world.resource_mut::<Fleet>().carriages = 4;
+            let ids = [
+                (Shape::Circle, Vec2::new(-130., -70.)),
+                (Shape::Triangle, Vec2::new(0., -70.)),
+                (Shape::Square, Vec2::new(130., -70.)),
+            ]
+            .map(|(shape, position)| world.spawn(Station { shape, position }).id());
+            for line in 0..2 {
+                world.resource_mut::<Network>().lines[line].stops = ids.to_vec();
+            }
+            let path = |world: &World, line, from, to| {
+                path_for(world.resource::<Network>(), line, from, to, |entity| {
+                    world.get::<Station>(entity).map(|station| station.position)
+                })
+                .unwrap()
+            };
+            let past = path(world, 0, ids[0], ids[1]);
+            let mut trail = TrainTrail::default();
+            for step in 0..=40 {
+                let (p, a) = past.sample(past.length * step as f32 / 40.);
+                trail.record(if step == 0 { 0. } else { past.length / 40. }, p, a);
+            }
+            let next = path(world, 0, ids[1], ids[2]);
+            let (p, a) = next.sample(0.);
+            world.spawn((
+                Train {
+                    line: 0,
+                    distance: 0.,
+                    direction: 1,
+                    dwell: STATION_DWELL,
+                },
+                RailLeg {
+                    from: ids[1],
+                    to: ids[2],
+                    path: next,
+                },
+                RollingStock { carriages: 4 },
+                Onboard {
+                    passengers: vec![Passenger::new(Shape::Square); 30],
+                    capacity: 30,
+                },
+                trail,
+                Transform::from_translation(p.extend(4.)).with_rotation(Quat::from_rotation_z(a)),
+                Visibility::default(),
+            ));
+            let mut vehicles = Vec::new();
+            for (line, dwell) in [(0, 0.), (1, 0.3)] {
+                let next = path(world, line, ids[0], ids[1]);
+                let (p, a) = next.sample(0.);
+                vehicles.push(
+                    world
+                        .spawn((
+                            Train {
+                                line,
+                                distance: 0.,
+                                direction: 1,
+                                dwell,
+                            },
+                            RailLeg {
+                                from: ids[0],
+                                to: ids[1],
+                                path: next,
+                            },
+                            Transform::from_translation(p.extend(4.))
+                                .with_rotation(Quat::from_rotation_z(a)),
+                            Visibility::default(),
+                        ))
+                        .id(),
+                );
+            }
+            world.resource_mut::<Scenario>().follower = Some(vehicles[0]);
+            world.resource_mut::<Scenario>().alternative = Some(vehicles[1]);
+            world
+                .get_mut::<StationQueue>(ids[0])
+                .unwrap()
+                .passengers
+                .extend([Passenger::new(Shape::Square); 6]);
+            world.resource_mut::<PassengerStats>().generated = 36;
+        }
+        24 => {
+            let follower = world.resource::<Scenario>().follower.unwrap();
+            let alternative = world.resource::<Scenario>().alternative.unwrap();
+            assert!(world.get::<Train>(follower).unwrap().distance < 0.001);
+            assert!(
+                world
+                    .get::<Onboard>(follower)
+                    .unwrap()
+                    .passengers
+                    .is_empty()
+            );
+            assert_eq!(
+                world.get::<Onboard>(alternative).unwrap().passengers.len(),
+                6
+            );
+        }
+        50 => capture(world),
+        55 => {
+            world.write_message(SessionAction::Pause);
+        }
+        60 => {
+            let entity = world.resource::<Scenario>().follower.unwrap();
+            world.resource_mut::<Scenario>().frozen = (
+                world.resource::<GameClock>().elapsed,
+                world.get::<Train>(entity).unwrap().distance,
+            );
+        }
+        70 => {
+            let entity = world.resource::<Scenario>().follower.unwrap();
+            assert_eq!(
+                (
+                    world.resource::<GameClock>().elapsed,
+                    world.get::<Train>(entity).unwrap().distance
+                ),
+                world.resource::<Scenario>().frozen
+            );
+        }
+        75 => {
+            world.write_message(SessionAction::Resume);
+        }
+        240 => {
+            assert_eq!(world.resource::<PassengerStats>().delivered, 36);
+            assert_eq!(world.resource::<Scenario>().captures, 1);
+            println!(
+                "Verified six passengers choose the available alternate line over a convoy-blocked locomotive, four carriage bodies, frozen pause, and all 36 deliveries without loss"
+            );
+            world.write_message(AppExit::Success);
+        }
+        _ => {}
+    }
+}

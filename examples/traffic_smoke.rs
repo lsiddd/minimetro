@@ -1,0 +1,241 @@
+//! Native train queue with coupled cars, station dwell, curves and real passengers.
+use bevy::{
+    app::AppExit,
+    input::InputSystems,
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    time::TimeUpdateStrategy,
+};
+use mini_metro::{
+    audio::AudioSettings,
+    fleet::{CARRIAGE_SPACING, Fleet, RollingStock, TrainTrail},
+    geometry::TrackPath,
+    network::Network,
+    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+    session::SessionStatus,
+    simulation::{RailLeg, Train},
+    state::{GameClock, GameState},
+    stations::{Shape, Station},
+    terrain::Terrain,
+    traffic::HEADWAY,
+};
+use std::time::Duration;
+#[derive(Resource, Default)]
+struct Scenario {
+    frame: u32,
+    ids: Vec<Entity>,
+    leader: Option<Entity>,
+    follower: Option<Entity>,
+    captures: usize,
+    paused_clock: f32,
+}
+fn main() {
+    mini_metro::build_app()
+        .insert_state(GameState::Playing)
+        .insert_resource(SessionStatus { started: true })
+        .insert_resource(AudioSettings {
+            enabled: false,
+            ..default()
+        })
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1. / 60.,
+        )))
+        .init_resource::<Scenario>()
+        .add_systems(PreUpdate, drive.after(InputSystems))
+        .run();
+}
+fn spawn_vehicle(
+    world: &mut World,
+    ids: &[Entity],
+    edge: (usize, usize),
+    distance: f32,
+    dwell: f32,
+    carriages: usize,
+    riders: usize,
+) -> Entity {
+    let (from, to) = edge;
+    let a = world.get::<Station>(ids[from]).unwrap().position;
+    let b = world.get::<Station>(ids[to]).unwrap().position;
+    let path = TrackPath::between(a, b);
+    let (position, angle) = path.sample(distance);
+    let mut trail = TrainTrail::default();
+    if from == 1 {
+        let start = world.get::<Station>(ids[0]).unwrap().position;
+        let previous = TrackPath::between(start, a);
+        for index in 0..=280 {
+            let (position, angle) = previous.sample(index as f32);
+            trail.record(if index == 0 { 0. } else { 1. }, position, angle);
+        }
+    } else {
+        for index in 0..=distance as usize {
+            let (position, angle) = path.sample(index as f32);
+            trail.record(if index == 0 { 0. } else { 1. }, position, angle);
+        }
+    }
+    world
+        .spawn((
+            Train {
+                line: 0,
+                distance,
+                direction: 1,
+                dwell,
+            },
+            RailLeg {
+                from: ids[from],
+                to: ids[to],
+                path,
+            },
+            RollingStock { carriages },
+            Onboard {
+                passengers: vec![Passenger::new(Shape::Square); riders],
+                capacity: 6 * (1 + carriages),
+            },
+            trail,
+            Transform::from_translation(position.extend(4.))
+                .with_rotation(Quat::from_rotation_z(angle)),
+            Visibility::default(),
+        ))
+        .id()
+}
+fn capture(world: &mut World, path: &'static str) {
+    world.spawn(Screenshot::primary_window()).observe(
+        move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
+            event
+                .image
+                .clone()
+                .try_into_dynamic()
+                .unwrap()
+                .save(path)
+                .unwrap();
+            scenario.captures += 1;
+        },
+    );
+}
+fn verify(world: &mut World) {
+    let scenario = world.resource::<Scenario>();
+    let (Some(leader), Some(follower)) = (scenario.leader, scenario.follower) else {
+        return;
+    };
+    let ids = &scenario.ids;
+    let arc = |entity| {
+        let train = world.get::<Train>(entity).unwrap();
+        let leg = world.get::<RailLeg>(entity).unwrap();
+        if train.direction != 1 {
+            return None;
+        }
+        if leg.from == ids[0] && leg.to == ids[1] {
+            Some(train.distance)
+        } else if leg.from == ids[1] && leg.to == ids[2] {
+            Some(280. + train.distance)
+        } else {
+            None
+        }
+    };
+    if let (Some(a), Some(b)) = (arc(leader), arc(follower)) {
+        assert!(
+            a - b >= HEADWAY + 2. * CARRIAGE_SPACING - 0.001,
+            "Train overtook or clipped a carriage: {a} - {b}"
+        );
+    }
+    let queued: usize = world
+        .query::<&StationQueue>()
+        .iter(world)
+        .map(|queue| queue.passengers.len())
+        .sum();
+    let riding: usize = world
+        .query::<&Onboard>()
+        .iter(world)
+        .map(|onboard| onboard.passengers.len())
+        .sum();
+    let stats = world.resource::<PassengerStats>();
+    assert_eq!(stats.generated, stats.delivered + (queued + riding) as u64);
+}
+fn drive(world: &mut World) {
+    world.resource_mut::<Scenario>().frame += 1;
+    let frame = world.resource::<Scenario>().frame;
+    if frame > 20 {
+        verify(world);
+    }
+    match frame {
+        20 => {
+            world.resource_mut::<PassengerDemand>().enabled = false;
+            let mut old = world.query_filtered::<Entity, Or<(With<Station>, With<Train>)>>();
+            let entities = old.iter(world).collect::<Vec<_>>();
+            for entity in entities {
+                world.despawn(entity);
+            }
+            *world.resource_mut::<Network>() = default();
+            *world.resource_mut::<Terrain>() = default();
+            world.resource_mut::<Fleet>().carriages = 2;
+            let ids = [
+                (Shape::Circle, Vec2::new(-280., -80.)),
+                (Shape::Triangle, Vec2::new(0., -80.)),
+                (Shape::Square, Vec2::new(180., 120.)),
+            ]
+            .map(|(shape, position)| world.spawn(Station { shape, position }).id());
+            world.resource_mut::<Network>().lines[0].stops = ids.to_vec();
+            let leader = spawn_vehicle(world, &ids, (1, 2), 0., 3., 2, 6);
+            let follower = spawn_vehicle(world, &ids, (0, 1), 140., 0., 0, 2);
+            world.resource_mut::<PassengerStats>().generated = 8;
+            let mut scenario = world.resource_mut::<Scenario>();
+            scenario.ids = ids.to_vec();
+            scenario.leader = Some(leader);
+            scenario.follower = Some(follower);
+        }
+        100 => {
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Space);
+        }
+        101 => {
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::Space);
+        }
+        110 => {
+            world.resource_mut::<Scenario>().paused_clock = world.resource::<GameClock>().elapsed;
+        }
+        130 => {
+            assert_eq!(
+                *world.resource::<State<GameState>>().get(),
+                GameState::Paused
+            );
+            assert_eq!(
+                world.resource::<GameClock>().elapsed,
+                world.resource::<Scenario>().paused_clock
+            );
+            let follower = world.resource::<Scenario>().follower.unwrap();
+            assert!(
+                (world.get::<Train>(follower).unwrap().distance
+                    - (280. - HEADWAY - 2. * CARRIAGE_SPACING))
+                    .abs()
+                    < 0.001
+            );
+            capture(world, "/tmp/mini-metro-traffic-queue.png");
+        }
+        140 => {
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Space);
+        }
+        141 => {
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::Space);
+        }
+        290 => {
+            let follower = world.resource::<Scenario>().follower.unwrap();
+            assert!(world.get::<Train>(follower).unwrap().distance > 200.);
+            capture(world, "/tmp/mini-metro-traffic-curve.png");
+        }
+        800 => {
+            assert_eq!(world.resource::<PassengerStats>().delivered, 8);
+            assert_eq!(world.resource::<Scenario>().captures, 2);
+            println!(
+                "Verified same-line following behind two carriages, station boundary spacing, pause/resume, curved consist history and all eight deliveries"
+            );
+            world.write_message(AppExit::Success);
+        }
+        _ => {}
+    }
+}

@@ -1,0 +1,554 @@
+//! Procedural station placement, independent of presentation and pointer input.
+use crate::terrain::Terrain;
+use bevy::prelude::*;
+
+use crate::{
+    growth::{GrowthScheduler, SpawnKind},
+    passengers::StationQueue,
+    random::Random,
+    state::Overcrowding,
+};
+
+pub const STATION_RADIUS: f32 = 14.0;
+pub const MIN_SPACING: f32 = 100.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Shape {
+    Circle,
+    Triangle,
+    Square,
+    Diamond,
+    Pentagon,
+    Star,
+    Cross,
+    Wedge,
+    Egg,
+    Gem,
+}
+
+impl Shape {
+    pub const BASIC: [Self; 3] = [Self::Circle, Self::Triangle, Self::Square];
+    pub const SPECIAL: [Self; 7] = [
+        Self::Diamond,
+        Self::Pentagon,
+        Self::Star,
+        Self::Cross,
+        Self::Wedge,
+        Self::Egg,
+        Self::Gem,
+    ];
+    pub const ALL: [Self; 10] = [
+        Self::Circle,
+        Self::Triangle,
+        Self::Square,
+        Self::Diamond,
+        Self::Pentagon,
+        Self::Star,
+        Self::Cross,
+        Self::Wedge,
+        Self::Egg,
+        Self::Gem,
+    ];
+    pub fn is_special(self) -> bool {
+        Self::SPECIAL.contains(&self)
+    }
+}
+
+#[derive(Component, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[require(StationQueue, Overcrowding)]
+pub struct Station {
+    pub shape: Shape,
+    #[serde(with = "crate::serialization::vec2")]
+    pub position: Vec2,
+}
+
+/// A seeded generator makes placement reproducible in tests and saved games.
+#[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CityGenerator {
+    random: Random,
+    growth: GrowthScheduler,
+}
+
+impl CityGenerator {
+    pub(crate) fn save_valid(&self) -> bool {
+        self.growth.save_valid()
+    }
+    pub fn seeded(seed: u64) -> Self {
+        Self {
+            random: Random::seeded(seed),
+            growth: GrowthScheduler::seeded(seed),
+        }
+    }
+
+    fn resolve_shape(&mut self, kind: SpawnKind, existing: &[Shape]) -> Option<Shape> {
+        match kind {
+            SpawnKind::Circle => Some(Shape::Circle),
+            SpawnKind::Triangle => Some(Shape::Triangle),
+            SpawnKind::Square => Some(Shape::Square),
+            SpawnKind::Special => {
+                let available = Shape::SPECIAL
+                    .into_iter()
+                    .filter(|shape| !existing.contains(shape))
+                    .collect::<Vec<_>>();
+                (!available.is_empty()).then(|| available[self.random.index(available.len())])
+            }
+        }
+    }
+    fn replacement_target(
+        &mut self,
+        shape: Shape,
+        stations: impl Iterator<Item = (Entity, Shape)>,
+    ) -> Option<Entity> {
+        // Official Workshop guide: these three shapes replace any non-special
+        // station on half their appearances, including a sole basic shape.
+        if !matches!(shape, Shape::Star | Shape::Cross | Shape::Wedge) || self.random.unit() >= 0.5
+        {
+            return None;
+        }
+        let mut candidates = stations
+            .filter(|(_, existing)| !existing.is_special())
+            .map(|(entity, _)| entity)
+            .collect::<Vec<_>>();
+        // Archetype iteration may change when a station receives an upgrade.
+        candidates.sort_by_key(|entity| entity.to_bits());
+        (!candidates.is_empty()).then(|| candidates[self.random.index(candidates.len())])
+    }
+    pub fn next_station(
+        &mut self,
+        occupied: &[Vec2],
+        shape: Shape,
+        terrain: &Terrain,
+    ) -> Option<Station> {
+        self.next_station_in(occupied, shape, terrain, Vec2::new(380., 220.))
+    }
+    pub fn next_station_in(
+        &mut self,
+        occupied: &[Vec2],
+        shape: Shape,
+        terrain: &Terrain,
+        half_size: Vec2,
+    ) -> Option<Station> {
+        crate::placement::find_position(&mut self.random, occupied, terrain, half_size)
+            .map(|position| Station { shape, position })
+    }
+}
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct StationGrowthSet;
+
+pub struct StationsPlugin;
+impl Plugin for StationsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Terrain>()
+            .init_resource::<CityGenerator>()
+            .add_systems(Startup, initial_stations)
+            .add_systems(
+                FixedUpdate,
+                grow_city
+                    .in_set(StationGrowthSet)
+                    .before(crate::simulation::SimulationSet::Create)
+                    .before(crate::state::LifecycleSet)
+                    .run_if(crate::state::simulation_running),
+            );
+    }
+}
+
+pub(crate) fn initial_stations(
+    mut commands: Commands,
+    mut generator: ResMut<CityGenerator>,
+    terrain: Res<Terrain>,
+    maps: Option<Res<crate::maps::MapSelection>>,
+) {
+    let rules = maps
+        .as_ref()
+        .map_or(crate::maps::CityMap::Procedural, |maps| maps.active)
+        .rules();
+    let mut occupied = Vec::new();
+    for shape in Shape::BASIC {
+        if let Some(station) = generator.next_station(&occupied, shape, &terrain) {
+            occupied.push(station.position);
+            commands.spawn((station, rules.queue()));
+        }
+    }
+}
+
+type GrowthContext<'w> = (
+    Option<Res<'w, crate::modes::ModeSelection>>,
+    Option<Res<'w, crate::state::GameClock>>,
+    Option<Res<'w, crate::maps::MapSelection>>,
+);
+fn grow_city(
+    mut commands: Commands,
+    time: Res<Time<Fixed>>,
+    mut generator: ResMut<CityGenerator>,
+    stations: Query<(Entity, &Station)>,
+    terrain: Res<Terrain>,
+    context: GrowthContext,
+) {
+    let (mode, clock, maps) = context;
+    if mode.is_some_and(|mode| mode.active == crate::modes::GameMode::Creative) {
+        return;
+    }
+    let due = generator.growth.tick(time.delta_secs_f64());
+    if due.is_empty() {
+        return;
+    }
+    let mut nodes = stations
+        .iter()
+        .map(|(entity, station)| (entity, station.shape, station.position))
+        .collect::<Vec<_>>();
+    let mut occupied = nodes
+        .iter()
+        .map(|(_, _, position)| *position)
+        .collect::<Vec<_>>();
+    let rules = maps
+        .as_ref()
+        .map_or(crate::maps::CityMap::Procedural, |maps| maps.active)
+        .rules();
+    for kind in due {
+        let existing = nodes.iter().map(|(_, shape, _)| *shape).collect::<Vec<_>>();
+        let Some(shape) = generator.resolve_shape(kind, &existing) else {
+            continue;
+        };
+        if let Some(target) = generator.replacement_target(
+            shape,
+            nodes.iter().map(|(entity, shape, _)| (*entity, *shape)),
+        ) {
+            let (_, previous, position) = nodes
+                .iter_mut()
+                .find(|(entity, _, _)| *entity == target)
+                .unwrap();
+            *previous = shape;
+            commands.entity(target).insert(Station {
+                shape,
+                position: *position,
+            });
+        } else if let Some(station) = generator.next_station_in(
+            &occupied,
+            shape,
+            &terrain,
+            Vec2::new(380., 220.)
+                * crate::view::city_scale(clock.as_ref().map_or(0., |clock| clock.elapsed)),
+        ) {
+            occupied.push(station.position);
+            let position = station.position;
+            let entity = commands.spawn((station, rules.queue())).id();
+            nodes.push((entity, shape, position));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "station_replacement_tests.rs"]
+mod replacement_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn seeded_generation_is_reproducible_and_keeps_stations_apart() {
+        let mut a = CityGenerator::seeded(42);
+        let mut b = CityGenerator::seeded(42);
+        let mut occupied = Vec::new();
+        for _ in 0..24 {
+            let first = a.next_station(&occupied, Shape::Circle, &Terrain::river_map());
+            let second = b.next_station(&occupied, Shape::Circle, &Terrain::river_map());
+            assert_eq!(
+                first.as_ref().map(|s| s.position),
+                second.as_ref().map(|s| s.position)
+            );
+            if let Some(s) = first {
+                assert!(
+                    occupied
+                        .iter()
+                        .all(|p| p.distance(s.position) >= MIN_SPACING)
+                );
+                assert!(Terrain::river_map().is_land(s.position, STATION_RADIUS + 8.0));
+                assert!(s.position.x.abs() <= 380.0 && s.position.y.abs() <= 220.0);
+                occupied.push(s.position);
+            }
+        }
+        assert!(occupied.len() >= 20);
+    }
+    #[test]
+    fn fixed_growth_is_identical_across_render_rates_and_respects_a_mid_pattern_pause() {
+        use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+        fn app(milliseconds: u64) -> App {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                StatesPlugin,
+                crate::state::GameStatePlugin,
+                StationsPlugin,
+            ))
+            .insert_state(crate::state::GameState::Playing)
+            .insert_resource(CityGenerator::seeded(42))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(milliseconds),
+            ));
+            app.update();
+            app
+        }
+        fn snapshot(app: &mut App) -> Vec<(Shape, Vec2)> {
+            let world = app.world_mut();
+            let mut stations = world
+                .query::<(Entity, &Station)>()
+                .iter(world)
+                .map(|(entity, station)| (entity, station.shape, station.position))
+                .collect::<Vec<_>>();
+            stations.sort_by_key(|(entity, _, _)| entity.to_bits());
+            stations
+                .into_iter()
+                .map(|(_, shape, point)| (shape, point))
+                .collect()
+        }
+        let mut fast = app(25);
+        let mut slow = app(125);
+        for _ in 0..6000 {
+            fast.update();
+        }
+        for _ in 0..400 {
+            slow.update();
+        }
+        slow.world_mut()
+            .resource_mut::<NextState<crate::state::GameState>>()
+            .set(crate::state::GameState::Paused);
+        let before = snapshot(&mut slow);
+        for _ in 0..200 {
+            slow.update();
+        }
+        assert_eq!(snapshot(&mut slow), before);
+        slow.world_mut()
+            .resource_mut::<NextState<crate::state::GameState>>()
+            .set(crate::state::GameState::Playing);
+        for _ in 0..800 {
+            slow.update();
+        }
+        assert!(snapshot(&mut fast).len() > 6);
+        assert_eq!(snapshot(&mut fast), snapshot(&mut slow));
+        assert_eq!(
+            fast.world().resource::<crate::state::GameClock>().elapsed,
+            slow.world().resource::<crate::state::GameClock>().elapsed
+        );
+    }
+    #[test]
+    fn catch_up_growth_reserves_space_for_every_station_created_in_the_same_tick() {
+        use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            crate::state::GameStatePlugin,
+            StationsPlugin,
+        ))
+        .insert_state(crate::state::GameState::Playing)
+        .insert_resource(CityGenerator::seeded(42))
+        .insert_resource(Time::<Fixed>::from_seconds(100.))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs(100),
+        ));
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(std::time::Duration::from_secs(100));
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let positions = world
+            .query::<&Station>()
+            .iter(world)
+            .map(|station| station.position)
+            .collect::<Vec<_>>();
+        assert!(
+            positions.len() >= 7,
+            "The overdue sequence lost growth events"
+        );
+        for (index, point) in positions.iter().enumerate() {
+            assert!(
+                positions
+                    .iter()
+                    .skip(index + 1)
+                    .all(|other| point.distance(*other) >= MIN_SPACING)
+            );
+        }
+    }
+    #[test]
+    fn late_live_growth_uses_the_expanded_area_without_moving_existing_stations() {
+        use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            crate::state::GameStatePlugin,
+            StationsPlugin,
+        ))
+        .insert_state(crate::state::GameState::Playing)
+        .insert_resource(CityGenerator::seeded(42))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(250),
+        ));
+        app.update();
+        let original = app
+            .world_mut()
+            .query::<(Entity, &Station)>()
+            .iter(app.world())
+            .map(|(entity, station)| (entity, station.position))
+            .collect::<Vec<_>>();
+        assert_eq!(original.len(), 3);
+        for (_, point) in &original {
+            assert!(point.x.abs() <= 380. && point.y.abs() <= 220.);
+        }
+        app.world_mut()
+            .resource_mut::<crate::state::GameClock>()
+            .elapsed = 56. * crate::state::DAY_SECONDS;
+        for _ in 0..650 {
+            app.update();
+        }
+        let world = app.world_mut();
+        for (entity, point) in original {
+            assert_eq!(world.get::<Station>(entity).unwrap().position, point);
+        }
+        let terrain = world.resource::<Terrain>().clone();
+        let mut stations = world.query::<&Station>();
+        assert!(
+            stations
+                .iter(world)
+                .any(|station| station.position.x.abs() > 380. || station.position.y.abs() > 220.)
+        );
+        for station in stations.iter(world) {
+            assert!(station.position.x.abs() <= 684. && station.position.y.abs() <= 396.);
+            assert!(terrain.is_land(station.position, STATION_RADIUS + 8.));
+        }
+    }
+    #[test]
+    fn live_city_grows_beyond_twenty_four_stations_and_pause_still_freezes_growth() {
+        use crate::{
+            modes::{GameMode, ModeSelection},
+            state::{GameClock, GameState},
+        };
+        use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            crate::state::GameStatePlugin,
+            StationsPlugin,
+        ))
+        .insert_state(GameState::Playing)
+        .insert_resource(CityGenerator::seeded(42))
+        .insert_resource(ModeSelection {
+            selected: GameMode::Endless,
+            active: GameMode::Endless,
+        })
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(250),
+        ));
+        app.update();
+        let original = app
+            .world_mut()
+            .query::<(Entity, &Station)>()
+            .iter(app.world())
+            .map(|(entity, station)| (entity, station.position))
+            .collect::<Vec<_>>();
+        for _ in 0..2600 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut stations = world.query::<&Station>();
+        let positions = stations
+            .iter(world)
+            .map(|station| station.position)
+            .collect::<Vec<_>>();
+        assert!(
+            positions.len() > 24,
+            "City stopped at {} stations",
+            positions.len()
+        );
+        for (index, point) in positions.iter().enumerate() {
+            assert!(point.x.abs() <= 684. && point.y.abs() <= 396.);
+            assert!(
+                positions
+                    .iter()
+                    .skip(index + 1)
+                    .all(|other| point.distance(*other) >= MIN_SPACING)
+            );
+        }
+        for (entity, point) in original {
+            assert_eq!(world.get::<Station>(entity).unwrap().position, point);
+        }
+        world
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Paused);
+        app.update();
+        app.update();
+        let frozen = app.world().resource::<GameClock>().elapsed;
+        let world = app.world_mut();
+        let count = world.query::<&Station>().iter(world).count();
+        for _ in 0..128 {
+            app.update();
+        }
+        let world = app.world_mut();
+        assert_eq!(world.query::<&Station>().iter(world).count(), count);
+        assert_eq!(world.resource::<GameClock>().elapsed, frozen);
+    }
+    #[test]
+    fn rare_shapes_are_introduced_once_each_after_the_initial_growth() {
+        let mut generator = CityGenerator::seeded(42);
+        let mut existing = vec![
+            Shape::Circle,
+            Shape::Triangle,
+            Shape::Square,
+            Shape::Circle,
+            Shape::Triangle,
+            Shape::Circle,
+            Shape::Circle,
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..90 {
+            let Some(shape) = generator.resolve_shape(SpawnKind::Special, &existing) else {
+                break;
+            };
+            if shape.is_special() {
+                assert!(seen.insert(shape));
+            }
+            existing.push(shape);
+        }
+        assert_eq!(seen.len(), Shape::SPECIAL.len());
+    }
+    #[test]
+    fn live_growth_introduces_special_stations_without_duplicate_special_types() {
+        use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            crate::state::GameStatePlugin,
+            StationsPlugin,
+        ))
+        .insert_resource(CityGenerator::seeded(42))
+        .insert_state(crate::state::GameState::Playing)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(250),
+        ));
+        for _ in 0..650 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut query = world.query::<&Station>();
+        let specials = query
+            .iter(world)
+            .filter(|s| s.shape.is_special())
+            .map(|s| s.shape)
+            .collect::<Vec<_>>();
+        assert!(!specials.is_empty());
+        assert_eq!(
+            specials.len(),
+            specials
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        );
+        for basic in Shape::BASIC {
+            assert!(query.iter(world).any(|s| s.shape == basic));
+        }
+    }
+}

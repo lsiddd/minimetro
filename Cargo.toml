@@ -1,0 +1,24 @@
+[package]
+name = "mini-metro"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+description = "A minimalist metro simulation built with Rust and Bevy"
+license = "MIT"
+
+[dependencies]
+bevy = { version = "0.20.0", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_log", "bevy_state", "bevy_window", "bevy_winit", "bevy_camera", "bevy_render", "bevy_core_pipeline", "bevy_sprite", "bevy_sprite_render", "x11", "wayland", "png", "bevy_text", "default_font"] }
+gif = "0.14.2"
+
+rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
+ron = "0.12"
+serde = { version = "1", features = ["derive", "rc"] }
+
+[profile.dev]
+debug = 0
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

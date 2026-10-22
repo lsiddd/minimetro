@@ -1,0 +1,303 @@
+//! Finite rolling stock, assignment and recovery after passengers disembark.
+use crate::{
+    network::Network,
+    passengers::{Onboard, TRAIN_CAPACITY},
+    session::SessionActionsSet,
+    simulation::{RailLeg, RetiringTrain, Train, TrainArrived, spawn_train},
+    state::GameState,
+    stations::Station,
+};
+use bevy::prelude::*;
+use std::collections::{HashSet, VecDeque};
+pub const MAX_CARRIAGES: usize = 4;
+pub const CARRIAGE_SPACING: f32 = 31.;
+#[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Fleet {
+    pub locomotives: usize,
+    pub carriages: usize,
+    pub serviced: HashSet<usize>,
+}
+impl Default for Fleet {
+    fn default() -> Self {
+        Self {
+            locomotives: 3,
+            carriages: 0,
+            serviced: HashSet::new(),
+        }
+    }
+}
+#[derive(Component, Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RollingStock {
+    pub carriages: usize,
+}
+#[derive(Resource, Default, Debug, PartialEq, Eq)]
+pub struct FleetUsage {
+    pub locomotives_free: usize,
+    pub carriages_free: usize,
+    pub pending_transfers: usize,
+    pub line_load: crate::allocation::LineLoad,
+}
+#[derive(Message, Debug, Clone, Copy)]
+pub enum FleetCommand {
+    Deploy(usize),
+    Attach(usize),
+    Recall(usize),
+}
+
+/// A short distance-indexed history lets coupled carriages follow corners.
+#[derive(Component, Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TrainTrail {
+    distance: f32,
+    #[serde(with = "crate::serialization::trail")]
+    samples: VecDeque<(f32, Vec2, f32)>,
+}
+impl TrainTrail {
+    pub(crate) fn save_valid(&self) -> bool {
+        self.distance.is_finite()
+            && self.distance >= 0.
+            && self.samples.len() <= 100_000
+            && self.samples.iter().all(|(distance, position, angle)| {
+                distance.is_finite()
+                    && *distance >= 0.
+                    && *distance <= self.distance
+                    && position.is_finite()
+                    && angle.is_finite()
+            })
+            && self
+                .samples
+                .iter()
+                .zip(self.samples.iter().skip(1))
+                .all(|(a, b)| a.0 < b.0)
+    }
+    pub fn record(&mut self, travelled: f32, position: Vec2, angle: f32) {
+        self.distance += travelled;
+        if travelled > 0.0001 || self.samples.is_empty() {
+            self.samples.push_back((self.distance, position, angle));
+        }
+        while self.samples.len() > 2 && self.samples[1].0 < self.distance - 180.0 {
+            self.samples.pop_front();
+        }
+    }
+    pub fn pose(&self, offset: f32, fallback: Vec2, angle: f32) -> (Vec2, f32) {
+        let target = self.distance - offset;
+        let Some(first) = self.samples.front() else {
+            return (fallback, angle);
+        };
+        if target <= first.0 {
+            return (first.1, first.2);
+        }
+        for (a, b) in self.samples.iter().zip(self.samples.iter().skip(1)) {
+            if target <= b.0 {
+                let t = (target - a.0) / (b.0 - a.0);
+                let delta = (b.2 - a.2 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                return (a.1.lerp(b.1, t), a.2 + delta * t);
+            }
+        }
+        let last = self.samples.back().unwrap();
+        (last.1, last.2)
+    }
+}
+pub struct FleetPlugin;
+impl Plugin for FleetPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<crate::vehicle_input::VehicleDragState>()
+            .init_resource::<crate::progression::WeeklyProgress>()
+            .init_resource::<Fleet>()
+            .init_resource::<FleetUsage>()
+            .add_message::<FleetCommand>()
+            .add_systems(
+                Update,
+                apply_commands
+                    .after(SessionActionsSet)
+                    .before(crate::input::MapInputSet),
+            )
+            .add_systems(PostUpdate, update_usage);
+    }
+}
+type Vehicles<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Train,
+        &'static RailLeg,
+        &'static mut RollingStock,
+        &'static mut Onboard,
+        Option<&'static RetiringTrain>,
+    ),
+>;
+type PlacementQueries<'w, 's> = (
+    Query<'w, 's, (), With<crate::interchanges::Interchange>>,
+    Query<'w, 's, (Entity, &'static crate::transfers::PendingTransfer)>,
+);
+type FleetContext<'w> = (
+    Res<'w, State<GameState>>,
+    Res<'w, Network>,
+    Res<'w, Fleet>,
+    Res<'w, crate::progression::WeeklyProgress>,
+    Res<'w, crate::vehicle_input::VehicleDragState>,
+    Res<'w, crate::state::GameResult>,
+    Res<'w, crate::modes::ModeSelection>,
+);
+fn apply_commands(
+    mut commands: Commands,
+    mut requests: MessageReader<FleetCommand>,
+    context: FleetContext,
+    mut vehicles: Vehicles,
+    mut arrivals: MessageWriter<TrainArrived>,
+    stations: Query<&Station>,
+    placement: PlacementQueries,
+) {
+    let (state, network, fleet, weekly, held, result, mode) = context;
+    let (facilities, pending) = placement;
+    // Resource mutations stay available during planning pauses, never through a modal screen.
+    if !matches!(state.get(), GameState::Playing | GameState::Paused)
+        || weekly.offers.is_some()
+        || result.station.is_some()
+    {
+        requests.clear();
+        return;
+    }
+    let mut deployments = 0;
+    let mut load = crate::allocation::LineLoad::collect(
+        vehicles.iter().map(|(entity, train, _, _, _, _)| {
+            (
+                entity,
+                train.line,
+                pending.get(entity).ok().map(|(_, pending)| *pending),
+            )
+        }),
+        None,
+    );
+    for request in requests.read() {
+        match *request {
+            FleetCommand::Deploy(line)
+                if line < network.unlocked
+                    && load.allows(line, None, mode.active)
+                    && network.lines[line].stops.len() >= 2
+                    && vehicles.iter().count() + deployments + held.reserved_locomotive()
+                        < fleet.locomotives =>
+            {
+                let count = vehicles
+                    .iter()
+                    .filter(|(_, t, _, _, _, _)| t.line == line)
+                    .count();
+                let route = &network.lines[line];
+                let start = if count % 2 == 1 {
+                    route.stops.len() / 2
+                } else {
+                    0
+                };
+                let direction = if !route.closed && count % 2 == 1 {
+                    -1
+                } else {
+                    1
+                };
+                if let Some(entity) = spawn_train(
+                    &mut commands,
+                    &network,
+                    (line, start, direction),
+                    &stations,
+                    if facilities.contains(route.stops[start]) {
+                        crate::interchanges::INTERCHANGE_DWELL
+                    } else {
+                        crate::simulation::STATION_DWELL
+                    },
+                ) {
+                    arrivals.write(TrainArrived {
+                        train: entity,
+                        station: route.stops[start],
+                    });
+                    deployments += 1;
+                    load.reserve(line);
+                }
+            }
+            FleetCommand::Attach(line)
+                if line < network.unlocked
+                    && network.lines[line].stops.len() >= 2
+                    && vehicles
+                        .iter()
+                        .map(|(_, _, _, s, _, _)| s.carriages)
+                        .sum::<usize>()
+                        + held.reserved_carriage()
+                        < fleet.carriages =>
+            {
+                let target = vehicles
+                    .iter()
+                    .filter(|(e, t, _, s, _, r)| {
+                        t.line == line
+                            && r.is_none()
+                            && pending.get(*e).is_err()
+                            && s.carriages
+                                + pending.iter().filter(|(_, p)| p.incoming_to(*e)).count()
+                                < MAX_CARRIAGES
+                    })
+                    .min_by_key(|(e, _, _, s, _, _)| (s.carriages, e.to_bits()))
+                    .map(|(e, _, _, _, _, _)| e);
+                if let Some(entity) = target
+                    && let Ok((_, _, _, mut stock, mut onboard, _)) = vehicles.get_mut(entity)
+                {
+                    stock.carriages += 1;
+                    onboard.capacity = TRAIN_CAPACITY * (1 + stock.carriages);
+                }
+            }
+            FleetCommand::Recall(line) if mode.active != crate::modes::GameMode::Extreme => {
+                if let Some((entity, _, _, _, _, _)) = vehicles
+                    .iter()
+                    .filter(|(e, t, _, _, _, r)| {
+                        t.line == line && r.is_none() && pending.get(*e).is_err()
+                    })
+                    .max_by_key(|(e, _, _, _, _, _)| e.to_bits())
+                {
+                    if let Ok((_, mut train, _, _, _, _)) = vehicles.get_mut(entity)
+                        && train.distance < 0.001
+                    {
+                        // Keep a ready-but-queued train at its platform until retirement
+                        // unloads its passengers in the following fixed service pass.
+                        train.dwell = train.dwell.max(crate::simulation::STATION_DWELL);
+                    }
+                    commands
+                        .entity(entity)
+                        .insert(RetiringTrain { redeploy: false });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+fn update_usage(
+    fleet: Res<Fleet>,
+    vehicles: Query<(
+        Entity,
+        &Train,
+        &RollingStock,
+        Option<&crate::transfers::PendingTransfer>,
+    )>,
+    mut usage: ResMut<FleetUsage>,
+    pending: Query<&crate::transfers::PendingTransfer>,
+    held: Res<crate::vehicle_input::VehicleDragState>,
+) {
+    let updated = FleetUsage {
+        line_load: crate::allocation::LineLoad::collect(
+            vehicles
+                .iter()
+                .map(|(entity, train, _, pending)| (entity, train.line, pending.copied())),
+            None,
+        ),
+        pending_transfers: pending.iter().count(),
+        locomotives_free: fleet
+            .locomotives
+            .saturating_sub(vehicles.iter().count() + held.reserved_locomotive()),
+        carriages_free: fleet.carriages.saturating_sub(
+            vehicles
+                .iter()
+                .map(|(_, _, s, _)| s.carriages)
+                .sum::<usize>()
+                + held.reserved_carriage(),
+        ),
+    };
+    if *usage != updated {
+        *usage = updated;
+    }
+}

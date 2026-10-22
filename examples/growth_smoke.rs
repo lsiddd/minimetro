@@ -1,0 +1,249 @@
+//! Native regression for live growth beyond the former 24-station limit.
+use bevy::{
+    app::AppExit,
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    time::TimeUpdateStrategy,
+};
+use mini_metro::{
+    audio::AudioSettings,
+    modes::{GameMode, ModeSelection},
+    passengers::{PassengerDemand, StationQueue},
+    rendering::MapCamera,
+    session::{SessionAction, SessionStatus},
+    state::{DAY_SECONDS, GameClock, GameState},
+    stations::{CityGenerator, MIN_SPACING, STATION_RADIUS, Shape, Station},
+    terrain::Terrain,
+};
+#[derive(Resource, Default)]
+struct Scenario {
+    frame: usize,
+    initial: Vec<Entity>,
+    frozen: (usize, f32),
+    captures: usize,
+    previous: Vec<(Entity, Shape, Vec2)>,
+    replacement: Option<(Entity, Shape, usize)>,
+}
+fn replacement_mode() -> bool {
+    std::env::args().any(|arg| arg == "--replacement")
+}
+fn main() {
+    mini_metro::build_app()
+        .insert_state(GameState::Playing)
+        .insert_resource(SessionStatus { started: true })
+        .insert_resource(ModeSelection {
+            selected: GameMode::Endless,
+            active: GameMode::Endless,
+        })
+        .insert_resource(AudioSettings {
+            enabled: false,
+            ..default()
+        })
+        .insert_resource(CityGenerator::seeded(42))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(250),
+        ))
+        .init_resource::<Scenario>()
+        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .run();
+}
+fn positions(world: &mut World) -> Vec<Vec2> {
+    world
+        .query::<&Station>()
+        .iter(world)
+        .map(|station| station.position)
+        .collect()
+}
+fn verify(world: &mut World) {
+    let points = positions(world);
+    for (index, point) in points.iter().enumerate() {
+        assert!(point.x.abs() <= 684. && point.y.abs() <= 396.);
+        assert!(
+            world
+                .resource::<Terrain>()
+                .is_land(*point, STATION_RADIUS + 8.)
+        );
+        assert!(
+            points
+                .iter()
+                .skip(index + 1)
+                .all(|other| point.distance(*other) >= MIN_SPACING)
+        );
+    }
+    assert!(
+        world
+            .query::<&StationQueue>()
+            .iter(world)
+            .all(|queue| queue.capacity == 6 && queue.passengers.is_empty())
+    );
+}
+fn capture(world: &mut World) {
+    let initial = world.resource::<Scenario>().initial.clone();
+    let replacement = world.resource::<Scenario>().replacement;
+    let point = world
+        .query::<(Entity, &Station)>()
+        .iter(world)
+        .find(|(entity, _)| {
+            replacement.map_or(!initial.contains(entity), |(target, _, _)| {
+                target == *entity
+            })
+        })
+        .unwrap()
+        .1
+        .position;
+    let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
+    let (camera, global) = cameras.single(world).unwrap();
+    let center = camera.world_to_viewport(global, point.extend(0.)).unwrap();
+    let mut windows = world.query::<&Window>();
+    let center = center * windows.single(world).unwrap().scale_factor();
+    world.spawn(Screenshot::primary_window()).observe(
+        move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
+            let image = &event.image;
+            let mut ink = 0;
+            for y in center.y as u32 - 14..=center.y as u32 + 14 {
+                for x in center.x as u32 - 14..=center.x as u32 + 14 {
+                    let color = image.get_color_at(x, y).unwrap().to_srgba();
+                    if color.red < 0.4 && color.green < 0.4 && color.blue < 0.4 {
+                        ink += 1;
+                    }
+                }
+            }
+            assert!(
+                ink > 10,
+                "New station did not render after crossing 24 stations"
+            );
+            image
+                .clone()
+                .try_into_dynamic()
+                .unwrap()
+                .save(if replacement.is_some() {
+                    "/tmp/mini-metro-station-replacement.png"
+                } else {
+                    "/tmp/mini-metro-growth.png"
+                })
+                .unwrap();
+            scenario.captures += 1;
+        },
+    );
+}
+fn drive(world: &mut World) {
+    world.resource_mut::<Scenario>().frame += 1;
+    let frame = world.resource::<Scenario>().frame;
+    if replacement_mode() && frame > 20 {
+        let previous = world.resource::<Scenario>().previous.clone();
+        let current = world
+            .query::<(Entity, &Station)>()
+            .iter(world)
+            .map(|(entity, station)| (entity, station.shape, station.position))
+            .collect::<Vec<_>>();
+        for (entity, old, position) in previous {
+            let (_, shape, point) = current.iter().find(|(id, _, _)| *id == entity).unwrap();
+            assert_eq!(*point, position, "Growth moved an existing station");
+            if *shape != old {
+                assert!(!old.is_special());
+                assert!(matches!(shape, Shape::Star | Shape::Cross | Shape::Wedge));
+                if old == Shape::Square && world.resource::<Scenario>().replacement.is_none() {
+                    world.resource_mut::<Scenario>().replacement = Some((entity, *shape, frame));
+                }
+            }
+        }
+        world.resource_mut::<Scenario>().previous = current;
+        if let Some((entity, shape, changed_at)) = world.resource::<Scenario>().replacement {
+            if frame == changed_at + 3 {
+                assert_eq!(world.get::<Station>(entity).unwrap().shape, shape);
+                verify(world);
+                capture(world);
+            }
+            if frame > changed_at + 10 && world.resource::<Scenario>().captures == 1 {
+                println!(
+                    "Verified live Square -> {shape:?} replacement, same entity/position, preserved queues and rendered special glyph"
+                );
+                world.write_message(AppExit::Success);
+            }
+        }
+        assert!(frame < 2000, "No live square replacement was observed");
+        return;
+    }
+    match frame {
+        20 => {
+            let old = world
+                .query_filtered::<Entity, With<Station>>()
+                .iter(world)
+                .collect::<Vec<_>>();
+            for entity in old {
+                world.despawn(entity);
+            }
+            world.resource_mut::<PassengerDemand>().enabled = false;
+            world.resource_mut::<GameClock>().elapsed = 56. * DAY_SECONDS;
+            // Exercise an actual replacement; arbitrary schedules need not
+            // introduce a replacing special shape inside this fixture's window.
+            world.insert_resource(CityGenerator::seeded(if replacement_mode() {
+                15
+            } else {
+                42
+            }));
+            let terrain = world.resource::<Terrain>().clone();
+            let mut generator = CityGenerator::seeded(100);
+            let mut occupied = Vec::new();
+            let mut ids = Vec::new();
+            for index in 0..24 {
+                let station = generator
+                    .next_station_in(
+                        &occupied,
+                        if replacement_mode() {
+                            Shape::Square
+                        } else {
+                            Shape::BASIC[index % 3]
+                        },
+                        &terrain,
+                        Vec2::new(684., 396.),
+                    )
+                    .unwrap();
+                occupied.push(station.position);
+                ids.push(world.spawn(station).id());
+            }
+            world.resource_mut::<Scenario>().initial = ids;
+            let previous = world
+                .query::<(Entity, &Station)>()
+                .iter(world)
+                .map(|(entity, station)| (entity, station.shape, station.position))
+                .collect();
+            world.resource_mut::<Scenario>().previous = previous;
+        }
+        130 => {
+            verify(world);
+            assert!(positions(world).len() > 24);
+            capture(world);
+        }
+        150 => {
+            world.write_message(SessionAction::Pause);
+        }
+        155 => {
+            world.resource_mut::<Scenario>().frozen = (
+                positions(world).len(),
+                world.resource::<GameClock>().elapsed,
+            );
+        }
+        240 => {
+            assert_eq!(
+                (
+                    positions(world).len(),
+                    world.resource::<GameClock>().elapsed
+                ),
+                world.resource::<Scenario>().frozen
+            );
+            world.write_message(SessionAction::Resume);
+        }
+        340 => {
+            verify(world);
+            assert!(positions(world).len() > 24);
+            assert!(world.resource::<GameClock>().elapsed > world.resource::<Scenario>().frozen.1);
+            assert_eq!(world.resource::<Scenario>().captures, 1);
+            println!(
+                "Verified live growth past 24 stations, rendered new glyph, land clearance, spacing, pause and resume"
+            );
+            world.write_message(AppExit::Success);
+        }
+        _ => {}
+    }
+}

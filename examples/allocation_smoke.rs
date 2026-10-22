@@ -1,0 +1,245 @@
+//! Native verification of full-line stock/moving-train rejection and same-line moves.
+use bevy::{
+    app::AppExit,
+    input::InputSystems,
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    time::TimeUpdateStrategy,
+};
+use mini_metro::{
+    audio::AudioSettings,
+    fleet::{Fleet, FleetUsage},
+    network::Network,
+    passengers::PassengerDemand,
+    rendering::MapCamera,
+    session::SessionStatus,
+    simulation::Train,
+    state::GameState,
+    stations::{Shape, Station},
+    terrain::Terrain,
+    transfers::{PendingTransfer, RailPlacement, VehicleCommand},
+    vehicle_input::{VehicleDragState, VehicleTarget},
+};
+#[derive(Resource, Default)]
+struct Scenario {
+    frame: usize,
+    ids: Vec<Entity>,
+    red: Option<Entity>,
+    yellow: Option<Entity>,
+    captured: bool,
+}
+fn main() {
+    mini_metro::build_app()
+        .insert_state(GameState::Paused)
+        .insert_resource(SessionStatus { started: true })
+        .insert_resource(AudioSettings {
+            enabled: false,
+            ..default()
+        })
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(0.05),
+        ))
+        .init_resource::<Scenario>()
+        .add_systems(PreUpdate, drive.after(InputSystems))
+        .run();
+}
+fn point(world: &mut World, point: Vec2) {
+    let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
+    let (camera, global) = cameras.single(world).unwrap();
+    let cursor = camera.world_to_viewport(global, point.extend(0.)).unwrap();
+    let mut windows = world.query::<&mut Window>();
+    let mut window = windows.single_mut(world).unwrap();
+    let window = window.bypass_change_detection();
+    window.focused = true;
+    window.set_cursor_position(Some(cursor));
+}
+fn press(world: &mut World, position: Vec2) {
+    point(world, position);
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+}
+fn release(world: &mut World) {
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Left);
+}
+fn vehicle(world: &mut World, entity: Entity) {
+    let position = world
+        .get::<Transform>(entity)
+        .unwrap()
+        .translation
+        .truncate();
+    press(world, position);
+}
+fn verify(world: &mut World) {
+    assert_eq!(
+        world
+            .query::<&Train>()
+            .iter(world)
+            .filter(|train| train.line == 0)
+            .count(),
+        4
+    );
+    assert_eq!(
+        world
+            .query::<&Train>()
+            .iter(world)
+            .filter(|train| train.line == 1)
+            .count(),
+        1
+    );
+    assert_eq!(world.resource::<FleetUsage>().line_load.0[..2], [4, 1]);
+}
+fn drive(world: &mut World) {
+    world.resource_mut::<Scenario>().frame += 1;
+    match world.resource::<Scenario>().frame {
+        20 => {
+            let old = world
+                .query_filtered::<Entity, With<Station>>()
+                .iter(world)
+                .collect::<Vec<_>>();
+            for entity in old {
+                world.despawn(entity);
+            }
+            *world.resource_mut::<Terrain>() = Terrain { river: None };
+            world.resource_mut::<PassengerDemand>().enabled = false;
+            world.resource_mut::<Fleet>().locomotives = 12;
+            let ids = [
+                (Shape::Circle, Vec2::new(-300., 0.)),
+                (Shape::Triangle, Vec2::new(300., 0.)),
+                (Shape::Square, Vec2::new(0., 160.)),
+            ]
+            .into_iter()
+            .map(|(shape, position)| world.spawn(Station { shape, position }).id())
+            .collect::<Vec<_>>();
+            world.resource_mut::<Network>().lines[0].stops = ids[..2].to_vec();
+            world.resource_mut::<Network>().lines[1].stops = vec![ids[0], ids[2]];
+            for distance in [80., 180., 280., 380., 480.] {
+                world.write_message(VehicleCommand::Deploy(RailPlacement {
+                    line: 0,
+                    from: ids[0],
+                    to: ids[1],
+                    distance,
+                }));
+            }
+            world.write_message(VehicleCommand::Deploy(RailPlacement {
+                line: 1,
+                from: ids[0],
+                to: ids[2],
+                distance: 80.,
+            }));
+            world.resource_mut::<Scenario>().ids = ids;
+        }
+        40 => {
+            verify(world);
+            let vehicles = world
+                .query::<(Entity, &Train)>()
+                .iter(world)
+                .map(|(entity, train)| (entity, train.line, train.distance))
+                .collect::<Vec<_>>();
+            world.resource_mut::<Scenario>().red = Some(
+                vehicles
+                    .iter()
+                    .find(|(_, line, distance)| *line == 0 && *distance == 80.)
+                    .unwrap()
+                    .0,
+            );
+            world.resource_mut::<Scenario>().yellow =
+                Some(vehicles.iter().find(|(_, line, _)| *line == 1).unwrap().0);
+            assert!(
+                world
+                    .query::<&Text2d>()
+                    .iter(world)
+                    .any(|text| text.0 == "Linha 1: 4/4 locomotivas")
+            );
+        }
+        50 => press(world, Vec2::new(-225., -265.)),
+        51 => point(world, Vec2::new(150., 0.)),
+        52 => {
+            assert!(
+                world
+                    .resource::<VehicleDragState>()
+                    .drag
+                    .unwrap()
+                    .target
+                    .is_none()
+            );
+            let mut cameras =
+                world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
+            let (camera, global) = cameras.single(world).unwrap();
+            let pixel = camera
+                .world_to_viewport(global, Vec3::new(-170., 0., 1.))
+                .unwrap();
+            let mut windows = world.query::<&Window>();
+            let pixel = pixel * windows.single(world).unwrap().scale_factor();
+            world.spawn(Screenshot::primary_window()).observe(
+                move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
+                    let color = event
+                        .image
+                        .get_color_at(pixel.x as u32, pixel.y as u32)
+                        .unwrap()
+                        .to_srgba();
+                    assert!(
+                        color.red > 0.8 && color.green < 0.4 && color.blue < 0.4,
+                        "Rail disappeared during the stock drag"
+                    );
+                    event
+                        .image
+                        .clone()
+                        .try_into_dynamic()
+                        .unwrap()
+                        .save("/tmp/mini-metro-line-limit.png")
+                        .unwrap();
+                    scenario.captured = true;
+                },
+            );
+        }
+        53 => release(world),
+        60 => {
+            verify(world);
+            assert_eq!(world.resource::<FleetUsage>().locomotives_free, 7);
+        }
+        70 => vehicle(world, world.resource::<Scenario>().yellow.unwrap()),
+        71 => point(world, Vec2::new(150., 0.)),
+        72 => assert!(
+            world
+                .resource::<VehicleDragState>()
+                .drag
+                .unwrap()
+                .target
+                .is_none()
+        ),
+        73 => release(world),
+        78 => {
+            verify(world);
+            assert!(
+                world
+                    .query::<&PendingTransfer>()
+                    .iter(world)
+                    .next()
+                    .is_none()
+            );
+        }
+        80 => vehicle(world, world.resource::<Scenario>().red.unwrap()),
+        81 => point(world, Vec2::new(150., 0.)),
+        82 => assert!(
+            matches!(world.resource::<VehicleDragState>().drag.unwrap().target, Some(VehicleTarget::Rail(target)) if target.line == 0)
+        ),
+        83 => release(world),
+        90 => {
+            verify(world);
+            assert!(
+                world
+                    .get::<PendingTransfer>(world.resource::<Scenario>().red.unwrap())
+                    .is_some()
+            );
+            assert!(world.resource::<Scenario>().captured);
+            println!(
+                "Verified four-slot HUD, fifth locomotive rejection, full-line stock and vehicle drag previews, same-line repositioning and conserved inventory"
+            );
+            world.write_message(AppExit::Success);
+        }
+        _ => {}
+    }
+}
