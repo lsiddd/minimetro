@@ -13,12 +13,13 @@ use mini_metro::{
     network::{LINE_COLORS, Network},
     passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
     rendering::MapCamera,
-    session::SessionStatus,
+    session::{SessionAction, SessionStatus},
     simulation::{RailLeg, Train, TrainArrived},
     state::GameState,
     stations::{CityGenerator, Shape, Station},
     terrain::{River, Terrain, TunnelUsage},
     tracks::path_for,
+    ui::UiButton,
     vehicle_input::{VehicleDragState, VehicleTarget},
 };
 use std::time::Duration;
@@ -77,6 +78,17 @@ fn press(world: &mut World, position: Vec2) {
     world
         .resource_mut::<ButtonInput<MouseButton>>()
         .press(MouseButton::Left);
+}
+fn press_button(world: &mut World, action: SessionAction) {
+    let position = world
+        .query::<(&UiButton, &GlobalTransform)>()
+        .iter(world)
+        .find(|(button, _)| button.action == action)
+        .expect("The stock button must be present")
+        .1
+        .translation()
+        .truncate();
+    press(world, position);
 }
 fn path(world: &World, line: usize, from: usize, to: usize) -> mini_metro::geometry::TrackPath {
     let ids = world.resource::<Scenario>().ids.clone();
@@ -241,7 +253,7 @@ fn drive(world: &mut World) {
             assert_eq!(train.dwell, 0.);
             assert!(transform.translation.x > -40.);
         }
-        140 => press(world, Vec2::new(-225., -265.)),
+        140 => press_button(world, SessionAction::DeployTrain),
         141 => {
             let lane = path(world, 2, 4, 3);
             let distance = lane.project(Vec2::new(40., -86.)).0;

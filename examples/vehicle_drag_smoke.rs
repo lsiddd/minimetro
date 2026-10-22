@@ -213,7 +213,9 @@ fn drive(
             capture(
                 &mut commands,
                 "/tmp/mini-metro-vehicle-drag.png",
-                screen(&scene, Vec2::new(25.0, 50.0)),
+                // Inside the preview fill, outside the underlying rail and away
+                // from the antialiased border at a 1280×800 viewport.
+                screen(&scene, Vec2::new(24.0, 50.0)),
             );
         }
         62 => scene.keys.press(KeyCode::Escape),
