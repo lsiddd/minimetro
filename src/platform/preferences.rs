@@ -1,6 +1,6 @@
 //! Small versioned preference file, independent of the simulation and save games.
 use crate::application::settings::{Appearance, AudioSettings};
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Values {
@@ -55,7 +55,10 @@ impl Values {
 struct Store {
     path: Option<PathBuf>,
     saved: Option<Values>,
-    failed: bool,
+    protected: bool,
+    reload: Option<Values>,
+    retry_at: f64,
+    reported: bool,
 }
 pub(crate) fn config_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("MINIMETRO_CONFIG_DIR").filter(|p| !p.is_empty()) {
@@ -79,75 +82,151 @@ impl Plugin for PreferencesPlugin {
             .add_systems(PostUpdate, save.after(crate::game::records::RecordsUpdate));
     }
 }
-fn load(
-    mut store: ResMut<Store>,
-    mut audio: ResMut<AudioSettings>,
-    mut appearance: ResMut<Appearance>,
-    mut records: ResMut<crate::game::records::Records>,
-) {
+const RETRY_SECONDS: f64 = 5.;
+
+#[derive(SystemParam)]
+struct Settings<'w> {
+    audio: ResMut<'w, AudioSettings>,
+    appearance: ResMut<'w, Appearance>,
+    records: ResMut<'w, crate::game::records::Records>,
+}
+impl Settings<'_> {
+    fn values(&self) -> Values {
+        Values {
+            sound: self.audio.enabled,
+            night: self.appearance.night,
+            alternative_lines: self.appearance.alternative_lines,
+            records: *self.records,
+        }
+    }
+    fn apply(&mut self, values: Values, baseline: Option<Values>) {
+        // A delayed startup read must preserve settings changed while I/O failed.
+        if baseline.is_none_or(|old| self.audio.enabled == old.sound) {
+            self.audio.enabled = values.sound;
+        }
+        if baseline.is_none_or(|old| self.appearance.night == old.night) {
+            self.appearance.night = values.night;
+        }
+        if baseline.is_none_or(|old| self.appearance.alternative_lines == old.alternative_lines) {
+            self.appearance.alternative_lines = values.alternative_lines;
+        }
+        for (current, saved) in self.records.0.iter_mut().zip(values.records.0) {
+            *current = (*current).max(saved);
+        }
+    }
+}
+fn report(store: &mut Store, commands: &mut Commands, now: f64, message: String) {
+    store.retry_at = now + RETRY_SECONDS;
+    if !store.reported {
+        store.reported = true;
+        warn!("{message}");
+        commands.trigger(crate::application::Notification(message));
+    }
+}
+fn read(store: &mut Store, settings: &mut Settings, commands: &mut Commands, now: f64) {
     let Some(path) = store.path.as_ref() else {
         return;
     };
     match std::fs::read_to_string(path) {
         Ok(text) => {
             if let Some(values) = Values::parse(&text) {
-                audio.enabled = values.sound;
-                appearance.night = values.night;
-                appearance.alternative_lines = values.alternative_lines;
-                *records = values.records;
+                settings.apply(values, store.reload.take());
                 store.saved = Some(values);
+                store.retry_at = 0.;
+                store.reported = false;
             } else {
                 // Preserve unknown future formats and malformed files for recovery.
-                store.failed = true;
-                warn!("Preferences format was not recognized; keeping session defaults");
+                store.protected = true;
+                store.reload = None;
+                let message = "Formato de preferências desconhecido; arquivo preservado".to_owned();
+                warn!("{message}");
+                commands.trigger(crate::application::Notification(message));
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            store.reload = None;
+            store.retry_at = 0.;
+            store.reported = false;
+        }
         Err(error) => {
-            store.failed = true;
-            warn!("Could not read preferences: {error}");
+            store.reload.get_or_insert_with(|| settings.values());
+            report(
+                store,
+                commands,
+                now,
+                format!("Não foi possível ler as preferências; nova tentativa em 5 s: {error}"),
+            );
         }
     }
 }
+fn load(
+    mut store: ResMut<Store>,
+    mut settings: Settings,
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+) {
+    read(
+        &mut store,
+        &mut settings,
+        &mut commands,
+        time.elapsed_secs_f64(),
+    );
+}
+fn write(path: &std::path::Path, values: Values) -> std::io::Result<()> {
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let result = std::fs::write(&temporary, values.encode())
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
 fn save(
     mut store: ResMut<Store>,
-    audio: Res<AudioSettings>,
-    appearance: Res<Appearance>,
-    records: Res<crate::game::records::Records>,
+    mut settings: Settings,
+    mut commands: Commands,
+    time: Res<Time<Real>>,
 ) {
-    let values = Values {
-        sound: audio.enabled,
-        night: appearance.night,
-        alternative_lines: appearance.alternative_lines,
-        records: *records,
-    };
-    if store.failed || store.saved == Some(values) {
+    let now = time.elapsed_secs_f64();
+    if store.protected || now < store.retry_at {
+        return;
+    }
+    if store.reload.is_some() {
+        // Read before writing: a transient startup failure must never overwrite old records.
+        read(&mut store, &mut settings, &mut commands, now);
+        if store.reload.is_some() || store.protected {
+            return;
+        }
+    }
+    let values = settings.values();
+    if store.saved == Some(values) {
         return;
     }
     let Some(path) = store.path.as_ref() else {
         return;
     };
-    let result = (|| -> std::io::Result<()> {
-        std::fs::create_dir_all(path.parent().unwrap())?;
-        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::write(&temporary, values.encode())?;
-        if let Err(error) = std::fs::rename(&temporary, path) {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
+    match write(path, values) {
+        Ok(()) => {
+            store.saved = Some(values);
+            store.retry_at = 0.;
+            store.reported = false;
         }
-        Ok(())
-    })();
-    match result {
-        Ok(()) => store.saved = Some(values),
-        Err(error) => {
-            store.failed = true;
-            warn!("Could not save preferences: {error}");
-        }
+        Err(error) => report(
+            &mut store,
+            &mut commands,
+            now,
+            format!(
+                "Não foi possível salvar preferências e recordes; nova tentativa em 5 s: {error}"
+            ),
+        ),
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
     fn fixture(path: PathBuf) -> App {
         let mut app = App::new();
         app.add_plugins(crate::test_support::minimal_plugins())
@@ -158,9 +237,102 @@ mod tests {
                 path: Some(path),
                 ..default()
             })
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)))
             .add_systems(PreStartup, load)
             .add_systems(PostUpdate, save);
         app
+    }
+    fn directory(name: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "minimetro-preferences-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+    fn advance(app: &mut App, seconds: u64) {
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(
+            seconds,
+        )));
+        app.update();
+    }
+    #[test]
+    fn a_temporary_write_failure_retries_at_intervals_with_the_latest_values() {
+        let directory = directory("write-retry");
+        let path = directory.join("preferences");
+        let mut app = fixture(path.clone());
+        app.update();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        app.world_mut().resource_mut::<AudioSettings>().enabled = false;
+        app.update();
+        let retry_at = app.world().resource::<Store>().retry_at;
+        app.update();
+        assert_eq!(app.world().resource::<Store>().retry_at, retry_at);
+        std::fs::remove_dir(&path).unwrap();
+        app.world_mut().resource_mut::<Appearance>().night = true;
+        app.world_mut()
+            .resource_mut::<crate::game::records::Records>()
+            .0[0] = 123;
+        app.update();
+        assert!(!path.exists(), "A retry must wait for its deadline");
+        advance(&mut app, 5);
+        let saved = Values::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(!saved.sound);
+        assert!(saved.night);
+        assert_eq!(saved.records.0[0], 123);
+        assert!(!app.world().resource::<Store>().reported);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn a_delayed_startup_read_merges_existing_records_and_keeps_session_changes() {
+        let directory = directory("read-retry");
+        let path = directory.join("preferences");
+        std::fs::create_dir(&path).unwrap();
+        let mut app = fixture(path.clone());
+        app.update();
+        app.world_mut().resource_mut::<AudioSettings>().enabled = false;
+        app.world_mut()
+            .resource_mut::<crate::game::records::Records>()
+            .0[1] = 456;
+        std::fs::remove_dir(&path).unwrap();
+        let old = Values {
+            sound: true,
+            night: true,
+            alternative_lines: true,
+            records: crate::game::records::Records([123, 100, 0, 0, 0, 0]),
+        };
+        std::fs::write(&path, old.encode()).unwrap();
+        app.update();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old.encode());
+        advance(&mut app, 5);
+        let saved = Values::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(!saved.sound);
+        assert!(saved.night && saved.alternative_lines);
+        assert_eq!(&saved.records.0[..2], &[123, 456]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn a_delayed_read_never_overwrites_an_incompatible_or_malformed_file() {
+        for (name, contents) in [
+            ("future-retry", "version=2\nsound=false\nnight=true\n"),
+            ("malformed-retry", "version=1\nsound=oops\nnight=true\n"),
+        ] {
+            let directory = directory(name);
+            let path = directory.join("preferences");
+            std::fs::create_dir(&path).unwrap();
+            let mut app = fixture(path.clone());
+            app.update();
+            std::fs::remove_dir(&path).unwrap();
+            std::fs::write(&path, contents).unwrap();
+            advance(&mut app, 5);
+            app.world_mut().resource_mut::<Appearance>().night = true;
+            advance(&mut app, 100);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
+            assert!(app.world().resource::<Store>().protected);
+            std::fs::remove_dir_all(directory).unwrap();
+        }
     }
     #[test]
     fn changes_survive_a_new_app_and_unknown_files_remain_untouched() {
