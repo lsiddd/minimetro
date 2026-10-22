@@ -26,7 +26,7 @@ fn verify_frame(capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit
     assert!(image.width() > 0 && image.height() > 0);
     let pixel = image.get_color_at(0, 0).expect("Readable screenshot");
     let actual = pixel.to_srgba();
-    let expected = mini_metro::config::BACKGROUND.to_srgba();
+    let expected = mini_metro::presentation::config::BACKGROUND.to_srgba();
     for (a, b) in [
         (actual.red, expected.red),
         (actual.green, expected.green),

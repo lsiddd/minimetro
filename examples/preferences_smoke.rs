@@ -1,6 +1,9 @@
 //! Run twice with an isolated MINIMETRO_CONFIG_DIR: first `write`, then `read`.
 use bevy::{app::AppExit, prelude::*};
-use mini_metro::{appearance::Appearance, audio::AudioSettings, session::SessionAction};
+use mini_metro::application::{
+    session::SessionAction,
+    settings::{Appearance, AudioSettings},
+};
 #[derive(Resource, Default)]
 struct CaptureDone(bool);
 fn main() {
@@ -10,8 +13,11 @@ fn main() {
     );
     mini_metro::build_app()
         .init_resource::<CaptureDone>()
-        .add_plugins(mini_metro::preferences::PreferencesPlugin)
-        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .add_plugins(mini_metro::platform::preferences::PreferencesPlugin)
+        .add_systems(
+            Update,
+            drive.after(mini_metro::application::session::SessionActionsSet),
+        )
         .run();
 }
 fn drive(world: &mut World, mut frame: Local<usize>) {
@@ -22,7 +28,7 @@ fn drive(world: &mut World, mut frame: Local<usize>) {
             assert!(world.resource::<AudioSettings>().enabled);
             assert!(!world.resource::<Appearance>().night);
             world
-                .resource_mut::<mini_metro::passengers::PassengerStats>()
+                .resource_mut::<mini_metro::game::passengers::PassengerStats>()
                 .delivered = 123;
             world.write_message(SessionAction::ToggleAudio);
             world.write_message(SessionAction::ToggleNight);
@@ -35,9 +41,9 @@ fn drive(world: &mut World, mut frame: Local<usize>) {
     }
     if *frame == 25 {
         assert_eq!(
-            world.resource::<mini_metro::records::Records>().best(
-                mini_metro::maps::CityMap::Procedural,
-                mini_metro::modes::GameMode::Normal
+            world.resource::<mini_metro::game::records::Records>().best(
+                mini_metro::game::maps::CityMap::Procedural,
+                mini_metro::game::modes::GameMode::Normal
             ),
             Some(123)
         );

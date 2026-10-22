@@ -1,6 +1,6 @@
 //! Headless demand workload. Timings are diagnostics, not a rendered FPS benchmark.
 use bevy::{prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
-use mini_metro::{
+use mini_metro::game::{
     modes::{GameMode, ModeSelection},
     network::Network,
     passengers::{PassengerDemand, PassengerStats, PassengersPlugin, StationQueue},

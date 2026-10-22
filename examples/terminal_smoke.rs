@@ -5,10 +5,12 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use mini_metro::{
-    network::Network,
-    rendering::MapCamera,
-    state::GameState,
-    stations::{Shape, Station},
+    game::{
+        network::Network,
+        state::GameState,
+        stations::{Shape, Station},
+    },
+    presentation::scene::MapCamera,
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -46,9 +48,9 @@ fn drive(world: &mut World) {
             world.despawn(entity);
         }
         world
-            .resource_mut::<mini_metro::passengers::PassengerDemand>()
+            .resource_mut::<mini_metro::game::passengers::PassengerDemand>()
             .enabled = false;
-        *world.resource_mut::<mini_metro::terrain::Terrain>() = default();
+        *world.resource_mut::<mini_metro::game::terrain::Terrain>() = default();
         let ids = [
             (Shape::Circle, Vec2::new(-180., 60.)),
             (Shape::Triangle, Vec2::new(120., 60.)),
@@ -68,7 +70,7 @@ fn drive(world: &mut World) {
         40 | 80 => {
             world.resource_mut::<Network>().selected = 1;
             let station = if frame == 40 { ids[1] } else { ids[0] };
-            let terminal = mini_metro::terminals::handles(world.resource::<Network>(), |e| {
+            let terminal = mini_metro::game::terminals::handles(world.resource::<Network>(), |e| {
                 world.get::<Station>(e).map(|s| s.position)
             })
             .into_iter()
@@ -85,7 +87,7 @@ fn drive(world: &mut World) {
             assert_eq!(world.resource::<Network>().lines[0].stops, ids[..2]);
             assert!(
                 world
-                    .resource::<mini_metro::input::PointerState>()
+                    .resource::<mini_metro::presentation::input::PointerState>()
                     .draft
                     .is_some()
             );
@@ -137,9 +139,10 @@ fn drive(world: &mut World) {
                 world.resource::<Network>().lines[0].stops,
                 vec![ids[3], ids[0], ids[1], ids[2]]
             );
-            let terminals = mini_metro::terminals::handles(world.resource::<Network>(), |e| {
-                world.get::<Station>(e).map(|s| s.position)
-            });
+            let terminals =
+                mini_metro::game::terminals::handles(world.resource::<Network>(), |e| {
+                    world.get::<Station>(e).map(|s| s.position)
+                });
             let mut cameras =
                 world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
             let (camera, transform) = cameras.single(world).unwrap();

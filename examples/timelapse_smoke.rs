@@ -7,17 +7,19 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    appearance::Appearance,
-    audio::AudioSettings,
-    network::Network,
-    passengers::PassengerDemand,
-    photo::Photo,
-    rendering::MapCamera,
-    session::{SessionAction, SessionStatus},
-    state::{GameClock, GameState},
-    stations::Station,
-    terrain::Terrain,
-    timelapse::{HEIGHT, Timelapse, WIDTH},
+    application::{
+        media::{HEIGHT, WIDTH},
+        session::SessionAction,
+        settings::{Appearance, AudioSettings},
+    },
+    game::{
+        network::Network,
+        passengers::PassengerDemand,
+        state::{GameClock, GameState, SessionStatus},
+        stations::Station,
+        terrain::Terrain,
+    },
+    presentation::{photo::Photo, scene::MapCamera, timelapse::Timelapse},
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -120,7 +122,10 @@ fn verify(path: &std::path::Path) {
 }
 fn click_export(world: &mut World) {
     let point = world
-        .query::<(&mini_metro::ui::UiButton, &GlobalTransform)>()
+        .query::<(
+            &mini_metro::presentation::interaction::UiButton,
+            &GlobalTransform,
+        )>()
         .iter(world)
         .find(|(button, _)| button.action == SessionAction::ExportTimelapse)
         .unwrap()
@@ -160,8 +165,14 @@ fn drive(world: &mut World) {
             world.despawn(entity);
         }
         let stations = [
-            (mini_metro::stations::Shape::Circle, Vec2::new(-220., 80.)),
-            (mini_metro::stations::Shape::Square, Vec2::new(0., 80.)),
+            (
+                mini_metro::game::stations::Shape::Circle,
+                Vec2::new(-220., 80.),
+            ),
+            (
+                mini_metro::game::stations::Shape::Square,
+                Vec2::new(0., 80.),
+            ),
         ]
         .map(|(shape, position)| world.spawn(Station { shape, position }).id())
         .to_vec();
@@ -172,7 +183,7 @@ fn drive(world: &mut World) {
         0 if world.resource::<Timelapse>().frame_count() >= 1 && frame > 30 => {
             let station = world
                 .spawn(Station {
-                    shape: mini_metro::stations::Shape::Triangle,
+                    shape: mini_metro::game::stations::Shape::Triangle,
                     position: Vec2::new(220., -100.),
                 })
                 .id();
@@ -185,7 +196,7 @@ fn drive(world: &mut World) {
             world.resource_mut::<Appearance>().night = true;
             let station = world
                 .spawn(Station {
-                    shape: mini_metro::stations::Shape::Star,
+                    shape: mini_metro::game::stations::Shape::Star,
                     position: Vec2::new(-200., -120.),
                 })
                 .id();
@@ -204,7 +215,7 @@ fn drive(world: &mut World) {
             // Wait until the new pause controls have been built and transformed.
             if !keyboard
                 && !world
-                    .query::<&mini_metro::ui::UiButton>()
+                    .query::<&mini_metro::presentation::interaction::UiButton>()
                     .iter(world)
                     .any(|button| button.action == SessionAction::ExportTimelapse)
             {

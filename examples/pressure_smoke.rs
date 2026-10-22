@@ -5,10 +5,12 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use mini_metro::{
-    appearance::Appearance,
-    rendering::MapCamera,
-    state::{GameState, OVERCROWDING_SECONDS, Overcrowding},
-    stations::{Shape, Station},
+    application::settings::Appearance,
+    game::{
+        state::{GameState, OVERCROWDING_SECONDS, Overcrowding},
+        stations::{Shape, Station},
+    },
+    presentation::scene::MapCamera,
 };
 #[derive(Resource, Default)]
 struct Scenario {

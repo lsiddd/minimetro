@@ -7,18 +7,23 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    audio::AudioSettings,
-    fleet::{Fleet, FleetUsage},
-    network::Network,
-    passengers::PassengerDemand,
-    rendering::MapCamera,
-    session::SessionStatus,
-    simulation::Train,
-    state::GameState,
-    stations::{Shape, Station},
-    terrain::Terrain,
-    transfers::{PendingTransfer, RailPlacement, VehicleCommand},
-    vehicle_input::{VehicleDragState, VehicleTarget},
+    application::session::SessionAction,
+    application::settings::AudioSettings,
+    game::{
+        fleet::{Fleet, FleetUsage},
+        network::Network,
+        passengers::PassengerDemand,
+        simulation::Train,
+        state::{GameState, SessionStatus},
+        stations::{Shape, Station},
+        terrain::Terrain,
+        transfers::{PendingTransfer, RailPlacement, VehicleCommand},
+    },
+    presentation::{
+        interaction::UiButton,
+        scene::MapCamera,
+        vehicle_input::{VehicleDragState, VehicleTarget},
+    },
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -58,6 +63,18 @@ fn press(world: &mut World, position: Vec2) {
     world
         .resource_mut::<ButtonInput<MouseButton>>()
         .press(MouseButton::Left);
+}
+
+fn press_stock(world: &mut World) {
+    let position = world
+        .query::<(&UiButton, &GlobalTransform)>()
+        .iter(world)
+        .find(|(button, _)| button.action == SessionAction::DeployTrain)
+        .expect("Locomotive stock button")
+        .1
+        .translation()
+        .truncate();
+    press(world, position);
 }
 fn release(world: &mut World) {
     world
@@ -154,7 +171,7 @@ fn drive(world: &mut World) {
                     .any(|text| text.0 == "Linha 1: 4/4 locomotivas")
             );
         }
-        50 => press(world, Vec2::new(-225., -265.)),
+        50 => press_stock(world),
         51 => point(world, Vec2::new(150., 0.)),
         52 => {
             assert!(

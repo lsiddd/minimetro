@@ -7,20 +7,23 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    audio::AudioSettings,
-    fleet::Fleet,
-    input::PointerState,
-    network::{LINE_COLORS, Network},
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::{SessionAction, SessionStatus},
-    simulation::{RailLeg, Train, TrainArrived},
-    state::GameState,
-    stations::{CityGenerator, Shape, Station},
-    terrain::{River, Terrain, TunnelUsage},
-    tracks::path_for,
-    ui::UiButton,
-    vehicle_input::{VehicleDragState, VehicleTarget},
+    application::{session::SessionAction, settings::AudioSettings},
+    game::{
+        fleet::Fleet,
+        network::{LINE_COLORS, Network},
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+        simulation::{RailLeg, Train, TrainArrived},
+        state::{GameState, SessionStatus},
+        stations::{CityGenerator, Shape, Station},
+        terrain::{River, Terrain, TunnelUsage},
+        tracks::path_for,
+    },
+    presentation::{
+        input::PointerState,
+        interaction::UiButton,
+        scene::MapCamera,
+        vehicle_input::{VehicleDragState, VehicleTarget},
+    },
 };
 use std::time::Duration;
 #[derive(Resource, Default)]
@@ -90,7 +93,12 @@ fn press_button(world: &mut World, action: SessionAction) {
         .truncate();
     press(world, position);
 }
-fn path(world: &World, line: usize, from: usize, to: usize) -> mini_metro::geometry::TrackPath {
+fn path(
+    world: &World,
+    line: usize,
+    from: usize,
+    to: usize,
+) -> mini_metro::game::geometry::TrackPath {
     let ids = world.resource::<Scenario>().ids.clone();
     path_for(
         world.resource::<Network>(),

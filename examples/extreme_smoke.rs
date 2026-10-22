@@ -6,18 +6,20 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use mini_metro::{
-    input::PointerState,
-    modes::{GameMode, ModeSelection},
-    network::Network,
-    passengers::PassengerDemand,
-    rendering::MapCamera,
-    session::SessionAction,
-    simulation::Train,
-    stations::{Shape, Station},
-    terrain::Terrain,
-    transfers::PendingTransfer,
-    ui::UiButton,
-    vehicle_input::VehicleDragState,
+    application::session::SessionAction,
+    game::{
+        modes::{GameMode, ModeSelection},
+        network::Network,
+        passengers::PassengerDemand,
+        simulation::Train,
+        stations::{Shape, Station},
+        terrain::Terrain,
+        transfers::PendingTransfer,
+    },
+    presentation::{
+        input::PointerState, interaction::UiButton, scene::MapCamera,
+        vehicle_input::VehicleDragState,
+    },
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -223,7 +225,7 @@ fn drive(world: &mut World) {
             assert!(world.get::<Train>(entity).is_some());
             assert!(
                 world
-                    .get::<mini_metro::simulation::RetiringTrain>(entity)
+                    .get::<mini_metro::game::simulation::RetiringTrain>(entity)
                     .is_none()
             );
             let mut buttons = world.query::<&UiButton>();

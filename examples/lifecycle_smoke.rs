@@ -8,16 +8,17 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    network::Network,
-    passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::SessionAction,
-    state::{
-        GameClock, GameResult, GameState, OVERCROWDING_DEFEAT_SECONDS, OVERCROWDING_SECONDS,
-        Overcrowding,
+    application::session::SessionAction,
+    game::{
+        network::Network,
+        passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
+        state::{
+            GameClock, GameResult, GameState, OVERCROWDING_DEFEAT_SECONDS, OVERCROWDING_SECONDS,
+            Overcrowding,
+        },
+        stations::{Shape, Station},
     },
-    stations::{Shape, Station},
-    ui::UiButton,
+    presentation::{interaction::UiButton, scene::MapCamera},
 };
 use std::time::Duration;
 
@@ -49,16 +50,16 @@ struct Scene<'w, 's> {
     network: ResMut<'w, Network>,
     demand: ResMut<'w, PassengerDemand>,
     stats: ResMut<'w, PassengerStats>,
-    usage: Res<'w, mini_metro::fleet::FleetUsage>,
-    tunnels: Res<'w, mini_metro::terrain::TunnelUsage>,
-    interchanges: Res<'w, mini_metro::interchanges::InterchangeUsage>,
+    usage: Res<'w, mini_metro::game::fleet::FleetUsage>,
+    tunnels: Res<'w, mini_metro::game::terrain::TunnelUsage>,
+    interchanges: Res<'w, mini_metro::game::interchanges::InterchangeUsage>,
     clock: Res<'w, GameClock>,
     time: Res<'w, Time<Virtual>>,
     result: Res<'w, GameResult>,
     state: Res<'w, State<GameState>>,
     mouse: ResMut<'w, ButtonInput<MouseButton>>,
     keys: ResMut<'w, ButtonInput<KeyCode>>,
-    pointer: Res<'w, mini_metro::input::PointerState>,
+    pointer: Res<'w, mini_metro::presentation::input::PointerState>,
 }
 fn main() {
     mini_metro::build_app()

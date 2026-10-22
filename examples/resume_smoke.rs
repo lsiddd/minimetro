@@ -7,19 +7,20 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    fleet::{Fleet, FleetCommand, RollingStock, TrainTrail},
-    interchanges::{Interchange, InterchangeStock},
-    maps::{CityMap, MapSelection},
-    modes::{GameMode, ModeSelection},
-    network::Network,
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-    persistence::SessionPersistencePlugin,
-    session::{SessionAction, SessionStatus},
-    simulation::{RailLeg, Train},
-    state::{GameClock, GameState},
-    stations::{Shape, Station},
-    timelapse::Timelapse,
-    ui::UiButton,
+    application::session::SessionAction,
+    game::{
+        fleet::{Fleet, FleetCommand, RollingStock, TrainTrail},
+        interchanges::{Interchange, InterchangeStock},
+        maps::{CityMap, MapSelection},
+        modes::{GameMode, ModeSelection},
+        network::Network,
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+        simulation::{RailLeg, Train},
+        state::{GameClock, GameState, SessionStatus},
+        stations::{Shape, Station},
+    },
+    platform::persistence::SessionPersistencePlugin,
+    presentation::{interaction::UiButton, timelapse::Timelapse},
 };
 use std::{path::PathBuf, time::Duration};
 #[derive(Resource, Default)]
@@ -42,7 +43,10 @@ fn main() {
         )))
         .init_resource::<Scenario>()
         .add_systems(PreUpdate, keyboard.after(InputSystems))
-        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .add_systems(
+            Update,
+            drive.after(mini_metro::application::session::SessionActionsSet),
+        )
         .run();
 }
 fn keyboard(mut keys: ResMut<ButtonInput<KeyCode>>, mut frame: Local<usize>) {

@@ -1,0 +1,157 @@
+//! Exercise the production route renderer without a GPU or a window.
+use super::super::setup_assets;
+use super::*;
+use crate::game::stations::Shape;
+
+fn fixture() -> (App, [Entity; 3]) {
+    let mut app = App::new();
+    app.add_plugins(crate::test_support::minimal_plugins())
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<ColorMaterial>>()
+        .init_resource::<crate::presentation::palette::LineMaterials>()
+        .init_resource::<Network>()
+        .init_resource::<crate::presentation::input::PointerState>()
+        .add_systems(Startup, setup_assets)
+        .add_systems(Update, (draw_routes, draw_hover));
+    let ids = [Vec2::ZERO, Vec2::new(130., 0.), Vec2::new(260., 60.)].map(|position| {
+        app.world_mut()
+            .spawn(Station {
+                shape: Shape::Circle,
+                position,
+            })
+            .id()
+    });
+    app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
+    app.update();
+    app.update();
+    (app, ids)
+}
+
+fn visuals(app: &mut App) -> Vec<Entity> {
+    let world = app.world_mut();
+    let mut ids = world
+        .query_filtered::<Entity, With<RouteVisual>>()
+        .iter(world)
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn releasing_the_last_occupied_old_leg_removes_its_visual_without_pointer_movement() {
+    let (mut app, ids) = fixture();
+    app.world_mut().resource_mut::<Network>().lines[0] = default();
+    let vehicle = app
+        .world_mut()
+        .spawn((
+            Train {
+                line: 0,
+                distance: 60.,
+                direction: 1,
+                dwell: 0.,
+            },
+            RailLeg {
+                from: ids[0],
+                to: ids[1],
+                path: TrackPath::between(Vec2::ZERO, Vec2::new(130., 0.)),
+            },
+        ))
+        .id();
+    app.update();
+    assert_eq!(
+        visuals(&mut app).len(),
+        1,
+        "An occupied rail must stay visible"
+    );
+    app.update();
+    app.world_mut().despawn(vehicle);
+    app.update();
+    assert!(
+        visuals(&mut app).is_empty(),
+        "A released rail must disappear immediately"
+    );
+}
+
+#[test]
+fn idle_pointer_motion_keeps_route_entities_and_allocates_no_meshes() {
+    let (mut app, ids) = fixture();
+    let before = visuals(&mut app);
+    assert!(!before.is_empty());
+    let meshes = app.world().resource::<Assets<Mesh>>().len();
+    let started = std::time::Instant::now();
+    for index in 0..240 {
+        let mut pointer = app.world_mut().resource_mut::<PointerState>();
+        pointer.position = Some(Vec2::new(index as f32, 100.));
+        pointer.hovered = (index % 2 == 0).then_some(ids[0]);
+        app.update();
+    }
+    let added = app.world().resource::<Assets<Mesh>>().len() - meshes;
+    println!(
+        "240 idle pointer frames: {} new meshes, {:?} CPU time",
+        added,
+        started.elapsed()
+    );
+    assert_eq!(added, 0, "Hovering must not rebuild the track meshes");
+    assert_eq!(visuals(&mut app), before);
+}
+
+#[test]
+fn station_hover_tracks_position_tool_color_and_cursor_exit_without_rebuilding_rails() {
+    let (mut app, ids) = fixture();
+    let rails = visuals(&mut app);
+    app.world_mut().resource_mut::<PointerState>().hovered = Some(ids[1]);
+    app.update();
+    let hovered = |app: &mut App| {
+        let world = app.world_mut();
+        let mut rings = world
+            .query_filtered::<(&Transform, &MeshMaterial2d<ColorMaterial>), With<HoverVisual>>()
+            .iter(world)
+            .map(|(transform, material)| {
+                (transform.translation, transform.scale.x, material.0.id())
+            })
+            .collect::<Vec<_>>();
+        rings.sort_by(|a, b| a.0.z.total_cmp(&b.0.z));
+        rings
+    };
+    let normal = hovered(&mut app);
+    assert_eq!(normal.len(), 2);
+    assert_eq!(normal[0].0.truncate(), Vec2::new(130., 0.));
+    assert_eq!(normal[0].1, 21.);
+    app.world_mut().resource_mut::<PointerState>().tool = MapTool::Interchange;
+    app.update();
+    let interchange = hovered(&mut app);
+    assert_eq!(interchange[0].1, 33.);
+    assert_ne!(normal[0].2, interchange[0].2);
+    app.world_mut().get_mut::<Station>(ids[1]).unwrap().position = Vec2::new(140., 0.);
+    app.update();
+    assert_eq!(hovered(&mut app)[0].0.truncate(), Vec2::new(140., 0.));
+    let moved_rails = visuals(&mut app);
+    assert_ne!(
+        moved_rails, rails,
+        "Moving a station still updates the routes"
+    );
+    app.world_mut().resource_mut::<PointerState>().hovered = None;
+    app.update();
+    assert!(hovered(&mut app).is_empty());
+    assert_eq!(visuals(&mut app), moved_rails);
+}
+
+#[test]
+fn draft_cursor_motion_and_cancellation_refresh_the_preview_without_changing_the_network() {
+    let (mut app, ids) = fixture();
+    let original = app.world().resource::<Network>().lines[0].clone();
+    let rails = visuals(&mut app);
+    app.world_mut().resource_mut::<PointerState>().draft =
+        crate::game::network::Draft::begin(0, &original, ids[2]);
+    app.world_mut().resource_mut::<PointerState>().position = Some(Vec2::new(320., 100.));
+    app.update();
+    let preview = visuals(&mut app);
+    assert!(preview.len() > rails.len());
+    app.world_mut().resource_mut::<PointerState>().position = Some(Vec2::new(350., 110.));
+    app.update();
+    assert_ne!(visuals(&mut app), preview);
+    app.world_mut().resource_mut::<PointerState>().draft = None;
+    app.update();
+    assert_eq!(visuals(&mut app).len(), rails.len());
+    assert_eq!(app.world().resource::<Network>().lines[0], original);
+}

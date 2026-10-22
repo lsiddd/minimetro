@@ -6,15 +6,16 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    audio::AudioSettings,
-    maps::{CityMap, MapSelection},
-    network::Network,
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::SessionStatus,
-    state::GameState,
-    stations::{Shape, Station},
-    terrain::{Terrain, TunnelBudget, TunnelUsage},
+    application::settings::AudioSettings,
+    game::{
+        maps::{CityMap, MapSelection},
+        network::Network,
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+        state::{GameState, SessionStatus},
+        stations::{Shape, Station},
+        terrain::{Terrain, TunnelBudget, TunnelUsage},
+    },
+    presentation::scene::MapCamera,
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -33,7 +34,10 @@ fn main() {
             std::time::Duration::from_secs_f64(0.05),
         ))
         .init_resource::<Scenario>()
-        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .add_systems(
+            Update,
+            drive.after(mini_metro::application::session::SessionActionsSet),
+        )
         .run();
 }
 fn paris_point(x: f32, y: f32) -> Vec2 {

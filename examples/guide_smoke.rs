@@ -6,11 +6,9 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    guide::Guide,
-    rendering::MapCamera,
-    session::SessionAction,
-    state::{GameClock, GameState},
-    ui::UiButton,
+    application::{guide::Guide, session::SessionAction},
+    game::state::{GameClock, GameState},
+    presentation::{interaction::UiButton, scene::MapCamera},
 };
 #[derive(Resource, Default)]
 struct Scenario {

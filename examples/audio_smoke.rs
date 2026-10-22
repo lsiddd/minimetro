@@ -7,17 +7,20 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    audio::{
-        AudioCue, AudioPlaybackSet, AudioScoreSet, AudioSettings, AudioTelemetry, MAX_VOICES,
-        SoundQueue,
+    application::{
+        audio::{AudioCue, AudioPlaybackSet, AudioScoreSet, AudioTelemetry, SoundQueue},
+        session::SessionAction,
+        settings::AudioSettings,
     },
-    network::Network,
-    passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::SessionAction,
-    simulation::Train,
-    stations::{Shape, Station},
-    terrain::Terrain,
+    game::{
+        network::Network,
+        passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
+        simulation::Train,
+        stations::{Shape, Station},
+        terrain::Terrain,
+    },
+    platform::audio::MAX_VOICES,
+    presentation::scene::MapCamera,
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[derive(Resource, Default)]
@@ -57,7 +60,10 @@ fn phase(label: &str) {
     );
 }
 fn click(world: &mut World, action: SessionAction) {
-    let mut buttons = world.query::<(&mini_metro::ui::UiButton, &GlobalTransform)>();
+    let mut buttons = world.query::<(
+        &mini_metro::presentation::interaction::UiButton,
+        &GlobalTransform,
+    )>();
     let position = buttons
         .iter(world)
         .find(|(button, _)| button.action == action)

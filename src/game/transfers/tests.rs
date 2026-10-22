@@ -1,0 +1,909 @@
+//! Stock and rider conservation across real deferred transfers.
+use super::*;
+use crate::{
+    application::session::SessionPlugin,
+    game::{
+        fleet::{FleetCommand, FleetPlugin, FleetUsage},
+        passengers::{Passenger, PassengerDemand, PassengersPlugin},
+        simulation::SimulationPlugin,
+        state::GameStatePlugin,
+        stations::{CityGenerator, Shape},
+        terrain::Terrain,
+    },
+};
+
+use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
+use std::time::Duration;
+fn fixture() -> (App, [Entity; 4], Entity, Entity) {
+    let mut app = App::new();
+    app.add_plugins((
+        crate::test_support::minimal_plugins(),
+        StatesPlugin,
+        bevy::input::InputPlugin,
+        GameStatePlugin,
+        SimulationPlugin,
+        PassengersPlugin,
+        SessionPlugin,
+        FleetPlugin,
+        TransfersPlugin,
+    ))
+    .init_resource::<Network>()
+    .add_plugins((
+        crate::presentation::interaction::InteractionPlugin,
+        crate::presentation::keyboard::KeyboardActionsPlugin,
+    ))
+    .init_resource::<CityGenerator>()
+    .init_resource::<Terrain>()
+    .insert_state(GameState::Playing)
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        1.0 / 60.0,
+    )));
+    app.world_mut().resource_mut::<PassengerDemand>().enabled = false;
+    app.world_mut().resource_mut::<Fleet>().carriages = 1;
+    let ids = [
+        (Shape::Circle, Vec2::ZERO),
+        (Shape::Triangle, Vec2::new(130.0, 0.0)),
+        (Shape::Square, Vec2::new(260.0, 0.0)),
+        (Shape::Star, Vec2::new(130.0, 130.0)),
+    ]
+    .map(|(shape, position)| app.world_mut().spawn(Station { shape, position }).id());
+    app.world_mut().resource_mut::<Network>().lines[0].stops = ids[..3].to_vec();
+    app.world_mut().resource_mut::<Network>().lines[1].stops = vec![ids[1], ids[3]];
+    run(&mut app, 3);
+    app.world_mut().write_message(FleetCommand::Attach(0));
+    run(&mut app, 2);
+    let world = app.world_mut();
+    let mut q = world.query::<(Entity, &Train)>();
+    let source = q.iter(world).find(|(_, t)| t.line == 0).unwrap().0;
+    let target = q.iter(world).find(|(_, t)| t.line == 1).unwrap().0;
+    (app, ids, source, target)
+}
+fn run(app: &mut App, frames: usize) {
+    for _ in 0..frames {
+        app.update();
+    }
+}
+fn load(app: &mut App, station: Entity) {
+    app.world_mut()
+        .get_mut::<StationQueue>(station)
+        .unwrap()
+        .passengers
+        .extend([Passenger::new(Shape::Square); 12]);
+    app.world_mut().resource_mut::<PassengerStats>().generated = 12;
+    run(app, 55);
+}
+fn conserved(app: &mut App) {
+    let world = app.world_mut();
+    let queued: usize = world
+        .query::<&StationQueue>()
+        .iter(world)
+        .map(|q| q.passengers.len())
+        .sum();
+    let riding: usize = world
+        .query::<&Onboard>()
+        .iter(world)
+        .map(|q| q.passengers.len())
+        .sum();
+    let stats = world.resource::<PassengerStats>();
+    assert_eq!(stats.generated, stats.delivered + (queued + riding) as u64);
+    assert!(
+        world
+            .query::<&Onboard>()
+            .iter(world)
+            .all(|p| p.passengers.len() <= p.capacity)
+    );
+    let vehicles = world.query::<&Train>().iter(world).count();
+    let carriages: usize = world
+        .query::<&RollingStock>()
+        .iter(world)
+        .map(|s| s.carriages)
+        .sum();
+    assert!(vehicles <= world.resource::<Fleet>().locomotives);
+    assert!(carriages <= world.resource::<Fleet>().carriages);
+}
+fn finish(app: &mut App, source: Entity) {
+    for _ in 0..300 {
+        app.update();
+        conserved(app);
+        if app.world().get::<PendingTransfer>(source).is_none() {
+            return;
+        }
+    }
+    panic!("Transfer did not finish");
+}
+#[test]
+fn loaded_locomotive_moves_only_after_unloading_and_keeps_its_carriage() {
+    let (mut app, ids, source, _) = fixture();
+    load(&mut app, ids[0]);
+    app.world_mut()
+        .write_message(VehicleCommand::MoveLocomotive {
+            source,
+            target: Some(RailPlacement {
+                line: 1,
+                from: ids[1],
+                to: ids[3],
+                distance: 40.0,
+            }),
+        });
+    run(&mut app, 1);
+    assert_eq!(app.world().get::<Train>(source).unwrap().line, 0);
+    assert!(app.world().get::<PendingTransfer>(source).is_some());
+    assert_eq!(
+        app.world().get::<Onboard>(source).unwrap().passengers.len(),
+        12
+    );
+    finish(&mut app, source);
+    assert_eq!(app.world().get::<Train>(source).unwrap().line, 1);
+    assert_eq!(
+        app.world().get::<Onboard>(source).unwrap().passengers.len(),
+        0
+    );
+    assert_eq!(
+        app.world().get::<RollingStock>(source).unwrap().carriages,
+        1
+    );
+    assert_eq!(
+        app.world()
+            .get::<StationQueue>(ids[1])
+            .unwrap()
+            .passengers
+            .len(),
+        12
+    );
+    conserved(&mut app);
+}
+#[test]
+fn moving_carriage_unloads_its_six_riders_and_resizes_both_vehicles() {
+    let (mut app, ids, source, target) = fixture();
+    load(&mut app, ids[0]);
+    app.world_mut().write_message(VehicleCommand::MoveCarriage {
+        source,
+        index: 1,
+        target: Some(target),
+    });
+    run(&mut app, 1);
+    finish(&mut app, source);
+    assert_eq!(
+        app.world().get::<RollingStock>(source).unwrap().carriages,
+        0
+    );
+    assert_eq!(app.world().get::<Onboard>(source).unwrap().capacity, 6);
+    assert_eq!(
+        app.world().get::<Onboard>(source).unwrap().passengers.len(),
+        6
+    );
+    assert_eq!(
+        app.world().get::<RollingStock>(target).unwrap().carriages,
+        1
+    );
+    assert_eq!(app.world().get::<Onboard>(target).unwrap().capacity, 12);
+    assert_eq!(
+        app.world()
+            .get::<StationQueue>(ids[1])
+            .unwrap()
+            .passengers
+            .len(),
+        6
+    );
+    conserved(&mut app);
+}
+#[test]
+fn paused_moving_stock_waits_until_resume_before_returning_to_inventory() {
+    let (mut app, ids, source, _) = fixture();
+    load(&mut app, ids[0]);
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Paused);
+    run(&mut app, 2);
+    app.world_mut()
+        .write_message(VehicleCommand::MoveLocomotive {
+            source,
+            target: None,
+        });
+    run(&mut app, 2);
+    let distance = app.world().get::<Train>(source).unwrap().distance;
+    run(&mut app, 120);
+    assert_eq!(app.world().get::<Train>(source).unwrap().distance, distance);
+    conserved(&mut app);
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Playing);
+    finish(&mut app, source);
+    assert!(app.world().get::<Train>(source).is_none());
+    assert_eq!(app.world().resource::<FleetUsage>().carriages_free, 1);
+    conserved(&mut app);
+}
+#[test]
+fn removing_the_destination_cancels_a_pending_move_without_losing_riders() {
+    let (mut app, ids, source, _) = fixture();
+    load(&mut app, ids[0]);
+    app.world_mut()
+        .write_message(VehicleCommand::MoveLocomotive {
+            source,
+            target: Some(RailPlacement {
+                line: 1,
+                from: ids[1],
+                to: ids[3],
+                distance: 40.0,
+            }),
+        });
+    run(&mut app, 1);
+    app.world_mut().resource_mut::<Network>().lines[1] = default();
+    finish(&mut app, source);
+    assert_eq!(app.world().get::<Train>(source).unwrap().line, 0);
+    assert_eq!(
+        app.world().get::<RollingStock>(source).unwrap().carriages,
+        1
+    );
+    conserved(&mut app);
+}
+#[test]
+fn pending_carriage_reserves_capacity_against_other_attachment_commands() {
+    let (mut app, ids, source, target) = fixture();
+    app.world_mut().resource_mut::<Fleet>().carriages = 5;
+    for _ in 0..3 {
+        app.world_mut()
+            .write_message(VehicleCommand::Attach(target));
+    }
+    run(&mut app, 1);
+    assert_eq!(
+        app.world().get::<RollingStock>(target).unwrap().carriages,
+        3
+    );
+    load(&mut app, ids[0]);
+    app.world_mut().write_message(VehicleCommand::MoveCarriage {
+        source,
+        index: 1,
+        target: Some(target),
+    });
+    run(&mut app, 1);
+    app.world_mut().write_message(FleetCommand::Attach(1));
+    app.world_mut()
+        .write_message(VehicleCommand::Attach(target));
+    run(&mut app, 1);
+    assert_eq!(
+        app.world().get::<RollingStock>(target).unwrap().carriages,
+        3
+    );
+    finish(&mut app, source);
+    assert_eq!(
+        app.world().get::<RollingStock>(target).unwrap().carriages,
+        4
+    );
+    assert_eq!(app.world().resource::<FleetUsage>().carriages_free, 1);
+    conserved(&mut app);
+}
+#[test]
+fn stock_placement_uses_the_requested_track_position_and_never_overspends() {
+    let (mut app, ids, _, _) = fixture();
+    let placement = RailPlacement {
+        line: 1,
+        from: ids[1],
+        to: ids[3],
+        distance: 42.0,
+    };
+    app.world_mut()
+        .write_message(VehicleCommand::Deploy(placement));
+    app.world_mut()
+        .write_message(VehicleCommand::Deploy(placement));
+    run(&mut app, 1);
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Train>().iter(world).count(), 3);
+    assert!(
+        world
+            .query::<(&Train, &RailLeg)>()
+            .iter(world)
+            .any(|(t, l)| t.line == 1 && t.distance == 42.0 && l.from == ids[1])
+    );
+    conserved(&mut app);
+}
+#[test]
+fn invalid_stock_drops_and_duplicate_moves_preserve_inventory() {
+    let (mut app, ids, source, target) = fixture();
+    load(&mut app, ids[0]);
+    app.world_mut()
+        .write_message(VehicleCommand::Deploy(RailPlacement {
+            line: 6,
+            from: ids[0],
+            to: ids[1],
+            distance: 0.0,
+        }));
+    app.world_mut().write_message(VehicleCommand::MoveCarriage {
+        source,
+        index: 4,
+        target: Some(target),
+    });
+    run(&mut app, 1);
+    assert!(app.world().get::<PendingTransfer>(source).is_none());
+    for _ in 0..2 {
+        app.world_mut().write_message(VehicleCommand::MoveCarriage {
+            source,
+            index: 1,
+            target: Some(target),
+        });
+    }
+    run(&mut app, 1);
+    finish(&mut app, source);
+    assert_eq!(
+        app.world().get::<RollingStock>(target).unwrap().carriages,
+        1
+    );
+    conserved(&mut app);
+}
+
+#[test]
+fn reserved_stock_is_unavailable_until_released() {
+    use crate::game::fleet::StockReservations;
+    let (mut app, ids, _, target) = fixture();
+    app.world_mut()
+        .resource_mut::<StockReservations>()
+        .locomotives = 1;
+    app.world_mut().resource_mut::<Network>().lines[2].stops = vec![ids[0], ids[3]];
+    app.world_mut().write_message(FleetCommand::Deploy(0));
+    run(&mut app, 3);
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Train>().iter(world).count(), 2);
+    assert_eq!(world.resource::<FleetUsage>().locomotives_free, 0);
+    *app.world_mut().resource_mut::<StockReservations>() = default();
+    run(&mut app, 2);
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Train>().iter(world).count(), 3);
+    app.world_mut().resource_mut::<Fleet>().carriages = 2;
+    app.world_mut()
+        .resource_mut::<StockReservations>()
+        .carriages = 1;
+    app.world_mut().write_message(FleetCommand::Attach(1));
+    app.world_mut()
+        .write_message(VehicleCommand::Attach(target));
+    run(&mut app, 2);
+    assert_eq!(
+        app.world().get::<RollingStock>(target).unwrap().carriages,
+        0
+    );
+    *app.world_mut().resource_mut::<StockReservations>() = default();
+    app.world_mut()
+        .write_message(VehicleCommand::Attach(target));
+    run(&mut app, 2);
+    assert_eq!(
+        app.world().get::<RollingStock>(target).unwrap().carriages,
+        1
+    );
+    conserved(&mut app);
+}
+
+#[test]
+fn locomotive_placed_at_an_interchange_uses_its_shorter_dwell() {
+    let (mut app, ids, source, target) = fixture();
+    app.world_mut()
+        .insert_resource(State::new(GameState::Paused));
+    app.world_mut()
+        .entity_mut(ids[0])
+        .insert(crate::game::interchanges::Interchange);
+    app.world_mut()
+        .write_message(VehicleCommand::Deploy(RailPlacement {
+            line: 0,
+            from: ids[0],
+            to: ids[1],
+            distance: 0.0,
+        }));
+    accept_requests(app.world_mut());
+    let world = app.world_mut();
+    let mut trains = world.query::<(Entity, &Train)>();
+    let placed = trains
+        .iter(world)
+        .find(|(entity, _)| *entity != source && *entity != target)
+        .unwrap();
+    assert_eq!(placed.1.dwell, crate::game::interchanges::INTERCHANGE_DWELL);
+    conserved(&mut app);
+}
+
+#[test]
+fn extreme_rejects_every_relocation_and_recall_but_allows_unused_stock() {
+    use crate::game::modes::GameMode;
+    use crate::game::modes::ModeSelection;
+    let (mut app, ids, source, target) = fixture();
+    load(&mut app, ids[0]);
+    app.world_mut().resource_mut::<ModeSelection>().active = GameMode::Extreme;
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Paused);
+    run(&mut app, 2);
+    let onboard = app.world().get::<Onboard>(source).unwrap().passengers.len();
+    for destination in [
+        None,
+        Some(RailPlacement {
+            line: 1,
+            from: ids[1],
+            to: ids[3],
+            distance: 10.,
+        }),
+    ] {
+        app.world_mut()
+            .write_message(VehicleCommand::MoveLocomotive {
+                source,
+                target: destination,
+            });
+    }
+    for destination in [None, Some(target)] {
+        app.world_mut().write_message(VehicleCommand::MoveCarriage {
+            source,
+            index: 1,
+            target: destination,
+        });
+    }
+    app.world_mut().write_message(FleetCommand::Recall(0));
+    run(&mut app, 3);
+    assert!(app.world().get::<PendingTransfer>(source).is_none());
+    assert!(app.world().get::<RetiringTrain>(source).is_none());
+    assert_eq!(app.world().get::<Train>(source).unwrap().line, 0);
+    assert_eq!(
+        app.world().get::<RollingStock>(source).unwrap().carriages,
+        1
+    );
+    assert_eq!(
+        app.world().get::<RollingStock>(target).unwrap().carriages,
+        0
+    );
+    assert_eq!(
+        app.world().get::<Onboard>(source).unwrap().passengers.len(),
+        onboard
+    );
+    app.world_mut().resource_mut::<Fleet>().carriages += 1;
+    app.world_mut()
+        .write_message(VehicleCommand::Attach(target));
+    app.world_mut()
+        .write_message(VehicleCommand::Deploy(RailPlacement {
+            line: 0,
+            from: ids[0],
+            to: ids[1],
+            distance: 20.,
+        }));
+    run(&mut app, 3);
+    assert_eq!(
+        app.world().get::<RollingStock>(target).unwrap().carriages,
+        1
+    );
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Train>().iter(world).count(), 3);
+    conserved(&mut app);
+}
+
+#[test]
+fn departure_ready_platform_waiters_can_be_redistributed_or_recalled_without_losing_riders() {
+    for recall in [false, true] {
+        let (mut app, ids, source, _) = fixture();
+        load(&mut app, ids[0]);
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Paused);
+        run(&mut app, 2);
+        {
+            let mut train = app.world_mut().get_mut::<Train>(source).unwrap();
+            train.distance = 0.;
+            train.dwell = 0.;
+        }
+        if recall {
+            app.world_mut().write_message(FleetCommand::Recall(0));
+        } else {
+            app.world_mut()
+                .write_message(VehicleCommand::MoveLocomotive {
+                    source,
+                    target: Some(RailPlacement {
+                        line: 1,
+                        from: ids[1],
+                        to: ids[3],
+                        distance: 10.,
+                    }),
+                });
+        }
+        run(&mut app, 2);
+        if recall {
+            app.world_mut()
+                .resource_mut::<NextState<GameState>>()
+                .set(GameState::Playing);
+            run(&mut app, 3);
+            assert!(app.world().get::<Train>(source).is_none());
+        } else {
+            assert_eq!(app.world().get::<Train>(source).unwrap().line, 1);
+            assert!(app.world().get::<PendingTransfer>(source).is_none());
+            assert!(
+                app.world()
+                    .get::<Onboard>(source)
+                    .unwrap()
+                    .passengers
+                    .is_empty()
+            );
+        }
+        conserved(&mut app);
+    }
+}
+
+fn planning_with_stock(app: &mut App) {
+    app.world_mut().resource_mut::<Fleet>().locomotives = 20;
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Paused);
+    run(app, 2);
+}
+fn count_line(app: &mut App, line: usize) -> usize {
+    let world = app.world_mut();
+    world
+        .query::<&Train>()
+        .iter(world)
+        .filter(|train| train.line == line)
+        .count()
+}
+#[test]
+fn batched_fleet_and_direct_placements_share_four_slots_in_every_scored_mode() {
+    for mode in [
+        crate::game::modes::GameMode::Normal,
+        crate::game::modes::GameMode::Endless,
+        crate::game::modes::GameMode::Extreme,
+    ] {
+        let (mut app, ids, _, _) = fixture();
+        planning_with_stock(&mut app);
+        app.world_mut()
+            .resource_mut::<crate::game::modes::ModeSelection>()
+            .active = mode;
+        for _ in 0..12 {
+            app.world_mut().write_message(FleetCommand::Deploy(0));
+        }
+        for _ in 0..2 {
+            app.world_mut().write_message(FleetCommand::Deploy(1));
+        }
+        for _ in 0..12 {
+            app.world_mut()
+                .write_message(VehicleCommand::Deploy(RailPlacement {
+                    line: 1,
+                    from: ids[1],
+                    to: ids[3],
+                    distance: 50.,
+                }));
+        }
+        run(&mut app, 2);
+        assert_eq!(count_line(&mut app, 0), 4);
+        assert_eq!(count_line(&mut app, 1), 4);
+        assert_eq!(app.world().resource::<FleetUsage>().locomotives_free, 12);
+        assert_eq!(
+            app.world().resource::<FleetUsage>().line_load.0[..2],
+            [4, 4]
+        );
+        conserved(&mut app);
+    }
+}
+#[test]
+fn loaded_transfer_reserves_the_last_slot_against_both_deployment_apis() {
+    let (mut app, ids, source, _) = fixture();
+    load(&mut app, ids[0]);
+    planning_with_stock(&mut app);
+    for _ in 0..2 {
+        app.world_mut().write_message(FleetCommand::Deploy(1));
+    }
+    run(&mut app, 2);
+    let target = RailPlacement {
+        line: 1,
+        from: ids[1],
+        to: ids[3],
+        distance: 80.,
+    };
+    let riders = app.world().get::<Onboard>(source).unwrap().clone();
+    app.world_mut()
+        .write_message(VehicleCommand::MoveLocomotive {
+            source,
+            target: Some(target),
+        });
+    app.world_mut()
+        .write_message(VehicleCommand::Deploy(target));
+    run(&mut app, 2);
+    assert!(app.world().get::<PendingTransfer>(source).is_some());
+    assert_eq!(app.world().get::<Onboard>(source).unwrap(), &riders);
+    assert_eq!(count_line(&mut app, 1), 3);
+    assert_eq!(app.world().resource::<FleetUsage>().line_load.0[1], 4);
+    app.world_mut().write_message(FleetCommand::Deploy(1));
+    run(&mut app, 2);
+    assert_eq!(count_line(&mut app, 1), 3);
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Playing);
+    run(&mut app, 2);
+    finish(&mut app, source);
+    assert_eq!(app.world().get::<Train>(source).unwrap().line, 1);
+    assert_eq!(count_line(&mut app, 1), 4);
+    assert_eq!(app.world().resource::<FleetUsage>().line_load.0[1], 4);
+    assert!(
+        app.world()
+            .get::<Onboard>(source)
+            .unwrap()
+            .passengers
+            .is_empty()
+    );
+    conserved(&mut app);
+}
+#[test]
+fn full_destination_rejects_a_loaded_move_but_same_line_repositioning_is_allowed() {
+    let (mut app, ids, source, _) = fixture();
+    load(&mut app, ids[0]);
+    planning_with_stock(&mut app);
+    for _ in 0..3 {
+        app.world_mut().write_message(FleetCommand::Deploy(1));
+    }
+    for _ in 0..3 {
+        app.world_mut().write_message(FleetCommand::Deploy(0));
+    }
+    run(&mut app, 2);
+    let riders = app.world().get::<Onboard>(source).unwrap().clone();
+    let old_path = app
+        .world()
+        .get::<RailLeg>(source)
+        .unwrap()
+        .path
+        .points
+        .clone();
+    app.world_mut()
+        .write_message(VehicleCommand::MoveLocomotive {
+            source,
+            target: Some(RailPlacement {
+                line: 1,
+                from: ids[1],
+                to: ids[3],
+                distance: 50.,
+            }),
+        });
+    run(&mut app, 2);
+    assert!(app.world().get::<PendingTransfer>(source).is_none());
+    assert_eq!(app.world().get::<Onboard>(source).unwrap(), &riders);
+    assert_eq!(
+        app.world().get::<RailLeg>(source).unwrap().path.points,
+        old_path
+    );
+    assert_eq!(app.world().get::<Train>(source).unwrap().line, 0);
+    app.world_mut()
+        .write_message(VehicleCommand::MoveLocomotive {
+            source,
+            target: Some(RailPlacement {
+                line: 0,
+                from: ids[0],
+                to: ids[1],
+                distance: 60.,
+            }),
+        });
+    run(&mut app, 2);
+    assert!(app.world().get::<PendingTransfer>(source).is_some());
+    assert_eq!(app.world().resource::<FleetUsage>().line_load.0[0], 4);
+    assert_eq!(count_line(&mut app, 0), 4);
+    conserved(&mut app);
+}
+#[test]
+fn competing_incoming_locomotives_cannot_reserve_the_same_last_slot() {
+    let (mut app, ids, source, _) = fixture();
+    planning_with_stock(&mut app);
+    app.world_mut().resource_mut::<Network>().lines[2].stops = vec![ids[0], ids[3]];
+    for _ in 0..2 {
+        app.world_mut().write_message(FleetCommand::Deploy(1));
+    }
+    app.world_mut().write_message(FleetCommand::Deploy(2));
+    run(&mut app, 2);
+    let world = app.world_mut();
+    let second = world
+        .query::<(Entity, &Train)>()
+        .iter(world)
+        .find(|(_, train)| train.line == 2)
+        .unwrap()
+        .0;
+    for entity in [source, second] {
+        let mut train = world.get_mut::<Train>(entity).unwrap();
+        train.distance = 50.;
+        train.dwell = 0.;
+    }
+    let target = Some(RailPlacement {
+        line: 1,
+        from: ids[1],
+        to: ids[3],
+        distance: 80.,
+    });
+    for source in [source, second] {
+        world.write_message(VehicleCommand::MoveLocomotive { source, target });
+    }
+    run(&mut app, 2);
+    assert!(app.world().get::<PendingTransfer>(source).is_some());
+    assert!(app.world().get::<PendingTransfer>(second).is_none());
+    assert_eq!(app.world().resource::<FleetUsage>().line_load.0[1], 4);
+    conserved(&mut app);
+}
+#[test]
+fn automatic_first_service_respects_incoming_reservations_and_reuses_cancelled_slots() {
+    let (mut app, ids, _, old_target) = fixture();
+    planning_with_stock(&mut app);
+    app.world_mut().despawn(old_target);
+    for _ in 0..3 {
+        app.world_mut().write_message(FleetCommand::Deploy(0));
+    }
+    run(&mut app, 2);
+    let world = app.world_mut();
+    let sources = world
+        .query_filtered::<Entity, With<Train>>()
+        .iter(world)
+        .collect::<Vec<_>>();
+    assert_eq!(sources.len(), 4);
+    for source in &sources {
+        let mut train = world.get_mut::<Train>(*source).unwrap();
+        train.distance = 50.;
+        train.dwell = 0.;
+        world.write_message(VehicleCommand::MoveLocomotive {
+            source: *source,
+            target: Some(RailPlacement {
+                line: 1,
+                from: ids[1],
+                to: ids[3],
+                distance: 80.,
+            }),
+        });
+    }
+    world.resource_mut::<Fleet>().serviced.remove(&1);
+    run(&mut app, 2);
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Playing);
+    run(&mut app, 5);
+    assert_eq!(count_line(&mut app, 1), 0);
+    assert_eq!(app.world().resource::<FleetUsage>().line_load.0[1], 4);
+    app.world_mut()
+        .entity_mut(sources[0])
+        .remove::<PendingTransfer>();
+    run(&mut app, 2);
+    assert_eq!(count_line(&mut app, 1), 1);
+    assert_eq!(app.world().resource::<FleetUsage>().line_load.0[1], 4);
+    conserved(&mut app);
+}
+
+#[test]
+fn reverse_placements_deliver_in_the_actual_direction_on_open_lines_and_circuits() {
+    for closed in [false, true] {
+        let (mut app, ids, source, target) = fixture();
+        if closed {
+            app.world_mut().get_mut::<Station>(ids[2]).unwrap().position = Vec2::new(260., 130.);
+        }
+        app.world_mut().resource_mut::<Network>().lines[0].closed = closed;
+        let placement = RailPlacement {
+            line: 0,
+            from: if closed { ids[0] } else { ids[1] },
+            to: if closed { ids[2] } else { ids[0] },
+            distance: 30.,
+        };
+        assert!(placement.valid(app.world().resource::<Network>()));
+        assert_eq!(
+            placement.direction(app.world().resource::<Network>()),
+            Some(-1)
+        );
+        app.world_mut()
+            .write_message(VehicleCommand::Deploy(placement));
+        run(&mut app, 2);
+        let world = app.world_mut();
+        let entity = world
+            .query::<(Entity, &Train)>()
+            .iter(world)
+            .find(|(entity, _)| *entity != source && *entity != target)
+            .unwrap()
+            .0;
+        assert_eq!(world.get::<Train>(entity).unwrap().direction, -1);
+        assert_eq!(world.get::<RailLeg>(entity).unwrap().from, placement.from);
+        world.get_mut::<Onboard>(entity).unwrap().passengers =
+            vec![Passenger::new(if closed { Shape::Square } else { Shape::Circle }); 2];
+        world.resource_mut::<PassengerStats>().generated = 2;
+        run(&mut app, 600);
+        assert_eq!(app.world().resource::<PassengerStats>().delivered, 2);
+        conserved(&mut app);
+    }
+}
+
+#[test]
+fn loaded_redistribution_preserves_the_requested_reverse_direction_after_unloading() {
+    let (mut app, ids, source, _) = fixture();
+    load(&mut app, ids[0]);
+    app.world_mut()
+        .write_message(VehicleCommand::MoveLocomotive {
+            source,
+            target: Some(RailPlacement {
+                line: 1,
+                from: ids[3],
+                to: ids[1],
+                distance: 40.,
+            }),
+        });
+    run(&mut app, 1);
+    assert!(app.world().get::<PendingTransfer>(source).is_some());
+    finish(&mut app, source);
+    assert_eq!(app.world().get::<Train>(source).unwrap().direction, -1);
+    assert_eq!(app.world().get::<RailLeg>(source).unwrap().from, ids[3]);
+    assert_eq!(app.world().get::<RailLeg>(source).unwrap().to, ids[1]);
+    assert_eq!(
+        app.world().get::<RollingStock>(source).unwrap().carriages,
+        1
+    );
+    assert!(
+        app.world()
+            .get::<Onboard>(source)
+            .unwrap()
+            .passengers
+            .is_empty()
+    );
+    conserved(&mut app);
+}
+
+#[test]
+fn redeployment_unloading_preserves_trip_distance_and_records_each_arrival_once() {
+    let (mut app, ids, source, _) = fixture();
+    let mut arrived = Passenger::new(Shape::Circle);
+    arrived.distance = 42.;
+    arrived.waiting = 3.;
+    arrived.transfers = 2;
+    let mut transferring = Passenger::new(Shape::Square);
+    transferring.distance = 30.;
+    transferring.waiting = 5.;
+    transferring.transfers = 1;
+    transferring.last_train = Some(source);
+    app.world_mut()
+        .get_mut::<Onboard>(source)
+        .unwrap()
+        .passengers = vec![arrived, transferring];
+    app.world_mut().resource_mut::<PassengerStats>().generated = 2;
+    unload(app.world_mut(), source, ids[0], None);
+    assert_eq!(app.world().resource::<PassengerStats>().delivered, 1);
+    assert_eq!(
+        app.world().resource::<PassengerStats>().delivered_distance,
+        42.
+    );
+    assert_eq!(
+        app.world().resource::<PassengerStats>().delivered_waiting,
+        3.
+    );
+    assert_eq!(
+        app.world().resource::<PassengerStats>().delivered_transfers,
+        2
+    );
+    assert_eq!(
+        app.world()
+            .get::<StationQueue>(ids[0])
+            .unwrap()
+            .passengers
+            .front()
+            .unwrap()
+            .distance,
+        30.
+    );
+    unload(app.world_mut(), source, ids[0], None);
+    assert_eq!(
+        app.world().resource::<PassengerStats>().delivered_distance,
+        42.
+    );
+    assert_eq!(
+        app.world().resource::<PassengerStats>().delivered_waiting,
+        3.
+    );
+    assert_eq!(
+        app.world().resource::<PassengerStats>().delivered_transfers,
+        2
+    );
+    assert!(
+        app.world()
+            .get::<Onboard>(source)
+            .unwrap()
+            .passengers
+            .is_empty()
+    );
+    app.world_mut().get_mut::<Train>(source).unwrap().dwell = 0.5;
+    run(&mut app, 1);
+    let passenger = app
+        .world()
+        .get::<Onboard>(source)
+        .unwrap()
+        .passengers
+        .first()
+        .unwrap();
+    assert_eq!(
+        passenger.transfers, 1,
+        "Reboarding the same locomotive counted as a transfer"
+    );
+    assert_eq!(passenger.distance, 30.);
+    assert!(passenger.waiting > 5.);
+}

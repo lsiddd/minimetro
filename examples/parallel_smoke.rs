@@ -7,21 +7,24 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    audio::AudioSettings,
-    fleet::Fleet,
-    geometry::TrackPath,
-    input::PointerState,
-    network::{LINE_COLORS, Network},
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::{SessionAction, SessionStatus},
-    simulation::{RailLeg, Train},
-    state::GameState,
-    stations::{CityGenerator, Shape, Station},
-    terrain::{River, Terrain, TunnelBudget, TunnelUsage},
-    tracks::path_for,
-    ui::UiButton,
-    vehicle_input::{VehicleDragState, VehicleTarget},
+    application::{session::SessionAction, settings::AudioSettings},
+    game::{
+        fleet::Fleet,
+        geometry::TrackPath,
+        network::{LINE_COLORS, Network},
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+        simulation::{RailLeg, Train},
+        state::{GameState, SessionStatus},
+        stations::{CityGenerator, Shape, Station},
+        terrain::{River, Terrain, TunnelBudget, TunnelUsage},
+        tracks::path_for,
+    },
+    presentation::{
+        input::PointerState,
+        interaction::UiButton,
+        scene::MapCamera,
+        vehicle_input::{VehicleDragState, VehicleTarget},
+    },
 };
 use std::time::Duration;
 #[derive(Resource, Default)]
@@ -278,7 +281,7 @@ fn drive(world: &mut World) {
             );
         }
         108 => {
-            let mut trains = world.query::<(&Train, &mini_metro::fleet::RollingStock)>();
+            let mut trains = world.query::<(&Train, &mini_metro::game::fleet::RollingStock)>();
             assert_eq!(
                 trains
                     .iter(world)

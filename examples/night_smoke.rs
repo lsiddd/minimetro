@@ -7,18 +7,19 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    appearance::Appearance,
-    audio::AudioSettings,
-    input::palette_position,
-    maps::{CityMap, MapSelection},
-    network::Network,
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::{SessionAction, SessionStatus},
-    state::GameState,
-    stations::{Shape, Station},
-    terrain::Terrain,
-    ui::UiButton,
+    application::{
+        session::SessionAction,
+        settings::{Appearance, AudioSettings},
+    },
+    game::{
+        maps::{CityMap, MapSelection},
+        network::Network,
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+        state::{GameState, SessionStatus},
+        stations::{Shape, Station},
+        terrain::Terrain,
+    },
+    presentation::{interaction::UiButton, layout::palette_position, scene::MapCamera},
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -72,12 +73,12 @@ fn capture(world: &mut World, output: &'static str, map: bool, stroke: bool) {
         for (point, color) in [
             (
                 paris_point(680., 300.),
-                appearance.color(mini_metro::palette::water(CityMap::Paris).0),
+                appearance.color(mini_metro::presentation::palette::water(CityMap::Paris).0),
             ),
             (paris_point(620., 390.), appearance.background()),
             (
                 palette_position(0, 3),
-                mini_metro::palette::standard(CityMap::Paris)[0],
+                mini_metro::presentation::palette::standard(CityMap::Paris)[0],
             ),
         ] {
             probes.push((

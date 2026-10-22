@@ -5,8 +5,9 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use mini_metro::{
-    appearance::Appearance, network::Network, rendering::MapCamera, session::SessionAction,
-    state::GameState, stations::Station,
+    application::{session::SessionAction, settings::Appearance},
+    game::{network::Network, state::GameState, stations::Station},
+    presentation::scene::MapCamera,
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -17,15 +18,20 @@ fn main() {
     mini_metro::build_app()
         .insert_state(GameState::Playing)
         .init_resource::<Scenario>()
-        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .add_systems(
+            Update,
+            drive.after(mini_metro::application::session::SessionActionsSet),
+        )
         .run();
 }
 fn capture(world: &mut World, alternative: bool) {
-    let city = world.resource::<mini_metro::maps::MapSelection>().active;
+    let city = world
+        .resource::<mini_metro::game::maps::MapSelection>()
+        .active;
     let appearance = *world.resource::<Appearance>();
-    let river_points = if city == mini_metro::maps::CityMap::London {
+    let river_points = if city == mini_metro::game::maps::CityMap::London {
         let river = world
-            .resource::<mini_metro::terrain::Terrain>()
+            .resource::<mini_metro::game::terrain::Terrain>()
             .river
             .as_ref()
             .unwrap();
@@ -40,7 +46,7 @@ fn capture(world: &mut World, alternative: bool) {
         let network = world_ref.resource::<Network>();
         (0..7)
             .map(|line| {
-                let path = mini_metro::tracks::path_for(
+                let path = mini_metro::game::tracks::path_for(
                     network,
                     line,
                     network.lines[line].stops[0],
@@ -74,9 +80,9 @@ fn capture(world: &mut World, alternative: bool) {
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
             let colors = if alternative {
-                mini_metro::palette::ALTERNATIVE
+                mini_metro::presentation::palette::ALTERNATIVE
             } else {
-                mini_metro::palette::standard(city)
+                mini_metro::presentation::palette::standard(city)
             };
             for (index, point) in points.iter().enumerate() {
                 let point = *point * scale;
@@ -134,20 +140,20 @@ fn drive(world: &mut World) {
         20 => {
             if std::env::args().any(|argument| argument == "--paris") {
                 world
-                    .resource_mut::<mini_metro::maps::MapSelection>()
-                    .active = mini_metro::maps::CityMap::Paris;
-                *world.resource_mut::<mini_metro::terrain::Terrain>() =
-                    mini_metro::maps::CityMap::Paris.terrain();
+                    .resource_mut::<mini_metro::game::maps::MapSelection>()
+                    .active = mini_metro::game::maps::CityMap::Paris;
+                *world.resource_mut::<mini_metro::game::terrain::Terrain>() =
+                    mini_metro::game::maps::CityMap::Paris.terrain();
             }
             if std::env::args().any(|argument| argument == "--london") {
                 world
-                    .resource_mut::<mini_metro::maps::MapSelection>()
-                    .active = mini_metro::maps::CityMap::London;
-                *world.resource_mut::<mini_metro::terrain::Terrain>() =
-                    mini_metro::maps::CityMap::London.terrain();
+                    .resource_mut::<mini_metro::game::maps::MapSelection>()
+                    .active = mini_metro::game::maps::CityMap::London;
+                *world.resource_mut::<mini_metro::game::terrain::Terrain>() =
+                    mini_metro::game::maps::CityMap::London.terrain();
             }
             world
-                .resource_mut::<mini_metro::passengers::PassengerDemand>()
+                .resource_mut::<mini_metro::game::passengers::PassengerDemand>()
                 .enabled = false;
             let mut stations = world.query::<(Entity, &mut Station, &mut Transform)>();
             let mut ids = Vec::new();

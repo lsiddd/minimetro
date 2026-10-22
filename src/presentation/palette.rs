@@ -1,0 +1,176 @@
+//! Line-material identity prevents palette changes from recolouring red warnings.
+use bevy::prelude::*;
+#[derive(Resource, Default)]
+pub struct LineMaterials(
+    Vec<(
+        Handle<ColorMaterial>,
+        usize,
+        f32,
+        Option<crate::game::maps::CityMap>,
+    )>,
+);
+// Seven chromatic colours from the Okabe–Ito palette; this is our alternative
+// palette, not a claim to reproduce Mini Metro's exact colourblind theme.
+pub const ALTERNATIVE: [Color; 7] = [
+    Color::srgb(230. / 255., 159. / 255., 0.),
+    Color::srgb(86. / 255., 180. / 255., 233. / 255.),
+    Color::srgb(0., 158. / 255., 115. / 255.),
+    Color::srgb(240. / 255., 228. / 255., 66. / 255.),
+    Color::srgb(0., 114. / 255., 178. / 255.),
+    Color::srgb(213. / 255., 94. / 255., 0.),
+    Color::srgb(204. / 255., 121. / 255., 167. / 255.),
+];
+/// City colours approximated from identified gameplay and press references.
+pub fn standard(city: crate::game::maps::CityMap) -> [Color; 7] {
+    if city == crate::game::maps::CityMap::Paris {
+        // Only these three unlocked colours are visible in the identified Paris
+        // screenshot. Keep the remaining project colours until verified.
+        let mut colors = crate::game::network::LINE_COLORS;
+        for (index, (r, g, b)) in [(243, 202, 48), (39, 112, 173), (157, 155, 65)]
+            .into_iter()
+            .enumerate()
+        {
+            colors[index] = Color::srgb(r as f32 / 255., g as f32 / 255., b as f32 / 255.);
+        }
+        return colors;
+    }
+    if city != crate::game::maps::CityMap::London {
+        return crate::game::network::LINE_COLORS;
+    }
+    [
+        (250, 204, 6),
+        (233, 47, 34),
+        (24, 67, 147),
+        (13, 158, 213),
+        (5, 137, 58),
+        (241, 133, 157),
+        (179, 93, 58),
+    ]
+    .map(|(r, g, b)| Color::srgb(r as f32 / 255., g as f32 / 255., b as f32 / 255.))
+}
+pub fn water(city: crate::game::maps::CityMap) -> (Color, Option<Color>) {
+    match city {
+        crate::game::maps::CityMap::London => (
+            Color::srgb(198. / 255., 231. / 255., 248. / 255.),
+            Some(Color::srgb(106. / 255., 203. / 255., 236. / 255.)),
+        ),
+        crate::game::maps::CityMap::Paris => (
+            Color::srgb(210. / 255., 233. / 255., 247. / 255.),
+            Some(Color::srgb(107. / 255., 192. / 255., 219. / 255.)),
+        ),
+        crate::game::maps::CityMap::Procedural => (Color::srgb(0.66, 0.81, 0.85), None),
+    }
+}
+pub fn materials(
+    assets: &mut Assets<ColorMaterial>,
+    registry: &mut LineMaterials,
+    alpha: f32,
+) -> [Handle<ColorMaterial>; 7] {
+    std::array::from_fn(|index| {
+        let handle = assets.add(crate::game::network::LINE_COLORS[index].with_alpha(alpha));
+        registry.0.push((handle.clone(), index, alpha, None));
+        handle
+    })
+}
+/// Fixed-city previews keep their palette when another city's game is suspended.
+pub fn city_materials(
+    assets: &mut Assets<ColorMaterial>,
+    registry: &mut LineMaterials,
+    city: crate::game::maps::CityMap,
+) -> [Handle<ColorMaterial>; 7] {
+    std::array::from_fn(|index| {
+        let handle = assets.add(standard(city)[index]);
+        registry.0.push((handle.clone(), index, 1., Some(city)));
+        handle
+    })
+}
+pub(crate) fn apply(
+    alternative: bool,
+    city: crate::game::maps::CityMap,
+    registry: &LineMaterials,
+    assets: &mut Assets<ColorMaterial>,
+) {
+    let colors = if alternative {
+        ALTERNATIVE
+    } else {
+        standard(city)
+    };
+    for (handle, index, alpha, fixed_city) in &registry.0 {
+        let color = if !alternative && let Some(city) = fixed_city {
+            standard(*city)[*index]
+        } else {
+            colors[*index]
+        }
+        .with_alpha(*alpha);
+        if assets
+            .get(handle)
+            .is_some_and(|material| material.color != color)
+        {
+            assets.get_mut(handle).unwrap().color = color;
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn city_previews_retain_their_own_colours_when_the_active_city_changes() {
+        use crate::game::maps::CityMap;
+        let mut assets = Assets::default();
+        let mut registry = LineMaterials::default();
+        let london = city_materials(&mut assets, &mut registry, CityMap::London);
+        let paris = city_materials(&mut assets, &mut registry, CityMap::Paris);
+        let active = materials(&mut assets, &mut registry, 1.);
+        for city in CityMap::ALL {
+            for alternative in [true, false] {
+                apply(alternative, city, &registry, &mut assets);
+                for (handles, expected_city) in [
+                    (&london, CityMap::London),
+                    (&paris, CityMap::Paris),
+                    (&active, city),
+                ] {
+                    let expected = if alternative {
+                        ALTERNATIVE
+                    } else {
+                        standard(expected_city)
+                    };
+                    for index in 0..7 {
+                        assert_eq!(assets.get(&handles[index]).unwrap().color, expected[index]);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn every_line_and_translucent_preview_switches_without_touching_warning_materials() {
+        let mut assets = Assets::default();
+        let mut registry = LineMaterials::default();
+        let solid = materials(&mut assets, &mut registry, 1.);
+        let previews = materials(&mut assets, &mut registry, 0.6);
+        let warning = assets.add(crate::game::network::LINE_COLORS[0]);
+        for alternative in [true, false, true] {
+            apply(
+                alternative,
+                crate::game::maps::CityMap::Procedural,
+                &registry,
+                &mut assets,
+            );
+            let colors = if alternative {
+                ALTERNATIVE
+            } else {
+                crate::game::network::LINE_COLORS
+            };
+            for index in 0..7 {
+                assert_eq!(assets.get(&solid[index]).unwrap().color, colors[index]);
+                assert_eq!(
+                    assets.get(&previews[index]).unwrap().color,
+                    colors[index].with_alpha(0.6)
+                );
+            }
+            assert_eq!(
+                assets.get(&warning).unwrap().color,
+                crate::game::network::LINE_COLORS[0]
+            );
+        }
+    }
+}

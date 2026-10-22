@@ -8,15 +8,16 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    interchanges::{InstallInterchange, Interchange, InterchangeStock, InterchangeUsage},
-    passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
-    progression::{Upgrade, WEEK_SECONDS, WeeklyProgress},
-    rendering::MapCamera,
-    session::{SessionAction, SessionStatus},
-    state::{GameClock, GameState, Overcrowding},
-    stations::{Shape, Station},
-    terrain::Terrain,
-    ui::UiButton,
+    application::session::SessionAction,
+    game::{
+        interchanges::{InstallInterchange, Interchange, InterchangeStock, InterchangeUsage},
+        passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
+        progression::{Upgrade, WEEK_SECONDS, WeeklyProgress},
+        state::{GameClock, GameState, Overcrowding, SessionStatus},
+        stations::{Shape, Station},
+        terrain::Terrain,
+    },
+    presentation::{interaction::UiButton, scene::MapCamera},
 };
 use std::time::Duration;
 #[derive(Resource, Default)]

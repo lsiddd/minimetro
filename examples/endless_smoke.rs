@@ -8,18 +8,19 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    fleet::Fleet,
-    maps::MapSelection,
-    modes::{Efficiency, GameMode, ModeSelection},
-    network::Network,
-    passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::SessionAction,
-    simulation::Train,
-    state::{GameResult, GameState, OVERCROWDING_DEFEAT_SECONDS, Overcrowding},
-    stations::{Shape, Station},
-    terrain::Terrain,
-    ui::UiButton,
+    application::session::SessionAction,
+    game::{
+        fleet::Fleet,
+        maps::MapSelection,
+        modes::{Efficiency, GameMode, ModeSelection},
+        network::Network,
+        passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
+        simulation::Train,
+        state::{GameResult, GameState, OVERCROWDING_DEFEAT_SECONDS, Overcrowding},
+        stations::{Shape, Station},
+        terrain::Terrain,
+    },
+    presentation::{interaction::UiButton, scene::MapCamera},
 };
 use std::time::Duration;
 #[derive(Resource, Default)]

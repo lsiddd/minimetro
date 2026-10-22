@@ -7,16 +7,17 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    audio::AudioSettings,
-    geometry::TrackPath,
-    input::PointerState,
-    network::Network,
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    simulation::{RailLeg, Train},
-    state::GameState,
-    stations::{Shape, Station},
-    terrain::{River, Terrain, TunnelBudget},
+    application::settings::AudioSettings,
+    game::{
+        geometry::TrackPath,
+        network::Network,
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+        simulation::{RailLeg, Train},
+        state::GameState,
+        stations::{Shape, Station},
+        terrain::{River, Terrain, TunnelBudget},
+    },
+    presentation::{input::PointerState, scene::MapCamera},
 };
 use std::time::Duration;
 #[derive(Resource, Default)]

@@ -6,16 +6,17 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    audio::AudioSettings,
-    network::{LINE_COLORS, Network},
-    passengers::PassengerDemand,
-    rendering::MapCamera,
-    session::{SessionAction, SessionStatus},
-    simulation::{RailLeg, Train},
-    state::{GameClock, GameState},
-    stations::{Shape, Station},
-    terrain::Terrain,
-    tracks::path_for,
+    application::{session::SessionAction, settings::AudioSettings},
+    game::{
+        network::{LINE_COLORS, Network},
+        passengers::PassengerDemand,
+        simulation::{RailLeg, Train},
+        state::{GameClock, GameState, SessionStatus},
+        stations::{Shape, Station},
+        terrain::Terrain,
+        tracks::path_for,
+    },
+    presentation::scene::MapCamera,
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -37,7 +38,10 @@ fn main() {
             std::time::Duration::from_secs_f64(0.05),
         ))
         .init_resource::<Scenario>()
-        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .add_systems(
+            Update,
+            drive.after(mini_metro::application::session::SessionActionsSet),
+        )
         .run();
 }
 fn capture(world: &mut World, visible: bool, output: &'static str) {
@@ -77,7 +81,9 @@ fn capture(world: &mut World, visible: bool, output: &'static str) {
                     .get_color_at(point.x as u32, point.y as u32)
                     .unwrap()
                     .to_srgba();
-                let expected = color.unwrap_or(mini_metro::config::BACKGROUND).to_srgba();
+                let expected = color
+                    .unwrap_or(mini_metro::presentation::config::BACKGROUND)
+                    .to_srgba();
                 assert!(
                     (actual.red - expected.red).abs()
                         + (actual.green - expected.green).abs()

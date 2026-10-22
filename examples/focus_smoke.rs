@@ -1,8 +1,8 @@
 //! Exercise desktop focus policy with synthetic focus flags in a real window.
 use bevy::{app::AppExit, prelude::*};
 use mini_metro::{
-    session::SessionAction,
-    state::{GameClock, GameState},
+    application::session::SessionAction,
+    game::state::{GameClock, GameState},
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -11,7 +11,7 @@ struct Scenario {
 }
 fn main() {
     mini_metro::build_app()
-        .add_plugins(mini_metro::focus::FocusPausePlugin)
+        .add_plugins(mini_metro::platform::focus::FocusPausePlugin)
         .init_resource::<Scenario>()
         .add_systems(PreUpdate, drive.after(bevy::input::InputSystems))
         .run();

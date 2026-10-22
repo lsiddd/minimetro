@@ -7,18 +7,21 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    audio::AudioSettings,
-    input::palette_position,
-    modes::{GameMode, ModeSelection},
-    network::{LINE_COLORS, Network},
-    passengers::PassengerDemand,
-    rendering::MapCamera,
-    session::{SessionAction, SessionStatus},
-    state::{DAY_SECONDS, GameClock, GameState},
-    stations::{Shape, Station},
-    terrain::Terrain,
-    vehicle_input::{VehicleDragState, VehicleTarget},
-    view::MapView,
+    application::{session::SessionAction, settings::AudioSettings},
+    game::{
+        modes::{GameMode, ModeSelection},
+        network::{LINE_COLORS, Network},
+        passengers::PassengerDemand,
+        state::{DAY_SECONDS, GameClock, GameState, SessionStatus},
+        stations::{Shape, Station},
+        terrain::Terrain,
+    },
+    presentation::{
+        layout::palette_position,
+        scene::MapCamera,
+        vehicle_input::{VehicleDragState, VehicleTarget},
+        view::MapView,
+    },
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -178,7 +181,7 @@ fn drive(world: &mut World) {
         105 => {
             let scale = world.resource::<MapView>().scale;
             let position = world
-                .query::<(&mini_metro::ui::UiButton, &Transform)>()
+                .query::<(&mini_metro::presentation::interaction::UiButton, &Transform)>()
                 .iter(world)
                 .find(|(button, _)| button.action == SessionAction::Pause)
                 .unwrap()

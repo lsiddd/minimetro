@@ -5,13 +5,15 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use mini_metro::{
-    interchanges::{InstallInterchange, InterchangeStock},
-    maps::{CityMap, MapSelection},
-    passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
-    session::{SessionAction, SessionActionsSet},
-    state::Overcrowding,
-    stations::Shape,
-    terrain::{Terrain, TunnelBudget},
+    application::session::{SessionAction, SessionActionsSet},
+    game::{
+        interchanges::{InstallInterchange, InterchangeStock},
+        maps::{CityMap, MapSelection},
+        passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
+        state::Overcrowding,
+        stations::Shape,
+        terrain::{Terrain, TunnelBudget},
+    },
 };
 fn main() {
     mini_metro::build_app()
@@ -32,7 +34,7 @@ fn scenario(world: &mut World, mut frame: Local<u32>) {
                 .unwrap()
                 .scale_factor();
             world
-                .query_filtered::<&mut Camera, With<mini_metro::rendering::MapCamera>>()
+                .query_filtered::<&mut Camera, With<mini_metro::presentation::scene::MapCamera>>()
                 .single_mut(world)
                 .unwrap()
                 .viewport = Some(bevy::camera::Viewport {
@@ -219,7 +221,10 @@ fn capture(world: &mut World, path: &'static str) {
             (Vec2::new(0., -18.), Vec2::new(0., 100.))
         };
         let scale = world
-            .query::<(&mini_metro::ui::UiButton, &GlobalTransform)>()
+            .query::<(
+                &mini_metro::presentation::interaction::UiButton,
+                &GlobalTransform,
+            )>()
             .iter(world)
             .find(|(button, _)| button.action == SessionAction::NextMap && button.size.x > 60.)
             .unwrap()
@@ -227,20 +232,20 @@ fn capture(world: &mut World, path: &'static str) {
             .translation()
             .y
             / -10.;
-        let appearance = *world.resource::<mini_metro::appearance::Appearance>();
+        let appearance = *world.resource::<mini_metro::application::settings::Appearance>();
         let points = [
             (
                 Vec2::new(330., 30.) + water * 0.17,
-                appearance.color(mini_metro::palette::water(city).0),
+                appearance.color(mini_metro::presentation::palette::water(city).0),
             ),
             (Vec2::new(330., 30.) + land * 0.17, appearance.background()),
             (
                 Vec2::new(252., -65.),
-                mini_metro::palette::standard(city)[0],
+                mini_metro::presentation::palette::standard(city)[0],
             ),
         ];
         let mut cameras = world
-            .query_filtered::<(&Camera, &GlobalTransform), With<mini_metro::rendering::MapCamera>>(
+            .query_filtered::<(&Camera, &GlobalTransform), With<mini_metro::presentation::scene::MapCamera>>(
             );
         let (camera, transform) = cameras.single(world).unwrap();
         let points = points.map(|(point, color)| {
@@ -317,13 +322,16 @@ fn navigate(world: &mut World, mut frame: Local<u32>) {
                 SessionAction::NextMap
             };
             let position = world
-                .query::<(&mini_metro::ui::UiButton, &GlobalTransform)>()
+                .query::<(
+                    &mini_metro::presentation::interaction::UiButton,
+                    &GlobalTransform,
+                )>()
                 .iter(world)
                 .find(|(button, _)| button.action == action && button.size.x < 60.)
                 .unwrap()
                 .1
                 .translation();
-            let mut cameras=world.query_filtered::<(&Camera,&GlobalTransform),With<mini_metro::rendering::MapCamera>>();
+            let mut cameras=world.query_filtered::<(&Camera,&GlobalTransform),With<mini_metro::presentation::scene::MapCamera>>();
             let (camera, transform) = cameras.single(world).unwrap();
             let screen = camera.world_to_viewport(transform, position).unwrap();
             world

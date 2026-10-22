@@ -5,12 +5,13 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use mini_metro::{
-    appearance::Appearance,
-    passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
-    session::{SessionAction, SessionStatus},
-    state::{DAY_SECONDS, GameClock, GameResult, GameState},
-    stations::Shape,
-    statistics::SessionHistory,
+    application::{session::SessionAction, settings::Appearance},
+    game::{
+        passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
+        state::{DAY_SECONDS, GameClock, GameResult, GameState, SessionStatus},
+        stations::Shape,
+        statistics::SessionHistory,
+    },
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -31,7 +32,8 @@ fn main() {
 }
 fn capture(world: &mut World, night: bool) {
     if std::env::args().any(|arg| arg == "--small") {
-        let mut cameras = world.query_filtered::<&Camera, With<mini_metro::rendering::MapCamera>>();
+        let mut cameras =
+            world.query_filtered::<&Camera, With<mini_metro::presentation::scene::MapCamera>>();
         let size = cameras
             .iter(world)
             .find_map(|camera| camera.logical_viewport_size())
@@ -83,7 +85,7 @@ fn drive(world: &mut World) {
                     .unwrap()
                     .scale_factor();
                 let mut camera = world
-                    .query_filtered::<&mut Camera, With<mini_metro::rendering::MapCamera>>()
+                    .query_filtered::<&mut Camera, With<mini_metro::presentation::scene::MapCamera>>()
                     .single_mut(world)
                     .unwrap();
                 camera.viewport = Some(bevy::camera::Viewport {
@@ -141,9 +143,9 @@ fn drive(world: &mut World) {
         70 => {
             assert_eq!(
                 world
-                    .resource::<mini_metro::statistics::StatisticsView>()
+                    .resource::<mini_metro::application::statistics::StatisticsView>()
                     .metric,
-                mini_metro::statistics::GraphMetric::Waiting
+                mini_metro::game::statistics::GraphMetric::Waiting
             );
             assert!(
                 world
@@ -154,7 +156,7 @@ fn drive(world: &mut World) {
         }
         72 => click(
             world,
-            SessionAction::ToggleStatistic(mini_metro::statistics::GraphMetric::Transfers),
+            SessionAction::ToggleStatistic(mini_metro::game::statistics::GraphMetric::Transfers),
         ),
         73 => world
             .resource_mut::<ButtonInput<MouseButton>>()
@@ -162,9 +164,9 @@ fn drive(world: &mut World) {
         77 => {
             assert_eq!(
                 world
-                    .resource::<mini_metro::statistics::StatisticsView>()
+                    .resource::<mini_metro::application::statistics::StatisticsView>()
                     .metric,
-                mini_metro::statistics::GraphMetric::DailyTrips
+                mini_metro::game::statistics::GraphMetric::DailyTrips
             );
             assert!(
                 world
@@ -174,26 +176,29 @@ fn drive(world: &mut World) {
             );
             assert!(
                 world
-                    .resource::<mini_metro::statistics::StatisticsView>()
-                    .enabled[mini_metro::statistics::GraphMetric::Transfers.index()]
+                    .resource::<mini_metro::application::statistics::StatisticsView>()
+                    .enabled[mini_metro::game::statistics::GraphMetric::Transfers.index()]
             );
             assert!(
                 world
-                    .resource::<mini_metro::statistics::StatisticsView>()
-                    .enabled[mini_metro::statistics::GraphMetric::Waiting.index()]
+                    .resource::<mini_metro::application::statistics::StatisticsView>()
+                    .enabled[mini_metro::game::statistics::GraphMetric::Waiting.index()]
             );
         }
         74 => click(
             world,
-            SessionAction::ToggleStatistic(mini_metro::statistics::GraphMetric::DailyTrips),
+            SessionAction::ToggleStatistic(mini_metro::game::statistics::GraphMetric::DailyTrips),
         ),
         75 => world
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left),
         80 => {
-            let view = world.resource::<mini_metro::statistics::StatisticsView>();
-            assert_eq!(view.metric, mini_metro::statistics::GraphMetric::DailyTrips);
-            assert!(view.enabled[mini_metro::statistics::GraphMetric::DailyTrips.index()]);
+            let view = world.resource::<mini_metro::application::statistics::StatisticsView>();
+            assert_eq!(
+                view.metric,
+                mini_metro::game::statistics::GraphMetric::DailyTrips
+            );
+            assert!(view.enabled[mini_metro::game::statistics::GraphMetric::DailyTrips.index()]);
             let history = world.resource::<SessionHistory>();
             assert_eq!(history.value(history.days.len() - 1, view.metric), 10.);
             assert_eq!(
@@ -210,13 +215,16 @@ fn drive(world: &mut World) {
         }
         85 => {
             let position = world
-                .query::<(&mini_metro::ui::UiButton, &GlobalTransform)>()
+                .query::<(
+                    &mini_metro::presentation::interaction::UiButton,
+                    &GlobalTransform,
+                )>()
                 .iter(world)
                 .find(|(button, _)| button.action == SessionAction::CloseStatistics)
                 .unwrap()
                 .1
                 .translation();
-            let mut cameras=world.query_filtered::<(&Camera,&GlobalTransform),With<mini_metro::rendering::MapCamera>>();
+            let mut cameras=world.query_filtered::<(&Camera,&GlobalTransform),With<mini_metro::presentation::scene::MapCamera>>();
             let (camera, transform) = cameras.single(world).unwrap();
             let screen = camera.world_to_viewport(transform, position).unwrap();
             world
@@ -293,14 +301,17 @@ fn drive(world: &mut World) {
 
 fn click(world: &mut World, action: SessionAction) {
     let position = world
-        .query::<(&mini_metro::ui::UiButton, &GlobalTransform)>()
+        .query::<(
+            &mini_metro::presentation::interaction::UiButton,
+            &GlobalTransform,
+        )>()
         .iter(world)
         .find(|(button, _)| button.action == action)
         .unwrap()
         .1
         .translation();
     let mut cameras = world
-        .query_filtered::<(&Camera, &GlobalTransform), With<mini_metro::rendering::MapCamera>>();
+        .query_filtered::<(&Camera, &GlobalTransform), With<mini_metro::presentation::scene::MapCamera>>();
     let (camera, transform) = cameras.single(world).unwrap();
     let screen = camera.world_to_viewport(transform, position).unwrap();
     world

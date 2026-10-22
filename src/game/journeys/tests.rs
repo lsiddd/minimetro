@@ -1,0 +1,331 @@
+use super::*;
+use crate::game::{geometry::TrackPath, network::Line};
+fn ids() -> [Entity; 4] {
+    [1, 2, 3, 4].map(Entity::from_bits)
+}
+fn sample(
+    network: &Network,
+    map: &[(Entity, Shape, Vec2)],
+    line: usize,
+    from: Entity,
+    to: Entity,
+    direction: i8,
+) -> Service {
+    Service {
+        entity: Entity::from_bits(100 + line as u64),
+        line,
+        from,
+        to,
+        direction,
+        distance: 0.,
+        dwell: STATION_DWELL,
+        length: crate::game::tracks::path_for(network, line, from, to, |entity| {
+            map.iter()
+                .find(|(id, _, _)| *id == entity)
+                .map(|(_, _, point)| *point)
+        })
+        .unwrap()
+        .length,
+        full: false,
+        unload_destinations: [false; 10],
+    }
+}
+#[test]
+fn available_detour_is_rejected_for_an_imminent_express_but_taken_if_the_express_is_far_away() {
+    let [a, b, c, d] = ids();
+    let map = [
+        (a, Shape::Circle, Vec2::ZERO),
+        (b, Shape::Triangle, Vec2::new(0., 200.)),
+        (c, Shape::Square, Vec2::new(260., 0.)),
+        (d, Shape::Star, Vec2::new(260., 200.)),
+    ];
+    let mut network = Network::default();
+    network.lines[0].stops = vec![a, b, d, c];
+    network.lines[1].stops = vec![a, c];
+    let detour = sample(&network, &map, 0, a, b, 1);
+    let mut express = sample(&network, &map, 1, c, a, -1);
+    express.dwell = 0.;
+    express.distance = express.length - TRAIN_SPEED;
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[detour, express]);
+    assert!(!journeys.board(detour, Shape::Square));
+    express.dwell = 20.;
+    express.distance = 0.;
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[detour, express]);
+    assert!(journeys.board(detour, Shape::Square));
+    assert!(
+        !crate::game::pathfinding::Routing::build(&network, &map).progresses(a, b, Shape::Square)
+    );
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[detour]);
+    assert!(
+        journeys.board(detour, Shape::Square),
+        "Unstaffed express must not create phantom service"
+    );
+}
+#[test]
+fn periodic_departures_have_no_fixed_prediction_horizon_and_a_full_initial_departure_can_be_skipped()
+ {
+    let ride = Ride {
+        train: ids()[0],
+        to: ids()[1],
+        departure: 1.,
+        travel: 1.,
+        period: Some(4.),
+        full_initial: false,
+        no_known_vacancy: false,
+    };
+    assert_eq!(ride.departure_after(1000., false), Some(1001.));
+    let full = Ride {
+        departure: 0.,
+        period: Some(10.),
+        full_initial: true,
+        ..ride
+    };
+    assert_eq!(full.departure_after(0., false), Some(10.));
+    assert_eq!(full.departure_after(0., true), Some(0.));
+    assert_eq!(
+        Ride {
+            period: None,
+            ..ride
+        }
+        .departure_after(2., false),
+        None
+    );
+}
+#[test]
+fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
+    let [a, x, c, _] = ids();
+    let one = Entity::from_bits(100);
+    let two = Entity::from_bits(101);
+    let direct = Entity::from_bits(102);
+    let ride = |train, to, departure, travel| Ride {
+        train,
+        to,
+        departure,
+        travel,
+        period: Some(100.),
+        full_initial: false,
+        no_known_vacancy: false,
+    };
+    let mut journeys = Journeys {
+        rides: HashMap::from([
+            (a, vec![ride(one, x, 0., 30.), ride(direct, c, 0., 50.)]),
+            (x, vec![ride(two, c, 31., 1.)]),
+        ]),
+        shapes: HashMap::from([(a, Shape::Circle), (x, Shape::Triangle), (c, Shape::Square)]),
+        best: HashMap::new(),
+        decisions: HashMap::new(),
+    };
+    assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 50.);
+    journeys.rides.get_mut(&x).unwrap()[0].train = one;
+    assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 32.);
+}
+#[test]
+fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats() {
+    let [a, b, c, _] = ids();
+    let map = [
+        (a, Shape::Circle, Vec2::ZERO),
+        (b, Shape::Triangle, Vec2::new(130., 0.)),
+        (c, Shape::Square, Vec2::new(260., 0.)),
+    ];
+    let mut network = Network::default();
+    network.lines[0] = Line {
+        stops: vec![a, b, c],
+        closed: false,
+    };
+    let service = Service {
+        entity: Entity::from_bits(100),
+        line: 0,
+        direction: 1,
+        from: a,
+        to: c,
+        distance: 0.,
+        dwell: STATION_DWELL,
+        length: TrackPath::between(Vec2::ZERO, Vec2::new(260., 0.)).length,
+        full: false,
+        unload_destinations: [false; 10],
+    };
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[service]);
+    assert!(
+        journeys.rides[&a]
+            .iter()
+            .any(|ride| ride.to == c && ride.period.is_none())
+    );
+    assert!(journeys.rides[&b].iter().all(|ride| ride.period.is_some()));
+    assert!(journeys.board(service, Shape::Square));
+}
+
+#[test]
+fn dense_network_forecasts_reuse_decisions_for_identical_waiting_destinations() {
+    let map = (0..36)
+        .map(|index| {
+            (
+                Entity::from_bits(index + 1),
+                Shape::BASIC[index as usize % 3],
+                Vec2::new((index % 6) as f32 * 100., (index / 6) as f32 * 100.),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut network = Network {
+        unlocked: 7,
+        ..default()
+    };
+    for (line, route) in network.lines.iter_mut().enumerate() {
+        route.stops = (0..8).map(|stop| map[(line * 4 + stop) % 36].0).collect();
+        route.closed = true;
+    }
+    let mut services = Vec::new();
+    for line in 0..7 {
+        for index in 0..4 {
+            let route = &network.lines[line];
+            let mut service = sample(
+                &network,
+                &map,
+                line,
+                route.stops[index],
+                route.stops[index + 1],
+                1,
+            );
+            service.entity = Entity::from_bits(100 + line as u64 * 4 + index as u64);
+            services.push(service);
+        }
+    }
+    let start = std::time::Instant::now();
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &services);
+    for service in services {
+        for destination in Shape::BASIC {
+            let decision = journeys.board(service, destination);
+            for _ in 0..50 {
+                assert_eq!(journeys.board(service, destination), decision);
+            }
+        }
+    }
+    assert!(journeys.decisions.len() <= 84);
+    println!(
+        "Dense 28-train forecast and all destination decisions: {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn a_reverse_loop_forecast_follows_the_running_train_instead_of_assuming_forward_service() {
+    let [a, b, c, d] = ids();
+    let map = [
+        (a, Shape::Circle, Vec2::ZERO),
+        (b, Shape::Triangle, Vec2::new(100., 0.)),
+        (c, Shape::Square, Vec2::new(100., 100.)),
+        (d, Shape::Star, Vec2::new(0., 100.)),
+    ];
+    let mut network = Network::default();
+    network.lines[0] = Line {
+        stops: vec![a, b, c, d],
+        closed: true,
+    };
+    let service = sample(&network, &map, 0, a, d, -1);
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[service]);
+    assert!(journeys.board(service, Shape::Star));
+    assert!(journeys.rides[&a].iter().all(|ride| ride.to == d));
+    assert!(journeys.rides[&d].iter().all(|ride| ride.to == c));
+}
+
+#[test]
+fn full_trains_only_offer_first_cycle_seats_after_a_known_destination_unload() {
+    let [a, b, c, _] = ids();
+    let map = [
+        (a, Shape::Circle, Vec2::ZERO),
+        (b, Shape::Triangle, Vec2::new(100., 0.)),
+        (c, Shape::Square, Vec2::new(200., 0.)),
+    ];
+    let mut network = Network::default();
+    network.lines[0].stops = vec![a, b, c];
+    let mut train = sample(&network, &map, 0, a, b, 1);
+    let free = Journeys::build(&network, &map, &HashSet::new(), &[train]).earliest(
+        b,
+        None,
+        0.,
+        Shape::Square,
+    );
+    train.full = true;
+    let square = Shape::ALL.iter().position(|s| *s == Shape::Square).unwrap();
+    let triangle = Shape::ALL
+        .iter()
+        .position(|s| *s == Shape::Triangle)
+        .unwrap();
+    train.unload_destinations[square] = true;
+    let blocked = Journeys::build(&network, &map, &HashSet::new(), &[train]).earliest(
+        b,
+        None,
+        0.,
+        Shape::Square,
+    );
+    assert!(
+        blocked > free + 1.,
+        "A full train must not offer seats at the intermediate triangle"
+    );
+    train.unload_destinations[triangle] = true;
+    let released = Journeys::build(&network, &map, &HashSet::new(), &[train]).earliest(
+        b,
+        None,
+        0.,
+        Shape::Square,
+    );
+    assert!(
+        (released - free).abs() < 0.001,
+        "One known destination arrival releases a seat"
+    );
+}
+
+#[test]
+fn a_full_loop_without_a_known_unload_does_not_invent_seats_in_later_cycles() {
+    let [a, b, c, _] = ids();
+    let map = [
+        (a, Shape::Circle, Vec2::ZERO),
+        (b, Shape::Triangle, Vec2::new(100., 0.)),
+        (c, Shape::Square, Vec2::new(100., 100.)),
+    ];
+    let mut network = Network::default();
+    network.lines[0] = Line {
+        stops: vec![a, b, c],
+        closed: true,
+    };
+    let mut train = sample(&network, &map, 0, a, b, 1);
+    train.full = true;
+    train.unload_destinations[Shape::ALL.iter().position(|s| *s == Shape::Star).unwrap()] = true;
+    let journeys = Journeys::build(&network, &map, &HashSet::new(), &[train]);
+    assert!(!journeys.earliest(b, None, 0., Shape::Square).is_finite());
+    assert!(
+        journeys
+            .earliest(b, Some(train.entity), 0., Shape::Square)
+            .is_finite()
+    );
+    train.full = false; // A real transfer releases a seat in the next snapshot.
+    let released = Journeys::build(&network, &map, &HashSet::new(), &[train]);
+    assert!(released.earliest(b, None, 0., Shape::Square).is_finite());
+}
+
+#[test]
+fn an_available_detour_is_taken_instead_of_waiting_for_unsubstantiated_express_seats() {
+    let [a, b, c, d] = ids();
+    let map = [
+        (a, Shape::Circle, Vec2::ZERO),
+        (b, Shape::Triangle, Vec2::new(0., 600.)),
+        (c, Shape::Square, Vec2::new(260., 0.)),
+        (d, Shape::Star, Vec2::new(260., 600.)),
+    ];
+    let mut network = Network::default();
+    network.lines[0].stops = vec![a, b, d, c];
+    network.lines[1].stops = vec![a, c];
+    let detour = sample(&network, &map, 0, a, b, 1);
+    let mut express = sample(&network, &map, 1, c, a, -1);
+    express.dwell = 0.;
+    express.distance = express.length - TRAIN_SPEED;
+    express.full = true;
+    express.unload_destinations[Shape::ALL
+        .iter()
+        .position(|s| *s == Shape::Pentagon)
+        .unwrap()] = true;
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[detour, express]);
+    assert!(journeys.board(detour, Shape::Square));
+    express.full = false;
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[detour, express]);
+    assert!(!journeys.board(detour, Shape::Square));
+}

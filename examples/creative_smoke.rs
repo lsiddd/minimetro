@@ -6,17 +6,17 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use mini_metro::{
-    creative::{CreativeCommand, CreativeEditor, EditorTool, StationDemand},
-    input::PointerState,
-    modes::{GameMode, ModeSelection},
-    network::Network,
-    passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::SessionAction,
-    simulation::Train,
-    stations::{Shape, Station},
-    terrain::Terrain,
-    ui::UiButton,
+    application::session::SessionAction,
+    game::{
+        creative::{CreativeCommand, CreativeEditor, EditorTool, StationDemand},
+        modes::{GameMode, ModeSelection},
+        network::Network,
+        passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
+        simulation::Train,
+        stations::{Shape, Station},
+        terrain::Terrain,
+    },
+    presentation::{input::PointerState, interaction::UiButton, scene::MapCamera},
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -214,7 +214,7 @@ fn drive(world: &mut World) {
             let origin = world.resource::<Scenario>().origin.unwrap();
             assert!(
                 world
-                    .get::<mini_metro::interchanges::Interchange>(origin)
+                    .get::<mini_metro::game::interchanges::Interchange>(origin)
                     .is_some()
             );
             let mut trains = world.query::<&Train>();

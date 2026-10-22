@@ -7,10 +7,12 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    network::Network,
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    stations::{CityGenerator, Shape, Station},
+    game::{
+        network::Network,
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+        stations::{CityGenerator, Shape, Station},
+    },
+    presentation::scene::MapCamera,
 };
 use std::time::Duration;
 
@@ -34,7 +36,7 @@ fn main() {
     let mut demand = PassengerDemand::seeded(42);
     demand.enabled = false;
     mini_metro::build_app()
-        .insert_state(mini_metro::state::GameState::Playing)
+        .insert_state(mini_metro::game::state::GameState::Playing)
         .insert_resource(CityGenerator::seeded(42))
         .insert_resource(demand)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(

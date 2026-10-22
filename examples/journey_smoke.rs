@@ -6,16 +6,17 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    audio::AudioSettings,
-    network::Network,
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::SessionStatus,
-    simulation::{RailLeg, STATION_DWELL, TRAIN_SPEED, Train},
-    state::GameState,
-    stations::{Shape, Station},
-    terrain::Terrain,
-    tracks::path_for,
+    application::settings::AudioSettings,
+    game::{
+        network::Network,
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+        simulation::{RailLeg, STATION_DWELL, TRAIN_SPEED, Train},
+        state::{GameState, SessionStatus},
+        stations::{Shape, Station},
+        terrain::Terrain,
+        tracks::path_for,
+    },
+    presentation::scene::MapCamera,
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -44,7 +45,10 @@ fn main() {
             std::time::Duration::from_secs_f64(0.05),
         ))
         .init_resource::<Scenario>()
-        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .add_systems(
+            Update,
+            drive.after(mini_metro::application::session::SessionActionsSet),
+        )
         .run();
 }
 fn capture(world: &mut World, output: &'static str, point: Vec3) {

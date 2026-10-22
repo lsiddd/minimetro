@@ -1,0 +1,301 @@
+//! Current convoy release times for passenger forecasts; train physics stays in `traffic`.
+use crate::game::{
+    fleet::CARRIAGE_SPACING,
+    network::Network,
+    simulation::{TRAIN_SPEED, next_stop},
+    traffic::{HEADWAY, RouteLengths, TrafficFrame, VehiclePosition, distance_ahead},
+};
+use bevy::prelude::*;
+use std::collections::{HashMap, HashSet};
+/// A dependency exists only while another composition currently blocks movement.
+/// Traversing it includes the leader's body clearance and any intervening platform.
+pub(crate) fn holds(
+    frame: &TrafficFrame,
+    network: &Network,
+    position: impl Fn(Entity) -> Option<Vec2>,
+    dwell: impl Fn(Entity) -> f32,
+    station_dwell: impl Fn(Entity) -> f32,
+) -> HashMap<Entity, f32> {
+    let mut dependencies: HashMap<Entity, Vec<(Entity, f32)>> = HashMap::new();
+    let mut lengths = RouteLengths::default();
+    for follower in &frame.0 {
+        for leader in &frame.0 {
+            if leader.entity == follower.entity
+                || leader.line != follower.line
+                || leader.direction != follower.direction
+            {
+                continue;
+            }
+            let clearance = HEADWAY + leader.carriages as f32 * CARRIAGE_SPACING;
+            let Some(gap) = distance_ahead(
+                follower,
+                leader,
+                network,
+                &mut lengths,
+                &position,
+                clearance + 0.001,
+            ) else {
+                continue;
+            };
+            if gap > clearance + 0.001 {
+                continue;
+            }
+            let needed = (clearance - gap).max(0.) + 0.001;
+            let time = clear_time(
+                leader,
+                needed,
+                network,
+                &mut lengths,
+                &position,
+                &station_dwell,
+            );
+            dependencies
+                .entry(follower.entity)
+                .or_default()
+                .push((leader.entity, time));
+        }
+    }
+    let mut memo = HashMap::new();
+    for vehicle in &frame.0 {
+        release(
+            vehicle.entity,
+            &dependencies,
+            &dwell,
+            &mut HashSet::new(),
+            &mut memo,
+        );
+    }
+    memo
+}
+fn release(
+    entity: Entity,
+    dependencies: &HashMap<Entity, Vec<(Entity, f32)>>,
+    dwell: &impl Fn(Entity) -> f32,
+    visiting: &mut HashSet<Entity>,
+    memo: &mut HashMap<Entity, f32>,
+) -> f32 {
+    if let Some(time) = memo.get(&entity) {
+        return *time;
+    }
+    if !visiting.insert(entity) {
+        return f32::INFINITY;
+    }
+    let mut time = dwell(entity).max(0.);
+    for (leader, travel) in dependencies.get(&entity).into_iter().flatten() {
+        time = time.max(release(*leader, dependencies, dwell, visiting, memo) + travel);
+    }
+    visiting.remove(&entity);
+    memo.insert(entity, time);
+    time
+}
+fn clear_time(
+    leader: &VehiclePosition,
+    mut needed: f32,
+    network: &Network,
+    lengths: &mut RouteLengths,
+    position: &impl Fn(Entity) -> Option<Vec2>,
+    station_dwell: &impl Fn(Entity) -> f32,
+) -> f32 {
+    let Some(line) = network.lines.get(leader.line) else {
+        return f32::INFINITY;
+    };
+    let mut current = leader.to;
+    let mut remaining = (leader.length - leader.distance).max(0.);
+    let mut direction = leader.direction;
+    let mut time = 0.;
+    for _ in 0..=line.stops.len() * 2 + 2 {
+        if needed <= remaining {
+            return time + needed / TRAIN_SPEED;
+        }
+        time += remaining / TRAIN_SPEED;
+        needed -= remaining;
+        let Some(next) = next_stop(line, current, &mut direction) else {
+            return time;
+        };
+        // Once the leader turns around it no longer shares the directional lane.
+        if direction != leader.direction {
+            return time;
+        }
+        time += station_dwell(current);
+        let Some(length) = lengths.length(network, leader.line, current, next, position) else {
+            return f32::INFINITY;
+        };
+        remaining = length;
+        current = next;
+    }
+    f32::INFINITY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> (Network, HashMap<Entity, Vec2>, [Entity; 3]) {
+        let ids = [1, 2, 3].map(Entity::from_bits);
+        let points = HashMap::from([
+            (ids[0], Vec2::ZERO),
+            (ids[1], Vec2::new(130., 0.)),
+            (ids[2], Vec2::new(260., 0.)),
+        ]);
+        let mut network = Network::default();
+        network.lines[0].stops = ids.to_vec();
+        (network, points, ids)
+    }
+    fn vehicle(entity: u64, from: Entity, to: Entity, distance: f32) -> VehiclePosition {
+        VehiclePosition {
+            entity: Entity::from_bits(entity),
+            line: 0,
+            direction: 1,
+            from,
+            to,
+            distance,
+            length: 130.,
+            carriages: 0,
+        }
+    }
+    #[test]
+    fn coincident_convoy_release_propagates_dwell_and_carriages_without_query_order_dependence() {
+        let (network, points, [a, b, _]) = fixture();
+        let mut leader = vehicle(100, a, b, 0.);
+        leader.carriages = 2;
+        let middle = vehicle(101, a, b, 0.);
+        let tail = vehicle(102, a, b, 0.);
+        let mut frame = TrafficFrame(vec![leader.clone(), middle.clone(), tail.clone()]);
+        let predict = |frame: &TrafficFrame| {
+            holds(
+                frame,
+                &network,
+                |entity| points.get(&entity).copied(),
+                |entity| if entity == leader.entity { 3. } else { 0. },
+                |_| 0.65,
+            )
+        };
+        let first = predict(&frame);
+        assert_eq!(first[&leader.entity], 3.);
+        assert!((first[&middle.entity] - (3. + 96. / TRAIN_SPEED)).abs() < 0.001);
+        assert!((first[&tail.entity] - (3. + 130. / TRAIN_SPEED)).abs() < 0.001);
+        frame.0.reverse();
+        assert_eq!(predict(&frame), first);
+    }
+    #[test]
+    fn platform_boundaries_and_terminal_turnaround_use_the_same_directional_release_as_physics() {
+        let (network, points, [a, b, c]) = fixture();
+        let follower = vehicle(101, a, b, 110.);
+        let leader = vehicle(100, b, c, 0.);
+        let frame = TrafficFrame(vec![leader.clone(), follower.clone()]);
+        let times = holds(
+            &frame,
+            &network,
+            |entity| points.get(&entity).copied(),
+            |entity| if entity == leader.entity { 4. } else { 0. },
+            |_| 0.65,
+        );
+        assert!((times[&follower.entity] - (4. + 14. / TRAIN_SPEED)).abs() < 0.001);
+        let follower = vehicle(101, b, c, 110.);
+        let leader = vehicle(100, b, c, 125.);
+        let times = holds(
+            &TrafficFrame(vec![leader.clone(), follower.clone()]),
+            &network,
+            |entity| points.get(&entity).copied(),
+            |entity| if entity == leader.entity { 1. } else { 0. },
+            |_| 0.65,
+        );
+        assert!((times[&follower.entity] - (1. + 5. / TRAIN_SPEED)).abs() < 0.001);
+    }
+    #[test]
+    fn clearing_a_long_consist_past_an_intermediate_platform_uses_its_service_time() {
+        let (mut network, mut points, [a, b, c]) = fixture();
+        let d = Entity::from_bits(4);
+        points.insert(d, Vec2::new(390., 0.));
+        network.lines[0].stops = vec![a, b, c, d];
+        let follower = vehicle(101, b, c, 110.);
+        let leader = vehicle(100, b, c, 120.);
+        let frame = TrafficFrame(vec![leader.clone(), follower.clone()]);
+        let normal = holds(
+            &frame,
+            &network,
+            |entity| points.get(&entity).copied(),
+            |_| 0.,
+            |_| crate::game::simulation::STATION_DWELL,
+        );
+        let upgraded = holds(
+            &frame,
+            &network,
+            |entity| points.get(&entity).copied(),
+            |_| 0.,
+            |entity| {
+                if entity == c {
+                    crate::game::interchanges::INTERCHANGE_DWELL
+                } else {
+                    crate::game::simulation::STATION_DWELL
+                }
+            },
+        );
+        assert!(
+            (normal[&follower.entity]
+                - upgraded[&follower.entity]
+                - (crate::game::simulation::STATION_DWELL
+                    - crate::game::interchanges::INTERCHANGE_DWELL))
+                .abs()
+                < 0.001
+        );
+    }
+    #[test]
+    fn blocked_closed_circle_has_no_departure_until_a_vehicle_is_removed() {
+        let (mut network, mut points, [a, b, c]) = fixture();
+        points.insert(b, Vec2::new(100., 0.));
+        points.insert(c, Vec2::new(50., 86.6));
+        network.lines[0].closed = true;
+        let vehicles = [(a, b), (b, c), (c, a)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (from, to))| {
+                let mut train = vehicle(100 + index as u64, from, to, 0.);
+                train.carriages = 4;
+                train.length = crate::game::tracks::path_for(&network, 0, from, to, |entity| {
+                    points.get(&entity).copied()
+                })
+                .unwrap()
+                .length;
+                train
+            })
+            .collect();
+        let mut frame = TrafficFrame(vehicles);
+        let times = holds(
+            &frame,
+            &network,
+            |entity| points.get(&entity).copied(),
+            |_| 0.,
+            |_| 0.65,
+        );
+        assert!(times.values().all(|time| time.is_infinite()));
+        frame.0.pop();
+        assert!(
+            holds(
+                &frame,
+                &network,
+                |entity| points.get(&entity).copied(),
+                |_| 0.,
+                |_| 0.65
+            )
+            .values()
+            .all(|time| time.is_finite())
+        );
+    }
+    #[test]
+    fn other_colours_and_opposing_directions_do_not_add_waits() {
+        let (network, points, [a, b, _]) = fixture();
+        let follower = vehicle(102, a, b, 0.);
+        let mut opposite = vehicle(100, a, b, 0.);
+        opposite.direction = -1;
+        let mut other = vehicle(101, a, b, 0.);
+        other.line = 1;
+        let times = holds(
+            &TrafficFrame(vec![follower.clone(), opposite, other]),
+            &network,
+            |entity| points.get(&entity).copied(),
+            |entity| if entity == follower.entity { 0.2 } else { 10. },
+            |_| 0.65,
+        );
+        assert_eq!(times[&follower.entity], 0.2);
+    }
+}

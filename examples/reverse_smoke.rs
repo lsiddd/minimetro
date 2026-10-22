@@ -5,13 +5,14 @@ use bevy::{
     render::view::screenshot::{Screenshot, save_to_disk},
 };
 use mini_metro::{
-    network::Network,
-    rendering::MapCamera,
-    session::SessionAction,
-    simulation::{RailLeg, Train},
-    state::GameState,
-    stations::{Shape, Station},
-    ui::UiButton,
+    application::session::SessionAction,
+    game::{
+        network::Network,
+        simulation::{RailLeg, Train},
+        state::GameState,
+        stations::{Shape, Station},
+    },
+    presentation::{interaction::UiButton, scene::MapCamera},
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -55,12 +56,12 @@ fn drive(world: &mut World) {
             ]
             .map(|(shape, position)| world.spawn(Station { shape, position }).id());
             world
-                .resource_mut::<mini_metro::passengers::PassengerDemand>()
+                .resource_mut::<mini_metro::game::passengers::PassengerDemand>()
                 .enabled = false;
             let mut network = world.resource_mut::<Network>();
             network.lines[0].stops = ids.to_vec();
             network.lines[0].closed = true;
-            let path = mini_metro::tracks::path_for(
+            let path = mini_metro::game::tracks::path_for(
                 world.resource::<Network>(),
                 0,
                 ids[1],
@@ -99,12 +100,13 @@ fn drive(world: &mut World) {
         }
         43 => {
             let target = world
-                .resource::<mini_metro::vehicle_input::VehicleDragState>()
+                .resource::<mini_metro::presentation::vehicle_input::VehicleDragState>()
                 .drag
                 .unwrap()
                 .target
                 .unwrap();
-            let mini_metro::vehicle_input::VehicleTarget::Rail(placement) = target else {
+            let mini_metro::presentation::vehicle_input::VehicleTarget::Rail(placement) = target
+            else {
                 panic!("Missing reverse preview")
             };
             assert_eq!(placement.direction(world.resource::<Network>()), Some(-1));

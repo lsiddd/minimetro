@@ -8,14 +8,15 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    input::PointerState,
-    network::Network,
-    passengers::PassengerDemand,
-    rendering::MapCamera,
-    simulation::Train,
-    state::GameState,
-    stations::{Shape, Station},
-    terrain::{River, Terrain, TunnelBudget, TunnelUsage},
+    game::{
+        network::Network,
+        passengers::PassengerDemand,
+        simulation::Train,
+        state::GameState,
+        stations::{Shape, Station},
+        terrain::{River, Terrain, TunnelBudget, TunnelUsage},
+    },
+    presentation::{input::PointerState, scene::MapCamera},
 };
 use std::time::Duration;
 #[derive(Resource, Default)]

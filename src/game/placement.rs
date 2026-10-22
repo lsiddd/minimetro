@@ -1,0 +1,134 @@
+//! Bounded procedural placement with a spatial fallback for nearly full cities.
+use crate::game::{
+    random::Random,
+    stations::{MIN_SPACING, STATION_RADIUS},
+    terrain::Terrain,
+};
+use bevy::prelude::*;
+fn valid(point: Vec2, occupied: &[Vec2], terrain: &Terrain) -> bool {
+    occupied
+        .iter()
+        .all(|other| other.distance_squared(point) >= MIN_SPACING * MIN_SPACING)
+        && terrain.is_land(point, STATION_RADIUS + 8.)
+}
+pub(crate) fn find_position(
+    random: &mut Random,
+    occupied: &[Vec2],
+    terrain: &Terrain,
+    half_size: Vec2,
+) -> Option<Vec2> {
+    if !half_size.is_finite() || half_size.min_element() <= 0. {
+        return None;
+    }
+    // Preserve the established random placement in the normal, sparse case.
+    for _ in 0..256 {
+        let point = Vec2::new(
+            (random.unit() - 0.5) * 2. * half_size.x,
+            (random.unit() - 0.5) * 2. * half_size.y,
+        );
+        if valid(point, occupied, terrain) {
+            return Some(point);
+        }
+    }
+    // Sample the remaining pockets evenly; reservoir sampling avoids selecting
+    // the first corner and bounds memory independently of the number of candidates.
+    let mut chosen = None;
+    let mut candidates = 0;
+    for row in 0..=40 {
+        for column in 0..=64 {
+            let point = Vec2::new(
+                (column as f32 / 32. - 1.) * half_size.x,
+                (row as f32 / 20. - 1.) * half_size.y,
+            );
+            if valid(point, occupied, terrain) {
+                candidates += 1;
+                if random.index(candidates) == 0 {
+                    chosen = Some(point);
+                }
+            }
+        }
+    }
+    chosen
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn spatial_fallback_finds_a_free_pocket_missed_by_all_random_attempts() {
+        let terrain = Terrain::default();
+        let mut occupied = (0..64)
+            .map(|index| Vec2::from_angle(index as f32 / 64. * std::f32::consts::TAU) * 105.)
+            .collect::<Vec<_>>();
+        occupied.extend(
+            (-10..=10)
+                .flat_map(|x| (-10..=10).map(move |y| Vec2::new(x as f32 * 20., y as f32 * 20.)))
+                .filter(|point| point.length() >= 105.),
+        );
+        let mut random = Random::seeded(42);
+        for _ in 0..256 {
+            let point = Vec2::new((random.unit() - 0.5) * 400., (random.unit() - 0.5) * 400.);
+            assert!(!valid(point, &occupied, &terrain));
+        }
+        let position = find_position(
+            &mut Random::seeded(42),
+            &occupied,
+            &terrain,
+            Vec2::splat(200.),
+        )
+        .unwrap();
+        assert!(position.length() < 10.);
+        assert!(valid(position, &occupied, &terrain));
+    }
+    #[test]
+    fn saturated_area_can_grow_again_after_expansion_without_reducing_spacing() {
+        let mut random = Random::seeded(42);
+        let occupied = [Vec2::ZERO];
+        assert!(
+            find_position(
+                &mut random,
+                &occupied,
+                &Terrain::default(),
+                Vec2::splat(40.)
+            )
+            .is_none()
+        );
+        let position = find_position(
+            &mut random,
+            &occupied,
+            &Terrain::default(),
+            Vec2::splat(200.),
+        )
+        .unwrap();
+        assert!(position.length() >= MIN_SPACING);
+        for bounds in [
+            Vec2::ZERO,
+            Vec2::splat(-1.),
+            Vec2::new(f32::NAN, 200.),
+            Vec2::splat(f32::INFINITY),
+        ] {
+            assert!(find_position(&mut random, &[], &Terrain::default(), bounds).is_none());
+        }
+    }
+    #[test]
+    fn every_expanded_city_can_exceed_twenty_four_stations_without_water_or_spacing_violations() {
+        for map in crate::game::maps::CityMap::ALL {
+            let terrain = map.terrain();
+            let mut random = Random::seeded(42);
+            let mut occupied = Vec::new();
+            for _ in 0..100 {
+                if let Some(point) =
+                    find_position(&mut random, &occupied, &terrain, Vec2::new(684., 396.))
+                {
+                    assert!(point.x.abs() <= 684. && point.y.abs() <= 396.);
+                    assert!(valid(point, &occupied, &terrain));
+                    occupied.push(point);
+                }
+            }
+            assert!(
+                occupied.len() > 24,
+                "Early growth stop on {map:?}: {}",
+                occupied.len()
+            );
+        }
+    }
+}

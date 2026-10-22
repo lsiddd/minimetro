@@ -1,0 +1,159 @@
+//! Ordered application commands, independent of input devices and rendering.
+use crate::{
+    application::{
+        guide::Guide,
+        settings::{Appearance, AudioSettings},
+        statistics::StatisticsView,
+    },
+    game::{GameResourcesPlugin, progression::WeeklyProgress, state::GameState},
+};
+mod control;
+mod navigation;
+mod policy;
+mod reset;
+mod tools;
+
+use bevy::{ecs::message::MessageCursor, prelude::*};
+
+#[derive(Message, Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionAction {
+    NewGame,
+    NextMap,
+    PreviousMap,
+    NextMode,
+    ContinueEndless,
+    Resume,
+    Pause,
+    Menu,
+    ToggleSpeed,
+    ToggleAudio,
+    ToggleNight,
+    TakePhoto,
+    ExportTimelapse,
+    ToggleLineColors,
+    OpenGuide,
+    OpenStatistics,
+    CloseStatistics,
+    NextStatistic,
+    PreviousStatistic,
+    ToggleStatistic(crate::game::statistics::GraphMetric),
+    CloseGuide,
+    GuidePage(bool),
+    ChooseUpgrade(usize),
+    DeployTrain,
+    AttachCarriage,
+    RecallTrain,
+    PlaceInterchange,
+    CreativeTool,
+    CreativeShape,
+    CreativeDemand,
+}
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SessionActionsSet;
+
+/// A new session has reset the simulation. Adapters may discard transient history.
+#[derive(Event)]
+pub struct SessionReset;
+
+/// Requests for transient interaction state; an adapter may handle these headlessly.
+#[derive(Event, Clone, Copy)]
+pub enum InteractionRequest {
+    Reset,
+    LeaveMap,
+    Pause,
+    UpgradeChosen,
+    CreativeTool,
+    PlaceInterchange,
+}
+
+#[derive(Resource, Default)]
+struct Requests(MessageCursor<SessionAction>);
+
+pub struct SessionPlugin;
+impl Plugin for SessionPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<GameResourcesPlugin>() {
+            app.add_plugins(GameResourcesPlugin);
+        }
+        super::configure_session(app);
+        app.add_message::<SessionAction>()
+            .init_resource::<Requests>()
+            .init_resource::<Guide>()
+            .init_resource::<StatisticsView>()
+            .init_resource::<Appearance>()
+            .init_resource::<AudioSettings>()
+            .add_observer(reset::reset_session)
+            .add_observer(control::control_session)
+            .add_observer(control::continue_endless)
+            .add_observer(navigation::navigate)
+            .add_observer(navigation::select)
+            .add_observer(tools::settings)
+            .add_observer(tools::creative)
+            .add_observer(tools::fleet)
+            .add_observer(tools::upgrade)
+            .add_systems(Update, dispatch.in_set(SessionActionsSet));
+    }
+}
+
+fn dispatch(world: &mut World) {
+    let actions = world.resource_scope(|world, mut cursor: Mut<Requests>| {
+        cursor
+            .0
+            .read(world.resource::<Messages<SessionAction>>())
+            .copied()
+            .collect::<Vec<_>>()
+    });
+    let mut restarted = false;
+    for action in actions {
+        let state = *world.resource::<State<GameState>>().get();
+        if !policy::allowed(
+            action,
+            state,
+            world.resource::<WeeklyProgress>().offers.is_some(),
+        ) {
+            continue;
+        }
+        // Observers mutate resources synchronously. Each action therefore sees the
+        // previous action's changes; structural commands are applied after this batch.
+        match action {
+            SessionAction::NewGame if !restarted => {
+                restarted = true;
+                world.trigger(reset::ResetSession);
+            }
+            SessionAction::Pause
+            | SessionAction::Resume
+            | SessionAction::Menu
+            | SessionAction::ToggleSpeed => world.trigger(control::Control(action)),
+            SessionAction::ContinueEndless => world.trigger(control::ContinueEndless),
+            SessionAction::ToggleAudio
+            | SessionAction::ToggleNight
+            | SessionAction::ToggleLineColors => world.trigger(tools::Settings(action)),
+            SessionAction::NextMap | SessionAction::PreviousMap | SessionAction::NextMode => {
+                world.trigger(navigation::Selection(action))
+            }
+            SessionAction::OpenGuide
+            | SessionAction::CloseGuide
+            | SessionAction::GuidePage(_)
+            | SessionAction::OpenStatistics
+            | SessionAction::CloseStatistics
+            | SessionAction::NextStatistic
+            | SessionAction::PreviousStatistic
+            | SessionAction::ToggleStatistic(_) => world.trigger(navigation::Navigation(action)),
+            SessionAction::CreativeTool
+            | SessionAction::CreativeShape
+            | SessionAction::CreativeDemand => world.trigger(tools::Creative(action)),
+            SessionAction::DeployTrain
+            | SessionAction::AttachCarriage
+            | SessionAction::RecallTrain => world.trigger(tools::FleetAction(action)),
+            SessionAction::ChooseUpgrade(index) => world.trigger(tools::UpgradeChoice(index)),
+            SessionAction::PlaceInterchange
+                if matches!(state, GameState::Playing | GameState::Paused) =>
+            {
+                world.trigger(InteractionRequest::PlaceInterchange)
+            }
+            // Media adapters consume the original message with their own capture guards.
+            _ => {}
+        }
+    }
+}

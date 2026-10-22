@@ -6,10 +6,9 @@ use bevy::{
     prelude::*,
 };
 use mini_metro::{
-    photo::Photo,
-    session::SessionAction,
-    state::{GameClock, GameState},
-    ui::UiButton,
+    application::session::SessionAction,
+    game::state::{GameClock, GameState},
+    presentation::{interaction::UiButton, photo::Photo},
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -28,7 +27,10 @@ fn main() {
     mini_metro::build_app()
         .insert_state(GameState::Playing)
         .init_resource::<Scenario>()
-        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .add_systems(
+            Update,
+            drive.after(mini_metro::application::session::SessionActionsSet),
+        )
         .run();
 }
 fn check(path: &std::path::Path) {
@@ -61,27 +63,29 @@ fn drive(world: &mut World) {
     let state = *world.resource::<State<GameState>>().get();
     if frame == 15 {
         world
-            .resource_mut::<mini_metro::passengers::PassengerDemand>()
+            .resource_mut::<mini_metro::game::passengers::PassengerDemand>()
             .enabled = false;
         let stations = world
-            .query::<(Entity, &mini_metro::stations::Station)>()
+            .query::<(Entity, &mini_metro::game::stations::Station)>()
             .iter(world)
             .map(|(entity, station)| (entity, station.shape))
             .collect::<Vec<_>>();
-        world.resource_mut::<mini_metro::network::Network>().lines[0].stops =
-            stations.iter().map(|(entity, _)| *entity).collect();
         world
-            .get_mut::<mini_metro::passengers::StationQueue>(stations[0].0)
+            .resource_mut::<mini_metro::game::network::Network>()
+            .lines[0]
+            .stops = stations.iter().map(|(entity, _)| *entity).collect();
+        world
+            .get_mut::<mini_metro::game::passengers::StationQueue>(stations[0].0)
             .unwrap()
             .passengers
-            .extend([mini_metro::passengers::Passenger::new(stations[2].1); 12]);
+            .extend([mini_metro::game::passengers::Passenger::new(stations[2].1); 12]);
         world
-            .resource_mut::<mini_metro::passengers::PassengerStats>()
+            .resource_mut::<mini_metro::game::passengers::PassengerStats>()
             .generated = 12;
     }
     if frame == 24 {
-        world.spawn(mini_metro::stations::Station {
-            shape: mini_metro::stations::Shape::Star,
+        world.spawn(mini_metro::game::stations::Station {
+            shape: mini_metro::game::stations::Shape::Star,
             position: Vec2::new(-280., 150.),
         });
     }
@@ -90,7 +94,7 @@ fn drive(world: &mut World) {
     }
     if state == GameState::Photo {
         let mut scales = world
-            .query::<(Entity, &mini_metro::stations::Station, &Transform)>()
+            .query::<(Entity, &mini_metro::game::stations::Station, &Transform)>()
             .iter(world)
             .map(|(entity, _, transform)| (entity, transform.scale))
             .collect::<Vec<_>>();
@@ -106,12 +110,12 @@ fn drive(world: &mut World) {
         let elapsed = world.resource::<GameClock>().elapsed;
         let load = (
             world
-                .query::<&mini_metro::passengers::StationQueue>()
+                .query::<&mini_metro::game::passengers::StationQueue>()
                 .iter(world)
                 .map(|queue| queue.passengers.len())
                 .sum(),
             world
-                .query::<&mini_metro::passengers::Onboard>()
+                .query::<&mini_metro::game::passengers::Onboard>()
                 .iter(world)
                 .map(|onboard| onboard.passengers.len())
                 .sum(),

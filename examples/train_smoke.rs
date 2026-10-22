@@ -6,10 +6,12 @@ use bevy::{
     time::TimeUpdateStrategy,
 };
 use mini_metro::{
-    network::Network,
-    rendering::MapCamera,
-    simulation::{RailLeg, TRAIN_SPEED, Train},
-    stations::{CityGenerator, Station},
+    game::{
+        network::Network,
+        simulation::{RailLeg, TRAIN_SPEED, Train},
+        stations::{CityGenerator, Station},
+    },
+    presentation::scene::MapCamera,
 };
 use std::time::Duration;
 
@@ -21,7 +23,7 @@ struct Check {
 
 fn main() {
     mini_metro::build_app()
-        .insert_state(mini_metro::state::GameState::Playing)
+        .insert_state(mini_metro::game::state::GameState::Playing)
         .insert_resource(CityGenerator::seeded(42))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / 60.0,

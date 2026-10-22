@@ -7,14 +7,16 @@ use bevy::{
     window::PrimaryWindow,
 };
 use mini_metro::{
-    network::Network,
-    rendering::MapCamera,
-    stations::{CityGenerator, Station},
+    game::{
+        network::Network,
+        stations::{CityGenerator, Station},
+    },
+    presentation::scene::MapCamera,
 };
 
 fn main() {
     mini_metro::build_app()
-        .insert_state(mini_metro::state::GameState::Playing)
+        .insert_state(mini_metro::game::state::GameState::Playing)
         .insert_resource(CityGenerator::seeded(42))
         .add_systems(PreUpdate, drive_pointer.after(InputSystems))
         .run();

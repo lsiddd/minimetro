@@ -1,0 +1,63 @@
+//! Minimal vector/text interface. Buttons share the session action API with keys.
+use crate::{
+    application::session::SessionAction,
+    game::{
+        passengers::PassengerStats,
+        state::{GameClock, GameResult, GameState, SessionStatus},
+    },
+    presentation::{
+        config,
+        input::{MapInputSet, PointerState},
+        interaction::{UiButton, UiHover},
+        scene::MapCamera,
+    },
+};
+mod city_preview;
+mod hud;
+mod statistic_plot;
+mod statistics_ui;
+mod stock_icons;
+use bevy::prelude::*;
+
+mod assets;
+mod buttons;
+mod components;
+mod layout;
+mod screens;
+mod text;
+
+use assets::{UiAssets, setup_assets};
+use buttons::buttons;
+use components::*;
+use layout::{assign_layers, layout_ui};
+use screens::build_ui;
+use text::{fade_text, update_text};
+
+pub struct GameUiPlugin;
+impl Plugin for GameUiPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<HoverHint>()
+            .init_resource::<crate::presentation::palette::LineMaterials>()
+            .init_resource::<crate::presentation::view::MapView>()
+            .add_systems(Startup, setup_assets)
+            .add_systems(
+                PostUpdate,
+                assign_layers.before(bevy::transform::TransformSystems::Propagate),
+            )
+            .add_systems(
+                Update,
+                (
+                    build_ui,
+                    layout_ui,
+                    city_preview::animate,
+                    update_text,
+                    buttons,
+                    fade_text,
+                )
+                    .chain()
+                    .after(crate::presentation::view::ViewUpdate)
+                    .after(crate::game::statistics::StatisticsSet)
+                    .before(MapInputSet),
+            );
+    }
+}

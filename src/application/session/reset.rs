@@ -1,0 +1,94 @@
+//! Session actions are shared by keyboard shortcuts and on-screen buttons.
+use crate::game::{
+    fleet::{Fleet, StockReservations},
+    interchanges::InterchangeStock,
+    network::Network,
+    passengers::{PassengerDemand, PassengerStats},
+    pathfinding::Routing,
+    progression::WeeklyProgress,
+    simulation::Train,
+    state::{GameClock, GameResult, GameState, SessionStatus},
+    stations::{CityGenerator, Station, initial_stations},
+    terrain::TunnelBudget,
+};
+use bevy::{ecs::system::SystemParam, prelude::*};
+
+use super::{InteractionRequest, SessionReset};
+
+#[derive(Event)]
+pub(super) struct ResetSession;
+#[derive(SystemParam)]
+pub(super) struct ResetResources<'w> {
+    records: ResMut<'w, crate::game::records::Records>,
+    history: ResMut<'w, crate::game::statistics::SessionHistory>,
+    network: ResMut<'w, Network>,
+    maps: ResMut<'w, crate::game::maps::MapSelection>,
+    modes: ResMut<'w, crate::game::modes::ModeSelection>,
+    efficiency: ResMut<'w, crate::game::modes::Efficiency>,
+    editor: ResMut<'w, crate::game::creative::CreativeEditor>,
+    terrain: ResMut<'w, crate::game::terrain::Terrain>,
+    generator: ResMut<'w, CityGenerator>,
+    demand: ResMut<'w, PassengerDemand>,
+    stats: ResMut<'w, PassengerStats>,
+    routing: ResMut<'w, Routing>,
+    clock: ResMut<'w, GameClock>,
+    result: ResMut<'w, GameResult>,
+    status: ResMut<'w, SessionStatus>,
+    time: ResMut<'w, Time<Virtual>>,
+    tunnels: ResMut<'w, TunnelBudget>,
+    fleet: ResMut<'w, Fleet>,
+    weekly: ResMut<'w, WeeklyProgress>,
+    interchanges: ResMut<'w, InterchangeStock>,
+}
+type SessionEntities = Or<(With<Station>, With<Train>)>;
+
+pub(super) fn reset_session(
+    _event: On<ResetSession>,
+    mut resources: ResetResources,
+    mut reservations: ResMut<StockReservations>,
+    entities: Query<Entity, SessionEntities>,
+    mut commands: Commands,
+    mut next: ResMut<NextState<GameState>>,
+) {
+    // FixedUpdate may have delivered passengers earlier in this same
+    // frame. Commit that score before resetting or changing its owner.
+    resources.records.submit(
+        resources.maps.active,
+        resources.modes.active,
+        resources.stats.delivered,
+    );
+    resources.modes.active = resources.modes.selected;
+    *resources.efficiency = default();
+    resources.maps.active = resources.maps.selected;
+    *resources.terrain = resources.maps.active.terrain();
+    for e in &entities {
+        commands.entity(e).despawn();
+    }
+    *resources.network = default();
+    resources.tunnels.total = resources.maps.active.rules().initial_tunnels;
+    *resources.fleet = default();
+    *resources.weekly = default();
+    *resources.interchanges = default();
+    *resources.generator = default();
+    *resources.demand = default();
+    *resources.stats = default();
+    *resources.history = default();
+    *resources.routing = default();
+    *resources.clock = default();
+    *resources.result = default();
+    *resources.editor = default();
+    if resources.modes.active == crate::game::modes::GameMode::Creative {
+        resources.network.unlocked = 7;
+        resources.fleet.locomotives = crate::game::creative::UNLIMITED;
+        resources.fleet.carriages = crate::game::creative::UNLIMITED;
+        resources.tunnels.total = crate::game::creative::UNLIMITED;
+        resources.interchanges.total = crate::game::creative::UNLIMITED;
+    }
+    *reservations = default();
+    resources.status.started = true;
+    resources.time.set_relative_speed(1.0);
+    commands.run_system_cached(initial_stations);
+    next.set(GameState::Playing);
+    commands.trigger(SessionReset);
+    commands.trigger(InteractionRequest::Reset);
+}

@@ -5,14 +5,15 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use mini_metro::{
-    appearance::Appearance,
-    network::{LINE_COLORS, Network},
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-    rendering::MapCamera,
-    session::SessionStatus,
-    state::GameState,
-    stations::{Shape, Station},
-    terrain::Terrain,
+    application::settings::Appearance,
+    game::{
+        network::{LINE_COLORS, Network},
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+        state::{GameState, SessionStatus},
+        stations::{Shape, Station},
+        terrain::Terrain,
+    },
+    presentation::scene::MapCamera,
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -29,7 +30,10 @@ fn main() {
         ))
         .init_resource::<Scenario>()
         .add_systems(PreUpdate, select.after(bevy::input::InputSystems))
-        .add_systems(Update, drive.after(mini_metro::session::SessionActionsSet))
+        .add_systems(
+            Update,
+            drive.after(mini_metro::application::session::SessionActionsSet),
+        )
         .run();
 }
 fn capture(world: &mut World, hollow: bool, night: bool) {
@@ -39,7 +43,7 @@ fn capture(world: &mut World, hollow: bool, night: bool) {
     let origin = world.get::<Station>(ids[0]).unwrap().position;
     let network = world.resource::<Network>();
     let to = if hollow { ids[1] } else { ids[2] };
-    let path = mini_metro::tracks::path_for(network, 0, ids[0], to, |entity| {
+    let path = mini_metro::game::tracks::path_for(network, 0, ids[0], to, |entity| {
         world.get::<Station>(entity).map(|s| s.position)
     })
     .unwrap();
@@ -142,7 +146,7 @@ fn drive(world: &mut World) {
             let curve = std::env::args().any(|arg| arg == "--curve");
             let a = Vec2::new(-150., if curve { -80. } else { 0. });
             let b = Vec2::new(150., if curve { 80. } else { 0. });
-            let path = mini_metro::geometry::TrackPath::between(a, b);
+            let path = mini_metro::game::geometry::TrackPath::between(a, b);
             let center = if curve {
                 path.points[path.points.len() / 2]
             } else {
@@ -169,7 +173,7 @@ fn drive(world: &mut World) {
         220 => {
             assert!(
                 !world
-                    .resource::<mini_metro::input::PointerState>()
+                    .resource::<mini_metro::presentation::input::PointerState>()
                     .highlight_line
             );
             assert_eq!(
