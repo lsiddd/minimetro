@@ -111,8 +111,11 @@ fn update(world: &mut World) {
             photo.notice = Some("Conclua ou cancele a edição antes de fotografar".into());
             photo.notice_time = 6.;
         } else {
+            let return_to = world
+                .resource::<crate::state::GameResult>()
+                .return_state(state);
             let mut photo = world.resource_mut::<Photo>();
-            photo.return_to = state;
+            photo.return_to = return_to;
             photo.frames = 0;
             photo.capture_elapsed = 0.;
             photo.generation += 1;

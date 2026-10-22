@@ -59,6 +59,17 @@ pub struct GameResult {
     pub delivered: u64,
     pub days: u32,
 }
+impl GameResult {
+    /// A modal opened after the fixed tick must preserve a defeat whose state
+    /// transition will only be applied on the following frame.
+    pub(crate) fn return_state(&self, current: GameState) -> GameState {
+        if self.station.is_some() && matches!(current, GameState::Playing | GameState::Paused) {
+            GameState::GameOver
+        } else {
+            current
+        }
+    }
+}
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LifecycleSet;

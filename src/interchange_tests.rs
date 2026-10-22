@@ -52,6 +52,35 @@ fn run(app: &mut App, n: usize) {
         app.update();
     }
 }
+
+#[test]
+fn a_pending_defeat_blocks_interchange_installation_before_the_state_transition() {
+    let (mut app, ids) = fixture();
+    run(&mut app, 2);
+    app.world_mut().resource_mut::<InterchangeStock>().total = 1;
+    app.world_mut()
+        .get_mut::<StationQueue>(ids[0])
+        .unwrap()
+        .passengers
+        .extend([Passenger::new(Shape::Star); 7]);
+    app.world_mut().resource_mut::<PassengerStats>().generated = 7;
+    app.world_mut()
+        .get_mut::<Overcrowding>(ids[0])
+        .unwrap()
+        .seconds = crate::state::OVERCROWDING_DEFEAT_SECONDS;
+    app.world_mut().write_message(InstallInterchange(ids[0]));
+    app.update();
+    assert_eq!(
+        app.world().resource::<crate::state::GameResult>().station,
+        Some(ids[0])
+    );
+    assert!(app.world().get::<Interchange>(ids[0]).is_none());
+    assert_eq!(
+        app.world().get::<StationQueue>(ids[0]).unwrap().capacity,
+        crate::passengers::STATION_CAPACITY
+    );
+    assert_eq!(app.world().resource::<InterchangeUsage>().free, 1);
+}
 #[test]
 fn integration_is_permanent_uses_one_upgrade_and_preserves_waiting_passengers() {
     let (mut app, ids) = fixture();

@@ -39,6 +39,30 @@ fn action(app: &mut App, action: SessionAction) {
     app.world_mut().write_message(action);
     run(app, 2);
 }
+
+#[test]
+fn duplicate_new_game_requests_create_only_one_initial_city() {
+    let mut app = fixture();
+    app.update();
+    app.world_mut().write_message(SessionAction::NewGame);
+    app.world_mut().write_message(SessionAction::NewGame);
+    run(&mut app, 2);
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Station>().iter(world).count(), 3);
+    for shape in Shape::BASIC {
+        assert_eq!(
+            world
+                .query::<&Station>()
+                .iter(world)
+                .filter(|station| station.shape == shape)
+                .count(),
+            1
+        );
+    }
+    action(&mut app, SessionAction::NewGame);
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Station>().iter(world).count(), 3);
+}
 fn overcrowd(app: &mut App) -> Entity {
     app.world_mut().resource_mut::<PassengerDemand>().enabled = false;
     let world = app.world_mut();
@@ -556,6 +580,64 @@ fn a_pause_request_cannot_override_a_defeat_reached_in_the_same_frame() {
         *app.world().resource::<State<GameState>>().get(),
         GameState::GameOver
     );
+    assert_eq!(app.world().resource::<GameResult>().station, Some(station));
+}
+
+#[test]
+fn a_guide_opened_on_the_defeat_frame_returns_to_game_over() {
+    let mut app = fixture();
+    action(&mut app, SessionAction::NewGame);
+    let station = overcrowd(&mut app);
+    app.world_mut()
+        .get_mut::<Overcrowding>(station)
+        .unwrap()
+        .seconds = OVERCROWDING_DEFEAT_SECONDS;
+    app.world_mut().write_message(SessionAction::OpenGuide);
+    run(&mut app, 3);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Guide
+    );
+    action(&mut app, SessionAction::CloseGuide);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::GameOver
+    );
+    assert_eq!(app.world().resource::<GameResult>().station, Some(station));
+    action(&mut app, SessionAction::Menu);
+    action(&mut app, SessionAction::OpenGuide);
+    action(&mut app, SessionAction::CloseGuide);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Menu
+    );
+}
+
+#[test]
+fn a_photo_requested_on_the_defeat_frame_returns_to_game_over_after_capture_timeout() {
+    let mut app = fixture();
+    app.add_plugins(crate::photo::PhotoPlugin);
+    action(&mut app, SessionAction::NewGame);
+    let station = overcrowd(&mut app);
+    app.world_mut()
+        .get_mut::<Overcrowding>(station)
+        .unwrap()
+        .seconds = OVERCROWDING_DEFEAT_SECONDS;
+    app.world_mut().write_message(SessionAction::TakePhoto);
+    run(&mut app, 3);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Photo
+    );
+    let elapsed = app.world().resource::<GameClock>().elapsed;
+    // No renderer is installed: exercise the real capture timeout and return path.
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(11)));
+    run(&mut app, 2);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::GameOver
+    );
+    assert_eq!(app.world().resource::<GameClock>().elapsed, elapsed);
     assert_eq!(app.world().resource::<GameResult>().station, Some(station));
 }
 

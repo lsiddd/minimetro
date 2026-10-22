@@ -35,13 +35,17 @@ fn install(
         Res<State<GameState>>,
         Res<WeeklyProgress>,
         Res<InterchangeStock>,
+        Res<crate::state::GameResult>,
     ),
     installed: Query<(), With<Interchange>>,
     mut stations: Query<&mut StationQueue, With<Station>>,
     mut trains: Query<(&mut crate::simulation::Train, &crate::simulation::RailLeg)>,
 ) {
-    let (state, weekly, stock) = context;
-    if !matches!(state.get(), GameState::Playing | GameState::Paused) || weekly.offers.is_some() {
+    let (state, weekly, stock, result) = context;
+    if !matches!(state.get(), GameState::Playing | GameState::Paused)
+        || weekly.offers.is_some()
+        || result.station.is_some()
+    {
         requests.clear();
         return;
     }

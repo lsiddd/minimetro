@@ -290,6 +290,9 @@ fn apply_actions(
     mut commands: Commands,
     mut fleet_commands: MessageWriter<FleetCommand>,
 ) {
+    // Keyboard and pointer actions may request the same restart before deferred
+    // despawns and initial station creation have been applied.
+    let mut restarted = false;
     for action in actions.read() {
         if *state.get() == GameState::Photo {
             continue;
@@ -357,11 +360,7 @@ fn apply_actions(
                         GameState::Playing | GameState::Paused | GameState::GameOver
                     ) =>
             {
-                resources.statistics_view.return_to = if resources.result.station.is_some() {
-                    GameState::GameOver
-                } else {
-                    *state.get()
-                };
+                resources.statistics_view.return_to = resources.result.return_state(*state.get());
                 resources.pointer.draft = None;
                 resources.pointer.tool = MapTool::Routes;
                 *resources.vehicle_drag = default();
@@ -377,7 +376,7 @@ fn apply_actions(
                 ) =>
             {
                 resources.guide.page = 0;
-                resources.guide.return_to = *state.get();
+                resources.guide.return_to = resources.result.return_state(*state.get());
                 resources.pointer.draft = None;
                 resources.pointer.tool = MapTool::Routes;
                 *resources.vehicle_drag = default();
@@ -419,7 +418,8 @@ fn apply_actions(
             SessionAction::NextMap if *state.get() == GameState::Menu => {
                 resources.maps.selected = resources.maps.selected.next();
             }
-            SessionAction::NewGame => {
+            SessionAction::NewGame if !restarted => {
+                restarted = true;
                 // FixedUpdate may have delivered passengers earlier in this same
                 // frame. Commit that score before resetting or changing its owner.
                 resources.records.submit(
