@@ -84,6 +84,28 @@ fn assert_conserved(app: &mut App) {
     );
 }
 #[test]
+fn reshaped_platform_delivers_waiting_destinations_once_when_serviced() {
+    let (mut app, ids) = fixture();
+    app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
+    enqueue(&mut app, ids[0], &[Shape::Star, Shape::Square, Shape::Star]);
+    run(&mut app, 2);
+    app.world_mut().get_mut::<Station>(ids[0]).unwrap().shape = Shape::Star;
+    run(&mut app, 2);
+    assert_eq!(app.world().resource::<PassengerStats>().delivered, 2);
+    assert!(
+        app.world()
+            .get::<StationQueue>(ids[0])
+            .unwrap()
+            .passengers
+            .is_empty()
+    );
+    assert_conserved(&mut app);
+    run(&mut app, 300);
+    assert_eq!(app.world().resource::<PassengerStats>().delivered, 3);
+    assert_conserved(&mut app);
+}
+
+#[test]
 fn boards_with_fifo_capacity_and_delivers_only_matching_shapes() {
     let (mut app, ids) = fixture();
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();

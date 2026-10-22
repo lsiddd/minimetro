@@ -15,16 +15,7 @@ pub(super) struct Reveal {
     elapsed: f32,
     size: f32,
 }
-type Glyphs<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static ChildOf,
-        &'static PassengerVisual,
-        &'static mut Transform,
-    ),
->;
+type Glyphs<'w, 's> = Query<'w, 's, (Entity, &'static PassengerVisual, &'static mut Transform)>;
 #[derive(Clone, Copy)]
 struct Slot {
     index: usize,
@@ -36,25 +27,35 @@ struct Style<'a> {
     material: &'a Handle<ColorMaterial>,
     size: f32,
 }
-fn sync(commands: &mut Commands, glyphs: &mut Glyphs, host: Entity, slots: &[Slot], style: Style) {
-    let existing = glyphs
-        .iter()
-        .filter(|(_, parent, _, _)| parent.parent() == host)
-        .map(|(entity, _, glyph, _)| (entity, glyph.slot, glyph.destination))
-        .collect::<Vec<_>>();
-    for (entity, index, destination) in &existing {
-        if !slots
-            .iter()
-            .any(|slot| slot.index == *index && slot.destination == *destination)
-        {
-            commands.entity(*entity).despawn();
+fn sync(
+    commands: &mut Commands,
+    glyphs: &mut Glyphs,
+    children: &Query<&Children>,
+    host: Entity,
+    slots: &[Slot],
+    style: Style,
+) {
+    // Slots are contiguous. Index the host's own children once instead of
+    // scanning every glyph in the city and searching the queue for each one.
+    let mut retained = vec![None; slots.len()];
+    if let Ok(children) = children.get(host) {
+        for child in children.iter() {
+            let Ok((entity, glyph, _)) = glyphs.get(child) else {
+                continue;
+            };
+            if slots
+                .get(glyph.slot)
+                .is_some_and(|slot| slot.destination == glyph.destination)
+            {
+                retained[glyph.slot] = Some(entity);
+            } else {
+                commands.entity(entity).despawn();
+            }
         }
     }
     for slot in slots {
-        if let Some((entity, _, _)) = existing.iter().find(|(_, index, destination)| {
-            *index == slot.index && *destination == slot.destination
-        }) {
-            let (_, _, _, mut transform) = glyphs.get_mut(*entity).unwrap();
+        if let Some(entity) = retained[slot.index] {
+            let (_, _, mut transform) = glyphs.get_mut(entity).unwrap();
             if transform.translation != slot.position {
                 transform.translation = slot.position;
             }
@@ -89,6 +90,7 @@ pub(super) fn draw_passengers(
     trains: Query<(Entity, Ref<Onboard>)>,
     mut previous: Glyphs,
     units: Query<(Entity, &TrainUnit)>,
+    children: Query<&Children>,
 ) {
     for (host, queue, facility) in &queues {
         if !queue.is_changed()
@@ -115,6 +117,7 @@ pub(super) fn draw_passengers(
         sync(
             &mut commands,
             &mut previous,
+            &children,
             host,
             &slots,
             Style {
@@ -148,6 +151,7 @@ pub(super) fn draw_passengers(
             sync(
                 &mut commands,
                 &mut previous,
+                &children,
                 unit_entity,
                 &slots,
                 Style {
@@ -214,6 +218,53 @@ mod tests {
             .collect::<Vec<_>>();
         result.sort_by_key(|(slot, _, _)| *slot);
         result
+    }
+    #[test]
+    fn large_queue_reconciliation_preserves_slots_and_unrelated_children() {
+        let mut app = App::new();
+        app.add_plugins(crate::test_support::minimal_plugins())
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<crate::presentation::palette::LineMaterials>()
+            .add_systems(Startup, super::super::setup_assets)
+            .add_systems(PostUpdate, draw_passengers);
+        let station = app
+            .world_mut()
+            .spawn(StationQueue {
+                passengers: vec![Passenger::new(Shape::Square); 4096].into(),
+                ..default()
+            })
+            .id();
+        let other = app
+            .world_mut()
+            .spawn(StationQueue {
+                passengers: [Passenger::new(Shape::Circle)].into(),
+                ..default()
+            })
+            .id();
+        let decoration = app
+            .world_mut()
+            .spawn((ChildOf(station), Transform::default()))
+            .id();
+        app.update();
+        let before = glyphs(app.world_mut(), station);
+        let other_before = glyphs(app.world_mut(), other);
+        let started = std::time::Instant::now();
+        for destination in [Shape::Star, Shape::Triangle, Shape::Circle, Shape::Square] {
+            app.world_mut()
+                .get_mut::<StationQueue>(station)
+                .unwrap()
+                .passengers[0]
+                .destination = destination;
+            app.update();
+        }
+        eprintln!("4096 glyphs, four reconciliations: {:?}", started.elapsed());
+        let after = glyphs(app.world_mut(), station);
+        assert_eq!(after.len(), before.len());
+        assert_eq!(&after[1..], &before[1..]);
+        assert_eq!(after[0].2, Shape::Square);
+        assert_eq!(glyphs(app.world_mut(), other), other_before);
+        assert!(app.world().get_entity(decoration).is_ok());
     }
     #[test]
     fn impatient_queue_symbols_freeze_in_pause_and_photo_and_settle_after_relief() {

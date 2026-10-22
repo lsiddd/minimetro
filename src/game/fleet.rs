@@ -163,7 +163,8 @@ fn apply_commands(
         requests.clear();
         return;
     }
-    let mut deployments = 0;
+    let mut deployments = [0; crate::game::network::LINE_COLORS.len()];
+    let mut retirements = HashSet::new();
     let mut load = crate::game::allocation::LineLoad::collect(
         vehicles.iter().map(|(entity, train, _, _, _, _)| {
             (
@@ -180,13 +181,16 @@ fn apply_commands(
                 if line < network.unlocked
                     && load.allows(line, None, mode.active)
                     && network.lines[line].stops.len() >= 2
-                    && vehicles.iter().count() + deployments + held.locomotives
+                    && vehicles.iter().count()
+                        + deployments.iter().sum::<usize>()
+                        + held.locomotives
                         < fleet.locomotives =>
             {
                 let count = vehicles
                     .iter()
                     .filter(|(_, t, _, _, _, _)| t.line == line)
-                    .count();
+                    .count()
+                    + deployments[line];
                 let route = &network.lines[line];
                 let start = if count % 2 == 1 {
                     route.stops.len() / 2
@@ -213,7 +217,7 @@ fn apply_commands(
                         train: entity,
                         station: route.stops[start],
                     });
-                    deployments += 1;
+                    deployments[line] += 1;
                     load.reserve(line);
                 }
             }
@@ -232,6 +236,7 @@ fn apply_commands(
                     .filter(|(e, t, _, s, _, r)| {
                         t.line == line
                             && r.is_none()
+                            && !retirements.contains(e)
                             && pending.get(*e).is_err()
                             && s.carriages
                                 + pending.iter().filter(|(_, p)| p.incoming_to(*e)).count()
@@ -250,10 +255,16 @@ fn apply_commands(
                 if let Some((entity, _, _, _, _, _)) = vehicles
                     .iter()
                     .filter(|(e, t, _, _, _, r)| {
-                        t.line == line && r.is_none() && pending.get(*e).is_err()
+                        t.line == line
+                            && r.is_none()
+                            && !retirements.contains(e)
+                            && pending.get(*e).is_err()
                     })
                     .max_by_key(|(e, _, _, _, _, _)| e.to_bits())
                 {
+                    // Commands publish the component after this system. Reserve
+                    // the choice now so another request can select the next train.
+                    retirements.insert(entity);
                     if let Ok((_, mut train, _, _, _, _)) = vehicles.get_mut(entity)
                         && train.distance < 0.001
                     {

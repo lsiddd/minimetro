@@ -332,6 +332,52 @@ fn invalid_stock_drops_and_duplicate_moves_preserve_inventory() {
 }
 
 #[test]
+fn batched_fleet_commands_balance_departures_and_recall_distinct_trains() {
+    let (mut app, ids, _, _) = fixture();
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Paused);
+    run(&mut app, 2);
+    app.world_mut().resource_mut::<Fleet>().locomotives = 4;
+    app.world_mut().write_message(FleetCommand::Deploy(0));
+    app.world_mut().write_message(FleetCommand::Deploy(0));
+    app.update();
+    let world = app.world_mut();
+    let mut origins = world
+        .query::<(&Train, &RailLeg)>()
+        .iter(world)
+        .filter(|(train, _)| train.line == 0)
+        .map(|(_, leg)| leg.from)
+        .collect::<Vec<_>>();
+    origins.sort();
+    let mut expected = vec![ids[0], ids[0], ids[1]];
+    expected.sort();
+    assert_eq!(
+        origins, expected,
+        "New trains must use the updated line load within the batch"
+    );
+    let world = app.world_mut();
+    for (train, mut onboard) in world.query::<(&Train, &mut Onboard)>().iter_mut(world) {
+        if train.line == 0 {
+            onboard.passengers.extend([Passenger::new(Shape::Star); 3]);
+        }
+    }
+    world.resource_mut::<PassengerStats>().generated = 9;
+    for _ in 0..3 {
+        app.world_mut().write_message(FleetCommand::Recall(0));
+    }
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.query::<&RetiringTrain>().iter(world).count(), 3);
+    world
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Playing);
+    run(&mut app, 3);
+    assert_eq!(count_line(&mut app, 0), 0);
+    conserved(&mut app);
+}
+
+#[test]
 fn reserved_stock_is_unavailable_until_released() {
     use crate::game::fleet::StockReservations;
     let (mut app, ids, _, target) = fixture();

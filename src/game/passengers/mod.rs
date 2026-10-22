@@ -277,7 +277,7 @@ fn service_trains(
         if train.distance > 0.001 || network.lines[train.line].stops.len() < 2 {
             continue;
         }
-        let Ok((_, station, _)) = stations.get(leg.from) else {
+        let Ok((_, station, mut queue)) = stations.get_mut(leg.from) else {
             continue;
         };
         if onboard
@@ -285,16 +285,31 @@ fn service_trains(
             .iter()
             .any(|passenger| passenger.destination == station.shape)
         {
-            for passenger in onboard
-                .passengers
-                .iter()
-                .filter(|passenger| passenger.destination == station.shape)
-            {
-                stats.record_delivery(*passenger);
-            }
-            onboard
-                .passengers
-                .retain(|passenger| passenger.destination != station.shape);
+            onboard.passengers.retain(|passenger| {
+                if passenger.destination == station.shape {
+                    stats.record_delivery(*passenger);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        // Reshaping and creative relocation can leave a rider already at their
+        // destination. Complete that trip when a train services the platform;
+        // the journey planner correctly refuses to board a trip with zero cost.
+        if queue
+            .passengers
+            .iter()
+            .any(|passenger| passenger.destination == station.shape)
+        {
+            queue.passengers.retain(|passenger| {
+                if passenger.destination == station.shape {
+                    stats.record_delivery(*passenger);
+                    false
+                } else {
+                    true
+                }
+            });
         }
     }
     if !trains.iter().any(|(_, train, leg, onboard)| {
@@ -362,6 +377,12 @@ fn service_trains(
         )
         .collect::<Vec<_>>();
     services.sort_by_key(|service| service.entity.to_bits());
+    let mut platforms: HashMap<Entity, Vec<usize>> = HashMap::new();
+    for (index, service) in services.iter().enumerate() {
+        if service.distance <= 0.001 && network.lines[service.line].stops.len() >= 2 {
+            platforms.entry(service.from).or_default().push(index);
+        }
+    }
     let interchanges = facilities.iter().collect();
     let mut journeys =
         crate::game::journeys::Journeys::build(&network, &map, &interchanges, &services);
@@ -409,43 +430,49 @@ fn service_trains(
         if queue.passengers.is_empty() {
             continue;
         }
-        let mut remaining = VecDeque::new();
-        for passenger in &queue.passengers {
-            let chosen = services.iter().position(|service| {
-                service.from == station
-                    && service.distance <= 0.001
-                    && network.lines[service.line].stops.len() >= 2
-                    && trains
-                        .get(service.entity)
-                        .is_ok_and(|(_, _, _, onboard)| onboard.passengers.len() < onboard.capacity)
-                    && journeys.board(*service, passenger.destination)
-            });
-            if let Some(index) = chosen {
-                let (_, _, _, mut onboard) = trains.get_mut(services[index].entity).unwrap();
-                let mut passenger = *passenger;
-                if passenger
-                    .last_train
-                    .is_some_and(|previous| previous != services[index].entity)
-                {
-                    passenger.transfers = passenger.transfers.saturating_add(1);
-                }
-                passenger.last_train = Some(services[index].entity);
-                onboard.passengers.push(passenger);
-                if onboard.passengers.len() >= onboard.capacity {
-                    refresh_service_load(&mut services[index], &onboard);
-                    journeys = crate::game::journeys::Journeys::build(
-                        &network,
-                        &map,
-                        &interchanges,
-                        &services,
-                    );
-                }
-            } else {
-                remaining.push_back(*passenger);
-            }
+        let Some(candidates) = platforms.get(&station) else {
+            continue;
+        };
+        if !candidates.iter().any(|index| !services[*index].full) {
+            continue;
         }
-        if queue.passengers != remaining {
-            queue.passengers = remaining;
+        let mut boarded = false;
+        queue
+            .bypass_change_detection()
+            .passengers
+            .retain(|passenger| {
+                let chosen = candidates.iter().copied().find(|index| {
+                    let service = services[*index];
+                    !service.full && journeys.board(service, passenger.destination)
+                });
+                if let Some(index) = chosen {
+                    let (_, _, _, mut onboard) = trains.get_mut(services[index].entity).unwrap();
+                    let mut passenger = *passenger;
+                    if passenger
+                        .last_train
+                        .is_some_and(|previous| previous != services[index].entity)
+                    {
+                        passenger.transfers = passenger.transfers.saturating_add(1);
+                    }
+                    passenger.last_train = Some(services[index].entity);
+                    onboard.passengers.push(passenger);
+                    boarded = true;
+                    if onboard.passengers.len() >= onboard.capacity {
+                        refresh_service_load(&mut services[index], &onboard);
+                        journeys = crate::game::journeys::Journeys::build(
+                            &network,
+                            &map,
+                            &interchanges,
+                            &services,
+                        );
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+        if boarded {
+            queue.set_changed();
         }
     }
 }
