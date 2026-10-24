@@ -1,5 +1,6 @@
 //! Game rules, data and ECS simulation.
 pub mod allocation;
+pub mod commands;
 pub(crate) mod corridors;
 pub mod creative;
 pub(crate) mod departure;

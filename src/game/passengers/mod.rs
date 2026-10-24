@@ -105,6 +105,12 @@ impl PassengerDemand {
             && self.elapsed >= 0.
             && self.clocks.values().all(|phase| (0. ..1.).contains(phase))
     }
+    /// Approximate public-only scenario prior; no live latent state is copied.
+    pub(crate) fn public_scenario_prior(seed: u64, elapsed: f32) -> Self {
+        let mut demand = Self::seeded(seed);
+        demand.elapsed = elapsed.max(0.);
+        demand
+    }
     pub fn seeded(seed: u64) -> Self {
         Self {
             enabled: true,

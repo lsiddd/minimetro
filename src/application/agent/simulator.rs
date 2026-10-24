@@ -1,0 +1,329 @@
+//! Exact fixed-step controller for collectors and evaluation, without devices or sleeps.
+use super::{
+    checkpoint::Snapshot,
+    observation::{PublicObservation, observe_world},
+};
+use crate::{
+    application::session::SessionAction,
+    game::{
+        commands::{self, ActionPlan, CommandOutcome},
+        maps::{CityMap, MapSelection},
+        modes::{GameMode, ModeSelection},
+        passengers::PassengerStats,
+        progression::WeeklyProgress,
+        random::SessionSeed,
+        state::{GameResult, GameState},
+    },
+};
+use bevy::{prelude::*, time::TimeUpdateStrategy};
+use serde::Serialize;
+use std::time::Duration;
+
+pub const TICK_DURATION: Duration = Duration::from_nanos(16_666_667);
+#[derive(Resource, Default)]
+struct TickCounter(u64);
+fn count_tick(mut tick: ResMut<TickCounter>) {
+    tick.0 += 1;
+}
+
+/// Privileged replay data. This type has no Serialize implementation and must
+/// never cross the public observation/scenario interface.
+#[derive(Clone)]
+pub struct ExactCheckpoint {
+    snapshot: Snapshot,
+    tick: u64,
+    state: GameState,
+    result: (Option<u64>, u64, u32),
+    real: Time<Real>,
+    virtual_time: Time<Virtual>,
+    fixed: Time<Fixed>,
+    generic: Time,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct StepResult {
+    pub observation: PublicObservation,
+    pub reward: f64,
+    pub terminal: bool,
+    pub truncated: bool,
+    pub executed_ticks: u64,
+}
+
+pub struct Simulator {
+    pub(crate) app: App,
+    pub(crate) tick: u64,
+}
+impl Simulator {
+    pub fn new(seed: u64) -> Self {
+        Self::with_map_mode(seed, CityMap::London, GameMode::Normal)
+    }
+    pub fn with_map_mode(seed: u64, map: CityMap, mode: GameMode) -> Self {
+        let mut app = crate::build_seeded_headless_app(seed);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
+            .init_resource::<TickCounter>()
+            .add_systems(FixedUpdate, count_tick);
+        app.world_mut().resource_mut::<MapSelection>().selected = map;
+        app.world_mut().resource_mut::<ModeSelection>().selected = mode;
+        app.update();
+        app.world_mut().write_message(SessionAction::NewGame);
+        app.update();
+        app.update();
+        commands::sync_object_ids(app.world_mut());
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
+        Self { app, tick: 0 }
+    }
+    pub fn observe(&mut self) -> PublicObservation {
+        observe_world(self.app.world_mut(), self.tick)
+    }
+    /// Commands execute synchronously at the boundary before the next fixed tick.
+    pub fn apply_plan(&mut self, plan: &ActionPlan) -> CommandOutcome {
+        let outcome = commands::apply_plan(self.app.world_mut(), plan);
+        self.app
+            .world_mut()
+            .run_schedule(bevy::state::state::StateTransition);
+        outcome
+    }
+    pub fn advance_ticks(&mut self, count: u64) -> StepResult {
+        let before = self.app.world().resource::<PassengerStats>().delivered;
+        let started = self.tick;
+        for _ in 0..count {
+            if self.app.world().resource::<GameResult>().station.is_some()
+                || self
+                    .app
+                    .world()
+                    .resource::<WeeklyProgress>()
+                    .offers
+                    .is_some()
+            {
+                break;
+            }
+            // A simulation tick is independent of desktop playback speed.
+            self.app
+                .world_mut()
+                .resource_mut::<Time<Virtual>>()
+                .set_relative_speed(1.);
+            let previous = self.app.world().resource::<TickCounter>().0;
+            self.app.update();
+            let advanced = self.app.world().resource::<TickCounter>().0 - previous;
+            assert_eq!(
+                advanced, 1,
+                "headless update must execute exactly one fixed tick"
+            );
+            self.app
+                .world_mut()
+                .run_schedule(bevy::state::state::StateTransition);
+            self.tick += advanced;
+            commands::sync_object_ids(self.app.world_mut());
+        }
+        let reward = self
+            .app
+            .world()
+            .resource::<PassengerStats>()
+            .delivered
+            .saturating_sub(before) as f64;
+        let observation = self.observe();
+        StepResult {
+            terminal: observation.terminal,
+            observation,
+            reward,
+            truncated: false,
+            executed_ticks: self.tick - started,
+        }
+    }
+    pub fn exact_checkpoint(&mut self) -> ExactCheckpoint {
+        let snapshot = Snapshot::capture(self.app.world_mut());
+        let world = self.app.world();
+        let result = world.resource::<GameResult>();
+        ExactCheckpoint {
+            snapshot,
+            tick: self.tick,
+            state: crate::game::state::command_state(
+                world.resource::<State<GameState>>(),
+                world.resource::<NextState<GameState>>(),
+            ),
+            result: (
+                result
+                    .station
+                    .and_then(|entity| commands::object_id(world, entity)),
+                result.delivered,
+                result.days,
+            ),
+            real: *world.resource::<Time<Real>>(),
+            virtual_time: *world.resource::<Time<Virtual>>(),
+            fixed: *world.resource::<Time<Fixed>>(),
+            generic: *world.resource::<Time>(),
+        }
+    }
+    pub fn restore(&mut self, checkpoint: &ExactCheckpoint) {
+        // Recreate schedules/cursors so no stale deferred command or message from
+        // the abandoned branch can be consumed after restoration.
+        let seed = self.app.world().resource::<SessionSeed>().0.unwrap_or(1);
+        let mut restored = Self::new(seed);
+        checkpoint
+            .snapshot
+            .clone()
+            .restore(restored.app.world_mut());
+        let world = restored.app.world_mut();
+        world.insert_resource(State::new(checkpoint.state));
+        world.insert_resource(NextState::<GameState>::Unchanged);
+        let station = checkpoint
+            .result
+            .0
+            .and_then(|id| commands::entity_for(world, id));
+        world.insert_resource(GameResult {
+            station,
+            delivered: checkpoint.result.1,
+            days: checkpoint.result.2,
+        });
+        world.insert_resource(checkpoint.real);
+        world.insert_resource(checkpoint.virtual_time);
+        world.insert_resource(checkpoint.fixed);
+        world.insert_resource(checkpoint.generic);
+        world.resource_mut::<TickCounter>().0 = checkpoint.tick;
+        world.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
+        restored.tick = checkpoint.tick;
+        *self = restored;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::{
+        commands::GameCommand,
+        passengers::{Passenger, PassengerDemand, StationQueue},
+        progression::Upgrade,
+        state::{GameClock, Overcrowding},
+        stations::{CityGenerator, Shape},
+    };
+    fn connect(simulator: &mut Simulator) {
+        let stops = simulator.observe().stations.iter().map(|s| s.id).collect();
+        let outcome = simulator.apply_plan(&ActionPlan {
+            actions: vec![GameCommand::SetLine {
+                line: 0,
+                stops,
+                closed: false,
+            }],
+        });
+        assert!(outcome.accepted, "{:?}", outcome.reason);
+    }
+    #[test]
+    fn applying_a_plan_and_zero_ticks_does_not_advance_the_clock() {
+        let mut simulator = Simulator::new(42);
+        connect(&mut simulator);
+        let result = simulator.advance_ticks(0);
+        assert_eq!(result.executed_ticks, 0);
+        assert_eq!(result.observation.tick, 0);
+        assert_eq!(simulator.app.world().resource::<GameClock>().elapsed, 0.);
+        let result = simulator.advance_ticks(60);
+        assert_eq!(result.executed_ticks, 60);
+        assert!((simulator.app.world().resource::<GameClock>().elapsed - 1.).abs() < 0.00001);
+    }
+    #[test]
+    fn an_in_memory_checkpoint_replays_a_moving_simulation_exactly() {
+        let mut simulator = Simulator::new(42);
+        connect(&mut simulator);
+        simulator.advance_ticks(137);
+        let checkpoint = simulator.exact_checkpoint();
+        let before = simulator.observe();
+        let expected = simulator.advance_ticks(900).observation;
+        simulator.restore(&checkpoint);
+        assert_eq!(simulator.observe(), before);
+        assert_eq!(simulator.advance_ticks(900).observation, expected);
+    }
+    #[test]
+    fn checkpoint_restores_an_upgrade_without_advancing_time() {
+        let mut simulator = Simulator::new(42);
+        simulator
+            .app
+            .world_mut()
+            .resource_mut::<WeeklyProgress>()
+            .offers = Some([Upgrade::Carriage, Upgrade::Tunnels]);
+        simulator
+            .app
+            .world_mut()
+            .insert_resource(State::new(GameState::Upgrade));
+        let expected = simulator.observe();
+        let checkpoint = simulator.exact_checkpoint();
+        let outcome = simulator.apply_plan(&ActionPlan {
+            actions: vec![GameCommand::ChooseUpgrade { index: 0 }],
+        });
+        assert!(outcome.accepted);
+        simulator.restore(&checkpoint);
+        assert_eq!(simulator.observe(), expected);
+        assert_eq!(simulator.advance_ticks(10).executed_ticks, 0);
+    }
+    #[test]
+    fn a_terminal_checkpoint_restores_the_visible_defeat() {
+        let mut simulator = Simulator::new(42);
+        let world = simulator.app.world_mut();
+        let station = world
+            .query_filtered::<Entity, With<crate::game::stations::Station>>()
+            .iter(world)
+            .next()
+            .unwrap();
+        world
+            .get_mut::<StationQueue>(station)
+            .unwrap()
+            .passengers
+            .extend([Passenger::new(Shape::Square); 20]);
+        world.get_mut::<Overcrowding>(station).unwrap().seconds = 46.999;
+        assert!(simulator.advance_ticks(1).terminal);
+        let expected = simulator.observe();
+        let checkpoint = simulator.exact_checkpoint();
+        simulator = Simulator::new(7);
+        simulator.restore(&checkpoint);
+        assert_eq!(simulator.observe(), expected);
+        assert_eq!(simulator.advance_ticks(100).executed_ticks, 0);
+    }
+    #[test]
+    fn hidden_counterparts_produce_the_same_public_scenarios() {
+        let mut simulator = Simulator::new(42);
+        connect(&mut simulator);
+        simulator.advance_ticks(50);
+        let world = simulator.app.world_mut();
+        for mut pressure in world.query::<&mut Overcrowding>().iter_mut(world) {
+            pressure.seconds = 45.1;
+        }
+        let public = simulator.observe();
+        let world = simulator.app.world_mut();
+        world.insert_resource(PassengerDemand::seeded(9999));
+        world.insert_resource(CityGenerator::seeded(8888));
+        for mut pressure in world.query::<&mut Overcrowding>().iter_mut(world) {
+            pressure.seconds = 46.8;
+        }
+        for mut queue in world.query::<&mut StationQueue>().iter_mut(world) {
+            for passenger in &mut queue.passengers {
+                passenger.waiting = 100.;
+                passenger.distance = 20.;
+                passenger.transfers = 9;
+            }
+        }
+        assert_eq!(simulator.observe(), public);
+        let mut first = super::super::ScenarioFactory::from_public(&public, 909).unwrap();
+        let mut second =
+            super::super::ScenarioFactory::from_public(&simulator.observe(), 909).unwrap();
+        assert_eq!(
+            first.advance_ticks(90).observation,
+            second.advance_ticks(90).observation
+        );
+    }
+    #[test]
+    fn revision_ignores_visible_traffic_but_changes_on_edits() {
+        let mut simulator = Simulator::new(42);
+        let before = simulator.observe().revision;
+        let world = simulator.app.world_mut();
+        let station = world
+            .query_filtered::<Entity, With<crate::game::stations::Station>>()
+            .iter(world)
+            .next()
+            .unwrap();
+        world
+            .get_mut::<StationQueue>(station)
+            .unwrap()
+            .passengers
+            .push_back(Passenger::new(Shape::Square));
+        assert_eq!(simulator.observe().revision, before);
+        connect(&mut simulator);
+        assert_ne!(simulator.observe().revision, before);
+    }
+}

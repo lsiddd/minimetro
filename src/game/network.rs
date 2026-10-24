@@ -60,10 +60,7 @@ impl Network {
         line: Line,
         mode: crate::game::modes::GameMode,
     ) -> bool {
-        if index >= self.unlocked
-            || index >= self.lines.len()
-            || !mode.allows_line_change(&self.lines[index], &line)
-        {
+        if crate::game::commands::validate_line_edit(self, index, &line, mode).is_err() {
             return false;
         }
         self.lines[index] = line;

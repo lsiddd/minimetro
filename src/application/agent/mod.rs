@@ -1,0 +1,11 @@
+//! Device-free agent boundary. Planning receives public observations, never live worlds.
+pub(crate) mod checkpoint;
+pub mod observation;
+pub mod scenario;
+pub mod simulator;
+
+pub use observation::{
+    PublicObservation, PublicStation, PublicTrain, PublicViewport, observe_world,
+};
+pub use scenario::ScenarioFactory;
+pub use simulator::{ExactCheckpoint, Simulator, StepResult};

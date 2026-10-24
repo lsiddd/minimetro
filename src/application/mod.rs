@@ -1,4 +1,6 @@
 //! Session use cases and application coordination.
+pub mod agent;
+pub mod agent_runtime;
 pub mod audio;
 pub mod composition;
 pub mod guide;

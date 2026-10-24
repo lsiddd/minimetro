@@ -342,15 +342,25 @@ impl RouteEnvironment<'_, '_> {
         index: usize,
         line: &Line,
     ) -> Result<(), TunnelError> {
-        let required = self.allocated(network, Some((index, line))).len();
-        if required > self.budget.total {
-            Err(TunnelError {
-                required,
-                total: self.budget.total,
-            })
-        } else {
-            Ok(())
-        }
+        let positions = self
+            .stations
+            .iter()
+            .map(|(entity, station)| (entity, station.position))
+            .collect();
+        let occupied = self
+            .legs
+            .iter()
+            .map(|(train, leg)| (train.line, leg.from, leg.to, leg.path.clone()))
+            .collect::<Vec<_>>();
+        crate::game::commands::validate_tunnel_budget(
+            network,
+            index,
+            line,
+            &self.terrain,
+            &self.budget,
+            &positions,
+            &occupied,
+        )
     }
 }
 pub struct TerrainPlugin;
