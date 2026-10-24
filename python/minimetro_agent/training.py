@@ -200,10 +200,10 @@ def train(config: TrainConfig, *, directory=None, resume=None):
         def collect(observation, decision, last_plan):
             nonlocal teacher_count, decision_count
             decision_count += 1
-            if not config.search or episode < config.warmup_episodes:
+            if not config.search or episode < config.warmup_episodes or teacher_count >= config.teacher_limit:
                 return None
             teacher.belief.update(observation, last_plan)
-            if decision_count % config.search_every or teacher_count >= config.teacher_limit:
+            if decision_count % config.search_every:
                 return None
             teacher.policy.hidden = decision.training["hidden"].detach().clone()
             teacher.last_plan = last_plan
