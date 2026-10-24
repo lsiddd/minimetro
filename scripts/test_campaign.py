@@ -22,6 +22,8 @@ def main():
     parser.add_argument("--profile", choices=("short", "nightly"), default="short")
     parser.add_argument("--artifacts", type=Path)
     parser.add_argument("--skip-checks", action="store_true", help="Run campaigns with previously verified sources")
+    parser.add_argument("--bounded-builds", action="store_true",
+                        help="Discard this package's build artifacts between scenario groups; keep dependencies")
     parser.add_argument("--completed-simulations", type=Path,
                         help="Reuse successful simulations with identical source hashes and duration")
     args = parser.parse_args()
@@ -37,11 +39,15 @@ def main():
 
     def record():
         (root / "suite.json").write_text(json.dumps({"profile": args.profile,
+            "bounded_builds": args.bounded_builds, "incremental": env.get("CARGO_INCREMENTAL"),
+            "target_directory": env.get("CARGO_TARGET_DIR", str(PROJECT / "target")),
             "seconds": time.monotonic() - started, "results": results}, indent=2) + "\n")
 
     def run(name, command, timeout=1800):
-        entry = {"name": name, "command": command}
+        entry = {"name": name, "command": command,
+                 "disk_before": shutil.disk_usage(PROJECT)._asdict()}
         results.append(entry)
+        record()
         print(f"Running {name}", flush=True)
         then = time.monotonic()
         with (root / f"{name}.log").open("w") as log:
@@ -63,19 +69,25 @@ def main():
                 raise
             finally:
                 entry["seconds"] = time.monotonic() - then
+                entry["disk_after"] = shutil.disk_usage(PROJECT)._asdict()
+                if not entry.get("success"):
+                    print(f"Disk free after {name}: {entry['disk_after']['free']} bytes", flush=True)
                 record()
+
+    def clean_app(name):
+        if args.bounded_builds:
+            run(f"clean-app-{name}", ["cargo", "clean", "--package", "mini-metro", "--profile", "dev"])
 
     if not args.skip_checks:
         run("format", ["cargo", "fmt", "--check"])
         run("architecture", ["python3", "scripts/check_architecture.py"])
         run("python", ["python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"])
         run("clippy", ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"])
-        run("rust-tests", ["cargo", "test", "--locked", "--", "--test-threads=2"])
+        # An unqualified cargo test also links every graphical example. Clippy
+        # checks all targets; only actual tests and selected scenarios need binaries.
+        run("rust-tests", ["cargo", "test", "--locked", "--tests", "--", "--test-threads=2"])
+        run("rust-docs", ["cargo", "test", "--locked", "--doc"])
     graphical = cases(args.profile)
-    build = ["cargo", "build", "--locked", "--example", "simulation_campaign"]
-    for example in sorted({case.example for case in graphical} | {"render_campaign"}):
-        build += ["--example", example]
-    run("build-campaigns", build)
     def run_simulations():
         steps = "1000000" if args.profile == "nightly" else "12000"
         for seed in (42, 7):
@@ -96,17 +108,30 @@ def main():
             (root / f"{seed}.json").write_text(json.dumps(entry, indent=2) + "\n")
 
     if not args.completed_simulations:
+        clean_app("before-simulation")
+        run("build-simulation", ["cargo", "build", "--locked", "--example", "simulation_campaign"])
         run_simulations()
+    clean_app("before-graphics")
+    # Keep all variants of an example together (including write/read pairs),
+    # so a full nightly run needs only one graphical executable at a time.
+    groups = {}
     for case in graphical:
-        command = ["python3", "scripts/graphics_smoke.py", "--no-build", "--timeout", "240",
-                   "--artifacts", str(root / (case.directory or case.name))]
-        if case.fail_exports:
-            command.append("--fail-exports")
-        run(case.name, [*command, case.example, "--", *case.arguments], timeout=270)
+        groups.setdefault(case.example, []).append(case)
+    for example, group in groups.items():
+        run(f"build-{example}", ["cargo", "build", "--locked", "--example", example])
+        for case in group:
+            command = ["python3", "scripts/graphics_smoke.py", "--no-build", "--timeout", "240",
+                       "--artifacts", str(root / (case.directory or case.name))]
+            if case.fail_exports:
+                command.append("--fail-exports")
+            run(case.name, [*command, case.example, "--", *case.arguments], timeout=270)
+        clean_app(example)
+    run("build-render", ["cargo", "build", "--locked", "--example", "render_campaign"])
     timeout = 7200 if args.profile == "nightly" else 240
     run("render_campaign", ["python3", "scripts/graphics_smoke.py", "--no-build", "--timeout", str(timeout),
         "--artifacts", str(root / "render_campaign"), "render_campaign", "--",
         "36000" if args.profile == "nightly" else "1800"], timeout=timeout + 30)
+    clean_app("render")
     if args.completed_simulations:
         run_simulations()
     print(f"Suite {args.profile} passed in {time.monotonic() - started:.1f}s; {root}", flush=True)

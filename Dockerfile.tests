@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libx11-dev libxcursor-dev libxi-dev libxrandr-dev libx11-xcb1 \
     libvulkan1 mesa-vulkan-drivers xvfb xauth python3 pkg-config \
     && rm -rf /var/lib/apt/lists/*
-ENV CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 LP_NUM_THREADS=2 MINIMETRO_DISABLE_AUDIO=1
+ENV CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=/workspace/target/container \
+    RUST_TEST_THREADS=2 LP_NUM_THREADS=2 MINIMETRO_DISABLE_AUDIO=1
 WORKDIR /workspace
 CMD ["python3", "scripts/test_campaign.py", "--profile", "short"]

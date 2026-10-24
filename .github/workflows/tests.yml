@@ -38,7 +38,7 @@ jobs:
             -e RUSTUP_HOME=/usr/local/rustup \
             -v "$PWD:/workspace" \
             "$(cat artifacts/image-id)" \
-            python3 scripts/test_campaign.py --profile "$TEST_PROFILE" --artifacts /workspace/artifacts
+            python3 scripts/test_campaign.py --profile "$TEST_PROFILE" --bounded-builds --artifacts /workspace/artifacts
       - name: Upload diagnostics even when a test fails
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
