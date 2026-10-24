@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 type EdgeKey = (usize, Entity, Entity);
+const LAYOUT_CACHE_CAPACITY: usize = 8;
 #[derive(Clone, PartialEq, Eq)]
 struct StopSignature {
     entity: Entity,
@@ -25,9 +26,30 @@ struct Signature {
     unlocked: usize,
     lines: Vec<LineSignature>,
 }
+impl Signature {
+    fn matches(&self, network: &Network, position: &impl Fn(Entity) -> Option<Vec2>) -> bool {
+        self.unlocked == network.unlocked
+            && self.lines.len() == network.lines.len()
+            && self.lines.iter().zip(&network.lines).all(|(stored, line)| {
+                stored.closed == line.closed
+                    && stored.stops.len() == line.stops.len()
+                    && stored.stops.iter().zip(&line.stops).all(|(stop, entity)| {
+                        stop.entity == *entity
+                            && stop.position
+                                == position(*entity)
+                                    .filter(|point| point.is_finite())
+                                    .map(|point| (point.x.to_bits(), point.y.to_bits()))
+                    })
+            })
+    }
+}
 #[derive(Default)]
 pub(crate) struct LayoutMemo {
-    entries: VecDeque<(Signature, Arc<Layout>)>,
+    entries: VecDeque<Arc<MemoEntry>>,
+}
+struct MemoEntry {
+    signature: Signature,
+    layout: Layout,
 }
 impl std::fmt::Debug for LayoutMemo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -38,7 +60,12 @@ impl std::fmt::Debug for LayoutMemo {
 }
 #[derive(Default)]
 struct Layout {
-    paths: HashMap<EdgeKey, (Entity, TrackPath)>,
+    paths: HashMap<EdgeKey, CachedPath>,
+}
+struct CachedPath {
+    origin: Entity,
+    path: TrackPath,
+    reverse_length: f32,
 }
 fn key(line: usize, a: Entity, b: Entity) -> EdgeKey {
     if a.to_bits() <= b.to_bits() {
@@ -54,10 +81,68 @@ pub(crate) fn path_for(
     to: Entity,
     position: impl Fn(Entity) -> Option<Vec2>,
 ) -> Option<TrackPath> {
-    let (start, end) = (position(from)?, position(to)?);
-    if !start.is_finite() || !end.is_finite() {
+    if !position(from)?.is_finite() || !position(to)?.is_finite() {
         return None;
     }
+    TrackLayout::new(network, position).path_for(line, from, to)
+}
+
+/// An immutable layout resolved once for a batch of geometry queries. The position
+/// source must describe the same snapshot for the lifetime of this handle.
+pub(crate) struct TrackLayout<P> {
+    cached: Arc<MemoEntry>,
+    position: P,
+}
+impl<P: Fn(Entity) -> Option<Vec2>> TrackLayout<P> {
+    pub fn new(network: &Network, position: P) -> Self {
+        // Copy at most eight shared handles onto the stack. Coordinate lookups
+        // and content validation run outside the lock, as does geometry building.
+        let entries = {
+            let cache = network
+                .track_cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let mut entries: [Option<Arc<MemoEntry>>; LAYOUT_CACHE_CAPACITY] =
+                std::array::from_fn(|_| None);
+            for (slot, entry) in entries.iter_mut().zip(cache.entries.iter().rev()) {
+                *slot = Some(Arc::clone(entry));
+            }
+            entries
+        };
+        let cached = entries
+            .into_iter()
+            .flatten()
+            .find(|entry| entry.signature.matches(network, &position))
+            .unwrap_or_else(|| resolve_layout(network, &position));
+        Self { cached, position }
+    }
+
+    fn endpoints(&self, from: Entity, to: Entity) -> Option<(Vec2, Vec2)> {
+        let (start, end) = ((self.position)(from)?, (self.position)(to)?);
+        (start.is_finite() && end.is_finite()).then_some((start, end))
+    }
+
+    pub fn path_for(&self, line: usize, from: Entity, to: Entity) -> Option<TrackPath> {
+        let (start, end) = self.endpoints(from, to)?;
+        Some(match self.cached.layout.paths.get(&key(line, from, to)) {
+            Some(cached) if cached.origin == from => cached.path.clone(),
+            Some(cached) => cached.path.reversed(),
+            None => TrackPath::between(start, end),
+        })
+    }
+
+    /// Cost-only consumers do not need to allocate or copy a sampled curve.
+    pub fn length_for(&self, line: usize, from: Entity, to: Entity) -> Option<f32> {
+        let (start, end) = self.endpoints(from, to)?;
+        Some(match self.cached.layout.paths.get(&key(line, from, to)) {
+            Some(cached) if cached.origin == from => cached.path.length,
+            Some(cached) => cached.reverse_length,
+            None => TrackPath::between(start, end).length,
+        })
+    }
+}
+
+fn resolve_layout(network: &Network, position: &impl Fn(Entity) -> Option<Vec2>) -> Arc<MemoEntry> {
     let mut positions = HashMap::new();
     let lines = network
         .lines
@@ -87,37 +172,21 @@ pub(crate) fn path_for(
         unlocked: network.unlocked,
         lines,
     };
-    let cached = network
+    // Building corridor geometry is expensive; publish it only after releasing
+    // the memo's lock. Cloned preview networks share this bounded cache.
+    let cached = Arc::new(MemoEntry {
+        signature,
+        layout: build(network, &positions),
+    });
+    let mut cache = network
         .track_cache
         .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .entries
-        .iter()
-        .find(|(stored, _)| *stored == signature)
-        .map(|(_, layout)| layout.clone());
-    let layout = cached.unwrap_or_else(|| {
-        let layout = Arc::new(build(network, &positions));
-        let mut cache = network
-            .track_cache
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        cache.entries.push_back((signature, layout.clone()));
-        while cache.entries.len() > 8 {
-            cache.entries.pop_front();
-        }
-        layout
-    });
-    layout
-        .paths
-        .get(&key(line, from, to))
-        .map(|(origin, path)| {
-            if *origin == from {
-                path.clone()
-            } else {
-                path.reversed()
-            }
-        })
-        .or_else(|| Some(TrackPath::between(start, end)))
+        .unwrap_or_else(|poison| poison.into_inner());
+    cache.entries.push_back(Arc::clone(&cached));
+    while cache.entries.len() > LAYOUT_CACHE_CAPACITY {
+        cache.entries.pop_front();
+    }
+    cached
 }
 struct Edge {
     line: usize,
@@ -197,28 +266,22 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
     let mut edges = Vec::new();
     let mut seen = BTreeSet::new();
     for (line, route) in network.lines.iter().enumerate().take(network.unlocked) {
-        let mut stops = route.stops.clone();
-        if route.closed
-            && let Some(first) = stops.first().copied()
-        {
-            stops.push(first);
-        }
-        for pair in stops.windows(2) {
-            if !seen.insert(key(line, pair[0], pair[1])) {
+        for (a_id, b_id) in route.connections() {
+            if !seen.insert(key(line, a_id, b_id)) {
                 continue;
             }
-            let (Some(a), Some(b)) = (positions.get(&pair[0]), positions.get(&pair[1])) else {
+            let (Some(a), Some(b)) = (positions.get(&a_id), positions.get(&b_id)) else {
                 continue;
             };
             let reverse =
                 a.x.total_cmp(&b.x)
                     .then(a.y.total_cmp(&b.y))
-                    .then(pair[0].to_bits().cmp(&pair[1].to_bits()))
+                    .then(a_id.to_bits().cmp(&b_id.to_bits()))
                     .is_gt();
             let (from, to, start, end) = if reverse {
-                (pair[1], pair[0], *b, *a)
+                (b_id, a_id, *b, *a)
             } else {
-                (pair[0], pair[1], *a, *b)
+                (a_id, b_id, *a, *b)
             };
             edges.push(Edge {
                 line,
@@ -288,9 +351,21 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
         } else {
             partial_path(index, &edges, &neighbours[index])
         };
-        layout
-            .paths
-            .insert(key(edge.line, edge.from, edge.to), (edge.from, path));
+        // Sum in reverse order to preserve the exact length produced by
+        // TrackPath::reversed, including floating point accumulation order.
+        let reverse_length = path
+            .points
+            .windows(2)
+            .rev()
+            .fold(0., |length, pair| length + pair[1].distance(pair[0]));
+        layout.paths.insert(
+            key(edge.line, edge.from, edge.to),
+            CachedPath {
+                origin: edge.from,
+                path,
+                reverse_length,
+            },
+        );
     }
     layout
 }

@@ -63,6 +63,41 @@ fn available_detour_is_rejected_for_an_imminent_express_but_taken_if_the_express
         "Unstaffed express must not create phantom service"
     );
 }
+
+#[test]
+fn refreshing_capacity_invalidates_choices_without_rebuilding_the_network_snapshot() {
+    let [a, b, c, d] = ids();
+    let map = [
+        (a, Shape::Circle, Vec2::ZERO),
+        (b, Shape::Triangle, Vec2::new(0., 200.)),
+        (c, Shape::Square, Vec2::new(260., 0.)),
+        (d, Shape::Star, Vec2::new(260., 200.)),
+    ];
+    let mut network = Network::default();
+    network.lines[0].stops = vec![a, b, d, c];
+    network.lines[1].stops = vec![a, c];
+    let detour = sample(&network, &map, 0, a, b, 1);
+    let mut express = sample(&network, &map, 1, c, a, -1);
+    express.dwell = 0.;
+    express.distance = express.length - TRAIN_SPEED;
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[detour, express]);
+    assert!(!journeys.board(detour, Shape::Square));
+    for full in [true, false, true, false] {
+        express.full = full;
+        let services = [detour, express];
+        journeys.refresh_services(&services);
+        let mut fresh = Journeys::build(&network, &map, &HashSet::new(), &services);
+        assert_eq!(journeys.board(detour, Shape::Square), full);
+        for service in services {
+            for destination in Shape::ALL {
+                assert_eq!(
+                    journeys.board(service, destination),
+                    fresh.board(service, destination)
+                );
+            }
+        }
+    }
+}
 #[test]
 fn periodic_departures_have_no_fixed_prediction_horizon_and_a_full_initial_departure_can_be_skipped()
  {
@@ -114,6 +149,9 @@ fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
             (x, vec![ride(two, c, 31., 1.)]),
         ]),
         shapes: HashMap::from([(a, Shape::Circle), (x, Shape::Triangle), (c, Shape::Square)]),
+        lines: default(),
+        interchanges: HashSet::new(),
+        lengths: HashMap::new(),
         best: HashMap::new(),
         decisions: HashMap::new(),
     };

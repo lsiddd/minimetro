@@ -1,7 +1,7 @@
 //! Periodic train forecasts and time-dependent passenger journey selection.
 use crate::game::{
     motion::travel_time,
-    network::Network,
+    network::{Line, Network},
     simulation::{RailLeg, STATION_DWELL, Train, TrainMotion, next_stop},
     stations::Shape,
 };
@@ -80,6 +80,10 @@ impl Ride {
 pub(crate) struct Journeys {
     rides: HashMap<Entity, Vec<Ride>>,
     shapes: HashMap<Entity, Shape>,
+    // Fixed topology for this service step; capacity changes only refresh rides.
+    lines: [Line; 7],
+    interchanges: HashSet<Entity>,
+    lengths: HashMap<(usize, Entity, Entity), f32>,
     best: HashMap<(Entity, Shape), f32>,
     decisions: HashMap<(Entity, Shape), bool>,
 }
@@ -94,24 +98,48 @@ impl Journeys {
             .iter()
             .map(|(entity, _, point)| (*entity, *point))
             .collect::<HashMap<_, _>>();
-        let dwell = |station| {
-            if interchanges.contains(&station) {
-                crate::game::interchanges::INTERCHANGE_DWELL
-            } else {
-                STATION_DWELL
+        let layout = crate::game::tracks::TrackLayout::new(network, |entity| {
+            positions.get(&entity).copied()
+        });
+        let mut lengths = HashMap::new();
+        for (index, line) in network.lines.iter().enumerate() {
+            for (from, to) in line.connections() {
+                for (a, b) in [(from, to), (to, from)] {
+                    lengths.insert(
+                        (index, a, b),
+                        layout.length_for(index, a, b).unwrap_or(f32::INFINITY),
+                    );
+                }
             }
-        };
+        }
         let shapes = stations
             .iter()
             .map(|(entity, shape, _)| (*entity, *shape))
             .collect::<HashMap<_, _>>();
-        let mut rides: HashMap<Entity, Vec<Ride>> = HashMap::new();
-        let mut lengths = HashMap::new();
+        let mut journeys = Self {
+            rides: HashMap::new(),
+            shapes,
+            lines: network.lines.clone(),
+            interchanges: interchanges.clone(),
+            lengths,
+            best: HashMap::new(),
+            decisions: HashMap::new(),
+        };
+        journeys.refresh_services(services);
+        journeys
+    }
+
+    /// Refresh availability within the same immutable network/station snapshot.
+    /// Previously solved choices must be invalidated when a seat is freed or taken.
+    pub fn refresh_services(&mut self, services: &[Service]) {
+        self.rides.clear();
+        self.best.clear();
+        self.decisions.clear();
         for service in services {
             if !service.dwell.is_finite() {
                 continue;
             }
-            let Some(line) = network
+            let Some(line) = self
                 .lines
                 .get(service.line)
                 .filter(|line| line.stops.len() >= 2)
@@ -139,7 +167,7 @@ impl Journeys {
                     break;
                 }
                 visits.insert((from, to, direction), (forecast.len(), departure));
-                if shapes.get(&from).is_some_and(|shape| {
+                if self.shapes.get(&from).is_some_and(|shape| {
                     Shape::ALL
                         .iter()
                         .position(|candidate| candidate == shape)
@@ -159,19 +187,22 @@ impl Journeys {
                         no_known_vacancy: false,
                     },
                 ));
-                departure += travel_time(length, 0.) + dwell(to);
+                let dwell = if self.interchanges.contains(&to) {
+                    crate::game::interchanges::INTERCHANGE_DWELL
+                } else {
+                    STATION_DWELL
+                };
+                departure += travel_time(length, 0.) + dwell;
                 from = to;
                 let Some(next) = next_stop(line, from, &mut direction) else {
                     break;
                 };
                 to = next;
-                let key = (service.line, from, to);
-                let path_length = *lengths.entry(key).or_insert_with(|| {
-                    crate::game::tracks::path_for(network, service.line, from, to, |entity| {
-                        positions.get(&entity).copied()
-                    })
-                    .map_or(f32::INFINITY, |path| path.length)
-                });
+                let path_length = self
+                    .lengths
+                    .get(&(service.line, from, to))
+                    .copied()
+                    .unwrap_or(f32::INFINITY);
                 if !path_length.is_finite() {
                     break;
                 }
@@ -185,14 +216,8 @@ impl Journeys {
                 }
             }
             for (from, ride) in forecast {
-                rides.entry(from).or_default().push(ride);
+                self.rides.entry(from).or_default().push(ride);
             }
-        }
-        Self {
-            rides,
-            shapes,
-            best: HashMap::new(),
-            decisions: HashMap::new(),
         }
     }
     fn earliest(

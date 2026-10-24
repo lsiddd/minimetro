@@ -163,6 +163,78 @@ fn preview_clones_and_station_position_changes_cannot_reuse_stale_cache_entries(
         original.points
     );
 }
+
+#[test]
+fn a_layout_snapshot_survives_preview_eviction_and_preserves_directional_lengths() {
+    let [a, b, c, _, _] = ids();
+    let positions = HashMap::from([
+        (a, Vec2::new(-240., -60.)),
+        (b, Vec2::new(190., 180.)),
+        (c, Vec2::new(350., 40.)),
+    ]);
+    let mut network = Network::default();
+    network.lines[0].stops = vec![a, b];
+    network.lines[1].stops = vec![a, b];
+    let snapshot = TrackLayout::new(&network, |id| positions.get(&id).copied());
+    let original = snapshot.path_for(0, a, b).unwrap();
+    for offset in 1..=12 {
+        let mut moved = positions.clone();
+        moved.insert(b, positions[&b] + Vec2::new(offset as f32 * 10., 0.));
+        path_for(&network, 0, a, b, |id| moved.get(&id).copied()).unwrap();
+    }
+    assert_eq!(snapshot.path_for(0, a, b).unwrap().points, original.points);
+    for (from, to) in [(a, b), (b, a), (a, c), (c, a)] {
+        assert_eq!(
+            snapshot.length_for(0, from, to).unwrap().to_bits(),
+            snapshot.path_for(0, from, to).unwrap().length.to_bits(),
+        );
+    }
+    assert!(snapshot.length_for(0, a, Entity::from_bits(999)).is_none());
+}
+
+#[test]
+fn shared_preview_cache_allows_concurrent_queries_and_unlocked_position_lookups() {
+    let [a, b, _, _, _] = ids();
+    let mut network = Network::default();
+    network.lines[0].stops = vec![a, b];
+    let position = |id| {
+        // Callers may consult other shared data while resolving coordinates.
+        assert!(network.track_cache.try_lock().is_ok());
+        Some(if id == a {
+            Vec2::ZERO
+        } else {
+            Vec2::new(300., 120.)
+        })
+    };
+    let original = path_for(&network, 0, a, b, position).unwrap();
+    assert_eq!(
+        path_for(&network, 0, a, b, position).unwrap().points,
+        original.points
+    );
+    let mut preview = network.clone();
+    preview.lines[1].stops = vec![a, b];
+    let preview_path = path_for(&preview, 0, a, b, position).unwrap();
+    assert_ne!(preview_path.points, original.points);
+    let coordinates = |id| {
+        Some(if id == a {
+            Vec2::ZERO
+        } else {
+            Vec2::new(300., 120.)
+        })
+    };
+    std::thread::scope(|scope| {
+        for (map, expected) in [(&network, &original), (&preview, &preview_path)] {
+            scope.spawn(move || {
+                for _ in 0..100 {
+                    assert_eq!(
+                        path_for(map, 0, a, b, coordinates).unwrap().points,
+                        expected.points
+                    );
+                }
+            });
+        }
+    });
+}
 #[test]
 fn mixed_seven_colour_express_and_local_paths_do_not_fold() {
     let [a, b, c, d, _] = ids();

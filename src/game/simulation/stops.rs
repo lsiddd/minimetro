@@ -30,19 +30,9 @@ pub(super) fn plan_stops(
     facilities: Query<Entity, With<Interchange>>,
     mut vehicles: Vehicles,
 ) {
-    let map = stations
-        .iter()
-        .map(|(id, station, _)| (id, station.shape, station.position))
-        .collect::<Vec<_>>();
-    let facilities = facilities.iter().collect::<HashSet<_>>();
-    let services = vehicles
-        .iter()
-        .filter(|(_, _, _, _, _, retiring, transfer)| retiring.is_none() && transfer.is_none())
-        .map(|(id, train, leg, onboard, motion, _, _)| {
-            Service::new(id, train, leg, motion, onboard)
-        })
-        .collect::<Vec<_>>();
-    let mut journeys = None;
+    // Most ticks need only local stop rules. Defer the immutable city/fleet
+    // snapshot until at least one approaching train needs a journey decision.
+    let mut candidates = Vec::new();
     for (id, train, leg, onboard, mut motion, retiring, transfer) in &mut vehicles {
         let mut direction = train.direction;
         let next = next_stop(&network.lines[train.line], leg.to, &mut direction);
@@ -81,13 +71,34 @@ pub(super) fn plan_stops(
             motion.stop_at_next = false;
             continue;
         }
-        let next = next.unwrap();
-        let Some(path) = crate::game::tracks::path_for(&network, train.line, leg.to, next, |id| {
-            stations
-                .get(id)
-                .ok()
-                .map(|(_, station, _)| station.position)
-        }) else {
+        candidates.push((id, next.unwrap(), direction));
+    }
+    if candidates.is_empty() {
+        return;
+    }
+    let map = stations
+        .iter()
+        .map(|(id, station, _)| (id, station.shape, station.position))
+        .collect::<Vec<_>>();
+    let facilities = facilities.iter().collect::<HashSet<_>>();
+    let services = vehicles
+        .iter()
+        .filter(|(_, _, _, _, _, retiring, transfer)| retiring.is_none() && transfer.is_none())
+        .map(|(id, train, leg, onboard, motion, _, _)| {
+            Service::new(id, train, leg, motion, onboard)
+        })
+        .collect::<Vec<_>>();
+    let layout = crate::game::tracks::TrackLayout::new(&network, |id| {
+        stations
+            .get(id)
+            .ok()
+            .map(|(_, station, _)| station.position)
+    });
+    let mut journeys = None;
+    for (id, next, direction) in candidates {
+        let (_, train, leg, onboard, mut motion, _, _) = vehicles.get_mut(id).unwrap();
+        let (_, station, queue) = stations.get(leg.to).unwrap();
+        let Some(length) = layout.length_for(train.line, leg.to, next) else {
             motion.stop_at_next = true;
             continue;
         };
@@ -104,7 +115,7 @@ pub(super) fn plan_stops(
                 } else {
                     STATION_DWELL
                 },
-            length: path.length,
+            length,
             speed: 0.,
             ..current
         };

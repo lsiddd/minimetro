@@ -431,7 +431,7 @@ fn service_trains(
         changed |= refresh_service_load(service, onboard);
     }
     if changed {
-        journeys = crate::game::journeys::Journeys::build(&network, &map, &interchanges, &services);
+        journeys.refresh_services(&services);
     }
     // Allocate each station's FIFO queue across all its available vehicles.
     // Rebuild the forecast only when boarding consumes a train's final seat.
@@ -468,12 +468,7 @@ fn service_trains(
                     boarded = true;
                     if onboard.passengers.len() >= onboard.capacity {
                         refresh_service_load(&mut services[index], &onboard);
-                        journeys = crate::game::journeys::Journeys::build(
-                            &network,
-                            &map,
-                            &interchanges,
-                            &services,
-                        );
+                        journeys.refresh_services(&services);
                     }
                     false
                 } else {

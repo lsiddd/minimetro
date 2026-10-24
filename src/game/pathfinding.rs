@@ -19,23 +19,16 @@ impl Routing {
         interchanges: &HashSet<Entity>,
     ) -> Self {
         let positions: HashMap<_, _> = stations.iter().map(|(id, _, p)| (*id, *p)).collect();
+        let layout = crate::game::tracks::TrackLayout::new(network, |entity| {
+            positions.get(&entity).copied()
+        });
         let mut reverse_edges: HashMap<Entity, Vec<(Entity, f32)>> = HashMap::new();
         for (index, line) in network.lines.iter().enumerate() {
-            let mut stops = line.stops.clone();
-            if line.closed
-                && let Some(first) = stops.first().copied()
-            {
-                stops.push(first);
-            }
-            for pair in stops.windows(2) {
-                let Some(path) =
-                    crate::game::tracks::path_for(network, index, pair[0], pair[1], |entity| {
-                        positions.get(&entity).copied()
-                    })
-                else {
+            for (from, to) in line.connections() {
+                let Some(length) = layout.length_for(index, from, to) else {
                     continue;
                 };
-                let travel = travel_time(path.length, 0.);
+                let travel = travel_time(length, 0.);
                 let dwell = |station| {
                     if interchanges.contains(&station) {
                         crate::game::interchanges::INTERCHANGE_DWELL
@@ -44,15 +37,15 @@ impl Routing {
                     }
                 };
                 reverse_edges
-                    .entry(pair[1])
+                    .entry(to)
                     .or_default()
-                    .push((pair[0], travel + dwell(pair[0])));
+                    .push((from, travel + dwell(from)));
                 // Open routes have service in both directions. Loops keep their direction.
                 if !line.closed {
                     reverse_edges
-                        .entry(pair[0])
+                        .entry(from)
                         .or_default()
-                        .push((pair[1], travel + dwell(pair[1])));
+                        .push((to, travel + dwell(to)));
                 }
             }
         }

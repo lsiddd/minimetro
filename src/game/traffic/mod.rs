@@ -50,7 +50,8 @@ impl RouteLengths {
         if let Some(length) = self.0.get(&(line, from, to)) {
             return Some(*length);
         }
-        let length = crate::game::tracks::path_for(network, line, from, to, position)?.length;
+        let length =
+            crate::game::tracks::TrackLayout::new(network, position).length_for(line, from, to)?;
         self.0.insert((line, from, to), length);
         self.0.insert((line, to, from), length);
         Some(length)

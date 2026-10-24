@@ -183,22 +183,19 @@ fn sample(
         || positions.iter().any(|(_, station)| station.is_changed())
     {
         let mut length = 0.;
+        let layout = crate::game::tracks::TrackLayout::new(&network, |entity| {
+            positions
+                .get(entity)
+                .ok()
+                .map(|(_, station)| station.position)
+        });
         for (line, route) in network.lines.iter().enumerate() {
             if route.stops.len() < 2 {
                 continue;
             }
-            for index in 0..route.stops.len() - 1 + usize::from(route.closed) {
-                let from = route.stops[index];
-                let to = route.stops[(index + 1) % route.stops.len()];
-                if let Some(path) =
-                    crate::game::tracks::path_for(&network, line, from, to, |entity| {
-                        positions
-                            .get(entity)
-                            .ok()
-                            .map(|(_, station)| station.position)
-                    })
-                {
-                    length += path.length as f64;
+            for (from, to) in route.connections() {
+                if let Some(edge_length) = layout.length_for(line, from, to) {
+                    length += edge_length as f64;
                 }
             }
         }

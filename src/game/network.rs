@@ -18,6 +18,21 @@ pub struct Line {
     pub closed: bool,
 }
 
+impl Line {
+    /// Consecutive connections, including a loop's closing edge, without a copy
+    /// of the stop list. Direction and ordering match the route definition.
+    pub(crate) fn connections(&self) -> impl Iterator<Item = (Entity, Entity)> + '_ {
+        let closing = self
+            .closed
+            .then(|| self.stops.last().copied().zip(self.stops.first().copied()))
+            .flatten();
+        self.stops
+            .windows(2)
+            .map(|pair| (pair[0], pair[1]))
+            .chain(closing)
+    }
+}
+
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Network {
     pub lines: [Line; 7],

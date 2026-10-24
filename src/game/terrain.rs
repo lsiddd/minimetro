@@ -286,20 +286,12 @@ pub fn crossing_paths(
             result.push((key, path));
         }
     };
+    let layout =
+        crate::game::tracks::TrackLayout::new(&effective, |entity| positions.get(&entity).copied());
     for (index, line) in effective.lines.iter().enumerate() {
-        let mut stops = line.stops.clone();
-        if line.closed
-            && let Some(first) = stops.first().copied()
-        {
-            stops.push(first);
-        }
-        for pair in stops.windows(2) {
-            if let Some(path) =
-                crate::game::tracks::path_for(&effective, index, pair[0], pair[1], |entity| {
-                    positions.get(&entity).copied()
-                })
-            {
-                add(index, pair[0], pair[1], path);
+        for (from, to) in line.connections() {
+            if let Some(path) = layout.path_for(index, from, to) {
+                add(index, from, to, path);
             }
         }
     }
