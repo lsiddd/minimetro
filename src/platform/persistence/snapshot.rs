@@ -10,7 +10,7 @@ use crate::{
         network::Network,
         passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
         progression::WeeklyProgress,
-        simulation::{RailLeg, RetiringTrain, Train},
+        simulation::{RailLeg, RetiringTrain, Train, TrainMotion},
         state::{GameClock, GameResult, GameState, Overcrowding},
         stations::{CityGenerator, Station},
         statistics::SessionHistory,
@@ -40,6 +40,8 @@ struct SavedTrain {
     #[serde(with = "crate::game::serialization::entity")]
     id: Entity,
     train: Train,
+    #[serde(default)]
+    motion: TrainMotion,
     leg: RailLeg,
     onboard: Onboard,
     stock: RollingStock,
@@ -101,6 +103,7 @@ impl Snapshot {
             .query::<(
                 Entity,
                 &Train,
+                &TrainMotion,
                 &RailLeg,
                 &Onboard,
                 &RollingStock,
@@ -110,9 +113,10 @@ impl Snapshot {
             )>()
             .iter(world)
             .map(
-                |(id, train, leg, onboard, stock, trail, retiring, transfer)| SavedTrain {
+                |(id, train, motion, leg, onboard, stock, trail, retiring, transfer)| SavedTrain {
                     id,
                     train: train.clone(),
+                    motion: *motion,
                     leg: leg.clone(),
                     onboard: onboard.clone(),
                     stock: stock.clone(),
@@ -232,6 +236,8 @@ impl Snapshot {
         }
         for t in &self.trains {
             if t.train.line >= 7
+                || !t.motion.speed.is_finite()
+                || !(0. ..=crate::game::motion::MAX_SPEED).contains(&t.motion.speed)
                 || ![-1, 1].contains(&t.train.direction)
                 || !t.train.distance.is_finite()
                 || !(0. ..=t.leg.path.length + 0.01).contains(&t.train.distance)
@@ -346,6 +352,7 @@ impl Snapshot {
                 let mut entity = world.entity_mut(mapper.get_mapped(t.id));
                 entity.insert((
                     t.train,
+                    t.motion,
                     t.leg,
                     t.onboard,
                     t.stock,

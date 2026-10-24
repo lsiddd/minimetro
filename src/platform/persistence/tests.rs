@@ -105,6 +105,12 @@ fn a_save_from_before_the_architecture_refactor_restores_and_resumes() {
     assert_eq!(population(world), 2);
     assert_eq!(world.query::<&Station>().iter(world).count(), 4);
     assert_eq!(world.query::<&Train>().iter(world).count(), 2);
+    assert!(
+        world
+            .query::<&crate::game::simulation::TrainMotion>()
+            .iter(world)
+            .all(|motion| motion.speed == 0. && !motion.stop_at_next)
+    );
     assert_eq!(world.resource::<GameClock>().elapsed, 37.5);
     assert_eq!(world.resource::<Time<Virtual>>().relative_speed(), 2.);
     assert_eq!(world.resource::<PassengerStats>().delivered_distance, 45.25);
@@ -116,6 +122,44 @@ fn a_save_from_before_the_architecture_refactor_restores_and_resumes() {
         population(world) as u64 + world.resource::<PassengerStats>().delivered,
         3
     );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn invalid_velocity_cannot_replace_a_valid_save() {
+    let directory = directory("invalid-velocity");
+    let path = directory.join("session.ron");
+    let mut app = fixture();
+    app.update();
+    action(&mut app, SessionAction::NewGame);
+    let world = app.world_mut();
+    let ids = world
+        .query_filtered::<Entity, With<Station>>()
+        .iter(world)
+        .collect::<Vec<_>>();
+    world.resource_mut::<Network>().lines[0].stops = ids[..2].to_vec();
+    run(&mut app, 3);
+    write(app.world_mut(), &path);
+    let before = std::fs::read(&path).unwrap();
+    let world = app.world_mut();
+    let train = world
+        .query_filtered::<Entity, With<Train>>()
+        .single(world)
+        .unwrap();
+    for speed in [
+        f32::NAN,
+        f32::INFINITY,
+        -1.,
+        crate::game::motion::MAX_SPEED + 1.,
+    ] {
+        world
+            .get_mut::<crate::game::simulation::TrainMotion>(train)
+            .unwrap()
+            .speed = speed;
+        let snapshot = Snapshot::capture(world);
+        assert!(file::write(&path, &snapshot, &Arc::default(), 0).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
     std::fs::remove_dir_all(directory).unwrap();
 }
 

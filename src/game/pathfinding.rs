@@ -1,8 +1,6 @@
 //! Destination-specific shortest travel costs, rebuilt when the map changes.
 use crate::game::{
-    network::Network,
-    simulation::{STATION_DWELL, TRAIN_SPEED},
-    stations::Shape,
+    motion::travel_time, network::Network, simulation::STATION_DWELL, stations::Shape,
 };
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -37,7 +35,7 @@ impl Routing {
                 else {
                     continue;
                 };
-                let travel = path.length / TRAIN_SPEED;
+                let travel = travel_time(path.length, 0.);
                 let dwell = |station| {
                     if interchanges.contains(&station) {
                         crate::game::interchanges::INTERCHANGE_DWELL
@@ -128,7 +126,7 @@ mod tests {
     fn routes_across_transfers_and_leaves_disconnected_stations_unreachable() {
         let (network, s) = map();
         let routing = Routing::build(&network, &s);
-        assert!((routing.cost(s[0].0, Shape::Square) - 2.0 * (1.0 + STATION_DWELL)).abs() < 0.001);
+        assert!((routing.cost(s[0].0, Shape::Square) - 2.0 * (1.75 + STATION_DWELL)).abs() < 0.001);
         assert!(routing.progresses(s[0].0, s[1].0, Shape::Square));
         assert!(!routing.progresses(s[1].0, s[0].0, Shape::Square));
         assert!(routing.cost(s[3].0, Shape::Square).is_infinite());

@@ -4,7 +4,7 @@ use crate::game::{
     geometry::TrackPath,
     network::Network,
     passengers::{Onboard, PassengerService, PassengerStats, StationQueue, TRAIN_CAPACITY},
-    simulation::{RailLeg, RetiringTrain, SimulationSet, Train},
+    simulation::{RailLeg, RetiringTrain, SimulationSet, Train, TrainMotion},
     state::GameState,
     stations::Station,
 };
@@ -285,6 +285,9 @@ fn accept_requests(world: &mut World) {
     }
 }
 fn waiting_at(world: &World, entity: Entity) -> Option<Entity> {
+    if world.get::<TrainMotion>(entity)?.speed > 0.001 {
+        return None;
+    }
     let train = world.get::<Train>(entity)?;
     let leg = world.get::<RailLeg>(entity)?;
     if train.distance < 0.001 {
@@ -350,6 +353,7 @@ fn resolve_transfers(world: &mut World) {
                                 direction,
                                 dwell,
                             },
+                            TrainMotion::default(),
                             RailLeg {
                                 from: target.from,
                                 to: target.to,

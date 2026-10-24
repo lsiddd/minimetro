@@ -180,7 +180,7 @@ fn deleting_an_occupied_line_unloads_at_the_next_station_without_loss() {
         1,
         "Occupied train must finish its leg"
     );
-    run(&mut app, 70);
+    run(&mut app, 140);
     let world = app.world_mut();
     assert_eq!(world.query::<&Train>().iter(world).count(), 0);
     assert_eq!(
@@ -202,7 +202,7 @@ fn rerouting_while_loaded_does_not_lose_or_misdeliver_passengers() {
     }
     // The interrupted trip may wait at the disconnected triangle until service returns.
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
-    run(&mut app, 600);
+    run(&mut app, 1200);
     assert_eq!(app.world().resource::<PassengerStats>().delivered, 2);
 }
 #[test]
@@ -298,7 +298,7 @@ fn removed_station_unloads_riders_before_vehicle_redeployment_without_inventing_
     enqueue(&mut app, ids[0], &[Shape::Square; 2]);
     run(&mut app, 60);
     app.world_mut().resource_mut::<Network>().lines[0].stops = vec![ids[0], ids[2]];
-    run(&mut app, 70);
+    run(&mut app, 140);
     assert_eq!(
         app.world()
             .get::<StationQueue>(ids[1])

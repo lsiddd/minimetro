@@ -18,7 +18,7 @@ use mini_metro::{
         geometry::TrackPath,
         network::{LINE_COLORS, Network},
         passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-        simulation::{RailLeg, Train},
+        simulation::{RailLeg, Train, TrainMotion},
         state::{GameState, SessionStatus},
         stations::{CityGenerator, Shape, Station},
         terrain::{River, Terrain, TunnelBudget, TunnelUsage},
@@ -37,7 +37,7 @@ struct Scenario {
     ids: Vec<Entity>,
     captures: usize,
     old_blue: Option<TrackPath>,
-    last_red: Option<(Entity, Entity, f32, f32, f32)>,
+    last_red: Option<(Entity, Entity, f32, f32, f32, f32)>,
 }
 fn main() {
     mini_metro::build_app()
@@ -153,9 +153,9 @@ fn capture(world: &mut World, path: &'static str, probes: Vec<(Vec2, Option<Colo
     );
 }
 fn verify(world: &mut World) {
-    let mut trains = world.query::<(&Train, &RailLeg, &Transform)>();
+    let mut trains = world.query::<(&Train, &RailLeg, &Transform, &TrainMotion)>();
     let mut red = None;
-    for (train, leg, transform) in trains.iter(world) {
+    for (train, leg, transform, motion) in trains.iter(world) {
         assert!(
             leg.path
                 .sample(train.distance)
@@ -172,6 +172,7 @@ fn verify(world: &mut World) {
                 world
                     .resource::<mini_metro::game::state::GameClock>()
                     .elapsed,
+                motion.speed,
             ));
         }
     }
@@ -180,6 +181,8 @@ fn verify(world: &mut World) {
         && before.1 == after.1
         && before.3 == 0.
         && after.3 == 0.
+        && before.5 == mini_metro::game::simulation::TRAIN_SPEED
+        && after.5 == mini_metro::game::simulation::TRAIN_SPEED
     {
         assert!(
             (after.2 - before.2 - mini_metro::game::simulation::TRAIN_SPEED * (after.4 - before.4))

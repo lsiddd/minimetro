@@ -1,8 +1,9 @@
 //! Current convoy release times for passenger forecasts; train physics stays in `traffic`.
 use crate::game::{
     fleet::CARRIAGE_SPACING,
+    motion::Profile,
     network::Network,
-    simulation::{TRAIN_SPEED, next_stop},
+    simulation::next_stop,
     traffic::{HEADWAY, RouteLengths, TrafficFrame, VehiclePosition, distance_ahead},
 };
 use bevy::prelude::*;
@@ -14,6 +15,7 @@ pub(crate) fn holds(
     network: &Network,
     position: impl Fn(Entity) -> Option<Vec2>,
     dwell: impl Fn(Entity) -> f32,
+    speed: impl Fn(Entity) -> f32,
     station_dwell: impl Fn(Entity) -> f32,
 ) -> HashMap<Entity, f32> {
     let mut dependencies: HashMap<Entity, Vec<(Entity, f32)>> = HashMap::new();
@@ -48,6 +50,7 @@ pub(crate) fn holds(
                 &mut lengths,
                 &position,
                 &station_dwell,
+                speed(leader.entity),
             );
             dependencies
                 .entry(follower.entity)
@@ -95,6 +98,7 @@ fn clear_time(
     lengths: &mut RouteLengths,
     position: &impl Fn(Entity) -> Option<Vec2>,
     station_dwell: &impl Fn(Entity) -> f32,
+    mut speed: f32,
 ) -> f32 {
     let Some(line) = network.lines.get(leader.line) else {
         return f32::INFINITY;
@@ -104,10 +108,11 @@ fn clear_time(
     let mut direction = leader.direction;
     let mut time = 0.;
     for _ in 0..=line.stops.len() * 2 + 2 {
+        let profile = Profile::new(remaining, speed, true);
         if needed <= remaining {
-            return time + needed / TRAIN_SPEED;
+            return time + profile.time_to_distance(needed);
         }
-        time += remaining / TRAIN_SPEED;
+        time += profile.duration();
         needed -= remaining;
         let Some(next) = next_stop(line, current, &mut direction) else {
             return time;
@@ -117,6 +122,7 @@ fn clear_time(
             return time;
         }
         time += station_dwell(current);
+        speed = 0.;
         let Some(length) = lengths.length(network, leader.line, current, next, position) else {
             return f32::INFINITY;
         };
@@ -129,6 +135,7 @@ fn clear_time(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::simulation::TRAIN_SPEED;
     fn fixture() -> (Network, HashMap<Entity, Vec2>, [Entity; 3]) {
         let ids = [1, 2, 3].map(Entity::from_bits);
         let points = HashMap::from([
@@ -166,13 +173,14 @@ mod tests {
                 &network,
                 |entity| points.get(&entity).copied(),
                 |entity| if entity == leader.entity { 3. } else { 0. },
+                |_| 0.,
                 |_| 0.65,
             )
         };
         let first = predict(&frame);
         assert_eq!(first[&leader.entity], 3.);
-        assert!((first[&middle.entity] - (3. + 96. / TRAIN_SPEED)).abs() < 0.001);
-        assert!((first[&tail.entity] - (3. + 130. / TRAIN_SPEED)).abs() < 0.001);
+        assert!((first[&middle.entity] - (3.5 + 96. / TRAIN_SPEED)).abs() < 0.001);
+        assert!((first[&tail.entity] - 6.).abs() < 0.001);
         frame.0.reverse();
         assert_eq!(predict(&frame), first);
     }
@@ -187,9 +195,10 @@ mod tests {
             &network,
             |entity| points.get(&entity).copied(),
             |entity| if entity == leader.entity { 4. } else { 0. },
+            |_| 0.,
             |_| 0.65,
         );
-        assert!((times[&follower.entity] - (4. + 14. / TRAIN_SPEED)).abs() < 0.001);
+        assert!((times[&follower.entity] - (4. + (28. / 65.0_f32).sqrt())).abs() < 0.001);
         let follower = vehicle(101, b, c, 110.);
         let leader = vehicle(100, b, c, 125.);
         let times = holds(
@@ -197,9 +206,13 @@ mod tests {
             &network,
             |entity| points.get(&entity).copied(),
             |entity| if entity == leader.entity { 1. } else { 0. },
+            |_| 0.,
             |_| 0.65,
         );
-        assert!((times[&follower.entity] - (1. + 5. / TRAIN_SPEED)).abs() < 0.001);
+        assert!(
+            (times[&follower.entity] - (1. + crate::game::motion::travel_time(5., 0.))).abs()
+                < 0.001
+        );
     }
     #[test]
     fn clearing_a_long_consist_past_an_intermediate_platform_uses_its_service_time() {
@@ -215,12 +228,14 @@ mod tests {
             &network,
             |entity| points.get(&entity).copied(),
             |_| 0.,
+            |_| 0.,
             |_| crate::game::simulation::STATION_DWELL,
         );
         let upgraded = holds(
             &frame,
             &network,
             |entity| points.get(&entity).copied(),
+            |_| 0.,
             |_| 0.,
             |entity| {
                 if entity == c {
@@ -265,6 +280,7 @@ mod tests {
             &network,
             |entity| points.get(&entity).copied(),
             |_| 0.,
+            |_| 0.,
             |_| 0.65,
         );
         assert!(times.values().all(|time| time.is_infinite()));
@@ -274,6 +290,7 @@ mod tests {
                 &frame,
                 &network,
                 |entity| points.get(&entity).copied(),
+                |_| 0.,
                 |_| 0.,
                 |_| 0.65
             )
@@ -294,6 +311,7 @@ mod tests {
             &network,
             |entity| points.get(&entity).copied(),
             |entity| if entity == follower.entity { 0.2 } else { 10. },
+            |_| 0.,
             |_| 0.65,
         );
         assert_eq!(times[&follower.entity], 0.2);

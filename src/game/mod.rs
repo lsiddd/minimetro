@@ -12,6 +12,7 @@ pub mod islands;
 pub(crate) mod journeys;
 pub mod maps;
 pub mod modes;
+pub mod motion;
 pub mod network;
 pub mod passengers;
 pub mod pathfinding;

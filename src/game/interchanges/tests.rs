@@ -144,6 +144,12 @@ fn integration_is_permanent_uses_one_upgrade_and_preserves_waiting_passengers() 
 fn upgraded_stations_have_faster_initial_service_and_refresh_route_costs() {
     let (mut app, ids) = fixture();
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
+    app.world_mut()
+        .get_mut::<StationQueue>(ids[0])
+        .unwrap()
+        .passengers
+        .push_back(Passenger::new(Shape::Triangle));
+    app.world_mut().resource_mut::<PassengerStats>().generated = 1;
     run(&mut app, 2);
     let before = app.world().resource::<Routing>().cost(ids[0], Shape::Star);
     app.world_mut().resource_mut::<InterchangeStock>().total = 2;

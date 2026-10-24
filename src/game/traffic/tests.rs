@@ -240,7 +240,7 @@ fn a_loaded_follower_waits_for_a_dwelling_consist_then_resumes_without_losing_ri
         }
         if frame == 20 {
             assert!(
-                (world.get::<Train>(follower).unwrap().distance - (120. - clearance)).abs() < 0.001
+                (10. ..=120. - clearance).contains(&world.get::<Train>(follower).unwrap().distance)
             );
         }
         let queued: usize = world

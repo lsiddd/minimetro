@@ -528,6 +528,7 @@ fn departure_ready_platform_waiters_can_be_redistributed_or_recalled_without_los
             train.distance = 0.;
             train.dwell = 0.;
         }
+        *app.world_mut().get_mut::<TrainMotion>(source).unwrap() = TrainMotion::default();
         if recall {
             app.world_mut().write_message(FleetCommand::Recall(0));
         } else {

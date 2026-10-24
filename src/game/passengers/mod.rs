@@ -4,7 +4,7 @@ use crate::game::{
     network::Network,
     pathfinding::Routing,
     random::Random,
-    simulation::{RailLeg, RetiringTrain, SimulationSet, Train},
+    simulation::{RailLeg, RetiringTrain, SimulationSet, Train, TrainMotion},
     stations::{Shape, Station},
 };
 use bevy::prelude::*;
@@ -256,6 +256,7 @@ type ServiceVehicles<'w, 's> = Query<
         &'static Train,
         &'static RailLeg,
         &'static mut Onboard,
+        &'static TrainMotion,
     ),
     (
         Without<RetiringTrain>,
@@ -266,15 +267,24 @@ fn service_trains(
     network: Res<Network>,
     facilities: Query<Entity, With<crate::game::interchanges::Interchange>>,
     mut stats: ResMut<PassengerStats>,
-    traffic: Query<(Entity, &Train, &RailLeg, &crate::game::fleet::RollingStock)>,
+    traffic: Query<(
+        Entity,
+        &Train,
+        &RailLeg,
+        &crate::game::fleet::RollingStock,
+        &TrainMotion,
+    )>,
     mut trains: ServiceVehicles,
     mut stations: Query<(Entity, &Station, &mut StationQueue)>,
 ) {
     // Complete destination arrivals across the whole platform snapshot before
     // publishing capacity to the planner. Query order must not hide freed seats
     // from passengers considering another train at the same station.
-    for (_, train, leg, mut onboard) in &mut trains {
-        if train.distance > 0.001 || network.lines[train.line].stops.len() < 2 {
+    for (_, train, leg, mut onboard, motion) in &mut trains {
+        if train.distance > 0.001
+            || motion.speed > 0.001
+            || network.lines[train.line].stops.len() < 2
+        {
             continue;
         }
         let Ok((_, station, mut queue)) = stations.get_mut(leg.from) else {
@@ -312,8 +322,9 @@ fn service_trains(
             });
         }
     }
-    if !trains.iter().any(|(_, train, leg, onboard)| {
+    if !trains.iter().any(|(_, train, leg, onboard, motion)| {
         train.distance <= 0.001
+            && motion.speed <= 0.001
             && (!onboard.passengers.is_empty()
                 || stations
                     .get(leg.from)
@@ -332,20 +343,25 @@ fn service_trains(
     let frame = crate::game::traffic::TrafficFrame(
         traffic
             .iter()
-            .map(|(entity, train, leg, stock)| {
+            .map(|(entity, train, leg, stock, _)| {
                 crate::game::traffic::VehiclePosition::new(entity, train, leg, stock)
             })
             .collect(),
     );
     let dwells = traffic
         .iter()
-        .map(|(entity, train, _, _)| (entity, train.dwell))
+        .map(|(entity, train, _, _, _)| (entity, train.dwell))
+        .collect::<std::collections::HashMap<_, _>>();
+    let speeds = traffic
+        .iter()
+        .map(|(entity, _, _, _, motion)| (entity, motion.speed))
         .collect::<std::collections::HashMap<_, _>>();
     let holds = crate::game::departure::holds(
         &frame,
         &network,
         |entity| positions.get(&entity).copied(),
         |entity| dwells.get(&entity).copied().unwrap_or(0.),
+        |entity| speeds.get(&entity).copied().unwrap_or(0.),
         |entity| {
             if facilities.contains(entity) {
                 crate::game::interchanges::INTERCHANGE_DWELL
@@ -356,30 +372,20 @@ fn service_trains(
     );
     let mut services = trains
         .iter()
-        .map(
-            |(entity, train, leg, onboard)| crate::game::journeys::Service {
-                entity,
-                line: train.line,
-                direction: train.direction,
-                from: leg.from,
-                to: leg.to,
-                distance: train.distance,
-                dwell: holds.get(&entity).copied().unwrap_or(train.dwell),
-                length: leg.path.length,
-                full: onboard.passengers.len() >= onboard.capacity,
-                unload_destinations: std::array::from_fn(|index| {
-                    onboard
-                        .passengers
-                        .iter()
-                        .any(|passenger| passenger.destination == Shape::ALL[index])
-                }),
-            },
-        )
+        .map(|(entity, train, leg, onboard, motion)| {
+            let mut service =
+                crate::game::journeys::Service::new(entity, train, leg, motion, onboard);
+            service.dwell = holds.get(&entity).copied().unwrap_or(train.dwell);
+            service
+        })
         .collect::<Vec<_>>();
     services.sort_by_key(|service| service.entity.to_bits());
     let mut platforms: HashMap<Entity, Vec<usize>> = HashMap::new();
     for (index, service) in services.iter().enumerate() {
-        if service.distance <= 0.001 && network.lines[service.line].stops.len() >= 2 {
+        if service.distance <= 0.001
+            && service.speed <= 0.001
+            && network.lines[service.line].stops.len() >= 2
+        {
             platforms.entry(service.from).or_default().push(index);
         }
     }
@@ -389,10 +395,13 @@ fn service_trains(
     // Resolve all transfers before boarding anyone. An available connection
     // must not depend on which vehicle's ECS row happens to be visited first.
     for service in &services {
-        if service.distance > 0.001 || network.lines[service.line].stops.len() < 2 {
+        if service.distance > 0.001
+            || service.speed > 0.001
+            || network.lines[service.line].stops.len() < 2
+        {
             continue;
         }
-        let Ok((_, _, leg, mut onboard)) = trains.get_mut(service.entity) else {
+        let Ok((_, _, leg, mut onboard, _)) = trains.get_mut(service.entity) else {
             continue;
         };
         let Ok((_, _, mut queue)) = stations.get_mut(leg.from) else {
@@ -416,7 +425,7 @@ fn service_trains(
     }
     let mut changed = false;
     for service in &mut services {
-        let Ok((_, _, _, onboard)) = trains.get(service.entity) else {
+        let Ok((_, _, _, onboard, _)) = trains.get(service.entity) else {
             continue;
         };
         changed |= refresh_service_load(service, onboard);
@@ -446,7 +455,7 @@ fn service_trains(
                     !service.full && journeys.board(service, passenger.destination)
                 });
                 if let Some(index) = chosen {
-                    let (_, _, _, mut onboard) = trains.get_mut(services[index].entity).unwrap();
+                    let (_, _, _, mut onboard, _) = trains.get_mut(services[index].entity).unwrap();
                     let mut passenger = *passenger;
                     if passenger
                         .last_train

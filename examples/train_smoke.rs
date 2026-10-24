@@ -14,7 +14,7 @@ use bevy::{
 use mini_metro::{
     game::{
         network::Network,
-        simulation::{RailLeg, TRAIN_SPEED, Train},
+        simulation::{RailLeg, TRAIN_SPEED, Train, TrainMotion},
         stations::{CityGenerator, Station},
     },
     presentation::scene::MapCamera,
@@ -54,7 +54,7 @@ fn check_simulation(
     ),
     mut network: ResMut<Network>,
     stations: Query<Entity, With<Station>>,
-    trains: Query<(&Train, &RailLeg, &Transform)>,
+    trains: Query<(&Train, &RailLeg, &Transform, &TrainMotion)>,
     view: View,
     mut commands: Commands,
 ) {
@@ -63,7 +63,7 @@ fn check_simulation(
     match flow.step(&[
         "build route",
         "record moving train",
-        "measure one second of travel",
+        "measure cruising speed",
     ]) {
         "build route" => {
             let mut ids: Vec<_> = stations.iter().collect();
@@ -72,21 +72,25 @@ fn check_simulation(
             network.lines[0].stops = ids;
         }
         "record moving train" => {
-            let Ok((train, leg, _)) = trains.single() else {
+            let Ok((train, leg, _, motion)) = trains.single() else {
                 return;
             };
             await_condition!(
                 flow,
                 train.dwell == 0.0
+                    && motion.speed == TRAIN_SPEED
                     && train.distance > 5.0
-                    && train.distance + TRAIN_SPEED * 1.2 < leg.path.length
+                    && train.distance
+                        + TRAIN_SPEED * 0.4
+                        + mini_metro::game::motion::braking_distance(TRAIN_SPEED)
+                        < leg.path.length
             );
             check.previous_distance = train.distance;
             check.started = clock.elapsed;
         }
-        "measure one second of travel" => {
-            await_condition!(flow, clock.elapsed - check.started >= 1.0);
-            let (train, leg, transform) = trains.single().unwrap();
+        "measure cruising speed" => {
+            await_condition!(flow, clock.elapsed - check.started >= 0.25);
+            let (train, leg, transform, _) = trains.single().unwrap();
             let elapsed = clock.elapsed - check.started;
             assert!(
                 (train.distance - check.previous_distance - TRAIN_SPEED * elapsed).abs() < 0.02

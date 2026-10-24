@@ -315,7 +315,13 @@ fn an_actual_train_can_rescue_a_full_sector_but_an_approaching_train_cannot_exte
             .unwrap();
         train.distance = leg.path.length - crate::game::simulation::TRAIN_SPEED * arrival_seconds;
         train.dwell = 0.;
-        run(&mut app, 140);
+        let mut motion = world
+            .query::<&mut crate::game::simulation::TrainMotion>()
+            .single_mut(world)
+            .unwrap();
+        motion.speed = crate::game::simulation::TRAIN_SPEED;
+
+        run(&mut app, 180);
         if arrival_seconds < OVERCROWDING_GRACE_SECONDS {
             assert_eq!(
                 *app.world().resource::<State<GameState>>().get(),

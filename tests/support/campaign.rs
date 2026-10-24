@@ -12,7 +12,7 @@ use mini_metro::{
         passengers::{Onboard, Passenger, PassengerStats, StationQueue, TRAIN_CAPACITY},
         progression::WeeklyProgress,
         random::SessionSeed,
-        simulation::{RailLeg, Train},
+        simulation::{RailLeg, Train, TrainMotion},
         state::{GameClock, GameState, Overcrowding},
         stations::Station,
         terrain::{Terrain, TunnelBudget, allocations},
@@ -109,9 +109,9 @@ pub fn signature(world: &mut World) -> String {
         })
         .collect::<Vec<_>>();
     let mut trains = world
-        .query::<(&Train, &RailLeg, &RollingStock, &Onboard)>()
+        .query::<(&Train, &RailLeg, &RollingStock, &Onboard, &TrainMotion)>()
         .iter(world)
-        .map(|(t, leg, stock, onboard)| {
+        .map(|(t, leg, stock, onboard, motion)| {
             ron::to_string(&(
                 t.line,
                 indices[&leg.from],
@@ -119,6 +119,8 @@ pub fn signature(world: &mut World) -> String {
                 t.distance,
                 t.direction,
                 t.dwell,
+                motion.speed,
+                motion.stop_at_next,
                 stock.carriages,
                 onboard.capacity,
                 passengers(onboard.passengers.iter().collect()),
@@ -181,13 +183,14 @@ pub fn assert_invariants(world: &mut World) {
     let mut riding = 0;
     let mut carriages = 0;
     let mut count = 0;
-    for (train, leg, stock, onboard, pending) in world
+    for (train, leg, stock, onboard, pending, motion) in world
         .query::<(
             &Train,
             &RailLeg,
             &RollingStock,
             &Onboard,
             Option<&PendingTransfer>,
+            &TrainMotion,
         )>()
         .iter(world)
     {
@@ -199,6 +202,10 @@ pub fn assert_invariants(world: &mut World) {
                 && train.distance <= leg.path.length + 0.01
         );
         assert!(train.dwell.is_finite() && train.dwell >= 0.);
+        assert!(
+            motion.speed.is_finite()
+                && (0. ..=mini_metro::game::motion::MAX_SPEED).contains(&motion.speed)
+        );
         assert!(matches!(train.direction, -1 | 1));
         assert!(stations.contains_key(&leg.from) && stations.contains_key(&leg.to));
         assert!(leg.path.length.is_finite() && leg.path.length >= 0.);

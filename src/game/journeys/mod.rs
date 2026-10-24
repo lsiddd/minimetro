@@ -1,7 +1,8 @@
 //! Periodic train forecasts and time-dependent passenger journey selection.
 use crate::game::{
+    motion::travel_time,
     network::Network,
-    simulation::{STATION_DWELL, TRAIN_SPEED, next_stop},
+    simulation::{RailLeg, STATION_DWELL, Train, TrainMotion, next_stop},
     stations::Shape,
 };
 use bevy::prelude::*;
@@ -19,8 +20,37 @@ pub(crate) struct Service {
     pub distance: f32,
     pub dwell: f32,
     pub length: f32,
+    pub speed: f32,
     pub full: bool,
     pub unload_destinations: [bool; 10],
+}
+impl Service {
+    pub fn new(
+        entity: Entity,
+        train: &Train,
+        leg: &RailLeg,
+        motion: &TrainMotion,
+        onboard: &crate::game::passengers::Onboard,
+    ) -> Self {
+        Self {
+            entity,
+            line: train.line,
+            direction: train.direction,
+            from: leg.from,
+            to: leg.to,
+            distance: train.distance,
+            dwell: train.dwell,
+            length: leg.path.length,
+            speed: motion.speed,
+            full: onboard.passengers.len() >= onboard.capacity,
+            unload_destinations: Shape::ALL
+                .map(|shape| onboard.passengers.iter().any(|p| p.destination == shape)),
+        }
+    }
+
+    pub fn arrival(self) -> f32 {
+        self.dwell + travel_time((self.length - self.distance).max(0.), self.speed)
+    }
 }
 #[derive(Clone, Copy)]
 struct Ride {
@@ -91,7 +121,9 @@ impl Journeys {
             let mut from = service.from;
             let mut to = service.to;
             let mut direction = service.direction;
-            let mut departure = service.dwell - service.distance / TRAIN_SPEED;
+            // Future demand is unknown: assume service at future stations.
+            // The current approach uses the actual velocity, including braking.
+            let mut departure = service.arrival() - travel_time(service.length, 0.);
             let mut length = service.length;
             let mut full = service.full;
             let mut visits = HashMap::new();
@@ -121,13 +153,13 @@ impl Journeys {
                         train: service.entity,
                         to,
                         departure,
-                        travel: length / TRAIN_SPEED,
+                        travel: travel_time(length, 0.),
                         period: None,
                         full_initial: full,
                         no_known_vacancy: false,
                     },
                 ));
-                departure += length / TRAIN_SPEED + dwell(to);
+                departure += travel_time(length, 0.) + dwell(to);
                 from = to;
                 let Some(next) = next_stop(line, from, &mut direction) else {
                     break;
@@ -221,12 +253,20 @@ impl Journeys {
             self.best.insert((service.from, destination), cost);
             cost
         };
-        let arrival = service.dwell + service.length / TRAIN_SPEED;
+        let arrival = service.dwell + travel_time(service.length, service.speed);
         let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
         let decision = riding.is_finite() && riding <= best + 0.02;
         self.decisions
             .insert((service.entity, destination), decision);
         decision
+    }
+
+    /// Evaluate a prospective platform visit without polluting present-time caches.
+    pub fn would_board(&self, service: Service, ready: f32, destination: Shape) -> bool {
+        let best = self.earliest(service.from, None, ready, destination);
+        let arrival = service.dwell + travel_time(service.length, 0.);
+        let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
+        riding.is_finite() && riding <= best + 0.02
     }
 }
 

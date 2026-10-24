@@ -8,11 +8,13 @@ use crate::game::{
 };
 use bevy::prelude::*;
 
-pub const TRAIN_SPEED: f32 = 65.0;
+mod stops;
+pub use crate::game::motion::TrainMotion;
+pub const TRAIN_SPEED: f32 = crate::game::motion::MAX_SPEED;
 pub const STATION_DWELL: f32 = 0.65;
 
 #[derive(Component, Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[require(Onboard, RollingStock, TrainTrail)]
+#[require(Onboard, RollingStock, TrainTrail, TrainMotion)]
 pub struct Train {
     pub line: usize,
     pub distance: f32,
@@ -64,7 +66,8 @@ impl Plugin for SimulationPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                move_trains
+                (stops::plan_stops, move_trains)
+                    .chain()
                     .in_set(SimulationSet::Move)
                     .run_if(crate::game::state::simulation_running),
             );
@@ -191,6 +194,21 @@ fn sync_trains(
     }
 }
 
+type MovingVehicles<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Train,
+        &'static mut RailLeg,
+        &'static mut Transform,
+        &'static mut TrainTrail,
+        &'static RollingStock,
+        &'static mut Onboard,
+        &'static mut TrainMotion,
+    ),
+>;
+
 fn move_trains(
     mut commands: Commands,
     context: (
@@ -199,15 +217,7 @@ fn move_trains(
         Option<ResMut<crate::game::passengers::PassengerStats>>,
     ),
     stations: Query<Ref<Station>>,
-    mut trains: Query<(
-        Entity,
-        &mut Train,
-        &mut RailLeg,
-        &mut Transform,
-        &mut TrainTrail,
-        &RollingStock,
-        &mut Onboard,
-    )>,
+    mut trains: MovingVehicles,
     mut arrivals: MessageWriter<TrainArrived>,
     facilities: Query<(), With<crate::game::interchanges::Interchange>>,
     mut lengths: Local<crate::game::traffic::RouteLengths>,
@@ -219,25 +229,29 @@ fn move_trains(
     let traffic = crate::game::traffic::TrafficFrame(
         trains
             .iter()
-            .map(|(entity, train, leg, _, _, stock, _)| {
+            .map(|(entity, train, leg, _, _, stock, _, _)| {
                 crate::game::traffic::VehiclePosition::new(entity, train, leg, stock)
             })
             .collect(),
     );
-    for (entity, mut train, mut leg, mut transform, mut trail, stock, mut onboard) in &mut trains {
+    for (entity, mut train, mut leg, mut transform, mut trail, stock, mut onboard, mut motion) in
+        &mut trains
+    {
         let follower = crate::game::traffic::VehiclePosition::new(entity, &train, &leg, stock);
         let allowance = traffic.allowance(
             &follower,
             &network,
             &mut lengths,
             |entity| stations.get(entity).ok().map(|station| station.position),
-            TRAIN_SPEED * time.delta_secs(),
+            crate::game::motion::braking_distance(motion.speed) + TRAIN_SPEED * time.delta_secs(),
         );
         let mut travelled = 0.0;
         let mut remaining = time.delta_secs();
+        let mut transitions = 0;
         // Preserve overshoot and dwell time, independent of frame rate.
         while remaining > 0.000001 {
             if train.dwell > 0.0 {
+                motion.speed = 0.;
                 let consumed = remaining.min(train.dwell);
                 train.dwell -= consumed;
                 remaining -= consumed;
@@ -245,26 +259,61 @@ fn move_trains(
                     break;
                 }
             }
+            // Large catch-up steps can cross an empty station in this loop.
+            // Recheck mandatory turnarounds for the newly entered leg too.
+            let mut direction = train.direction;
+            if next_stop(&network.lines[train.line], leg.to, &mut direction).is_none()
+                || direction != train.direction
+            {
+                motion.stop_at_next = true;
+            }
             let available = (allowance - travelled).max(0.);
-            let desired = (TRAIN_SPEED * remaining).min((leg.path.length - train.distance).max(0.));
-            if available + 0.00001 < desired {
-                train.distance += available;
-                travelled += available;
+            let leg_remaining = (leg.path.length - train.distance).max(0.);
+            let blocked = available + 0.00001 < leg_remaining;
+            // A queue can start beyond a station we will pass. Brake across
+            // that boundary instead of discovering the obstacle one leg late.
+            let limit = if motion.stop_at_next {
+                leg_remaining.min(available)
+            } else {
+                available
+            };
+            let profile = crate::game::motion::Profile::new(
+                if limit.is_finite() {
+                    limit
+                } else {
+                    leg_remaining
+                },
+                motion.speed,
+                limit.is_finite(),
+            );
+            let boundary = leg_remaining.min(limit);
+            let until_boundary = profile.time_to_distance(boundary);
+            let reached_boundary = until_boundary <= remaining;
+            let advance = profile.advance(remaining.min(until_boundary));
+            let distance = if reached_boundary {
+                boundary
+            } else {
+                advance.distance
+            };
+            motion.speed = if reached_boundary && (blocked || motion.stop_at_next) {
+                0.
+            } else {
+                advance.speed
+            };
+            train.distance += distance;
+            travelled += distance;
+            remaining -= advance.elapsed;
+            if !reached_boundary || blocked {
                 break;
             }
-            let travel = (leg.path.length - train.distance).max(0.0) / TRAIN_SPEED;
-            if travel > remaining {
-                train.distance += TRAIN_SPEED * remaining;
-                travelled += TRAIN_SPEED * remaining;
-                break;
-            }
-            remaining -= travel;
-            travelled += (leg.path.length - train.distance).max(0.0);
+            let stopping = motion.stop_at_next;
             let arrived = leg.to;
-            arrivals.write(TrainArrived {
-                train: entity,
-                station: arrived,
-            });
+            if stopping {
+                arrivals.write(TrainArrived {
+                    train: entity,
+                    station: arrived,
+                });
+            }
             let line = &network.lines[train.line];
             let next = next_stop(line, arrived, &mut train.direction);
             let Some(next) = next else {
@@ -275,6 +324,7 @@ fn move_trains(
                     .insert(RetiringTrain { redeploy: true });
                 train.distance = leg.path.length;
                 train.dwell = STATION_DWELL;
+                motion.speed = 0.;
                 break;
             };
             let Some(path) =
@@ -290,11 +340,19 @@ fn move_trains(
                 path,
             };
             train.distance = 0.0;
-            train.dwell = if facilities.contains(arrived) {
+            train.dwell = if !stopping {
+                0.
+            } else if facilities.contains(arrived) {
                 crate::game::interchanges::INTERCHANGE_DWELL
             } else {
                 STATION_DWELL
             };
+            motion.stop_at_next = false;
+            // Even a zero-length creative circuit must yield to the next tick.
+            transitions += 1;
+            if transitions > network.lines[train.line].stops.len() * 2 {
+                break;
+            }
         }
         let (position, angle) = leg.path.sample(train.distance);
         transform.translation = position.extend(4.0);
@@ -338,7 +396,10 @@ mod tests {
             stops: ids.to_vec(),
             closed,
         };
-        app.add_systems(Update, (sync_trains, move_trains).chain());
+        app.add_systems(
+            Update,
+            (sync_trains, stops::plan_stops, move_trains).chain(),
+        );
         (app, ids)
     }
     fn step(app: &mut App, dt: f32) {
@@ -360,23 +421,23 @@ mod tests {
         )
     }
     #[test]
-    fn trains_dwell_move_at_constant_speed_and_reverse_at_terminal() {
+    fn trains_accelerate_pass_empty_stations_and_brake_at_the_terminal() {
         let (mut app, ids) = fixture(false);
         step(&mut app, STATION_DWELL);
         assert!(vehicle(&mut app).0.abs() < 0.001);
         step(&mut app, 1.0);
-        assert!((vehicle(&mut app).0 - TRAIN_SPEED).abs() < 0.001);
-        step(&mut app, 1.0);
+        assert!((vehicle(&mut app).0 - 32.5).abs() < 0.001);
+        step(&mut app, 1.5);
         assert_eq!(vehicle(&mut app).1, ids[1]);
-        step(&mut app, STATION_DWELL + 2.0);
+        step(&mut app, 2.25);
         let (_, from, to, direction, _) = vehicle(&mut app);
         assert_eq!((from, to, direction), (ids[2], ids[1], -1));
     }
     #[test]
     fn closed_lines_wrap_without_reversing() {
         let (mut app, ids) = fixture(true);
-        step(&mut app, STATION_DWELL + 2.0);
-        step(&mut app, STATION_DWELL + 2.0);
+        step(&mut app, STATION_DWELL + 2.5);
+        step(&mut app, 2.0);
         let (_, from, to, direction, _) = vehicle(&mut app);
         assert_eq!((from, to, direction), (ids[2], ids[0], 1));
     }
@@ -400,7 +461,7 @@ mod tests {
         app.world_mut().resource_mut::<Network>().lines[0] = Line::default();
         step(&mut app, 0.01);
         assert!(vehicle(&mut app).0 > 0.0);
-        step(&mut app, 2.0);
+        step(&mut app, 3.0);
         let world = app.world_mut();
         let mut query = world.query::<(&Train, &RailLeg)>();
         let (train, leg) = query.single(world).unwrap();
@@ -417,7 +478,7 @@ mod tests {
         let v = vehicle(&mut app);
         assert!((v.4.distance(before) - 6.5).abs() < 0.001);
         assert_eq!(v.2, ids[1]);
-        step(&mut app, 0.9);
+        step(&mut app, 1.65);
         assert!(
             vehicle(&mut app)
                 .4
@@ -477,7 +538,12 @@ mod tests {
         app.world_mut().get_mut::<Station>(ids[1]).unwrap().position = Vec2::new(300.0, 120.0);
         let expected = TrackPath::between(Vec2::ZERO, Vec2::new(300.0, 120.0));
         let distance = expected.points[0].distance(expected.points[1]) + 5.0;
-        step(&mut app, STATION_DWELL + distance / TRAIN_SPEED);
+        step(
+            &mut app,
+            STATION_DWELL
+                + crate::game::motion::Profile::new(expected.length, 0., false)
+                    .time_to_distance(distance),
+        );
         assert!(vehicle(&mut app).4.distance(expected.sample(distance).0) < 0.001);
         let world = app.world_mut();
         let mut query = world.query_filtered::<&Transform, With<Train>>();
