@@ -10,6 +10,7 @@ use crate::game::{
 use bevy::prelude::*;
 use std::collections::{HashMap, VecDeque};
 
+mod demand;
 mod demand_profile;
 
 pub const TRAIN_CAPACITY: usize = 6;
@@ -131,15 +132,21 @@ impl Plugin for PassengersPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Fleet>()
             .init_resource::<PassengerDemand>()
+            .init_resource::<demand::DemandTopology>()
             .init_resource::<PassengerStats>()
             .init_resource::<Routing>()
             .add_systems(
                 FixedUpdate,
-                (rebuild_routing, spawn_passengers, wait_on_platforms)
+                (
+                    rebuild_routing,
+                    demand::refresh_topology,
+                    (demand::spawn_passengers, wait_on_platforms)
+                        .chain()
+                        .run_if(crate::game::state::simulation_running),
+                )
                     .chain()
                     .after(crate::game::stations::StationGrowthSet)
-                    .before(SimulationSet::Create)
-                    .run_if(crate::game::state::simulation_running),
+                    .before(SimulationSet::Create),
             )
             .add_systems(
                 FixedUpdate,
@@ -157,10 +164,19 @@ fn rebuild_routing(
     stations: Query<(Entity, Ref<Station>)>,
     mut routing: ResMut<Routing>,
     interchanges: Query<(Entity, Ref<crate::game::interchanges::Interchange>)>,
+    removed: (
+        RemovedComponents<Station>,
+        RemovedComponents<crate::game::interchanges::Interchange>,
+    ),
 ) {
+    let (mut removed_stations, mut removed_interchanges) = removed;
+    let removed_stations = removed_stations.read().count() > 0;
+    let removed_interchanges = removed_interchanges.read().count() > 0;
     if network.is_changed()
         || stations.iter().any(|(_, s)| s.is_changed())
         || interchanges.iter().any(|(_, i)| i.is_added())
+        || removed_stations
+        || removed_interchanges
     {
         let map = stations
             .iter()
@@ -179,77 +195,6 @@ fn wait_on_platforms(time: Res<Time<Fixed>>, mut queues: Query<&mut StationQueue
         // Statistical metadata does not change the visible queue slots.
         for passenger in &mut queue.bypass_change_detection().passengers {
             passenger.waiting += time.delta_secs_f64();
-        }
-    }
-}
-
-fn spawn_passengers(
-    time: Res<Time<Fixed>>,
-    mut demand: ResMut<PassengerDemand>,
-    mut stats: ResMut<PassengerStats>,
-    maps: Option<Res<crate::game::maps::MapSelection>>,
-    mut stations: Query<(
-        Entity,
-        &Station,
-        &mut StationQueue,
-        Option<&crate::game::creative::StationDemand>,
-    )>,
-) {
-    if !demand.enabled {
-        return;
-    }
-    demand.elapsed += time.delta_secs();
-    // Each origin/destination type keeps its rate when a new type appears.
-    // Values remain our calibration; two eligible types give the prior baseline.
-    let passenger_scale = maps
-        .as_ref()
-        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active)
-        .rules()
-        .passenger_scale;
-    let interval = (16.2 - demand.elapsed / 25.).max(3.9) / passenger_scale;
-    let mut map = stations
-        .iter()
-        .map(|(entity, station, _, setting)| {
-            (
-                entity,
-                station.shape,
-                setting.copied().unwrap_or_default().weight(),
-            )
-        })
-        .collect::<Vec<_>>();
-    map.sort_by_key(|(entity, _, _)| entity.to_bits());
-    // Missing rare shapes must not trigger a city-wide scan for every origin.
-    let available =
-        Shape::ALL.map(|destination| map.iter().any(|(_, shape, _)| *shape == destination));
-    demand
-        .clocks
-        .retain(|(entity, _), _| stations.contains(*entity));
-    let delta = time.delta_secs();
-    for &(origin, shape, weight) in &map {
-        if weight == 0 {
-            continue;
-        }
-        for (index, destination) in Shape::ALL.into_iter().enumerate() {
-            if !available[index] || !demand_profile::allows(shape, destination) {
-                continue;
-            }
-            let key = (origin, destination);
-            if !demand.clocks.contains_key(&key) {
-                let phase = demand.random.unit() * 0.5;
-                demand.clocks.insert(key, phase);
-            }
-            let phase = demand.clocks.get_mut(&key).unwrap();
-            *phase += delta * weight as f32 / interval;
-            let births = phase.floor() as usize;
-            *phase -= births as f32;
-            if births > 0
-                && let Ok((_, _, mut queue, _)) = stations.get_mut(origin)
-            {
-                queue
-                    .passengers
-                    .extend(std::iter::repeat_n(Passenger::new(destination), births));
-                stats.generated += births as u64;
-            }
         }
     }
 }

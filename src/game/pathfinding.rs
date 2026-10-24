@@ -3,7 +3,10 @@ use crate::game::{
     motion::travel_time, network::Network, simulation::STATION_DWELL, stations::Shape,
 };
 use bevy::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap, HashSet},
+};
 
 #[derive(Resource, Default)]
 pub struct Routing {
@@ -50,29 +53,34 @@ impl Routing {
             }
         }
         let mut distances = HashMap::new();
+        let mut frontier = BinaryHeap::new();
         for shape in Shape::ALL {
-            let mut frontier: Vec<(Entity, f32)> = stations
-                .iter()
-                .filter(|(_, s, _)| *s == shape)
-                .map(|(e, _, _)| (*e, 0.0))
-                .collect();
-            while !frontier.is_empty() {
-                let index = frontier
-                    .iter()
-                    .enumerate()
-                    .min_by(|(_, a), (_, b)| a.1.total_cmp(&b.1))
-                    .unwrap()
-                    .0;
-                let (station, cost) = frontier.swap_remove(index);
+            for &(station, destination, _) in stations {
+                if destination == shape {
+                    distances.insert((station, shape), 0.);
+                    frontier.push(Reverse((0_u32, station)));
+                }
+            }
+            // All costs are nonnegative, so their float bits preserve ordering.
+            while let Some(Reverse((cost, station))) = frontier.pop() {
+                let cost = f32::from_bits(cost);
                 if distances
                     .get(&(station, shape))
-                    .is_some_and(|previous| *previous <= cost)
+                    .is_some_and(|previous| *previous < cost)
                 {
                     continue;
                 }
-                distances.insert((station, shape), cost);
                 for (neighbor, edge) in reverse_edges.get(&station).into_iter().flatten() {
-                    frontier.push((*neighbor, cost + edge));
+                    let next = cost + edge;
+                    if next
+                        < distances
+                            .get(&(*neighbor, shape))
+                            .copied()
+                            .unwrap_or(f32::INFINITY)
+                    {
+                        distances.insert((*neighbor, shape), next);
+                        frontier.push(Reverse((next.to_bits(), *neighbor)));
+                    }
                 }
             }
         }

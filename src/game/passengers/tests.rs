@@ -817,6 +817,145 @@ fn city_growth_adds_demand_without_diluting_existing_station_cadences() {
 }
 
 #[test]
+fn cached_demand_matches_a_fresh_topology_across_edits_disabling_and_pause() {
+    use crate::game::{
+        creative::StationDemand,
+        modes::{GameMode, ModeSelection},
+    };
+    let (mut cached, ids) = fixture();
+    let (mut fresh, other_ids) = fixture();
+    assert_eq!(ids, other_ids);
+    for app in [&mut cached, &mut fresh] {
+        app.world_mut().resource_mut::<ModeSelection>().active = GameMode::Endless;
+        *app.world_mut().resource_mut::<PassengerDemand>() = PassengerDemand::seeded(42);
+    }
+    let mut rare = [None; 2];
+    for frame in 0..1800 {
+        for (index, app) in [&mut cached, &mut fresh].into_iter().enumerate() {
+            let world = app.world_mut();
+            match frame {
+                120 => {
+                    world.entity_mut(ids[0]).insert(StationDemand::Quiet);
+                }
+                240 => {
+                    world.entity_mut(ids[0]).remove::<StationDemand>();
+                }
+                360 => {
+                    rare[index] = Some(
+                        world
+                            .spawn((
+                                Station {
+                                    shape: Shape::Gem,
+                                    position: Vec2::new(200., 200.),
+                                },
+                                StationDemand::Quiet,
+                            ))
+                            .id(),
+                    );
+                }
+                480 => {
+                    world.resource_mut::<PassengerDemand>().enabled = false;
+                    world.entity_mut(ids[1]).insert(StationDemand::Quiet);
+                }
+                600 => {
+                    world.entity_mut(ids[1]).remove::<StationDemand>();
+                    world.despawn(rare[index].unwrap());
+                }
+                720 => {
+                    world.resource_mut::<PassengerDemand>().enabled = true;
+                }
+                840 => {
+                    world
+                        .resource_mut::<NextState<GameState>>()
+                        .set(GameState::Paused);
+                }
+                900 => {
+                    world.entity_mut(ids[0]).insert(StationDemand::Quiet);
+                }
+                960 => {
+                    world.entity_mut(ids[0]).remove::<StationDemand>();
+                }
+                1080 => {
+                    world
+                        .resource_mut::<NextState<GameState>>()
+                        .set(GameState::Playing);
+                }
+                1200 => {
+                    world.get_mut::<Station>(ids[2]).unwrap().shape = Shape::Star;
+                }
+                1320 => {
+                    world.entity_mut(ids[1]).insert(StationDemand::Busy);
+                }
+                1440 => {
+                    world.entity_mut(ids[1]).remove::<StationDemand>();
+                }
+                _ => {}
+            }
+        }
+        // Force the reference app to rebuild every tick without changing its model.
+        let world = fresh.world_mut();
+        for mut station in world.query::<&mut Station>().iter_mut(world) {
+            station.set_changed();
+        }
+        cached.update();
+        fresh.update();
+        assert_eq!(
+            ron::to_string(cached.world().resource::<PassengerDemand>()).unwrap(),
+            ron::to_string(fresh.world().resource::<PassengerDemand>()).unwrap(),
+            "Demand phase or RNG diverged at frame {frame}",
+        );
+        for id in ids {
+            assert_eq!(
+                cached.world().get::<StationQueue>(id),
+                fresh.world().get::<StationQueue>(id)
+            );
+        }
+    }
+    assert!(cached.world().resource::<PassengerStats>().generated > 0);
+    assert_conserved(&mut cached);
+    assert_conserved(&mut fresh);
+}
+
+#[test]
+fn routing_observes_removed_facilities_and_stations_during_pause() {
+    use crate::game::interchanges::{INTERCHANGE_DWELL, Interchange};
+    let (mut app, ids) = fixture();
+    app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
+    run(&mut app, 2);
+    let initial = app
+        .world()
+        .resource::<Routing>()
+        .cost(ids[0], Shape::Square);
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Paused);
+    run(&mut app, 2);
+    app.world_mut().entity_mut(ids[0]).insert(Interchange);
+    run(&mut app, 2);
+    let upgraded = app
+        .world()
+        .resource::<Routing>()
+        .cost(ids[0], Shape::Square);
+    assert!((initial - upgraded - (STATION_DWELL - INTERCHANGE_DWELL)).abs() < 0.001);
+    app.world_mut().entity_mut(ids[0]).remove::<Interchange>();
+    run(&mut app, 8);
+    assert_eq!(
+        app.world()
+            .resource::<Routing>()
+            .cost(ids[0], Shape::Square),
+        initial
+    );
+    app.world_mut().entity_mut(ids[2]).remove::<Station>();
+    run(&mut app, 8);
+    assert!(
+        app.world()
+            .resource::<Routing>()
+            .cost(ids[0], Shape::Square)
+            .is_infinite()
+    );
+}
+
+#[test]
 fn new_destination_types_add_flow_without_diluting_existing_types_or_multiplying_duplicates() {
     let (mut baseline, ids) = fixture();
     let (mut extended, extra_ids) = fixture();
