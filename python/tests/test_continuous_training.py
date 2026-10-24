@@ -1,0 +1,242 @@
+"""Control-loop tests use a tiny game fixture and the actual optimizer/model.
+
+These verify continuity, cancellation and artifact lifecycle, not Mini Metro
+playing strength; the native simulator has its own integration regressions.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+import signal
+import threading
+
+import pytest
+import torch
+
+from minimetro_agent import runs, training
+from minimetro_agent.training import TrainConfig, train
+
+
+def public_observation():
+    return {"schema_version": 1, "tick": 0, "elapsed_seconds": 0.0, "score": 0,
+            "terminal": False, "revision": 0, "upgrade_offers": [], "map": "London", "mode": "Normal",
+            "stations": [{"id": 1, "x": 0.0, "y": 0.0, "shape": "Circle", "queue": [],
+                          "pressure": 0.0, "interchange": False},
+                         {"id": 2, "x": 100.0, "y": 0.0, "shape": "Square", "queue": ["Circle"],
+                          "pressure": 0.0, "interchange": False}],
+            "lines": [{"index": 0, "stops": [], "closed": False}], "trains": [],
+            "stock": {"locomotives": 2, "carriages": 0, "tunnels": 2,
+                      "interchanges": 0, "unlocked_lines": 1}}
+
+
+class FixtureEngine:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def harness(monkeypatch):
+    class Harness:
+        def __init__(self):
+            self.batches = []
+            self.engines = []
+            self.stop_after = None
+            self.stop_event = threading.Event()
+            self.force_interrupt = False
+
+        def play(self, policies, *, seeds, episodes, store, callbacks, engine=None, **kwargs):
+            if engine is None:
+                engine = FixtureEngine()
+                self.engines.append(engine)
+            self.batches.append({"seeds": list(seeds), "episodes": list(episodes), "engine": engine})
+            metrics, traces = [], []
+            for index, (policy, seed, episode) in enumerate(zip(policies, seeds, episodes)):
+                policy.reset()
+                observation = public_observation()
+                decision = policy.act(observation)
+                filename = f"episodes/{episode:06d}.jsonl"
+                store.append(filename, {"type": "episode", "schema_version": 1, "seed": seed})
+                store.append(filename, {"type": "decision", "tick": 0, "plan": decision.plan})
+                if self.force_interrupt:
+                    self.force_interrupt = False
+                    raise KeyboardInterrupt
+                reward = float(seed % 4 + 1)
+                metric = {"episode": episode, "seed": seed, "score": reward, "tick": 1,
+                          "ticks": 1, "terminal": True, "truncated": False}
+                callbacks[index](observation, decision, {"actions": [{"type": "wait"}]})
+                metrics.append(metric)
+                traces.append([{"observation": observation, "decision": decision,
+                                "reward": reward, "teacher": None}])
+                store.append(filename, {"type": "result", **metric})
+                store.append("metrics.jsonl", metric)
+            if self.stop_after is not None and len(self.batches) >= self.stop_after:
+                self.stop_event.set()
+            return metrics, traces, engine
+
+    value = Harness()
+    monkeypatch.setattr(training, "play_batch", value.play)
+    # Source/environment discovery is unrelated to the training state machine.
+    monkeypatch.setattr(runs, "source_identity", lambda: {"source_sha256": "fixture-source"})
+    return value
+
+
+def config(**overrides):
+    return TrainConfig(episodes=1, forever=True, workers=2, search=False,
+                       validation_every=0, **overrides)
+
+
+def read(path):
+    return json.loads(Path(path).read_text())
+
+
+def checkpoint(directory):
+    return torch.load(Path(directory) / "checkpoint.pt", map_location="cpu", weights_only=True)
+
+
+def test_forever_crosses_episode_limit_and_stops_after_committed_batch(tmp_path, harness):
+    harness.stop_after = 3
+    directory = tmp_path / "continuous"
+    train(config(), directory=directory, stop_event=harness.stop_event)
+    payload = checkpoint(directory)
+    assert payload["completed_episodes"] == 6  # The finite episodes=1 was not a cycle.
+    assert [row["episodes"] for row in harness.batches] == [[0, 1], [2, 3], [4, 5]]
+    assert len(harness.engines) == 1 and harness.engines[0].closed
+    assert max(float(state["step"]) for state in payload["optimizer_state"]["state"].values()) == 6
+    manifest = read(directory / "manifest.json")
+    assert manifest["status"] == "interrupted" and manifest["graceful_stop"]
+    assert manifest["completed_episodes"] == 6
+    progress = read(directory / "progress.json")
+    assert progress["phase"] == "stopped" and progress["stop_requested"]
+    assert progress["current_episodes"] == [] and progress["completed_episodes"] == 6
+
+
+def test_stop_requested_before_collection_saves_initial_model_only(tmp_path, harness):
+    harness.stop_event.set()
+    directory = tmp_path / "already-stopped"
+    train(config(), directory=directory, stop_event=harness.stop_event)
+    assert not harness.batches
+    assert checkpoint(directory)["completed_episodes"] == 0
+    assert read(directory / "manifest.json")["graceful_stop"]
+
+
+def test_stop_does_not_start_four_extra_validation_games(tmp_path, harness, monkeypatch):
+    def unexpected_validation(*args, **kwargs):
+        raise AssertionError("validation must be skipped after a stop request")
+
+    monkeypatch.setattr(training, "calibrate_value", unexpected_validation)
+    harness.stop_after = 1
+    train(replace(config(), validation_every=1), directory=tmp_path / "stop-before-validation",
+          stop_event=harness.stop_event)
+    assert len(harness.batches) == 1
+
+
+def test_continuous_resume_preserves_model_optimizer_and_rng_across_aligned_batches(tmp_path, harness):
+    uninterrupted = tmp_path / "uninterrupted"
+    harness.stop_after = 4
+    train(config(), directory=uninterrupted, stop_event=harness.stop_event)
+    uninterrupted_seeds = [row["seeds"] for row in harness.batches]
+    expected = checkpoint(uninterrupted)
+
+    harness.batches.clear()
+    harness.stop_event.clear()
+    harness.stop_after = None
+    resumed = tmp_path / "resumed"
+    train(replace(config(), forever=False, episodes=4), directory=resumed,
+          stop_event=harness.stop_event)
+    assert checkpoint(resumed)["completed_episodes"] == 4
+    # Old checkpoint configs did not contain these new lifecycle preferences.
+    legacy = checkpoint(resumed)
+    for key in ("forever", "checkpoint_retention", "episode_retention"):
+        legacy["train_config"].pop(key)
+    torch.save(legacy, resumed / "checkpoint.pt")
+    harness.stop_after = 4
+    train(config(), resume=resumed, stop_event=harness.stop_event)
+    actual = checkpoint(resumed)
+    assert actual["completed_episodes"] == expected["completed_episodes"] == 8
+    assert [row["seeds"] for row in harness.batches] == uninterrupted_seeds
+    assert actual["numpy_rng"] == expected["numpy_rng"]
+    assert actual["python_rng"] == expected["python_rng"]
+    assert torch.equal(actual["torch_rng"], expected["torch_rng"])
+    assert all(torch.equal(value, expected["model_state"][name])
+               for name, value in actual["model_state"].items())
+    for key, state in actual["optimizer_state"]["state"].items():
+        for name, value in state.items():
+            assert torch.equal(value, expected["optimizer_state"]["state"][key][name])
+
+
+def test_only_continuous_mode_prunes_large_artifacts(tmp_path, harness):
+    directory = tmp_path / "retained"
+    harness.stop_after = 12
+    train(replace(config(), episode_retention=3), directory=directory,
+          stop_event=harness.stop_event)
+    versions = sorted(int(path.stem.split("-")[-1]) for path in (directory / "checkpoints").glob("*.pt"))
+    assert versions == [0, 16, 18, 20, 22, 24]
+    assert [int(path.stem) for path in sorted((directory / "episodes").glob("*.jsonl"))] == [21, 22, 23]
+    assert len(runs.read_jsonl(directory / "metrics.jsonl")) == 24
+    assert len(runs.read_jsonl(directory / "learning.jsonl")) == 24
+    assert checkpoint(directory)["completed_episodes"] == 24
+
+    harness.stop_event.clear()
+    harness.stop_after = None
+    finite = tmp_path / "finite"
+    train(replace(config(), forever=False, episodes=6, episode_retention=1, checkpoint_retention=1),
+          directory=finite, stop_event=harness.stop_event)
+    assert len(list((finite / "episodes").glob("*.jsonl"))) == 6
+    assert len(list((finite / "checkpoints").glob("*.pt"))) == 4
+
+
+def test_forced_interrupt_keeps_checkpoint_and_preserves_partial_episode_on_resume(tmp_path, harness):
+    directory = tmp_path / "force"
+    harness.force_interrupt = True
+    with pytest.raises(KeyboardInterrupt):
+        train(config(), directory=directory, stop_event=harness.stop_event)
+    assert checkpoint(directory)["completed_episodes"] == 0
+    assert not read(directory / "manifest.json")["graceful_stop"]
+    assert len(list((directory / "episodes").glob("*.jsonl"))) == 1
+    harness.stop_after = 2
+    train(config(), resume=directory, stop_event=harness.stop_event)
+    assert checkpoint(directory)["completed_episodes"] == 2
+    assert len(list((directory / "episodes" / "incomplete").glob("*.jsonl"))) == 1
+    rows = runs.read_jsonl(directory / "episodes" / "000000.jsonl")
+    assert sum(row.get("type") == "episode" for row in rows) == 1
+
+
+def test_incompatible_checkpoint_does_not_mark_a_completed_run_running(tmp_path, harness):
+    directory = tmp_path / "incompatible"
+    finite = replace(config(), forever=False, episodes=2)
+    train(finite, directory=directory, stop_event=harness.stop_event)
+    before = read(directory / "manifest.json")
+    invalid = checkpoint(directory)
+    invalid["model_state"]["project.0.weight"] = torch.zeros(1, 1)
+    torch.save(invalid, directory / "checkpoint.pt")
+    with pytest.raises(ValueError, match="checkpoint model or optimizer is incompatible"):
+        train(replace(finite, episodes=4), resume=directory, stop_event=harness.stop_event)
+    assert read(directory / "manifest.json") == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX desktop run lock")
+def test_one_writer_per_run_and_lock_is_released(tmp_path):
+    with training._exclusive_training_directory(tmp_path):
+        with pytest.raises(RuntimeError, match="active trainer"):
+            with training._exclusive_training_directory(tmp_path):
+                pass
+    with training._exclusive_training_directory(tmp_path):
+        pass
+
+
+def test_first_signal_requests_stop_second_signal_forces_interrupt(monkeypatch):
+    handlers = {}
+    original = {kind: signal.getsignal(kind) for kind in (signal.SIGINT, signal.SIGTERM)}
+    monkeypatch.setattr(signal, "signal", lambda kind, handler: handlers.__setitem__(kind, handler))
+    event = threading.Event()
+    with training._managed_stop_signals(event, True):
+        handlers[signal.SIGINT](signal.SIGINT, None)
+        assert event.is_set()
+        with pytest.raises(KeyboardInterrupt):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+    assert handlers == original

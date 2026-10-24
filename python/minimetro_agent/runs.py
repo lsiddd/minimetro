@@ -65,11 +65,14 @@ def source_identity(root=None):
         return result.stdout.strip() if result.returncode == 0 else None
     digest = hashlib.sha256()
     paths = []
+    ignored = {"__pycache__", "target", ".venv", "build", "dist"}
     for directory in ("src", "python/minimetro_agent", "bindings"):
         parent = root / directory
         if parent.exists():
-            paths.extend(path for path in parent.rglob("*") if path.is_file()
-                         and "__pycache__" not in path.parts and path.suffix in {".rs", ".py", ".toml"})
+            for current, directories, files in os.walk(parent):
+                directories[:] = [name for name in directories if name not in ignored]
+                paths.extend(Path(current) / name for name in files
+                             if Path(name).suffix in {".rs", ".py", ".toml"})
     paths.extend(root / name for name in ("Cargo.toml", "Cargo.lock", "pyproject.toml", "uv.lock", "bindings/python/Cargo.lock")
                  if (root / name).is_file())
     for path in sorted(paths):
