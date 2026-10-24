@@ -65,9 +65,19 @@ fn every_city_initializes_its_queues_and_crossing_budget_in_all_scored_modes() {
                 app.world().resource::<TunnelBudget>().total,
                 expected.initial_tunnels
             );
+            assert_eq!(
+                app.world().resource::<Network>().unlocked,
+                expected.initial_lines
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<crate::game::fleet::Fleet>()
+                    .locomotives,
+                expected.initial_lines
+            );
             let world = app.world_mut();
             let mut queues = world.query::<&StationQueue>();
-            assert_eq!(queues.iter(world).count(), 3);
+            assert_eq!(queues.iter(world).count(), expected.initial_stations.len());
             assert!(
                 queues
                     .iter(world)
@@ -75,6 +85,92 @@ fn every_city_initializes_its_queues_and_crossing_budget_in_all_scored_modes() {
             );
         }
     }
+}
+#[test]
+fn lisbon_enforces_its_five_line_limit_in_rewards_and_creative() {
+    use crate::game::{
+        fleet::Fleet,
+        progression::{ProgressionPlugin, Upgrade, WEEK_SECONDS, WeeklyProgress},
+    };
+    let mut app = fixture(CityMap::Lisbon, GameMode::Normal);
+    app.add_plugins(ProgressionPlugin);
+    app.world_mut().resource_mut::<Network>().unlocked = 5;
+    app.world_mut()
+        .resource_mut::<crate::game::state::GameClock>()
+        .elapsed = WEEK_SECONDS;
+    run(&mut app, 3);
+    assert!(
+        app.world()
+            .resource::<WeeklyProgress>()
+            .offers
+            .unwrap()
+            .iter()
+            .all(|offer| *offer != Upgrade::Line)
+    );
+    app.world_mut().resource_mut::<WeeklyProgress>().offers =
+        Some([Upgrade::Line, Upgrade::Carriage]);
+    action(&mut app, SessionAction::ChooseUpgrade(0));
+    assert_eq!(app.world().resource::<Network>().unlocked, 5);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Upgrade
+    );
+    action(&mut app, SessionAction::ChooseUpgrade(1));
+    assert_eq!(app.world().resource::<Fleet>().carriages, 1);
+    let creative = fixture(CityMap::Lisbon, GameMode::Creative);
+    assert_eq!(creative.world().resource::<Network>().unlocked, 5);
+    let mut load = crate::game::allocation::LineLoad::default();
+    load.0[0] = 5;
+    assert!(load.allows_for_city(0, None, GameMode::Normal, CityMap::Lisbon));
+    load.0[0] = 6;
+    assert!(!load.allows_for_city(0, None, GameMode::Normal, CityMap::Lisbon));
+}
+
+#[test]
+fn osaka_never_respawns_its_square_even_after_removal_and_serialization() {
+    use crate::game::stations::CityGenerator;
+    let city = CityMap::Osaka;
+    let terrain = city.terrain();
+    let mut generator = CityGenerator::seeded(42);
+    assert!(
+        generator
+            .next_station_for_city(&[], Shape::Square, &terrain, Vec2::new(380., 220.), city)
+            .is_some()
+    );
+    let mut restored: CityGenerator = ron::from_str(&ron::to_string(&generator).unwrap()).unwrap();
+    // Empty occupied set represents the original square changing to a special shape.
+    assert!(
+        restored
+            .next_station_for_city(&[], Shape::Square, &terrain, Vec2::new(800., 500.), city)
+            .is_none()
+    );
+    let mut app = fixture(city, GameMode::Endless);
+    run(&mut app, 2400);
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<&Station>()
+            .iter(world)
+            .filter(|s| s.shape == Shape::Square)
+            .count()
+            <= 1
+    );
+}
+
+#[test]
+fn lagos_squares_stay_on_the_designated_island_as_the_city_expands() {
+    let mut app = fixture(CityMap::Lagos, GameMode::Endless);
+    run(&mut app, 4800);
+    let world = app.world_mut();
+    let terrain = world.resource::<Terrain>().clone();
+    let squares = world
+        .query::<&Station>()
+        .iter(world)
+        .filter(|s| s.shape == Shape::Square)
+        .collect::<Vec<_>>();
+    assert!(!squares.is_empty());
+    assert!(squares.iter().all(|s| terrain.is_land(s.position, 22.)
+        && CityMap::Lagos.allows_station(s.shape, s.position, &terrain)));
 }
 #[test]
 fn paris_can_use_dense_pockets_that_london_cannot_and_keeps_its_active_demand() {

@@ -1,6 +1,7 @@
 //! Selectable, hand-drawn river profiles. City outlines are schematic, not survey data.
 use crate::game::terrain::{River, Terrain};
 use bevy::prelude::*;
+mod geography;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CityMap {
@@ -8,12 +9,18 @@ pub enum CityMap {
     Procedural,
     London,
     Paris,
+    NewYork,
+    Lisbon,
+    Osaka,
+    Shanghai,
+    Lagos,
 }
 /// Gameplay values associated with a city, independent of the selected preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrowthProfile {
     Standard,
     Dense,
+    Sprawling,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,8 +30,18 @@ pub struct CityRules {
     pub station_spacing: f32,
     pub passenger_scale: f32,
     pub growth: GrowthProfile,
+    pub initial_lines: usize,
+    pub maximum_lines: usize,
+    pub initial_stations: &'static [crate::game::stations::Shape],
+    pub maximum_squares: Option<u32>,
+    pub square_island: Option<usize>,
+    pub maximum_scale: f32,
 }
 impl CityRules {
+    pub fn trains_per_line(self) -> usize {
+        // Official Workshop guide: vanilla limit = 11 - city line count.
+        11 - self.maximum_lines
+    }
     pub fn queue(self) -> crate::game::passengers::StationQueue {
         crate::game::passengers::StationQueue {
             capacity: self.station_capacity,
@@ -33,13 +50,27 @@ impl CityRules {
     }
     pub fn description(self) -> String {
         format!(
-            "Estações: {} passageiros · {} túneis iniciais",
-            self.station_capacity, self.initial_tunnels
+            "Estações: {} passageiros · {} túneis · {}/{} linhas",
+            self.station_capacity, self.initial_tunnels, self.initial_lines, self.maximum_lines
         )
     }
 }
 impl CityMap {
     pub fn rules(self) -> CityRules {
+        use crate::game::stations::Shape;
+        let standard = CityRules {
+            station_capacity: 6,
+            initial_tunnels: 3,
+            station_spacing: 100.,
+            passenger_scale: 1.,
+            growth: GrowthProfile::Standard,
+            initial_lines: 3,
+            maximum_lines: 7,
+            initial_stations: &Shape::BASIC,
+            maximum_squares: None,
+            square_island: None,
+            maximum_scale: 1.8,
+        };
         match self {
             Self::Paris => CityRules {
                 station_capacity: 4,
@@ -47,24 +78,123 @@ impl CityMap {
                 station_spacing: 75.,
                 passenger_scale: 1.1,
                 growth: GrowthProfile::Dense,
+                ..standard
             },
-            Self::London | Self::Procedural => CityRules {
-                station_capacity: 6,
+            Self::NewYork => CityRules {
+                station_spacing: 90.,
+                maximum_scale: 2.,
+                ..standard
+            },
+            Self::Lisbon => CityRules {
+                initial_tunnels: 2,
+                initial_lines: 2,
+                maximum_lines: 5,
+                station_spacing: 95.,
+                passenger_scale: 0.95,
+                ..standard
+            },
+            Self::Osaka => CityRules {
+                initial_tunnels: 4,
+                station_spacing: 115.,
+                growth: GrowthProfile::Sprawling,
+                maximum_squares: Some(1),
+                maximum_scale: 2.2,
+                ..standard
+            },
+            Self::Shanghai => CityRules {
                 initial_tunnels: 3,
-                station_spacing: 100.,
-                passenger_scale: 1.,
-                growth: GrowthProfile::Standard,
+                station_spacing: 85.,
+                growth: GrowthProfile::Dense,
+                passenger_scale: 1.15,
+                initial_stations: &[
+                    Shape::Circle,
+                    Shape::Triangle,
+                    Shape::Square,
+                    Shape::Circle,
+                    Shape::Triangle,
+                ],
+                maximum_scale: 2.,
+                ..standard
             },
+            Self::Lagos => CityRules {
+                initial_tunnels: 4,
+                station_spacing: 95.,
+                passenger_scale: 1.05,
+                square_island: Some(0),
+                initial_stations: &[Shape::Square, Shape::Circle, Shape::Triangle],
+                maximum_scale: 2.,
+                ..standard
+            },
+            Self::London | Self::Procedural => standard,
         }
     }
 
-    pub const ALL: [Self; 3] = [Self::Procedural, Self::London, Self::Paris];
+    pub const COUNT: usize = 8;
+    // Keep the original order: preferences use these stable record slots.
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Procedural,
+        Self::London,
+        Self::Paris,
+        Self::NewYork,
+        Self::Lisbon,
+        Self::Osaka,
+        Self::Shanghai,
+        Self::Lagos,
+    ];
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|city| *city == self).unwrap()
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::Procedural => "PROCEDURAL",
             Self::London => "LONDRES · TÂMISA",
             Self::Paris => "PARIS · SENA",
+            Self::NewYork => "NOVA YORK",
+            Self::Lisbon => "LISBOA · TEJO",
+            Self::Osaka => "OSAKA",
+            Self::Shanghai => "XANGAI · HUANGPU",
+            Self::Lagos => "LAGOS",
         }
+    }
+    pub fn country(self) -> &'static str {
+        match self {
+            Self::Procedural => "Mapa gerado",
+            Self::London => "Inglaterra",
+            Self::Paris => "França",
+            Self::NewYork => "Estados Unidos",
+            Self::Lisbon => "Portugal",
+            Self::Osaka => "Japão",
+            Self::Shanghai => "China",
+            Self::Lagos => "Nigéria",
+        }
+    }
+    pub fn rule_hint(self) -> &'static str {
+        match self {
+            Self::Paris => "Estações menores e próximas. A cidade cresce mais rápido.",
+            Self::NewYork => "Conecte Manhattan às duas margens.",
+            Self::Lisbon => "Comece com duas linhas e expanda até cinco.",
+            Self::Osaka => "A cidade gera apenas um quadrado durante a partida.",
+            Self::Shanghai => "Comece com cinco estações numa cidade de alta demanda.",
+            Self::Lagos => "Os quadrados surgem sempre na mesma ilha.",
+            _ => "Leve cada passageiro até uma estação do mesmo formato.",
+        }
+    }
+    pub fn allows_station(
+        self,
+        shape: crate::game::stations::Shape,
+        point: Vec2,
+        terrain: &Terrain,
+    ) -> bool {
+        if shape == crate::game::stations::Shape::Square
+            && let Some(index) = self.rules().square_island
+        {
+            return terrain
+                .river
+                .as_ref()
+                .and_then(|river| river.islands.get(index))
+                .is_some_and(|island| island.contains(point));
+        }
+        true
     }
     pub fn next(self) -> Self {
         Self::ALL[(Self::ALL.iter().position(|city| *city == self).unwrap() + 1) % Self::ALL.len()]
@@ -78,6 +208,11 @@ impl CityMap {
             Self::Procedural => Terrain::river_map(),
             Self::London => london_terrain(),
             Self::Paris => paris_terrain(),
+            Self::NewYork => geography::new_york(),
+            Self::Lisbon => geography::lisbon(),
+            Self::Osaka => geography::osaka(),
+            Self::Shanghai => geography::shanghai(),
+            Self::Lagos => geography::lagos(),
         }
     }
 }
@@ -92,15 +227,14 @@ pub struct MapSelection {
 mod tests {
     use super::*;
     use crate::game::stations::CityGenerator;
-    use crate::game::stations::Shape;
     #[test]
     fn city_navigation_wraps_and_each_direction_reverses_the_other() {
         for city in CityMap::ALL {
             assert_eq!(city.next().previous(), city);
             assert_eq!(city.previous().next(), city);
         }
-        assert_eq!(CityMap::Procedural.previous(), CityMap::Paris);
-        assert_eq!(CityMap::Paris.next(), CityMap::Procedural);
+        assert_eq!(CityMap::Procedural.previous(), CityMap::Lagos);
+        assert_eq!(CityMap::Lagos.next(), CityMap::Procedural);
     }
     #[test]
     fn every_map_has_ordered_banks_and_room_for_the_initial_city() {
@@ -114,9 +248,18 @@ mod tests {
             for seed in 0..32 {
                 let mut generator = CityGenerator::seeded(seed);
                 let mut occupied = Vec::new();
-                for shape in Shape::BASIC {
-                    let station = generator.next_station(&occupied, shape, &terrain).unwrap();
+                for &shape in map.rules().initial_stations {
+                    let station = generator
+                        .next_station_for_city(
+                            &occupied,
+                            shape,
+                            &terrain,
+                            Vec2::new(380., 220.),
+                            map,
+                        )
+                        .unwrap();
                     assert!(terrain.is_land(station.position, 22.));
+                    assert!(map.allows_station(shape, station.position, &terrain));
                     occupied.push(station.position);
                 }
             }
@@ -125,7 +268,11 @@ mod tests {
     #[test]
     fn selection_cycles_through_all_maps() {
         let mut map = CityMap::default();
-        for expected in [CityMap::London, CityMap::Paris, CityMap::Procedural] {
+        for expected in CityMap::ALL
+            .into_iter()
+            .skip(1)
+            .chain([CityMap::Procedural])
+        {
             map = map.next();
             assert_eq!(map, expected);
         }

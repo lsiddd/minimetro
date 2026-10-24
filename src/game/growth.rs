@@ -66,6 +66,29 @@ const DENSE_PATTERNS: [GrowthPattern; 2] = [
         ],
     },
 ];
+const SPRAWLING_PATTERNS: [GrowthPattern; 2] = [
+    GrowthPattern {
+        days: 8,
+        randomness: 0.35,
+        types: &[
+            SpawnKind::Circle,
+            SpawnKind::Circle,
+            SpawnKind::Triangle,
+            SpawnKind::Circle,
+        ],
+    },
+    GrowthPattern {
+        days: 11,
+        randomness: 0.35,
+        types: &[
+            SpawnKind::Circle,
+            SpawnKind::Triangle,
+            SpawnKind::Circle,
+            SpawnKind::Square,
+            SpawnKind::Special,
+        ],
+    },
+];
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GrowthScheduler {
     random: Random,
@@ -85,6 +108,7 @@ impl GrowthScheduler {
         self.patterns = match profile {
             crate::game::maps::GrowthProfile::Standard => &PATTERNS,
             crate::game::maps::GrowthProfile::Dense => &DENSE_PATTERNS,
+            crate::game::maps::GrowthProfile::Sprawling => &SPRAWLING_PATTERNS,
         };
         self.tick(seconds)
     }

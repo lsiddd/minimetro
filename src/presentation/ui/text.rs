@@ -25,7 +25,7 @@ pub(super) fn update_text(
                         "Linha {}: {}/{} locomotivas",
                         pointer.8.selected + 1,
                         pointer.2.line_load.0[pointer.8.selected],
-                        crate::game::allocation::MAX_TRAINS_PER_LINE
+                        pointer.11.active.rules().trains_per_line()
                     )
                 }
             }
@@ -167,4 +167,5 @@ type HudState<'w> = (
     Res<'w, crate::game::network::Network>,
     Res<'w, HoverHint>,
     Res<'w, crate::presentation::photo::Photo>,
+    Res<'w, crate::game::maps::MapSelection>,
 );

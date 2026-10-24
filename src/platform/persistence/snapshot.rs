@@ -173,7 +173,7 @@ impl Snapshot {
             || !finite(self.clock.elapsed as f64)
             || self.clock.elapsed > 1e8
             || ![1., 2.].contains(&self.speed)
-            || !(1..=7).contains(&self.network.unlocked)
+            || !(1..=self.maps.active.rules().maximum_lines).contains(&self.network.unlocked)
             || self.network.selected >= self.network.unlocked
             || self.network.lines.iter().any(|line| {
                 line.stops.len() > 10_000

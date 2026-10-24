@@ -6,20 +6,15 @@ use crate::game::{
 };
 use bevy::prelude::*;
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Records(pub [u64; 6]);
+pub struct Records(pub [u64; CityMap::COUNT * 2]);
 impl Records {
     fn slot(city: CityMap, mode: GameMode) -> Option<usize> {
-        let city = match city {
-            CityMap::Procedural => 0,
-            CityMap::London => 1,
-            CityMap::Paris => 2,
-        };
         let mode = match mode {
             GameMode::Normal => 0,
             GameMode::Extreme => 1,
             _ => return None,
         };
-        Some(city * 2 + mode)
+        Some(city.index() * 2 + mode)
     }
     pub fn best(self, city: CityMap, mode: GameMode) -> Option<u64> {
         Some(self.0[Self::slot(city, mode)?])

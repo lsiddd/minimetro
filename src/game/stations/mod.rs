@@ -66,6 +66,8 @@ pub struct Station {
 pub struct CityGenerator {
     random: Random,
     growth: GrowthScheduler,
+    #[serde(default)]
+    square_spawns: u32,
 }
 
 impl CityGenerator {
@@ -76,6 +78,7 @@ impl CityGenerator {
         Self {
             random: Random::seeded(seed),
             growth: GrowthScheduler::seeded(seed),
+            square_spawns: 0,
         }
     }
 
@@ -138,15 +141,26 @@ impl CityGenerator {
         half_size: Vec2,
         city: crate::game::maps::CityMap,
     ) -> Option<Station> {
-        crate::game::placement::find_position_where(
+        let rules = city.rules();
+        if shape == Shape::Square
+            && rules
+                .maximum_squares
+                .is_some_and(|limit| self.square_spawns >= limit)
+        {
+            return None;
+        }
+        let position = crate::game::placement::find_position_where(
             &mut self.random,
             occupied,
             terrain,
             half_size,
-            city.rules().station_spacing,
-            |_| true,
-        )
-        .map(|position| Station { shape, position })
+            rules.station_spacing,
+            |point| city.allows_station(shape, point, terrain),
+        )?;
+        if shape == Shape::Square {
+            self.square_spawns = self.square_spawns.saturating_add(1);
+        }
+        Some(Station { shape, position })
     }
 }
 
@@ -181,7 +195,7 @@ pub(crate) fn initial_stations(
         .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active);
     let rules = city.rules();
     let mut occupied = Vec::new();
-    for shape in Shape::BASIC {
+    for &shape in rules.initial_stations {
         if let Some(station) =
             generator.next_station_for_city(&occupied, shape, &terrain, Vec2::new(380., 220.), city)
         {
@@ -249,8 +263,9 @@ fn grow_city(
             shape,
             &terrain,
             Vec2::new(380., 220.)
-                * crate::game::expansion::city_scale(
+                * crate::game::expansion::city_scale_for(
                     clock.as_ref().map_or(0., |clock| clock.elapsed),
+                    city,
                 ),
             city,
         ) {

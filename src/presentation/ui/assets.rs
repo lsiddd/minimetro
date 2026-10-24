@@ -10,7 +10,7 @@ pub(super) struct UiAssets {
     pub(super) muted: Handle<ColorMaterial>,
     pub(super) ink: Handle<ColorMaterial>,
     pub(super) veil: Handle<ColorMaterial>,
-    pub(super) previews: [city_preview::Preview; 3],
+    pub(super) previews: [city_preview::Preview; crate::game::maps::CityMap::COUNT],
 }
 
 pub(super) fn setup_assets(

@@ -27,14 +27,33 @@ impl LineLoad {
         }
     }
     pub fn allows(self, line: usize, source_line: Option<usize>, mode: GameMode) -> bool {
+        self.allows_for_city(
+            line,
+            source_line,
+            mode,
+            crate::game::maps::CityMap::Procedural,
+        )
+    }
+    pub fn allows_for_city(
+        self,
+        line: usize,
+        source_line: Option<usize>,
+        mode: GameMode,
+        city: crate::game::maps::CityMap,
+    ) -> bool {
         self.0.get(line).is_some_and(|count| {
-            source_line == Some(line) || mode == GameMode::Creative || *count < MAX_TRAINS_PER_LINE
+            source_line == Some(line)
+                || mode == GameMode::Creative
+                || *count < city.rules().trains_per_line()
         })
     }
 }
 /// Ignore this vehicle's own incoming reservation when revalidating its arrival.
 pub(crate) fn available(world: &mut World, line: usize, source: Option<Entity>) -> bool {
     let mode = world.resource::<crate::game::modes::ModeSelection>().active;
+    let city = world
+        .get_resource::<crate::game::maps::MapSelection>()
+        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active);
     let source_line = source.and_then(|source| {
         world
             .get::<crate::game::simulation::Train>(source)
@@ -51,5 +70,5 @@ pub(crate) fn available(world: &mut World, line: usize, source: Option<Entity>) 
             .map(|(entity, train, pending)| (entity, train.line, pending.copied())),
         source,
     );
-    load.allows(line, source_line, mode)
+    load.allows_for_city(line, source_line, mode, city)
 }

@@ -89,6 +89,7 @@ pub(super) fn upgrade(
     event: On<UpgradeChoice>,
     state: Res<State<GameState>>,
     mut weekly: ResMut<WeeklyProgress>,
+    maps: Res<crate::game::maps::MapSelection>,
     grants: (
         ResMut<Fleet>,
         ResMut<Network>,
@@ -100,12 +101,13 @@ pub(super) fn upgrade(
 ) {
     let (mut fleet, mut network, mut tunnels, mut interchanges) = grants;
     if crate::game::state::command_state(&state, &next) == GameState::Upgrade
-        && weekly.choose(
+        && weekly.choose_for_city(
             event.0,
             &mut fleet,
             &mut network,
             &mut tunnels,
             &mut interchanges,
+            maps.active,
         )
     {
         commands.trigger(InteractionRequest::UpgradeChosen);

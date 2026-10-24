@@ -29,7 +29,11 @@ impl Values {
                         .map(str::parse::<u64>)
                         .collect::<Result<Vec<_>, _>>()
                         .ok()?;
-                    records.0 = scores.try_into().ok()?;
+                    // Six slots were written before the city catalogue expanded.
+                    if scores.len() != 6 && scores.len() != records.0.len() {
+                        return None;
+                    }
+                    records.0[..scores.len()].copy_from_slice(&scores);
                 }
                 _ => {}
             }
@@ -238,6 +242,24 @@ fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_records_keep_their_slots_and_new_cities_round_trip() {
+        use crate::game::{maps::CityMap, modes::GameMode};
+        let mut values =
+            Values::parse("version=1\nsound=true\nnight=false\nrecords=10,20,30,40,50,60\n")
+                .unwrap();
+        assert_eq!(
+            values.records.best(CityMap::Paris, GameMode::Extreme),
+            Some(60)
+        );
+        assert_eq!(
+            values.records.best(CityMap::Lagos, GameMode::Normal),
+            Some(0)
+        );
+        values.records.submit(CityMap::Lagos, GameMode::Normal, 800);
+        assert_eq!(Values::parse(&values.encode()), Some(values));
+        assert!(Values::parse("version=1\nsound=true\nnight=false\nrecords=1,2,3\n").is_none());
+    }
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
     fn fixture(path: PathBuf) -> App {
@@ -314,7 +336,11 @@ mod tests {
             sound: true,
             night: true,
             alternative_lines: true,
-            records: crate::game::records::Records([123, 100, 0, 0, 0, 0]),
+            records: {
+                let mut records = crate::game::records::Records::default();
+                records.0[..2].copy_from_slice(&[123, 100]);
+                records
+            },
         };
         std::fs::write(&path, old.encode()).unwrap();
         app.update();

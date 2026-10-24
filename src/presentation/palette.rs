@@ -22,6 +22,59 @@ pub const ALTERNATIVE: [Color; 7] = [
 ];
 /// City colours approximated from identified gameplay and press references.
 pub fn standard(city: crate::game::maps::CityMap) -> [Color; 7] {
+    use crate::game::maps::CityMap;
+    let colors = match city {
+        CityMap::NewYork => Some([
+            (238, 53, 46),
+            (0, 147, 60),
+            (185, 51, 173),
+            (0, 57, 166),
+            (255, 99, 25),
+            (252, 204, 10),
+            (153, 102, 51),
+        ]),
+        CityMap::Lisbon => Some([
+            (0, 161, 224),
+            (255, 204, 0),
+            (0, 153, 102),
+            (224, 0, 59),
+            (153, 102, 153),
+            (244, 128, 36),
+            (90, 90, 90),
+        ]),
+        CityMap::Osaka => Some([
+            (230, 0, 18),
+            (82, 35, 136),
+            (0, 123, 194),
+            (0, 158, 85),
+            (233, 73, 143),
+            (127, 72, 34),
+            (164, 169, 0),
+        ]),
+        CityMap::Shanghai => Some([
+            (230, 0, 43),
+            (132, 184, 0),
+            (250, 211, 0),
+            (70, 29, 132),
+            (148, 75, 151),
+            (214, 0, 110),
+            (238, 125, 0),
+        ]),
+        CityMap::Lagos => Some([
+            (0, 92, 171),
+            (221, 41, 47),
+            (0, 150, 95),
+            (240, 180, 0),
+            (139, 73, 149),
+            (225, 112, 38),
+            (105, 81, 61),
+        ]),
+        _ => None,
+    };
+    if let Some(colors) = colors {
+        return colors
+            .map(|(r, g, b)| Color::srgb(r as f32 / 255., g as f32 / 255., b as f32 / 255.));
+    }
     if city == crate::game::maps::CityMap::Paris {
         // Only these three unlocked colours are visible in the identified Paris
         // screenshot. Keep the remaining project colours until verified.
@@ -59,6 +112,10 @@ pub fn water(city: crate::game::maps::CityMap) -> (Color, Option<Color>) {
             Some(Color::srgb(107. / 255., 192. / 255., 219. / 255.)),
         ),
         crate::game::maps::CityMap::Procedural => (Color::srgb(0.66, 0.81, 0.85), None),
+        _ => (
+            Color::srgb(0.80, 0.90, 0.95),
+            Some(Color::srgb(0.45, 0.75, 0.85)),
+        ),
     }
 }
 pub fn materials(

@@ -48,6 +48,51 @@ fn fixture() -> App {
     .insert_resource(WeeklyProgress::seeded(19));
     app
 }
+#[test]
+fn all_city_profiles_and_osaka_spawn_limits_survive_a_snapshot_round_trip() {
+    use crate::game::{
+        maps::{CityMap, MapSelection},
+        modes::{GameMode, ModeSelection},
+    };
+    for city in CityMap::ALL {
+        let mut first = fixture();
+        first.world_mut().resource_mut::<MapSelection>().selected = city;
+        first.world_mut().resource_mut::<ModeSelection>().selected = GameMode::Endless;
+        first.update();
+        action(&mut first, SessionAction::NewGame);
+        let snapshot = Snapshot::capture(first.world_mut());
+        let decoded: Snapshot = ron::from_str(&ron::to_string(&snapshot).unwrap()).unwrap();
+        decoded.validate().unwrap();
+        let mut second = fixture();
+        second.update();
+        decoded.restore(second.world_mut());
+        let world = second.world_mut();
+        assert_eq!(world.resource::<MapSelection>().active, city);
+        assert_eq!(
+            world.resource::<Network>().unlocked,
+            city.rules().initial_lines
+        );
+        assert_eq!(
+            world.query::<&Station>().iter(world).count(),
+            city.rules().initial_stations.len()
+        );
+        if city == CityMap::Osaka {
+            let terrain = world.resource::<Terrain>().clone();
+            assert!(
+                world
+                    .resource_mut::<CityGenerator>()
+                    .next_station_for_city(
+                        &[],
+                        Shape::Square,
+                        &terrain,
+                        Vec2::new(800., 500.),
+                        city
+                    )
+                    .is_none()
+            );
+        }
+    }
+}
 fn directory(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("minimetro-save-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);

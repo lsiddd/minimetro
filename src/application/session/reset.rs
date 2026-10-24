@@ -66,8 +66,11 @@ pub(super) fn reset_session(
         commands.entity(e).despawn();
     }
     *resources.network = default();
-    resources.tunnels.total = resources.maps.active.rules().initial_tunnels;
+    let rules = resources.maps.active.rules();
+    resources.network.unlocked = rules.initial_lines;
+    resources.tunnels.total = rules.initial_tunnels;
     *resources.fleet = default();
+    resources.fleet.locomotives = rules.initial_lines;
     *resources.interchanges = default();
     if let Some(seed) = resources.seed.0 {
         *resources.weekly = WeeklyProgress::seeded(seed);
@@ -85,7 +88,7 @@ pub(super) fn reset_session(
     *resources.result = default();
     *resources.editor = default();
     if resources.modes.active == crate::game::modes::GameMode::Creative {
-        resources.network.unlocked = 7;
+        resources.network.unlocked = rules.maximum_lines;
         resources.fleet.locomotives = crate::game::creative::UNLIMITED;
         resources.fleet.carriages = crate::game::creative::UNLIMITED;
         resources.tunnels.total = crate::game::creative::UNLIMITED;

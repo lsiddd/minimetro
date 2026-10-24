@@ -1,7 +1,7 @@
 //! Time-driven map expansion; HUD coordinates remain independent of world scale.
 use crate::{
     game::{
-        expansion::city_scale,
+        expansion::city_scale_for,
         modes::{GameMode, ModeSelection},
         state::GameClock,
     },
@@ -41,13 +41,18 @@ impl Plugin for MapViewPlugin {
 fn update_view(
     clock: Res<GameClock>,
     mode: Res<ModeSelection>,
+    maps: Option<Res<crate::game::maps::MapSelection>>,
     mut view: ResMut<MapView>,
     mut cameras: Query<&mut Projection, With<MapCamera>>,
 ) {
     let scale = if mode.active == GameMode::Creative {
         1.
     } else {
-        city_scale(clock.elapsed)
+        city_scale_for(
+            clock.elapsed,
+            maps.as_ref()
+                .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active),
+        )
     };
     if view.scale != scale {
         view.scale = scale;
@@ -63,6 +68,7 @@ fn update_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::expansion::city_scale;
     use crate::game::state::DAY_SECONDS;
     #[test]
     fn expansion_has_a_hold_smooth_endpoints_and_monotonic_bounded_growth() {

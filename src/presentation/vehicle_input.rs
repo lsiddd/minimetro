@@ -117,6 +117,7 @@ struct Scene<'w, 's> {
     pointer: Res<'w, crate::presentation::input::PointerState>,
     result: Res<'w, crate::game::state::GameResult>,
     mode: Res<'w, crate::game::modes::ModeSelection>,
+    maps: Res<'w, crate::game::maps::MapSelection>,
     editor: Res<'w, crate::game::creative::CreativeEditor>,
 }
 fn stock_button(scene: &Scene, p: Vec2) -> Option<SessionAction> {
@@ -387,7 +388,9 @@ fn drag_vehicles(
                     drag.position,
                     keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight),
                 )
-                .filter(|target| load.allows(target.line, source, scene.mode.active))
+                .filter(|target| {
+                    load.allows_for_city(target.line, source, scene.mode.active, scene.maps.active)
+                })
                 .map(VehicleTarget::Rail)
             }
             _ => carriage_target(&scene, drag.position, drag.source).map(VehicleTarget::Train),

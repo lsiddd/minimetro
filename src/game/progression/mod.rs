@@ -64,6 +64,24 @@ impl WeeklyProgress {
         tunnels: &mut TunnelBudget,
         interchanges: &mut crate::game::interchanges::InterchangeStock,
     ) -> bool {
+        self.choose_for_city(
+            index,
+            fleet,
+            network,
+            tunnels,
+            interchanges,
+            crate::game::maps::CityMap::Procedural,
+        )
+    }
+    pub fn choose_for_city(
+        &mut self,
+        index: usize,
+        fleet: &mut Fleet,
+        network: &mut Network,
+        tunnels: &mut TunnelBudget,
+        interchanges: &mut crate::game::interchanges::InterchangeStock,
+        city: crate::game::maps::CityMap,
+    ) -> bool {
         let Some(offers) = self.offers else {
             return false;
         };
@@ -72,7 +90,7 @@ impl WeeklyProgress {
         };
         match upgrade {
             Upgrade::Line => {
-                if network.unlocked >= LINE_COLORS.len() {
+                if network.unlocked >= city.rules().maximum_lines {
                     return false;
                 }
                 network.unlocked += 1;
@@ -109,9 +127,10 @@ fn weekly_reward(
     mode: (
         Res<crate::game::modes::ModeSelection>,
         ResMut<crate::game::modes::Efficiency>,
+        Option<Res<crate::game::maps::MapSelection>>,
     ),
 ) {
-    let (mode, mut efficiency) = mode;
+    let (mode, mut efficiency, maps) = mode;
     if mode.active == crate::game::modes::GameMode::Creative {
         return;
     }
@@ -130,7 +149,11 @@ fn weekly_reward(
     }
     fleet.locomotives += 1;
     let mut choices = vec![Upgrade::Carriage, Upgrade::Tunnels, Upgrade::Interchange];
-    if network.unlocked < LINE_COLORS.len() {
+    if network.unlocked
+        < maps
+            .as_ref()
+            .map_or(LINE_COLORS.len(), |maps| maps.active.rules().maximum_lines)
+    {
         choices.push(Upgrade::Line);
     }
     let index = weekly.random.index(choices.len());

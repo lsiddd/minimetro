@@ -83,7 +83,7 @@ pub(super) fn assets(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
     registry: &mut crate::presentation::palette::LineMaterials,
-) -> [Preview; 3] {
+) -> [Preview; crate::game::maps::CityMap::COUNT] {
     crate::game::maps::CityMap::ALL.map(|city| {
         let terrain = city.terrain();
         let river = terrain.river.unwrap();
@@ -154,11 +154,12 @@ pub(super) fn draw(
                     Transform::from_xyz(0., 0., 0.3),
                 ));
             }
-            for (index, color) in preview.colors.iter().enumerate() {
+            let count = city.rules().maximum_lines;
+            for (index, color) in preview.colors.iter().enumerate().take(count) {
                 p.spawn((
                     Mesh2d(assets.circle.clone()),
                     MeshMaterial2d(color.clone()),
-                    Transform::from_xyz(-78. + index as f32 * 26., -95., 1.)
+                    Transform::from_xyz((index as f32 - (count - 1) as f32 / 2.) * 26., -95., 1.)
                         .with_scale(Vec3::new(8., 8., 1.)),
                 ));
             }
@@ -179,11 +180,7 @@ pub(super) fn draw(
     }
     let country = label(
         parent,
-        match city {
-            crate::game::maps::CityMap::London => "Inglaterra",
-            crate::game::maps::CityMap::Paris => "França",
-            _ => "Mapa gerado",
-        },
+        city.country(),
         14.,
         MUTED,
         LayoutAnchor::Fixed(Vec2::new(330., 175.)),

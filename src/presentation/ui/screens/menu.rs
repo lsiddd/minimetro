@@ -129,7 +129,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, data: Data) 
     );
     label(
         p,
-        "Leve cada passageiro até uma estação do mesmo formato.",
+        maps.selected.rule_hint(),
         14.0,
         MUTED,
         LayoutAnchor::Fixed(Vec2::new(0.0, -200.0)),

@@ -143,6 +143,7 @@ type FleetContext<'w> = (
     Res<'w, StockReservations>,
     Res<'w, crate::game::state::GameResult>,
     Res<'w, crate::game::modes::ModeSelection>,
+    Option<Res<'w, crate::game::maps::MapSelection>>,
 );
 fn apply_commands(
     mut commands: Commands,
@@ -153,7 +154,10 @@ fn apply_commands(
     stations: Query<&Station>,
     placement: PlacementQueries,
 ) {
-    let (state, network, fleet, weekly, held, result, mode) = context;
+    let (state, network, fleet, weekly, held, result, mode, maps) = context;
+    let city = maps
+        .as_ref()
+        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active);
     let (facilities, pending) = placement;
     // Resource mutations stay available during planning pauses, never through a modal screen.
     if !matches!(state.get(), GameState::Playing | GameState::Paused)
@@ -179,7 +183,7 @@ fn apply_commands(
         match *request {
             FleetCommand::Deploy(line)
                 if line < network.unlocked
-                    && load.allows(line, None, mode.active)
+                    && load.allows_for_city(line, None, mode.active, city)
                     && network.lines[line].stops.len() >= 2
                     && vehicles.iter().count()
                         + deployments.iter().sum::<usize>()
