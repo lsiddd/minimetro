@@ -1,5 +1,6 @@
 //! Passenger demand, station queues, train capacity and transfer service.
 use crate::game::{
+    creative::StationDemand,
     fleet::Fleet,
     network::Network,
     pathfinding::Routing,
@@ -127,14 +128,45 @@ impl Default for PassengerDemand {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PassengerService;
 
+/// Lifecycle observers retain invalidation across frames without a fixed tick.
+/// Reading removal notifications only in FixedUpdate can miss expired events.
+#[derive(Resource, Default)]
+struct TopologyInvalidation {
+    demand: bool,
+    routing: bool,
+}
+
 pub struct PassengersPlugin;
 impl Plugin for PassengersPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Fleet>()
             .init_resource::<PassengerDemand>()
             .init_resource::<demand::DemandTopology>()
+            .init_resource::<TopologyInvalidation>()
             .init_resource::<PassengerStats>()
             .init_resource::<Routing>()
+            .add_observer(
+                |_: On<Remove<Station>>, mut dirty: ResMut<TopologyInvalidation>| {
+                    dirty.demand = true;
+                    dirty.routing = true;
+                },
+            )
+            .add_observer(
+                |_: On<Remove<StationDemand>>, mut dirty: ResMut<TopologyInvalidation>| {
+                    dirty.demand = true;
+                },
+            )
+            .add_observer(
+                |_: On<Remove<StationQueue>>, mut dirty: ResMut<TopologyInvalidation>| {
+                    dirty.demand = true;
+                },
+            )
+            .add_observer(
+                |_: On<Remove<crate::game::interchanges::Interchange>>,
+                 mut dirty: ResMut<TopologyInvalidation>| {
+                    dirty.routing = true;
+                },
+            )
             .add_systems(
                 FixedUpdate,
                 (
@@ -164,19 +196,13 @@ fn rebuild_routing(
     stations: Query<(Entity, Ref<Station>)>,
     mut routing: ResMut<Routing>,
     interchanges: Query<(Entity, Ref<crate::game::interchanges::Interchange>)>,
-    removed: (
-        RemovedComponents<Station>,
-        RemovedComponents<crate::game::interchanges::Interchange>,
-    ),
+    mut invalidation: ResMut<TopologyInvalidation>,
 ) {
-    let (mut removed_stations, mut removed_interchanges) = removed;
-    let removed_stations = removed_stations.read().count() > 0;
-    let removed_interchanges = removed_interchanges.read().count() > 0;
+    let removed = std::mem::take(&mut invalidation.routing);
     if network.is_changed()
         || stations.iter().any(|(_, s)| s.is_changed())
         || interchanges.iter().any(|(_, i)| i.is_added())
-        || removed_stations
-        || removed_interchanges
+        || removed
     {
         let map = stations
             .iter()

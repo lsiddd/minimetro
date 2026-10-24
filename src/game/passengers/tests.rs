@@ -937,8 +937,13 @@ fn routing_observes_removed_facilities_and_stations_during_pause() {
         .resource::<Routing>()
         .cost(ids[0], Shape::Square);
     assert!((initial - upgraded - (STATION_DWELL - INTERCHANGE_DWELL)).abs() < 0.001);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(1)));
     app.world_mut().entity_mut(ids[0]).remove::<Interchange>();
-    run(&mut app, 8);
+    run(&mut app, 3);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        20,
+    )));
+    run(&mut app, 1);
     assert_eq!(
         app.world()
             .resource::<Routing>()
@@ -953,6 +958,51 @@ fn routing_observes_removed_facilities_and_stations_during_pause() {
             .cost(ids[0], Shape::Square)
             .is_infinite()
     );
+}
+
+#[test]
+fn demand_removals_between_fixed_ticks_survive_multiple_render_frames() {
+    use crate::game::creative::StationDemand;
+    let (mut app, ids) = fixture();
+    for id in ids {
+        app.world_mut().entity_mut(id).insert(StationDemand::Quiet);
+    }
+    *app.world_mut().resource_mut::<PassengerDemand>() = PassengerDemand::seeded(42);
+    run(&mut app, 2);
+    let elapsed = app
+        .world()
+        .resource::<crate::game::state::GameClock>()
+        .elapsed;
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(1)));
+    app.world_mut().entity_mut(ids[0]).remove::<StationDemand>();
+    run(&mut app, 3);
+    assert_eq!(
+        app.world()
+            .resource::<crate::game::state::GameClock>()
+            .elapsed,
+        elapsed
+    );
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+        100,
+    )));
+    run(&mut app, 200);
+    assert!(
+        !app.world()
+            .get::<StationQueue>(ids[0])
+            .unwrap()
+            .passengers
+            .is_empty()
+    );
+    for id in &ids[1..] {
+        assert!(
+            app.world()
+                .get::<StationQueue>(*id)
+                .unwrap()
+                .passengers
+                .is_empty()
+        );
+    }
+    assert_conserved(&mut app);
 }
 
 #[test]

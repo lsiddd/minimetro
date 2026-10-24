@@ -1,5 +1,7 @@
 //! Stable origin/destination flows, separate from the evolving demand phases.
-use super::{Passenger, PassengerDemand, PassengerStats, StationQueue, demand_profile};
+use super::{
+    Passenger, PassengerDemand, PassengerStats, StationQueue, TopologyInvalidation, demand_profile,
+};
 use crate::game::{
     creative::StationDemand, maps::MapSelection, stations::Shape, stations::Station,
 };
@@ -26,26 +28,16 @@ type DemandStations<'w, 's> = Query<
     ),
     With<StationQueue>,
 >;
-type TopologyChanges<'w, 's> = (
-    RemovedComponents<'w, 's, Station>,
-    RemovedComponents<'w, 's, StationDemand>,
-    RemovedComponents<'w, 's, StationQueue>,
-    Query<'w, 's, (), Added<StationQueue>>,
-);
-
 /// Observe structural edits even while the simulation or demand is suspended.
-/// Removal notifications must be consumed before Bevy expires them.
+/// Removals remain pending until this system can refresh the snapshot.
 pub(super) fn refresh_topology(
     mut demand: ResMut<PassengerDemand>,
     stations: DemandStations,
-    invalidation: TopologyChanges,
+    mut invalidation: ResMut<TopologyInvalidation>,
+    added_queues: Query<(), Added<StationQueue>>,
     mut topology: ResMut<DemandTopology>,
 ) {
-    let (mut removed_stations, mut removed_settings, mut removed_queues, added_queues) =
-        invalidation;
-    let mut dirty = removed_stations.read().count() > 0;
-    dirty |= removed_settings.read().count() > 0;
-    dirty |= removed_queues.read().count() > 0;
+    let mut dirty = std::mem::take(&mut invalidation.demand);
     dirty |= !added_queues.is_empty();
     dirty |= stations.iter().any(|(_, station, setting)| {
         station.is_changed() || setting.is_some_and(|setting| setting.is_changed())
