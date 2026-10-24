@@ -37,7 +37,8 @@ fn fixture(map: CityMap, mode: GameMode) -> App {
     ))
     .insert_resource(TimeUpdateStrategy::ManualDuration(
         std::time::Duration::from_millis(50),
-    ));
+    ))
+    .insert_resource(crate::game::random::SessionSeed(Some(42)));
     app.world_mut().resource_mut::<MapSelection>().selected = map;
     app.world_mut().resource_mut::<ModeSelection>().selected = mode;
     app.update();
@@ -74,6 +75,36 @@ fn every_city_initializes_its_queues_and_crossing_budget_in_all_scored_modes() {
             );
         }
     }
+}
+#[test]
+fn paris_can_use_dense_pockets_that_london_cannot_and_keeps_its_active_demand() {
+    use crate::game::stations::CityGenerator;
+    let occupied = [Vec2::ZERO];
+    for (city, can_fit) in [(CityMap::London, false), (CityMap::Paris, true)] {
+        let station = CityGenerator::seeded(42).next_station_for_city(
+            &occupied,
+            Shape::Circle,
+            &Terrain::default(),
+            Vec2::new(85., 1.),
+            city,
+        );
+        assert_eq!(station.is_some(), can_fit);
+        if let Some(station) = station {
+            assert!(station.position.length() >= city.rules().station_spacing);
+        }
+    }
+    fn generated(city: CityMap, selected: CityMap) -> u64 {
+        let mut app = fixture(city, GameMode::Endless);
+        app.insert_resource(PassengerDemand::seeded(42));
+        app.world_mut().resource_mut::<MapSelection>().selected = selected;
+        run(&mut app, 1000);
+        app.world()
+            .resource::<crate::game::passengers::PassengerStats>()
+            .generated
+    }
+    let paris = generated(CityMap::Paris, CityMap::Paris);
+    assert_eq!(paris, generated(CityMap::Paris, CityMap::London));
+    assert!(paris > generated(CityMap::London, CityMap::London));
 }
 #[test]
 fn paris_growth_preserves_small_platforms_and_five_waiters_start_the_real_countdown() {

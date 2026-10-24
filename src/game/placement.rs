@@ -5,10 +5,14 @@ use crate::game::{
     terrain::Terrain,
 };
 use bevy::prelude::*;
+#[cfg(test)]
 fn valid(point: Vec2, occupied: &[Vec2], terrain: &Terrain) -> bool {
+    valid_with_spacing(point, occupied, terrain, MIN_SPACING)
+}
+fn valid_with_spacing(point: Vec2, occupied: &[Vec2], terrain: &Terrain, spacing: f32) -> bool {
     occupied
         .iter()
-        .all(|other| other.distance_squared(point) >= MIN_SPACING * MIN_SPACING)
+        .all(|other| other.distance_squared(point) >= spacing * spacing)
         && terrain.is_land(point, STATION_RADIUS + 8.)
 }
 pub(crate) fn find_position(
@@ -16,6 +20,16 @@ pub(crate) fn find_position(
     occupied: &[Vec2],
     terrain: &Terrain,
     half_size: Vec2,
+) -> Option<Vec2> {
+    find_position_where(random, occupied, terrain, half_size, MIN_SPACING, |_| true)
+}
+pub(crate) fn find_position_where(
+    random: &mut Random,
+    occupied: &[Vec2],
+    terrain: &Terrain,
+    half_size: Vec2,
+    spacing: f32,
+    accepts: impl Fn(Vec2) -> bool,
 ) -> Option<Vec2> {
     if !half_size.is_finite() || half_size.min_element() <= 0. {
         return None;
@@ -26,7 +40,7 @@ pub(crate) fn find_position(
             (random.unit() - 0.5) * 2. * half_size.x,
             (random.unit() - 0.5) * 2. * half_size.y,
         );
-        if valid(point, occupied, terrain) {
+        if valid_with_spacing(point, occupied, terrain, spacing) && accepts(point) {
             return Some(point);
         }
     }
@@ -40,7 +54,7 @@ pub(crate) fn find_position(
                 (column as f32 / 32. - 1.) * half_size.x,
                 (row as f32 / 20. - 1.) * half_size.y,
             );
-            if valid(point, occupied, terrain) {
+            if valid_with_spacing(point, occupied, terrain, spacing) && accepts(point) {
                 candidates += 1;
                 if random.index(candidates) == 0 {
                     chosen = Some(point);

@@ -41,6 +41,31 @@ const PATTERNS: [GrowthPattern; 2] = [
         ],
     },
 ];
+// Paris has a denser, faster-growing network. Exact timings are project tuning.
+const DENSE_PATTERNS: [GrowthPattern; 2] = [
+    GrowthPattern {
+        days: 4,
+        randomness: 0.25,
+        types: &[
+            SpawnKind::Circle,
+            SpawnKind::Circle,
+            SpawnKind::Triangle,
+            SpawnKind::Circle,
+        ],
+    },
+    GrowthPattern {
+        days: 6,
+        randomness: 0.3,
+        types: &[
+            SpawnKind::Circle,
+            SpawnKind::Triangle,
+            SpawnKind::Circle,
+            SpawnKind::Square,
+            SpawnKind::Circle,
+            SpawnKind::Special,
+        ],
+    },
+];
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GrowthScheduler {
     random: Random,
@@ -52,6 +77,17 @@ pub(crate) struct GrowthScheduler {
     pending: VecDeque<(f64, SpawnKind)>,
 }
 impl GrowthScheduler {
+    pub fn tick_for_city(
+        &mut self,
+        seconds: f64,
+        profile: crate::game::maps::GrowthProfile,
+    ) -> Vec<SpawnKind> {
+        self.patterns = match profile {
+            crate::game::maps::GrowthProfile::Standard => &PATTERNS,
+            crate::game::maps::GrowthProfile::Dense => &DENSE_PATTERNS,
+        };
+        self.tick(seconds)
+    }
     pub(crate) fn save_valid(&self) -> bool {
         [self.cooldown, self.elapsed, self.next_start]
             .into_iter()
@@ -151,6 +187,23 @@ fn default_patterns() -> &'static [GrowthPattern] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dense_city_grows_faster_and_retains_its_calendar_across_save_load() {
+        use crate::game::maps::GrowthProfile;
+        let mut standard = GrowthScheduler::seeded(42);
+        let mut dense = GrowthScheduler::seeded(42);
+        let normal_count = standard.tick_for_city(120., GrowthProfile::Standard).len();
+        let dense_count = dense.tick_for_city(120., GrowthProfile::Dense).len();
+        assert!(dense_count > normal_count);
+        let mut restored: GrowthScheduler =
+            ron::from_str(&ron::to_string(&dense).unwrap()).unwrap();
+        for _ in 0..1000 {
+            assert_eq!(
+                dense.tick_for_city(0.5, GrowthProfile::Dense),
+                restored.tick_for_city(0.5, GrowthProfile::Dense)
+            );
+        }
+    }
     #[test]
     fn a_saved_mid_pattern_scheduler_keeps_its_rng_and_pending_calendar() {
         let mut original = GrowthScheduler::seeded(713);

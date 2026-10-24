@@ -130,6 +130,24 @@ impl CityGenerator {
         crate::game::placement::find_position(&mut self.random, occupied, terrain, half_size)
             .map(|position| Station { shape, position })
     }
+    pub fn next_station_for_city(
+        &mut self,
+        occupied: &[Vec2],
+        shape: Shape,
+        terrain: &Terrain,
+        half_size: Vec2,
+        city: crate::game::maps::CityMap,
+    ) -> Option<Station> {
+        crate::game::placement::find_position_where(
+            &mut self.random,
+            occupied,
+            terrain,
+            half_size,
+            city.rules().station_spacing,
+            |_| true,
+        )
+        .map(|position| Station { shape, position })
+    }
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -158,13 +176,15 @@ pub(crate) fn initial_stations(
     terrain: Res<Terrain>,
     maps: Option<Res<crate::game::maps::MapSelection>>,
 ) {
-    let rules = maps
+    let city = maps
         .as_ref()
-        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active)
-        .rules();
+        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active);
+    let rules = city.rules();
     let mut occupied = Vec::new();
     for shape in Shape::BASIC {
-        if let Some(station) = generator.next_station(&occupied, shape, &terrain) {
+        if let Some(station) =
+            generator.next_station_for_city(&occupied, shape, &terrain, Vec2::new(380., 220.), city)
+        {
             occupied.push(station.position);
             commands.spawn((station, rules.queue()));
         }
@@ -188,7 +208,13 @@ fn grow_city(
     if mode.is_some_and(|mode| mode.active == crate::game::modes::GameMode::Creative) {
         return;
     }
-    let due = generator.growth.tick(time.delta_secs_f64());
+    let city = maps
+        .as_ref()
+        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active);
+    let rules = city.rules();
+    let due = generator
+        .growth
+        .tick_for_city(time.delta_secs_f64(), rules.growth);
     if due.is_empty() {
         return;
     }
@@ -200,10 +226,6 @@ fn grow_city(
         .iter()
         .map(|(_, _, position)| *position)
         .collect::<Vec<_>>();
-    let rules = maps
-        .as_ref()
-        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active)
-        .rules();
     for kind in due {
         let existing = nodes.iter().map(|(_, shape, _)| *shape).collect::<Vec<_>>();
         let Some(shape) = generator.resolve_shape(kind, &existing) else {
@@ -222,7 +244,7 @@ fn grow_city(
                 shape,
                 position: *position,
             });
-        } else if let Some(station) = generator.next_station_in(
+        } else if let Some(station) = generator.next_station_for_city(
             &occupied,
             shape,
             &terrain,
@@ -230,6 +252,7 @@ fn grow_city(
                 * crate::game::expansion::city_scale(
                     clock.as_ref().map_or(0., |clock| clock.elapsed),
                 ),
+            city,
         ) {
             occupied.push(station.position);
             let position = station.position;

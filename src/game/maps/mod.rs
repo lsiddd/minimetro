@@ -11,9 +11,18 @@ pub enum CityMap {
 }
 /// Gameplay values associated with a city, independent of the selected preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrowthProfile {
+    Standard,
+    Dense,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CityRules {
     pub station_capacity: usize,
     pub initial_tunnels: usize,
+    pub station_spacing: f32,
+    pub passenger_scale: f32,
+    pub growth: GrowthProfile,
 }
 impl CityRules {
     pub fn queue(self) -> crate::game::passengers::StationQueue {
@@ -35,10 +44,16 @@ impl CityMap {
             Self::Paris => CityRules {
                 station_capacity: 4,
                 initial_tunnels: 4,
+                station_spacing: 75.,
+                passenger_scale: 1.1,
+                growth: GrowthProfile::Dense,
             },
             Self::London | Self::Procedural => CityRules {
                 station_capacity: 6,
                 initial_tunnels: 3,
+                station_spacing: 100.,
+                passenger_scale: 1.,
+                growth: GrowthProfile::Standard,
             },
         }
     }

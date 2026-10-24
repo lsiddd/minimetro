@@ -187,6 +187,7 @@ fn spawn_passengers(
     time: Res<Time<Fixed>>,
     mut demand: ResMut<PassengerDemand>,
     mut stats: ResMut<PassengerStats>,
+    maps: Option<Res<crate::game::maps::MapSelection>>,
     mut stations: Query<(
         Entity,
         &Station,
@@ -200,7 +201,12 @@ fn spawn_passengers(
     demand.elapsed += time.delta_secs();
     // Each origin/destination type keeps its rate when a new type appears.
     // Values remain our calibration; two eligible types give the prior baseline.
-    let interval = (16.2 - demand.elapsed / 25.).max(3.9);
+    let passenger_scale = maps
+        .as_ref()
+        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active)
+        .rules()
+        .passenger_scale;
+    let interval = (16.2 - demand.elapsed / 25.).max(3.9) / passenger_scale;
     let mut map = stations
         .iter()
         .map(|(entity, station, _, setting)| {
