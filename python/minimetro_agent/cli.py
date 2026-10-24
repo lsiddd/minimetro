@@ -29,25 +29,55 @@ def positive(value):
     return number
 
 
+def training_arguments(command):
+    destination = command.add_mutually_exclusive_group()
+    destination.add_argument("--run-dir")
+    destination.add_argument("--resume", metavar="RUN_DIR")
+    duration = command.add_mutually_exclusive_group()
+    duration.add_argument("--episodes", type=positive, default=argparse.SUPPRESS)
+    duration.add_argument("--forever", action="store_true", default=argparse.SUPPRESS,
+                          help="keep learning until Ctrl+C; do not change the game's Normal mode")
+    for name, kind in (("seed", int), ("decision-ticks", positive), ("max-ticks", positive),
+                       ("learning-rate", float), ("warmup-episodes", int), ("search-every", positive),
+                       ("teacher-limit", positive), ("width", positive), ("threads", positive),
+                       ("workers", positive), ("validation-every", int),
+                       ("checkpoint-retention", positive), ("episode-retention", positive)):
+        command.add_argument(f"--{name}", type=kind, default=argparse.SUPPRESS)
+    command.add_argument("--search", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
+
+
+def resolve_training_config(overrides, resume=None, continuous_default=False):
+    """Resume the recorded settings, then apply only explicitly supplied flags."""
+    from dataclasses import asdict
+    from .training import TrainConfig
+    values = asdict(TrainConfig())
+    if resume:
+        import torch
+        payload = torch.load(Path(resume) / "checkpoint.pt", map_location="cpu", weights_only=True)
+        if payload.get("schema_version") != 1 or not isinstance(payload.get("train_config"), dict):
+            raise ValueError("unsupported training checkpoint")
+        values.update({key: value for key, value in payload["train_config"].items() if key in values})
+    values.update(overrides)
+    if "episodes" in overrides and "forever" not in overrides:
+        values["forever"] = False
+    elif continuous_default and "forever" not in overrides:
+        values["forever"] = True
+    if values["learning_rate"] <= 0 or values["warmup_episodes"] < 0 or values["validation_every"] < 0:
+        raise ValueError("learning rate must be positive; warmup/validation intervals cannot be negative")
+    return TrainConfig(**values)
+
+
 def parser():
     root = argparse.ArgumentParser(prog="minimetro-agent")
     sub = root.add_subparsers(dest="command", required=True)
     train = sub.add_parser("train", help="collect real episodes, fit policy/value, save resumable checkpoints")
-    train.add_argument("--run-dir")
-    train.add_argument("--resume", metavar="RUN_DIR")
-    train.add_argument("--episodes", type=positive, default=50)
-    train.add_argument("--seed", type=int, default=42)
-    train.add_argument("--decision-ticks", type=positive, default=60)
-    train.add_argument("--max-ticks", type=positive, default=36000)
-    train.add_argument("--learning-rate", type=float, default=0.0003)
-    train.add_argument("--warmup-episodes", type=int, default=10)
-    train.add_argument("--search", action=argparse.BooleanOptionalAction, default=True)
-    train.add_argument("--search-every", type=positive, default=8)
-    train.add_argument("--teacher-limit", type=positive, default=3)
-    train.add_argument("--width", type=positive, default=64)
-    train.add_argument("--threads", type=positive, default=1)
-    train.add_argument("--workers", type=positive, default=2)
-    train.add_argument("--validation-every", type=int, default=10)
+    training_arguments(train)
+    start = sub.add_parser("start", help="continuous training + live dashboard + automatic browser opening")
+    training_arguments(start)
+    start.add_argument("--port", type=positive, default=8501,
+                       help="preferred dashboard port; choose the next free port if occupied")
+    start.add_argument("--browser", action=argparse.BooleanOptionalAction, default=True,
+                       help="open the ready dashboard in the default browser")
     evaluate = sub.add_parser("evaluate", help="evaluate on explicit, held-out game seeds")
     evaluate.add_argument("--agent", choices=("random", "heuristic", "policy", "planner"), default="policy")
     evaluate.add_argument("--checkpoint")
@@ -89,13 +119,18 @@ def main(argv=None):
     arguments = vars(parser().parse_args(argv))
     command = arguments.pop("command")
     try:
-        if command == "train":
-            from .training import TrainConfig, train
+        if command in {"train", "start"}:
             directory = arguments.pop("run_dir")
             resume = arguments.pop("resume")
-            if arguments["learning_rate"] <= 0 or arguments["warmup_episodes"] < 0 or arguments["validation_every"] < 0:
-                raise ValueError("learning rate must be positive; warmup/validation intervals cannot be negative")
-            print(train(TrainConfig(**arguments), directory=directory, resume=resume))
+            if command == "start":
+                from .session import launch
+                port = arguments.pop("port")
+                browser = arguments.pop("browser")
+                config = resolve_training_config(arguments, resume, continuous_default=True)
+                print(launch(config, directory=directory, resume=resume, port=port, open_browser=browser))
+            else:
+                from .training import train
+                print(train(resolve_training_config(arguments, resume), directory=directory, resume=resume))
         elif command == "evaluate":
             from .evaluation import evaluate
             if arguments["agent"] in {"policy", "planner"}:
