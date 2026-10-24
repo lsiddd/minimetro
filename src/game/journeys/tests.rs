@@ -154,10 +154,50 @@ fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
         lengths: HashMap::new(),
         best: HashMap::new(),
         decisions: HashMap::new(),
+        search: SearchScratch::default(),
     };
     assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 50.);
     journeys.rides.get_mut(&x).unwrap()[0].train = one;
     assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 32.);
+}
+
+#[test]
+fn converging_rides_replace_provisional_costs_and_searches_do_not_leak_state() {
+    let [a, b, c, d] = ids();
+    let train = Entity::from_bits(100);
+    let ride = |to, departure, travel| Ride {
+        train,
+        to,
+        departure,
+        travel,
+        period: Some(100.),
+        full_initial: false,
+        no_known_vacancy: false,
+    };
+    let mut journeys = Journeys {
+        rides: HashMap::from([
+            (a, vec![ride(b, 0., 30.), ride(c, 0., 5.)]),
+            (c, vec![ride(b, 6., 1.)]),
+            (b, vec![ride(d, 8., 1.)]),
+        ]),
+        shapes: HashMap::from([
+            (a, Shape::Circle),
+            (b, Shape::Triangle),
+            (c, Shape::Star),
+            (d, Shape::Square),
+        ]),
+        lines: default(),
+        interchanges: default(),
+        lengths: default(),
+        best: default(),
+        decisions: default(),
+        search: default(),
+    };
+    assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 9.);
+    assert_eq!(journeys.earliest(a, None, 0., Shape::Triangle), 7.);
+    assert_eq!(journeys.earliest(b, None, 10., Shape::Square), 109.);
+    assert!(journeys.earliest(a, None, 0., Shape::Gem).is_infinite());
+    assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 9.);
 }
 #[test]
 fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats() {
@@ -195,8 +235,7 @@ fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats()
     assert!(journeys.board(service, Shape::Square));
 }
 
-#[test]
-fn dense_network_forecasts_reuse_decisions_for_identical_waiting_destinations() {
+fn dense_fixture() -> (Network, Vec<(Entity, Shape, Vec2)>, Vec<Service>) {
     let map = (0..36)
         .map(|index| {
             (
@@ -230,7 +269,12 @@ fn dense_network_forecasts_reuse_decisions_for_identical_waiting_destinations() 
             services.push(service);
         }
     }
-    let start = std::time::Instant::now();
+    (network, map, services)
+}
+
+#[test]
+fn dense_network_forecasts_reuse_decisions_for_identical_waiting_destinations() {
+    let (network, map, services) = dense_fixture();
     let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &services);
     for service in services {
         for destination in Shape::BASIC {
@@ -241,9 +285,40 @@ fn dense_network_forecasts_reuse_decisions_for_identical_waiting_destinations() 
         }
     }
     assert!(journeys.decisions.len() <= 84);
+}
+
+/// Repeatable CPU diagnostic using the production planner, without a timing assertion.
+#[test]
+#[ignore = "CPU diagnostic: cargo test --lib forecast_cpu_diagnostic -- --ignored --nocapture"]
+fn forecast_cpu_diagnostic() {
+    let (network, map, services) = dense_fixture();
+    let mut samples = Vec::new();
+    let mut signature = None;
+    for _ in 0..7 {
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &services);
+            let mut decisions = Vec::new();
+            for service in &services {
+                for destination in Shape::BASIC {
+                    decisions.push(journeys.board(*service, destination));
+                    decisions.push(journeys.would_board(*service, 1., destination));
+                }
+            }
+            if let Some(expected) = &signature {
+                assert_eq!(&decisions, expected);
+            } else {
+                signature = Some(decisions);
+            }
+            std::hint::black_box(journeys);
+        }
+        samples.push(start.elapsed().as_secs_f64() * 1e6 / 20.);
+    }
+    samples.sort_by(f64::total_cmp);
     println!(
-        "Dense 28-train forecast and all destination decisions: {:?}",
-        start.elapsed()
+        "36 stations, 28 trains, 84 present + 84 future decisions: {:.2} us/iteration (median of 7 samples); decisions={:?}",
+        samples[3],
+        signature.unwrap()
     );
 }
 
@@ -331,7 +406,7 @@ fn a_full_loop_without_a_known_unload_does_not_invent_seats_in_later_cycles() {
     let mut train = sample(&network, &map, 0, a, b, 1);
     train.full = true;
     train.unload_destinations[Shape::ALL.iter().position(|s| *s == Shape::Star).unwrap()] = true;
-    let journeys = Journeys::build(&network, &map, &HashSet::new(), &[train]);
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[train]);
     assert!(!journeys.earliest(b, None, 0., Shape::Square).is_finite());
     assert!(
         journeys
@@ -339,7 +414,7 @@ fn a_full_loop_without_a_known_unload_does_not_invent_seats_in_later_cycles() {
             .is_finite()
     );
     train.full = false; // A real transfer releases a seat in the next snapshot.
-    let released = Journeys::build(&network, &map, &HashSet::new(), &[train]);
+    let mut released = Journeys::build(&network, &map, &HashSet::new(), &[train]);
     assert!(released.earliest(b, None, 0., Shape::Square).is_finite());
 }
 

@@ -86,6 +86,15 @@ pub(crate) struct Journeys {
     lengths: HashMap<(usize, Entity, Entity), f32>,
     best: HashMap<(Entity, Shape), f32>,
     decisions: HashMap<(Entity, Shape), bool>,
+    search: SearchScratch,
+}
+
+/// One search workspace per snapshot, reused for all present and future choices.
+/// Train identity is part of the state because staying aboard avoids transfer risk.
+#[derive(Default)]
+struct SearchScratch {
+    frontier: BinaryHeap<Reverse<(u32, Entity, Option<Entity>)>>,
+    distances: HashMap<(Entity, Option<Entity>), f32>,
 }
 impl Journeys {
     pub fn build(
@@ -124,6 +133,7 @@ impl Journeys {
             lengths,
             best: HashMap::new(),
             decisions: HashMap::new(),
+            search: SearchScratch::default(),
         };
         journeys.refresh_services(services);
         journeys
@@ -132,9 +142,14 @@ impl Journeys {
     /// Refresh availability within the same immutable network/station snapshot.
     /// Previously solved choices must be invalidated when a seat is freed or taken.
     pub fn refresh_services(&mut self, services: &[Service]) {
-        self.rides.clear();
+        // Keep each station's allocation when only seat availability changes.
+        for rides in self.rides.values_mut() {
+            rides.clear();
+        }
         self.best.clear();
         self.decisions.clear();
+        let mut visits = HashMap::new();
+        let mut forecast: Vec<(Entity, Ride)> = Vec::new();
         for service in services {
             if !service.dwell.is_finite() {
                 continue;
@@ -154,8 +169,8 @@ impl Journeys {
             let mut departure = service.arrival() - travel_time(service.length, 0.);
             let mut length = service.length;
             let mut full = service.full;
-            let mut visits = HashMap::new();
-            let mut forecast: Vec<(Entity, Ride)> = Vec::new();
+            visits.clear();
+            forecast.clear();
             for _ in 0..=line.stops.len() * 2 + 2 {
                 if let Some((index, previous)) = visits.get(&(from, to, direction)).copied() {
                     let period = departure - previous;
@@ -215,29 +230,34 @@ impl Journeys {
                     ride.no_known_vacancy = true;
                 }
             }
-            for (from, ride) in forecast {
+            for (from, ride) in forecast.drain(..) {
                 self.rides.entry(from).or_default().push(ride);
             }
         }
     }
     fn earliest(
-        &self,
+        &mut self,
         station: Entity,
         aboard: Option<Entity>,
         ready: f32,
         destination: Shape,
     ) -> f32 {
-        let mut frontier = BinaryHeap::from([Reverse((ready.to_bits(), station, aboard))]);
-        let mut distances = HashMap::new();
+        let SearchScratch {
+            frontier,
+            distances,
+        } = &mut self.search;
+        frontier.clear();
+        distances.clear();
+        distances.insert((station, aboard), ready);
+        frontier.push(Reverse((ready.to_bits(), station, aboard)));
         while let Some(Reverse((time, station, aboard))) = frontier.pop() {
             let time = f32::from_bits(time);
             if distances
                 .get(&(station, aboard))
-                .is_some_and(|previous| *previous <= time)
+                .is_some_and(|previous| *previous < time)
             {
                 continue;
             }
-            distances.insert((station, aboard), time);
             if self.shapes.get(&station) == Some(&destination) {
                 return time;
             }
@@ -257,6 +277,9 @@ impl Journeys {
                             .get(&(ride.to, Some(ride.train)))
                             .is_none_or(|previous| arrival < *previous)
                     {
+                        // Record the provisional best on discovery, so converging
+                        // paths cannot enqueue the same state at an equal/worse cost.
+                        distances.insert((ride.to, Some(ride.train)), arrival);
                         frontier.push(Reverse((arrival.to_bits(), ride.to, Some(ride.train))));
                     }
                 }
@@ -287,7 +310,7 @@ impl Journeys {
     }
 
     /// Evaluate a prospective platform visit without polluting present-time caches.
-    pub fn would_board(&self, service: Service, ready: f32, destination: Shape) -> bool {
+    pub fn would_board(&mut self, service: Service, ready: f32, destination: Shape) -> bool {
         let best = self.earliest(service.from, None, ready, destination);
         let arrival = service.dwell + travel_time(service.length, 0.);
         let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
