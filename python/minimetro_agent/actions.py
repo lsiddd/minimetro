@@ -1,0 +1,160 @@
+"""A proposal grammar, not an alternative implementation of game validation.
+
+Rust validates every proposal. Uniform catalog sampling gives every station an
+opportunity without encoding a route strategy in the learned agent.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import random
+
+from .contracts import Action, Observation
+
+ACTION_TYPES = (
+    "wait", "set_line", "deploy_train", "recall_train", "attach_carriage",
+    "move_train", "move_carriage", "install_interchange", "choose_upgrade",
+)
+
+
+def action_key(action: Action) -> str:
+    return json.dumps(action, sort_keys=True, separators=(",", ":"))
+
+
+def catalog(observation: Observation, *, limit: int = 128, seed: int | None = None) -> list[Action]:
+    offers = observation.get("upgrade_offers") or []
+    if offers:
+        return [{"type": "choose_upgrade", "index": index} for index in range(len(offers))]
+    if observation.get("terminal"):
+        return [{"type": "wait"}]
+    stock = observation.get("stock", {})
+    stations = sorted(observation.get("stations", []), key=lambda value: value["id"])
+    station_ids = [station["id"] for station in stations]
+    rng = random.Random(int(observation.get("tick", 0)) if seed is None else seed)
+    if len(station_ids) > 64:
+        station_ids = rng.sample(station_ids, 64)
+    lines = sorted(observation.get("lines", []), key=lambda value: value["index"])
+    unlocked = stock.get("unlocked_lines", 3)
+    lines = [line for line in lines if line["index"] < unlocked]
+    if not lines:
+        lines = [{"index": index, "stops": [], "closed": False} for index in range(unlocked)]
+    trains = observation.get("trains", [])
+    groups: dict[str, list[Action]] = {}
+    seen = {}
+
+    def add(action):
+        kind = action["type"]
+        values = groups.setdefault(kind, [])
+        seen[kind] = seen.get(kind, 0) + 1
+        if len(values) < limit:
+            values.append(action)
+        else:
+            index = rng.randrange(seen[kind])
+            if index < limit:
+                values[index] = action
+
+    for line in lines:
+        index, stops = line["index"], line.get("stops", [])
+        if len(stops) < 2:
+            for first_index, first in enumerate(station_ids):
+                for second in station_ids[first_index + 1:]:
+                    add({"type": "set_line", "line": index, "stops": [first, second], "closed": False})
+        else:
+            for station in station_ids:
+                if station not in stops:
+                    offsets = list(range(len(stops) + 1))
+                    if len(offsets) > 16:
+                        offsets = rng.sample(offsets, 16)
+                    for offset in offsets:
+                        route = stops[:offset] + [station] + stops[offset:]
+                        add({"type": "set_line", "line": index, "stops": route, "closed": line.get("closed", False)})
+            if len(stops) > 2:
+                offsets = list(range(len(stops)))
+                if len(offsets) > 16:
+                    offsets = rng.sample(offsets, 16)
+                for offset in offsets:
+                    add({"type": "set_line", "line": index,
+                         "stops": stops[:offset] + stops[offset + 1:], "closed": line.get("closed", False)})
+                add({"type": "set_line", "line": index, "stops": list(stops),
+                     "closed": not line.get("closed", False)})
+            add({"type": "set_line", "line": index, "stops": list(reversed(stops)), "closed": line.get("closed", False)})
+            if stock.get("locomotives", 0) > 0:
+                add({"type": "deploy_train", "line": index})
+            if any(train.get("line") == index for train in trains):
+                add({"type": "recall_train", "line": index})
+                if stock.get("carriages", 0) > 0:
+                    add({"type": "attach_carriage", "line": index})
+            for train in trains:
+                if train.get("line") != index:
+                    add({"type": "move_train", "train": train["id"], "line": index})
+    if stock.get("interchanges", 0) > 0:
+        for station in stations:
+            if not station.get("interchange"):
+                add({"type": "install_interchange", "station": station["id"]})
+    for train in trains:
+        for carriage in range(1, train.get("carriages", 0) + 1):
+            for target in trains:
+                if target["id"] != train["id"]:
+                    add({"type": "move_carriage", "train": train["id"], "index": carriage, "target": target["id"]})
+    # Round-robin across action types avoids an O(n^3) route catalog crowding out
+    # fleet decisions. Shuffle only for proposal coverage, never by score/distance.
+    for values in groups.values():
+        rng.shuffle(values)
+    result = [{"type": "wait"}]
+    while groups and len(result) < limit:
+        for kind in list(groups):
+            values = groups[kind]
+            result.append(values.pop())
+            if not values:
+                del groups[kind]
+            if len(result) >= limit:
+                break
+    return result
+
+
+def preview(observation: Observation, action: Action) -> Observation:
+    """Update the proposal grammar for the next edit; never used to score returns."""
+    value = copy.deepcopy(observation)
+    kind = action["type"]
+    stock = value.setdefault("stock", {})
+    if kind == "set_line":
+        lines = value.setdefault("lines", [])
+        target = next((line for line in lines if line["index"] == action["line"]), None)
+        if target is None:
+            target = {"index": action["line"]}
+            lines.append(target)
+        target.update(stops=action["stops"], closed=action.get("closed", False))
+    elif kind == "deploy_train":
+        stock["locomotives"] = max(0, stock.get("locomotives", 0) - 1)
+    elif kind == "attach_carriage":
+        stock["carriages"] = max(0, stock.get("carriages", 0) - 1)
+    elif kind == "install_interchange":
+        stock["interchanges"] = max(0, stock.get("interchanges", 0) - 1)
+        for station in value.get("stations", []):
+            if station["id"] == action["station"]:
+                station["interchange"] = True
+    return value
+
+
+def action_features(observation: Observation, action: Action) -> list[float]:
+    features = [float(action["type"] == kind) for kind in ACTION_TYPES] + [0.0] * 11
+    features[9] = float(action.get("line", 0)) / 7
+    features[10] = float(action.get("closed", False))
+    stops = action.get("stops", [])
+    features[11] = len(stops) / 32
+    stations = {station["id"]: station for station in observation.get("stations", [])}
+    route = [stations[station] for station in stops if station in stations]
+    if route:
+        features[12] = route[0]["x"] / 1000
+        features[13] = route[0]["y"] / 1000
+        features[14] = route[-1]["x"] / 1000
+        features[15] = route[-1]["y"] / 1000
+        features[16] = sum(math.hypot(a["x"] - b["x"], a["y"] - b["y"])
+                           for a, b in zip(route, route[1:])) / 2000
+    target = stations.get(action.get("station"))
+    if target:
+        features[17] = len(target.get("queue", [])) / 24
+        features[18] = float(target.get("pressure", 0))
+    features[19] = float(action.get("index", 0)) / 4
+    return features

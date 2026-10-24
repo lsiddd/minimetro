@@ -1,0 +1,162 @@
+"""Evaluate the deployed timing contract while the actual engine keeps running.
+
+Unlike accelerated collection, inference time here consumes real game time.
+Only public observations cross to the single policy worker.
+"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import copy
+import math
+import time
+
+from .contracts import plan, public_observation
+from .native import NativeBatch
+from .planner import rejected
+
+
+def _decide(policy, observation, history, previous_plan, background):
+    inner = getattr(policy, "policy", policy)
+    consume = getattr(inner, "consume", None)
+    if consume:
+        for item in history:
+            if item.get("tick", 0) < observation.get("tick", 0):
+                consume(item)
+    if hasattr(policy, "last_plan"):
+        policy.last_plan = previous_plan
+    if background is not None:
+        from .service import prepare_background_belief
+        prepare_background_belief(policy, background, 0, observation, previous_plan)
+        return policy.act(observation, deterministic=True, update_belief=False)
+    return policy.act(observation, deterministic=True)
+
+
+def play_realtime_episode(policy, *, seed, decision_ticks=60, max_ticks=36000,
+                          budget_ms=200, store=None, episode=0, deterministic=True,
+                          engine_factory=NativeBatch, **_):
+    if budget_ms is None:
+        budget_ms = 200
+    if not math.isfinite(budget_ms) or budget_ms <= 0:
+        raise ValueError("realtime budget_ms must be finite and positive")
+    engine = engine_factory([seed])
+    observation = engine.observe()[0]
+    initial_tick = int(observation.get("tick", 0))
+    policy.reset()
+    if hasattr(policy, "budget_ms"):
+        policy.budget_ms = max(0, budget_ms - 10)
+    filename = f"episodes/{episode:06d}.jsonl"
+    if store:
+        store.append(filename, {"type": "episode", "schema_version": 1, "seed": seed,
+                                "map": observation.get("map", "London"),
+                                "mode": observation.get("mode", "Normal"),
+                                "evaluation_mode": "realtime"})
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-evaluation")
+    background = None
+    if hasattr(policy, "belief"):
+        from .service import BackgroundBelief
+        background = BackgroundBelief()
+    pending = None
+    source = None
+    submitted = 0.0
+    expired = False
+    last_request_tick = -decision_ticks
+    last_plan = plan()
+    history = []
+    latencies = []
+    refusals = timeouts = stale = decisions = planning_ticks = 0
+    peak_queue = 0
+    started = previous_wall = last_sensor = time.perf_counter()
+    accumulator = 0.0
+    try:
+        while not observation.get("terminal") and int(observation.get("tick", 0)) - initial_tick < max_ticks:
+            now = time.perf_counter()
+            elapsed_wall = now - previous_wall
+            previous_wall = now
+            if observation.get("upgrade_offers"):
+                # This pause belongs to the game's rules. Never catch its wall
+                # time up as transport ticks after the choice is accepted.
+                accumulator = 0.0
+            else:
+                accumulator += elapsed_wall
+                remaining = max_ticks - (int(observation.get("tick", 0)) - initial_tick)
+                ticks = min(int(accumulator * 60), remaining, 256)
+                if ticks:
+                    result = engine.step([plan()], ticks)
+                    observation = result["observations"][0]
+                    accumulator = max(0.0, accumulator - ticks / 60)
+                    if observation.get("upgrade_offers"):
+                        accumulator = 0.0
+            peak_queue = max(peak_queue, max((len(station.get("queue", []))
+                                            for station in observation.get("stations", [])), default=0))
+            if now - last_sensor >= 0.1:
+                history.append(public_observation(observation))
+                history = history[-32:]
+                last_sensor = now
+            if pending is not None and now - submitted > budget_ms / 1000 and not expired:
+                expired = True
+                timeouts += 1
+            if pending is not None and pending.done():
+                latency = (time.perf_counter() - submitted) * 1000
+                decision = pending.result()
+                latencies.append(latency)
+                decisions += 1
+                planning_ticks += decision.diagnostics.get("simulated_ticks", 0)
+                actual_plan = plan()
+                reason = None
+                outcome = {"accepted": False, "applied": 0, "reason": "expired"}
+                if expired or latency > budget_ms:
+                    reason = "deadline"
+                elif source.get("revision") != observation.get("revision"):
+                    stale += 1
+                    reason = "structural_revision"
+                else:
+                    actual_plan = decision.plan
+                    committed = engine.step([actual_plan], 0)
+                    outcome = committed["outcomes"][0]
+                    observation = committed["observations"][0]
+                    refusals += int(rejected(outcome))
+                last_plan = actual_plan if outcome.get("accepted") else plan()
+                if store:
+                    store.append(filename, {"type": "decision", "tick": observation["tick"],
+                                            "observation_tick": source["tick"], "plan": actual_plan,
+                                            "observation": source, "outcomes": outcome,
+                                            "diagnostics": {**decision.diagnostics, "response_ms": latency,
+                                                            "discard_reason": reason}})
+                pending = None
+            tick = int(observation.get("tick", 0))
+            due = tick - last_request_tick >= decision_ticks or bool(observation.get("upgrade_offers"))
+            if pending is None and due and not observation.get("terminal"):
+                source = public_observation(observation)
+                pending = pool.submit(_decide, policy, source, copy.deepcopy(history), copy.deepcopy(last_plan), background)
+                submitted = time.perf_counter()
+                expired = False
+                last_request_tick = tick
+                history.clear()
+                last_plan = plan()
+            # A short cooperative wait limits CPU spin; transport/physics are
+            # still advanced by the elapsed wall time on the following pass.
+            time.sleep(0.001)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+        if background is not None:
+            background.close()
+    elapsed = time.perf_counter() - started
+    ordered = sorted(latencies)
+    def percentile(fraction):
+        return ordered[min(len(ordered) - 1, int(fraction * (len(ordered) - 1)))] if ordered else 0.0
+    terminal = bool(observation.get("terminal"))
+    metrics = {"episode": episode, "seed": seed, "score": float(observation.get("score", 0)),
+               "tick": int(observation.get("tick", 0)), "ticks": int(observation.get("tick", 0)) - initial_tick,
+               "elapsed_seconds": float(observation.get("elapsed_seconds", 0)), "terminal": terminal,
+               "truncated": not terminal, "decisions": decisions, "rejected_decisions": refusals,
+               "deadline_misses": timeouts, "stale_decisions": stale, "max_queue": peak_queue,
+               "wall_seconds": elapsed, "decision_ms_p50": percentile(0.5),
+               "decision_ms_p95": percentile(0.95), "planning_ticks": planning_ticks,
+               "pending_at_end": pending is not None,
+               "environment_ticks_per_second": (int(observation.get("tick", 0)) - initial_tick) / max(elapsed, 1e-9),
+               "evaluation_mode": "realtime", "budget_ms": budget_ms}
+    metrics["scope"] = "wall_clock_headless_with_deployed_belief_scheduling_without_graphics_or_socket_io"
+    if store:
+        store.append(filename, {"type": "result", **metrics})
+        store.append("metrics.jsonl", metrics)
+    return metrics, []

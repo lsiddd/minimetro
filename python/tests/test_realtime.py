@@ -1,0 +1,129 @@
+from concurrent.futures import Future
+
+from minimetro_agent.contracts import Decision, plan
+from minimetro_agent import realtime
+
+
+class Clock:
+    now = 0.0
+
+    def perf_counter(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class Engine:
+    instances = []
+    change_revision = False
+
+    def __init__(self, seeds):
+        self.tick = 0
+        self.commits = []
+        self.instances.append(self)
+
+    def observe(self):
+        return [{"schema_version": 1, "tick": self.tick,
+                 "elapsed_seconds": self.tick / 60, "score": 0,
+                 "revision": 2 if self.change_revision and self.tick else 1,
+                 "terminal": False, "upgrade_offers": [], "stations": [],
+                 "trains": [], "lines": [], "stock": {}}]
+
+    def step(self, plans, n_ticks):
+        if n_ticks == 0:
+            self.commits.append((self.tick, plans[0]))
+        self.tick += n_ticks
+        return {"observations": self.observe(), "executed_ticks": [n_ticks],
+                "outcomes": [{"accepted": True, "applied": 1, "reason": None}]}
+
+
+class Policy:
+    def reset(self):
+        pass
+
+    def act(self, observation, *, deterministic=False):
+        return Decision(plan())
+
+
+def setup_clock(monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(realtime.time, "perf_counter", clock.perf_counter)
+    monkeypatch.setattr(realtime.time, "sleep", clock.sleep)
+    Engine.instances = []
+    Engine.change_revision = False
+    return clock
+
+
+def test_pending_inference_does_not_stop_transport_or_hide_deadline(monkeypatch):
+    setup_clock(monkeypatch)
+
+    class PendingPool:
+        def __init__(self, **kwargs):
+            pass
+
+        def submit(self, *args):
+            return Future()
+
+        def shutdown(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", PendingPool)
+    metrics, _ = realtime.play_realtime_episode(Policy(), seed=1, max_ticks=6,
+                                               budget_ms=20, engine_factory=Engine)
+    assert metrics["ticks"] == 6
+    assert metrics["deadline_misses"] == 1
+    assert metrics["pending_at_end"]
+    assert not Engine.instances[0].commits
+
+
+def test_current_completed_response_is_applied_at_its_actual_tick(monkeypatch):
+    setup_clock(monkeypatch)
+
+    class ImmediatePool:
+        def __init__(self, **kwargs):
+            pass
+
+        def submit(self, function, *args):
+            future = Future()
+            future.set_result(function(*args))
+            return future
+
+        def shutdown(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", ImmediatePool)
+    metrics, _ = realtime.play_realtime_episode(Policy(), seed=1, max_ticks=6,
+                                               budget_ms=200, engine_factory=Engine)
+    assert metrics["decisions"] == 1
+    assert metrics["ticks"] == 6
+    assert metrics["deadline_misses"] == 0
+    assert Engine.instances[0].commits == [(0, plan())]
+
+
+def test_geometry_changed_during_inference_discards_the_response(monkeypatch):
+    clock = setup_clock(monkeypatch)
+    Engine.change_revision = True
+
+    class DelayedFuture:
+        def done(self):
+            return clock.now >= 0.03
+
+        def result(self):
+            return Decision(plan())
+
+    class DelayedPool:
+        def __init__(self, **kwargs):
+            pass
+
+        def submit(self, *args):
+            return DelayedFuture()
+
+        def shutdown(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", DelayedPool)
+    metrics, _ = realtime.play_realtime_episode(Policy(), seed=1, max_ticks=6,
+                                               budget_ms=200, engine_factory=Engine)
+    assert metrics["stale_decisions"] == 1
+    assert not Engine.instances[0].commits

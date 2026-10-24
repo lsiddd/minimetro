@@ -5,3 +5,11 @@
 
 /artifacts/
 __pycache__/
+/.venv/
+/.pytest_cache/
+/runs/
+/bindings/python/target/
+*.egg-info/
+*.so
+*.pyd
+*.whl
