@@ -72,13 +72,9 @@ impl Routing {
                 }
                 for (neighbor, edge) in reverse_edges.get(&station).into_iter().flatten() {
                     let next = cost + edge;
-                    if next
-                        < distances
-                            .get(&(*neighbor, shape))
-                            .copied()
-                            .unwrap_or(f32::INFINITY)
-                    {
-                        distances.insert((*neighbor, shape), next);
+                    let previous = distances.entry((*neighbor, shape)).or_insert(f32::INFINITY);
+                    if next < *previous {
+                        *previous = next;
                         frontier.push(Reverse((next.to_bits(), *neighbor)));
                     }
                 }

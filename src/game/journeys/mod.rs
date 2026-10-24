@@ -248,16 +248,16 @@ impl Journeys {
         } = &mut self.search;
         frontier.clear();
         distances.clear();
-        distances.insert((station, aboard), ready);
         frontier.push(Reverse((ready.to_bits(), station, aboard)));
         while let Some(Reverse((time, station, aboard))) = frontier.pop() {
             let time = f32::from_bits(time);
             if distances
                 .get(&(station, aboard))
-                .is_some_and(|previous| *previous < time)
+                .is_some_and(|previous| *previous <= time)
             {
                 continue;
             }
+            distances.insert((station, aboard), time);
             if self.shapes.get(&station) == Some(&destination) {
                 return time;
             }
@@ -277,9 +277,6 @@ impl Journeys {
                             .get(&(ride.to, Some(ride.train)))
                             .is_none_or(|previous| arrival < *previous)
                     {
-                        // Record the provisional best on discovery, so converging
-                        // paths cannot enqueue the same state at an equal/worse cost.
-                        distances.insert((ride.to, Some(ride.train)), arrival);
                         frontier.push(Reverse((arrival.to_bits(), ride.to, Some(ride.train))));
                     }
                 }

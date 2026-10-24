@@ -162,7 +162,7 @@ fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
 }
 
 #[test]
-fn converging_rides_replace_provisional_costs_and_searches_do_not_leak_state() {
+fn converging_rides_choose_the_earliest_arrival_and_searches_do_not_leak_state() {
     let [a, b, c, d] = ids();
     let train = Entity::from_bits(100);
     let ride = |to, departure, travel| Ride {
