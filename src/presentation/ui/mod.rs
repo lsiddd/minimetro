@@ -51,6 +51,7 @@ impl Plugin for GameUiPlugin {
                     layout_ui,
                     city_preview::animate,
                     update_text,
+                    update_agent,
                     buttons,
                     fade_text,
                 )
@@ -59,5 +60,19 @@ impl Plugin for GameUiPlugin {
                     .after(crate::game::statistics::StatisticsSet)
                     .before(MapInputSet),
             );
+    }
+}
+
+fn update_agent(
+    status: Option<Res<crate::application::agent_runtime::AgentStatus>>,
+    mut labels: Query<&mut Text2d, With<AgentLabel>>,
+) {
+    let value = status
+        .as_ref()
+        .map_or_else(String::new, |status| status.label());
+    for mut text in &mut labels {
+        if text.0 != value {
+            text.0.clone_from(&value);
+        }
     }
 }

@@ -40,6 +40,14 @@ pub(super) fn draw(
         );
     }
     hud::draw(p, assets, *state.get() == GameState::Paused, modes.active);
+    let agent = label(
+        p,
+        "",
+        14.0,
+        INK,
+        LayoutAnchor::TopLeft(Vec2::new(330., -95.)),
+    );
+    p.commands().entity(agent).insert(AgentLabel);
     let hint = label(
         p,
         "",

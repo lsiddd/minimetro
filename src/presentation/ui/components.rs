@@ -33,6 +33,8 @@ pub(super) enum DynamicText {
 }
 #[derive(Component)]
 pub(super) struct ClockHand;
+#[derive(Component)]
+pub(super) struct AgentLabel;
 pub(super) fn label(
     parent: &mut ChildSpawnerCommands,
     text: impl Into<String>,

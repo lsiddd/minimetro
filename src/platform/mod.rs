@@ -1,4 +1,5 @@
 //! Desktop devices and persistent storage.
+pub mod agent;
 pub mod audio;
 pub(crate) mod exports;
 pub mod focus;

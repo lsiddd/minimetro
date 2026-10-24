@@ -12,7 +12,7 @@ class Case:
 
 
 def cases(profile):
-    selected = [Case("smoke", "smoke"), Case("vehicle_drag", "vehicle_drag_smoke"),
+    selected = [Case("smoke", "smoke"), Case("agent", "agent_smoke"), Case("vehicle_drag", "vehicle_drag_smoke"),
                 Case("weekly", "weekly_smoke"),
                 Case("resume-write", "resume_smoke", ("write",), "resume"),
                 Case("resume-read", "resume_smoke", ("read",), "resume")]

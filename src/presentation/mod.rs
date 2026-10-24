@@ -1,4 +1,5 @@
 //! Input, camera and audiovisual presentation.
+pub mod agent;
 pub mod appearance;
 pub mod audio;
 pub mod bypass;
@@ -26,6 +27,7 @@ pub struct PresentationPlugin;
 impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
+            agent::AgentControlsPlugin,
             interaction::InteractionPlugin,
             keyboard::KeyboardActionsPlugin,
             terrain_rendering::TerrainRenderingPlugin,
