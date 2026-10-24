@@ -31,6 +31,7 @@ def cases(profile):
             Case("journey-overflow", "journey_smoke", ("--overflow",)),
             Case("lifecycle-small", "lifecycle_smoke", ("--small",)),
             Case("maps-compact", "maps_smoke", ("--compact",)),
+            Case("maps-catalogue", "maps_smoke", ("--catalogue",)),
             Case("palette-paris", "palette_smoke", ("--paris",)),
             Case("palette-london", "palette_smoke", ("--london",)),
             Case("statistics-small", "statistics_smoke", ("--small",)),

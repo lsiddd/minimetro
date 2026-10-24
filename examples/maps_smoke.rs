@@ -4,6 +4,8 @@ mod artifacts;
 #[macro_use]
 #[path = "support/scenario.rs"]
 mod scenario;
+#[path = "support/map_catalogue.rs"]
+mod map_catalogue;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -40,6 +42,10 @@ fn scenario(world: &mut World) {
 
 fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     scenario::focus(world);
+    if std::env::args().any(|arg| arg == "--catalogue") {
+        map_catalogue::advance(world, flow);
+        return;
+    }
     let stage = flow.step(&[
         "resize viewport if requested",
         "select London",

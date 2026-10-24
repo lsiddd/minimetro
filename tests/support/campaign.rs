@@ -265,13 +265,12 @@ pub fn assert_invariants(world: &mut World) {
         fleet.carriages - carriages - held.carriages
     );
     if world.resource::<ModeSelection>().active != GameMode::Creative {
-        assert!(
-            usage
-                .line_load
-                .0
-                .iter()
-                .all(|n| *n <= mini_metro::game::allocation::MAX_TRAINS_PER_LINE)
-        );
+        let limit = world
+            .resource::<mini_metro::game::maps::MapSelection>()
+            .active
+            .rules()
+            .trains_per_line();
+        assert!(usage.line_load.0.iter().all(|n| *n <= limit));
     }
     let installed = world.query::<&Interchange>().iter(world).count();
     assert!(installed <= world.resource::<InterchangeStock>().total);
