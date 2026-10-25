@@ -136,11 +136,24 @@ def preserve_selection(key, options, *, latest=False):
     return removed
 
 
-def draw_curves(metrics, learning):
+def draw_curves(metrics, learning, validation=()):
     if metrics:
         figure = go.Figure()
         figure.add_trace(go.Scatter(x=[row.get("episode", index) + 1 for index, row in enumerate(metrics)],
-                                   y=[row.get("score", 0) for row in metrics], name="Passageiros", mode="lines+markers"))
+                                   y=[row.get("score", 0) for row in metrics], name="Passageiros", mode="lines",
+                                   line={"width": 1, "color": "#a8bfdb"}))
+        window = 20
+        scores = [row.get("score", 0) for row in metrics]
+        figure.add_trace(go.Scatter(x=[row.get("episode", index) + 1 for index, row in enumerate(metrics)],
+                                   y=[sum(scores[max(0, i - window + 1):i + 1]) / min(i + 1, window)
+                                      for i in range(len(scores))],
+                                   name="Média móvel (20 episódios)", line={"width": 3}))
+        evaluated = [row for row in validation if row.get("mean_score") is not None]
+        if evaluated:
+            figure.add_trace(go.Scatter(x=[row["episode"] + 1 for row in evaluated],
+                                       y=[row["mean_score"] for row in evaluated],
+                                       error_y={"type": "data", "array": [row["score_std"] for row in evaluated]},
+                                       name="Avaliação nas mesmas seeds (média ± desvio)", mode="lines+markers"))
         figure.update_layout(xaxis_title="Episódio", yaxis_title="Passageiros entregues", height=330,
                              uirevision="learning")
         st.plotly_chart(figure, width="stretch", key="score_curve")
@@ -281,7 +294,7 @@ def render_dashboard(root):
                   f"{sum(row.get('score', 0) for row in metrics) / max(1, len(metrics)):.1f}")
     third.metric("Ticks simulados (recentes)", f"{sum(row.get('ticks', 0) for row in metrics):,}")
     fourth.metric("Estado", state_label(run, progress))
-    phase = {"collecting": "Coletando partidas", "optimizing": "Atualizando o modelo",
+    phase = {"collecting": "Coletando partidas", "optimizing": "Atualizando o modelo", "validating": "Avaliando o modelo",
              "checkpointing": "Gravando checkpoint", "stopping": "Finalizando o trabalho em andamento",
              "stopped": "Parada concluída", "completed": "Treino concluído", "failed": "Treino falhou"}.get(progress.get("phase"))
     current = progress.get("current_episodes") or []
@@ -298,7 +311,12 @@ def render_dashboard(root):
                     horizontal=True, key="dashboard_view")
     if view == "Aprendizado":
         learning, learning_clipped = recent_rows(run["directory"] / "learning.jsonl", LEARNING_LIMIT)
-        draw_curves(metrics, learning)
+        validation, _ = recent_rows(run["directory"] / "validation.jsonl", LEARNING_LIMIT)
+        best = run.get("best_validation")
+        if best:
+            st.caption(f"Melhor avaliação: {best['mean_score']:.1f} passageiros/partida · "
+                       f"episódio {best['completed_episodes']} · modelo preservado em best.pt")
+        draw_curves(metrics, learning, validation)
         if learning_clipped:
             st.caption(f"Tabela limitada às últimas {len(learning)} atualizações do modelo.")
     elif view == "Decisões e replay":

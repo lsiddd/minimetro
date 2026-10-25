@@ -24,7 +24,7 @@ use mini_metro::{
 #[derive(Resource, Default)]
 struct Scenario {
     initial: Vec<Entity>,
-    frozen: (usize, f32),
+    frozen: (usize, f64),
     captures: usize,
     previous: Vec<(Entity, Shape, Vec2)>,
     replacement: Option<(Entity, Shape)>,

@@ -31,7 +31,7 @@ use std::{path::PathBuf, time::Duration};
 #[derive(Resource, Default)]
 struct Scenario {
     captures: usize,
-    loaded_clock: f32,
+    loaded_clock: f64,
 }
 fn main() {
     let directory = PathBuf::from(

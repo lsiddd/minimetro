@@ -15,8 +15,10 @@ from .native import NativeBatch
 from .planner import rejected
 
 
-def _decide(policy, observation, history, previous_plan, background):
+def _decide(policy, observation, history, previous_plan, background, deterministic=True):
     inner = getattr(policy, "policy", policy)
+    if hasattr(inner, "confirm_previous"):
+        inner.confirm_previous(observation, previous_plan)
     consume = getattr(inner, "consume", None)
     if consume:
         for item in history:
@@ -27,8 +29,8 @@ def _decide(policy, observation, history, previous_plan, background):
     if background is not None:
         from .service import prepare_background_belief
         prepare_background_belief(policy, background, 0, observation, previous_plan)
-        return policy.act(observation, deterministic=True, update_belief=False)
-    return policy.act(observation, deterministic=True)
+        return policy.act(observation, deterministic=deterministic, update_belief=False)
+    return policy.act(observation, deterministic=deterministic)
 
 
 def play_realtime_episode(policy, *, seed, decision_ticks=60, max_ticks=36000,
@@ -127,7 +129,8 @@ def play_realtime_episode(policy, *, seed, decision_ticks=60, max_ticks=36000,
             due = tick - last_request_tick >= decision_ticks or bool(observation.get("upgrade_offers"))
             if pending is None and due and not observation.get("terminal"):
                 source = public_observation(observation)
-                pending = pool.submit(_decide, policy, source, copy.deepcopy(history), copy.deepcopy(last_plan), background)
+                pending = pool.submit(_decide, policy, source, copy.deepcopy(history), copy.deepcopy(last_plan), background,
+                                      deterministic)
                 submitted = time.perf_counter()
                 expired = False
                 last_request_tick = tick
@@ -137,9 +140,13 @@ def play_realtime_episode(policy, *, seed, decision_ticks=60, max_ticks=36000,
             # still advanced by the elapsed wall time on the following pass.
             time.sleep(0.001)
     finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        # A running future can still mutate this policy's recurrent state. The
+        # evaluator reuses it for the next seed, so reset must await its owner.
+        pool.shutdown(wait=True, cancel_futures=True)
         if background is not None:
             background.close()
+        if hasattr(engine, "close"):
+            engine.close()
     elapsed = time.perf_counter() - started
     ordered = sorted(latencies)
     def percentile(fraction):

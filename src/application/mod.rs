@@ -5,6 +5,7 @@ pub mod audio;
 pub mod composition;
 pub mod guide;
 pub mod media;
+pub mod passenger_view;
 pub mod session;
 pub mod settings;
 pub mod statistics;

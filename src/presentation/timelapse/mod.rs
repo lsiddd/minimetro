@@ -21,7 +21,7 @@ use std::{path::PathBuf, sync::Arc};
 
 struct Capture {
     id: u64,
-    elapsed: f32,
+    elapsed: f64,
     warmup: u8,
     started: f64,
     final_frame: bool,

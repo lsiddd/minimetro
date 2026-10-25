@@ -29,7 +29,7 @@ use mini_metro::{
 #[derive(Resource, Default)]
 struct Scenario {
     stations: Vec<Entity>,
-    frozen: f32,
+    frozen: f64,
     history_count: usize,
 }
 fn main() {

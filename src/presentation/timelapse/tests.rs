@@ -63,7 +63,7 @@ fn saved_history_keeps_pixels_elapsed_times_and_future_capture_cadence() {
     let broken = text.replace("next_at:36.5", "next_at:NaN");
     assert!(ron::from_str::<History>(&broken).is_err());
 }
-fn sample(elapsed: f32, color: u8) -> Sample {
+fn sample(elapsed: f64, color: u8) -> Sample {
     Sample {
         elapsed,
         frame: Arc::new(gif::Frame::from_palette_pixels(
@@ -79,10 +79,10 @@ fn sample(elapsed: f32, color: u8) -> Sample {
 fn long_histories_remain_bounded_and_keep_the_first_and_latest_maps_in_order() {
     let mut history = History::default();
     for index in 0..1000 {
-        history.push(sample(index as f32 * 12., (index % 2) as u8));
+        history.push(sample(index as f64 * 12., (index % 2) as u8));
         assert!(history.samples.len() <= MAX_FRAMES);
         assert_eq!(history.samples.first().unwrap().elapsed, 0.);
-        assert_eq!(history.samples.last().unwrap().elapsed, index as f32 * 12.);
+        assert_eq!(history.samples.last().unwrap().elapsed, index as f64 * 12.);
         assert!(
             history
                 .samples

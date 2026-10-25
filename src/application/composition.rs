@@ -53,6 +53,13 @@ pub fn build_headless_app() -> App {
         GamePlugin,
         ApplicationPlugin,
     ));
+    // Fixed simulation phases are ordered and short. Scheduling them on a pool
+    // costs more than executing them locally; independent headless worlds can
+    // still run concurrently in their owning threads. Desktop keeps its normal
+    // executor and no process-wide task pool is reconfigured here.
+    app.edit_schedule(FixedUpdate, |schedule| {
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::default());
+    });
     app
 }
 

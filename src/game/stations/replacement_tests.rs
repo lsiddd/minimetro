@@ -141,7 +141,7 @@ fn live_replacement_preserves_routes_upgrades_queues_and_moving_riders() {
                 generator.growth = GrowthScheduler::with_patterns(1, PATTERNS, 0);
                 generator
                     .growth
-                    .tick(f64::from(crate::game::state::DAY_SECONDS) - 1. / 120.);
+                    .tick(crate::game::state::DAY_SECONDS - 1. / 120.);
             }
             app.update();
             let world = app.world_mut();

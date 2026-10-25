@@ -30,7 +30,7 @@ use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
     origin: Option<Entity>,
-    paused_clock: f32,
+    paused_clock: f64,
     paused_pressure: f32,
     captures: usize,
     behind_clock: Option<Entity>,

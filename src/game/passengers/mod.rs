@@ -97,7 +97,7 @@ pub struct PassengerDemand {
     random: Random,
     #[serde(with = "crate::game::serialization::demand_clocks")]
     pub(crate) clocks: HashMap<(Entity, Shape), f32>,
-    elapsed: f32,
+    elapsed: f64,
 }
 impl PassengerDemand {
     pub(crate) fn save_valid(&self) -> bool {
@@ -108,7 +108,7 @@ impl PassengerDemand {
     /// Approximate public-only scenario prior; no live latent state is copied.
     pub(crate) fn public_scenario_prior(seed: u64, elapsed: f32) -> Self {
         let mut demand = Self::seeded(seed);
-        demand.elapsed = elapsed.max(0.);
+        demand.elapsed = f64::from(elapsed.max(0.));
         demand
     }
     pub fn seeded(seed: u64) -> Self {

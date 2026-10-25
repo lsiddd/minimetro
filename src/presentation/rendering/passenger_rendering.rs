@@ -1,5 +1,6 @@
 //! Destination glyphs retain their entities when neighbouring passenger slots change.
 use super::{TrainUnit, VectorAssets};
+use crate::application::passenger_view::{QUEUE_GLYPH_LIMIT, queue_glyph_position, queue_overflow};
 use crate::game::{
     passengers::{Onboard, StationQueue},
     stations::Shape,
@@ -15,12 +16,34 @@ pub(super) struct Reveal {
     elapsed: f32,
     size: f32,
 }
-type Glyphs<'w, 's> = Query<'w, 's, (Entity, &'static PassengerVisual, &'static mut Transform)>;
+#[derive(Component)]
+pub(super) struct PassengerCount {
+    slot: usize,
+    count: usize,
+}
+type Glyphs<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static PassengerVisual, &'static mut Transform),
+    Without<PassengerCount>,
+>;
+type Counts<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut PassengerCount,
+        &'static mut Text2d,
+        &'static mut Transform,
+    ),
+    Without<PassengerVisual>,
+>;
 #[derive(Clone, Copy)]
 struct Slot {
     index: usize,
     destination: Shape,
     position: Vec3,
+    count: Option<usize>,
 }
 struct Style<'a> {
     assets: &'a VectorAssets,
@@ -30,6 +53,7 @@ struct Style<'a> {
 fn sync(
     commands: &mut Commands,
     glyphs: &mut Glyphs,
+    labels: &mut Counts,
     children: &Query<&Children>,
     host: Entity,
     slots: &[Slot],
@@ -38,9 +62,20 @@ fn sync(
     // Slots are contiguous. Index the host's own children once instead of
     // scanning every glyph in the city and searching the queue for each one.
     let mut retained = vec![None; slots.len()];
+    let mut retained_labels = vec![None; slots.len()];
     if let Ok(children) = children.get(host) {
         for child in children.iter() {
             let Ok((entity, glyph, _)) = glyphs.get(child) else {
+                if let Ok((entity, label, _, _)) = labels.get(child) {
+                    if slots
+                        .get(label.slot)
+                        .is_some_and(|slot| slot.count.is_some())
+                    {
+                        retained_labels[label.slot] = Some(entity);
+                    } else {
+                        commands.entity(entity).despawn();
+                    }
+                }
                 continue;
             };
             if slots
@@ -54,6 +89,34 @@ fn sync(
         }
     }
     for slot in slots {
+        if let Some(count) = slot.count {
+            let position = slot.position + Vec3::new(12., 0., 0.01);
+            if let Some(entity) = retained_labels[slot.index] {
+                let (_, mut label, mut text, mut transform) = labels.get_mut(entity).unwrap();
+                if label.count != count {
+                    label.count = count;
+                    text.0 = count.to_string();
+                }
+                if transform.translation != position {
+                    transform.translation = position;
+                }
+            } else {
+                commands.entity(host).with_children(|parent| {
+                    parent.spawn((
+                        PassengerCount {
+                            slot: slot.index,
+                            count,
+                        },
+                        Text2d::new(count.to_string()),
+                        TextFont::from_font_size(12.)
+                            .with_font(style.assets.queue_count_font.clone()),
+                        TextColor(Color::srgb(0.19, 0.21, 0.23)),
+                        bevy::sprite::Anchor::CENTER_LEFT,
+                        Transform::from_translation(position),
+                    ));
+                });
+            }
+        }
         if let Some(entity) = retained[slot.index] {
             let (_, _, mut transform) = glyphs.get_mut(entity).unwrap();
             if transform.translation != slot.position {
@@ -88,10 +151,11 @@ pub(super) fn draw_passengers(
         Option<Ref<crate::game::interchanges::Interchange>>,
     )>,
     trains: Query<(Entity, Ref<Onboard>)>,
-    mut previous: Glyphs,
+    visuals: (Glyphs, Counts),
     units: Query<(Entity, &TrainUnit)>,
     children: Query<&Children>,
 ) {
+    let (mut previous, mut labels) = visuals;
     for (host, queue, facility) in &queues {
         if !queue.is_changed()
             && !facility
@@ -103,20 +167,28 @@ pub(super) fn draw_passengers(
         let slots = queue
             .passengers
             .iter()
+            .take(QUEUE_GLYPH_LIMIT)
             .enumerate()
             .map(|(index, passenger)| Slot {
                 index,
                 destination: passenger.destination,
-                position: Vec3::new(
-                    (if facility.is_some() { 32. } else { 24. }) + (index % 6) as f32 * 16.,
-                    8. - (index / 6) as f32 * 16.,
-                    0.3,
-                ),
+                position: queue_glyph_position(index, facility.is_some()).extend(0.3),
+                count: None,
             })
             .collect::<Vec<_>>();
+        let mut slots = slots;
+        for count in queue_overflow(&queue, facility.is_some()) {
+            slots.push(Slot {
+                index: slots.len(),
+                destination: count.destination,
+                position: count.position.extend(0.3),
+                count: Some(count.count),
+            });
+        }
         sync(
             &mut commands,
             &mut previous,
+            &mut labels,
             &children,
             host,
             &slots,
@@ -141,6 +213,7 @@ pub(super) fn draw_passengers(
                 .map(|(index, passenger)| Slot {
                     index,
                     destination: passenger.destination,
+                    count: None,
                     position: Vec3::new(
                         -7. + (index % 3) as f32 * 5.,
                         if index < 3 { 2.3 } else { -2.3 },
@@ -151,6 +224,7 @@ pub(super) fn draw_passengers(
             sync(
                 &mut commands,
                 &mut previous,
+                &mut labels,
                 &children,
                 unit_entity,
                 &slots,
@@ -248,6 +322,15 @@ mod tests {
             .id();
         app.update();
         let before = glyphs(app.world_mut(), station);
+        assert_eq!(before.len(), QUEUE_GLYPH_LIMIT + 1);
+        assert_eq!(
+            app.world_mut()
+                .query::<&PassengerCount>()
+                .single(app.world())
+                .unwrap()
+                .count,
+            4096 - QUEUE_GLYPH_LIMIT
+        );
         let other_before = glyphs(app.world_mut(), other);
         let started = std::time::Instant::now();
         for destination in [Shape::Star, Shape::Triangle, Shape::Circle, Shape::Square] {
@@ -265,6 +348,66 @@ mod tests {
         assert_eq!(after[0].2, Shape::Square);
         assert_eq!(glyphs(app.world_mut(), other), other_before);
         assert!(app.world().get_entity(decoration).is_ok());
+        assert_eq!(
+            app.world()
+                .get::<StationQueue>(station)
+                .unwrap()
+                .passengers
+                .len(),
+            4096
+        );
+    }
+
+    #[test]
+    fn overflowing_queues_show_all_destination_counts_and_remove_them_after_relief() {
+        let mut app = App::new();
+        app.add_plugins(crate::test_support::minimal_plugins())
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<crate::presentation::palette::LineMaterials>()
+            .add_systems(Startup, super::super::setup_assets)
+            .add_systems(PostUpdate, draw_passengers);
+        let station = app
+            .world_mut()
+            .spawn(StationQueue {
+                passengers: std::iter::repeat_n(Passenger::new(Shape::Square), QUEUE_GLYPH_LIMIT)
+                    .chain(Shape::ALL.into_iter().map(Passenger::new))
+                    .collect(),
+                ..default()
+            })
+            .id();
+        app.update();
+        assert_eq!(
+            glyphs(app.world_mut(), station).len(),
+            QUEUE_GLYPH_LIMIT + Shape::ALL.len()
+        );
+        assert_eq!(
+            app.world_mut()
+                .query::<&PassengerCount>()
+                .iter(app.world())
+                .count(),
+            Shape::ALL.len()
+        );
+        assert!(
+            app.world_mut()
+                .query::<&Text2d>()
+                .iter(app.world())
+                .all(|text| text.0 == "1")
+        );
+        app.world_mut()
+            .get_mut::<StationQueue>(station)
+            .unwrap()
+            .passengers
+            .truncate(QUEUE_GLYPH_LIMIT);
+        app.update();
+        assert_eq!(glyphs(app.world_mut(), station).len(), QUEUE_GLYPH_LIMIT);
+        assert_eq!(
+            app.world_mut()
+                .query::<&PassengerCount>()
+                .iter(app.world())
+                .count(),
+            0
+        );
     }
     #[test]
     fn impatient_queue_symbols_freeze_in_pause_and_photo_and_settle_after_relief() {

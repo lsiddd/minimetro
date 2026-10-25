@@ -17,7 +17,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 struct Score {
     state: Option<GameState>,
     delivered: u64,
-    clock: f32,
+    clock: f64,
     beat: u64,
     cooldowns: [f64; 7],
 }

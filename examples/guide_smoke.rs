@@ -17,7 +17,7 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frozen: f32,
+    frozen: f64,
 }
 fn main() {
     mini_metro::build_app()

@@ -1,9 +1,12 @@
-"""On-policy Monte Carlo warm-up and counterfactual policy distillation."""
+"""Recurrent policy/value learning and counterfactual policy distillation."""
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
+import hashlib
+import io
+import math
 import os
 from pathlib import Path
 import random
@@ -19,8 +22,10 @@ import torch
 
 from .actions import action_key, catalog, preview
 from .episodes import play_batch, play_episode
-from .model import ModelConfig, NeuralPolicy, ObjectPolicyValue, model_payload
-from .planner import PlannerConfig, SampledPlanner
+from .model import ModelConfig, NeuralPolicy, ObjectPolicyValue, build_model, model_payload
+from .native import default_worker_count
+from .planner import PlannerConfig, SampledPlanner, continuation_value_valid
+from .ppo import fit_batch, teacher_sample_count
 from .runs import RunStore, atomic_json, atomic_jsonl, read_jsonl, utc_now
 
 
@@ -33,24 +38,74 @@ class TrainConfig:
     max_ticks: int = 36000
     learning_rate: float = 0.0003
     warmup_episodes: int = 10
-    search: bool = True
+    search: bool = False
     search_every: int = 8
     teacher_limit: int = 3
     width: int = 64
+    graph_layers: int = 2
     threads: int = 1
-    workers: int = 2
-    validation_every: int = 10
+    workers: int = field(default_factory=lambda: 4 * default_worker_count())
+    simulation_workers: int = field(default_factory=default_worker_count)
+    scenario_workers: int = field(default_factory=default_worker_count)
+    validation_every: int = 32
     checkpoint_retention: int = 5
     episode_retention: int = 100
+    algorithm: str = "ppo"
+    ppo_epochs: int = 4
+    sequence_length: int = 32
+    minibatch_size: int = 128
+    burn_in: int = 8
+    gamma: float = 1.0
+    gae_lambda: float = 0.97
+    clip_ratio: float = 0.2
+    target_kl: float = 0.02
+    value_coefficient: float = 0.5
+    entropy_coefficient: float = 0.005
+    teacher_coefficient: float = 0.1
+    initial_checkpoint: str | None = None
+    replay_capacity: int = 128
+    replay_sources: list[str] = field(default_factory=list)
+    auxiliary_updates: int = 2
+    auxiliary_batch_size: int = 16
+    prediction_coefficient: float = 0.1
+    teacher_budget_ticks: int = 180000
+    teacher_candidates: int = 6
+    teacher_particles: int = 4
+    reanalysis_roots: int = 1
+    validation_episodes: int = 8
+    validation_mode: str = "stochastic"
 
     def __post_init__(self):
         if not self.forever and self.episodes < 1:
             raise ValueError("episodes must be positive for a finite training run")
-        if min(self.workers, self.threads, self.decision_ticks, self.max_ticks,
+        if min(self.workers, self.simulation_workers, self.scenario_workers,
+               self.threads, self.decision_ticks, self.max_ticks,
                self.checkpoint_retention, self.episode_retention) < 1:
             raise ValueError("worker, tick and retention budgets must be positive")
         if self.learning_rate <= 0 or min(self.warmup_episodes, self.validation_every) < 0:
             raise ValueError("invalid learning rate, warmup or validation interval")
+        if self.algorithm not in {"ppo", "legacy", "hybrid"}:
+            raise ValueError("algorithm must be ppo, legacy or hybrid")
+        if self.graph_layers < 0 or self.replay_capacity < 4 or self.auxiliary_updates < 0 \
+                or min(self.auxiliary_batch_size, self.teacher_particles, self.validation_episodes,
+                       self.teacher_candidates, self.search_every, self.teacher_limit) < 1 \
+                or self.teacher_candidates < 2 or self.teacher_candidates * self.teacher_particles > 256 \
+                or min(self.reanalysis_roots, self.teacher_budget_ticks, self.prediction_coefficient) < 0:
+            raise ValueError("invalid representation, replay or teacher budgets")
+        if self.validation_mode not in {"stochastic", "deterministic", "both"}:
+            raise ValueError("invalid validation mode")
+        if self.replay_sources and self.algorithm != "hybrid":
+            raise ValueError("historical replay is supported by the hybrid learner only")
+        if min(self.ppo_epochs, self.sequence_length, self.minibatch_size) < 1 or self.burn_in < 0:
+            raise ValueError("PPO sequence and minibatch budgets must be positive; burn-in cannot be negative")
+        if not 0 < self.gamma <= 1 or not 0 <= self.gae_lambda <= 1 \
+                or not 0 < self.clip_ratio < 1 or self.target_kl <= 0 \
+                or min(self.value_coefficient, self.entropy_coefficient, self.teacher_coefficient) < 0:
+            raise ValueError("invalid PPO discount, clipping or loss coefficients")
+        if not all(math.isfinite(value) for value in (self.learning_rate, self.gamma, self.gae_lambda,
+                   self.clip_ratio, self.target_kl, self.value_coefficient,
+                   self.entropy_coefficient, self.teacher_coefficient, self.prediction_coefficient)):
+            raise ValueError("training coefficients must be finite")
 
 
 @contextmanager
@@ -130,39 +185,64 @@ def _retain_heavy_artifacts(store, config, completed):
         path.unlink(missing_ok=True)
 
 
-def fit_episode(model, optimizer, trace, *, terminal):
+def fit_episode(model, optimizer, trace, *, terminal, bootstrap_value=None):
     if not trace:
         return {"optimizer_steps": 0, "value_samples": 0, "teacher_samples": 0}
-    # An interrupted/truncated episode is not a zero-return terminal target.
-    # Keep its artifacts, but wait for complete trajectories before MC updates.
-    if not terminal:
+    # A technical horizon is not a defeat. Its tail is estimated by the frozen
+    # collector policy, before any optimizer updates in this collection batch.
+    # Partial/interrupted trajectories without that estimate remain excluded
+    # from policy/value targets; independent teacher labels are still usable.
+    has_returns = terminal or bootstrap_value is not None
+    if bootstrap_value is not None and not math.isfinite(bootstrap_value):
+        raise ValueError("bootstrap_value must be finite")
+    if not has_returns and not any(item.get("teacher") for item in trace):
         return {"optimizer_steps": 0, "value_samples": 0, "teacher_samples": 0,
-                "update_skipped": "episode_truncated"}
-    returns, running = [], 0.0
-    for item in reversed(trace):
-        running += item["reward"]
-        returns.append(running)
-    returns.reverse()
-    target_scale = max(10.0, statistics.fmean(returns))
-    model.return_scale.fill_(0.9 * float(model.return_scale) + 0.1 * target_scale)
+                "update_skipped": "episode_truncated_without_bootstrap"}
+    returns = []
+    if has_returns:
+        running = 0.0 if terminal else float(bootstrap_value)
+        for item in reversed(trace):
+            running += item["reward"]
+            returns.append(running)
+        returns.reverse()
+        target_scale = max(10.0, statistics.fmean(returns))
+        model.return_scale.fill_(0.9 * float(model.return_scale) + 0.1 * target_scale)
     losses, steps, teachers = [], 0, 0
     model.train()
     for offset in range(0, len(trace), 16):
         chunk = trace[offset:offset + 16]
-        hidden = chunk[0]["decision"].training["hidden"].detach()
         terms = []
-        for local_index, item in enumerate(chunk):
-            training = item["decision"].training
-            logits, value, hidden = model(item["observation"], training["catalog"], hidden)
-            probabilities = torch.softmax(logits, dim=0)
-            epsilon = training["exploration"]
-            mixture = (1 - epsilon) * probabilities + epsilon / len(probabilities)
-            log_probability = torch.log(mixture[training["action_index"]].clamp_min(1e-9))
-            target = torch.tensor(returns[offset + local_index], dtype=torch.float32)
+        if has_returns:
+            observations = [item["observation"] for item in chunk]
+            training = [item["decision"].training for item in chunk]
+            # Graphs at different times are independent. Encode the whole chunk
+            # in one tensor pass, then unroll only the recurrent memory in time.
+            encoded = model.encode_batch(observations)
+            hidden = training[0]["hidden"].detach()
+            sequence = []
+            for pooled in encoded[2].split(1):
+                hidden = model.memory(pooled, hidden)
+                sequence.append(hidden)
+            logits, values = model.score_batch(
+                observations, [item["catalog"] for item in training], encoded, torch.cat(sequence))
+            padded = torch.nn.utils.rnn.pad_sequence(logits, batch_first=True, padding_value=-torch.inf)
+            probabilities = torch.softmax(padded, dim=1)
+            lengths = values.new_tensor([len(row) for row in logits]).unsqueeze(1)
+            mask = torch.arange(padded.shape[1], device=values.device).unsqueeze(0) < lengths
+            epsilon = values.new_tensor([item["exploration"] for item in training]).unsqueeze(1)
+            priors = torch.nn.utils.rnn.pad_sequence(
+                [model.exploration_prior(item["catalog"]) for item in training], batch_first=True)
+            mixture = (1 - epsilon) * probabilities + epsilon * priors
+            indices = torch.tensor([item["action_index"] for item in training], device=values.device)
+            log_probability = mixture[torch.arange(len(chunk), device=values.device), indices].clamp_min(1e-9).log()
+            targets = values.new_tensor(returns[offset:offset + len(chunk)])
             scale = model.return_scale.detach()
-            advantage = ((target - value.detach()) / scale).clamp(-10, 10)
-            entropy = -(mixture * torch.log(mixture.clamp_min(1e-9))).sum()
-            terms.append(-log_probability * advantage + 0.5 * ((value - target) / scale).square() - 0.01 * entropy)
+            advantages = ((targets - values.detach()) / scale).clamp(-10, 10)
+            entropy = -(mixture * mixture.clamp_min(1e-9).log()).sum(dim=1)
+            terms.extend((-log_probability * advantages
+                          + 0.5 * ((values - targets) / scale).square() - 0.01 * entropy).unbind())
+        for item in chunk:
+            training = item["decision"].training
             teacher = item.get("teacher")
             if teacher:
                 current = item["observation"]
@@ -177,9 +257,11 @@ def fit_episode(model, optimizer, trace, *, terminal):
                     if match is not None:
                         teacher_logits, _, teacher_hidden = model(current, choices, teacher_hidden)
                         terms.append(0.5 * torch.nn.functional.cross_entropy(
-                            teacher_logits.unsqueeze(0), torch.tensor([match])))
+                            teacher_logits.unsqueeze(0), torch.tensor([match], device=teacher_logits.device)))
                         teachers += 1
                     current = preview(current, action)
+        if not terms:
+            continue
         loss = torch.stack(terms).mean()
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
@@ -188,25 +270,34 @@ def fit_episode(model, optimizer, trace, *, terminal):
         losses.append(float(loss.detach()))
         steps += 1
     model.eval()
-    return {"optimizer_steps": steps, "value_samples": len(trace), "teacher_samples": teachers,
-            "loss": statistics.fmean(losses)}
+    return {"optimizer_steps": steps, "value_samples": len(trace) if has_returns else 0,
+            "teacher_samples": teachers, "loss": statistics.fmean(losses) if losses else None,
+            "return_estimator": "monte_carlo" if terminal else "bootstrapped" if has_returns else "teacher_only",
+            "bootstrap_value": 0.0 if terminal else bootstrap_value,
+            "return_target_mean": statistics.fmean(returns) if returns else None}
 
 
-def calibrate_value(model, config, *, seeds=(910001, 910002, 910003, 910004), stop_event=None):
+def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=False):
     errors, zero_errors, constant_errors, targets = [], [], [], []
+    scores, decisions, refused = [], 0, 0
     completed = 0
     for seed in seeds:
         if stop_event is not None and stop_event.is_set():
             break
         policy = NeuralPolicy(model, seed=seed)
         metrics, trace = play_episode(policy, seed=seed, decision_ticks=config.decision_ticks,
-                                      max_ticks=config.max_ticks)
+                                      max_ticks=config.max_ticks, deterministic=deterministic)
+        scores.append(metrics["score"])
+        decisions += metrics["decisions"]
+        refused += metrics["rejected_decisions"]
         if not metrics["terminal"]:
             continue
         completed += 1
         running = 0.0
+        from .ppo import transition_reward
         for item in reversed(trace):
-            running += item["reward"]
+            duration = item.get("executed_ticks", config.decision_ticks) / config.decision_ticks
+            running = transition_reward(item, config) + config.gamma ** duration * running
             predicted = item["decision"].diagnostics["value"]
             errors.append((predicted - running) ** 2)
             zero_errors.append(running ** 2)
@@ -215,12 +306,31 @@ def calibrate_value(model, config, *, seeds=(910001, 910002, 910003, 910004), st
     rmse = statistics.fmean(errors) ** 0.5 if errors else None
     zero_rmse = statistics.fmean(zero_errors) ** 0.5 if zero_errors else None
     constant_rmse = statistics.fmean(constant_errors) ** 0.5 if constant_errors else None
-    return {"validated": completed == len(seeds) and bool(errors) and rmse < 0.8 * min(zero_rmse, constant_rmse),
+    complete = completed == len(seeds)
+    return {"validated": complete and bool(errors) and rmse < 0.8 * min(zero_rmse, constant_rmse),
             "completed_episodes": completed, "seeds": list(seeds), "samples": len(errors),
             "rmse": rmse, "zero_predictor_rmse": zero_rmse,
             "constant_predictor_rmse": constant_rmse,
             "mean_return": statistics.fmean(targets) if targets else None,
+            "mean_score": statistics.fmean(scores) if scores else None,
+            "median_score": statistics.median(scores) if scores else None,
+            "score_std": statistics.pstdev(scores) if scores else None,
+            "selection_score": statistics.fmean(scores) - 0.25 * statistics.pstdev(scores)
+            if complete else None,
+            "scores": scores, "rejected_fraction": refused / max(1, decisions),
+            "deterministic": deterministic,
+            "gamma": config.gamma, "decision_ticks": config.decision_ticks,
+            "exploration": 0.0,
             "purpose": "validation_only_not_final_test"}
+
+
+def calibrate_value(model, config, *, seeds=None, stop_event=None):
+    seeds = tuple(range(910001, 910001 + config.validation_episodes)) if seeds is None else tuple(seeds)
+    deterministic = config.validation_mode in {"deterministic", "both"}
+    result = _calibrate_value(model, config, seeds=seeds, stop_event=stop_event, deterministic=deterministic)
+    if config.validation_mode == "both" and not (stop_event is not None and stop_event.is_set()):
+        result["stochastic"] = _calibrate_value(model, config, seeds=seeds, stop_event=stop_event)
+    return result
 
 
 def train(config: TrainConfig, *, directory=None, resume=None, stop_event=None):
@@ -245,28 +355,56 @@ def train(config: TrainConfig, *, directory=None, resume=None, stop_event=None):
 
 
 def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
+    if not resume and (Path(directory) / "manifest.json").exists():
+        raise ValueError(f"run already exists: {directory}; use --resume")
     torch.set_num_threads(config.threads)
     random.seed(config.seed)
     np.random.seed(config.seed % 2**32)
     torch.manual_seed(config.seed)
     payload = None
+    initialization = None
     if resume:
         payload = torch.load(Path(resume) / "checkpoint.pt", map_location="cpu", weights_only=True)
         if payload.get("schema_version") != 1:
             raise ValueError("unsupported training checkpoint")
         old_config = payload["train_config"]
-        defaults = asdict(TrainConfig())
+        defaults = {**asdict(TrainConfig()), "algorithm": "legacy"}
         for key, value in asdict(config).items():
             if key not in {"episodes", "forever", "checkpoint_retention", "episode_retention"} \
                     and old_config.get(key, defaults[key]) != value:
                 raise ValueError(f"resume config differs at {key}; preserve it or start a new run")
         if not config.forever and config.episodes < payload["completed_episodes"]:
             raise ValueError("--episodes cannot be less than the completed episode count")
-    model = ObjectPolicyValue(ModelConfig(width=config.width))
+    elif config.initial_checkpoint:
+        source = Path(config.initial_checkpoint).resolve()
+        source_bytes = source.read_bytes()
+        payload = torch.load(io.BytesIO(source_bytes), map_location="cpu", weights_only=True)
+        if payload.get("schema_version") != 1 or "model_state" not in payload:
+            raise ValueError("unsupported initial policy checkpoint")
+        initialization = {"checkpoint": str(source), "sha256": hashlib.sha256(source_bytes).hexdigest(),
+                          "completed_episodes": payload.get("completed_episodes"),
+                          "optimizer": "fresh", "rng": "fresh_from_training_seed"}
+    architecture = {"legacy": 2, "ppo": 3, "hybrid": 4}[config.algorithm]
+    model_config = (ModelConfig.from_checkpoint(payload.get("model_config", {}))
+                    if payload else ModelConfig(width=config.width, graph_layers=config.graph_layers,
+                                                architecture_version=architecture))
+    if initialization and (model_config.width != config.width
+                           or model_config.architecture_version != architecture
+                           or model_config.graph_layers != config.graph_layers):
+        raise ValueError("initial checkpoint must match model width and algorithm architecture")
+    model = build_model(model_config)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate)
     start = 0
     rng = np.random.default_rng(config.seed)
     calibration = {"validated": False, "reason": "no_holdout_validation_yet"}
+    best_validation = None
+    replay = prediction_calibration = teacher_budget = None
+    if config.algorithm == "hybrid":
+        from .counterfactual import PredictionCalibration, TeacherBudget
+        from .replay import DiverseReplay
+        replay = DiverseReplay(Path(directory) / "replay", capacity=config.replay_capacity, seed=config.seed)
+        prediction_calibration = PredictionCalibration()
+        teacher_budget = TeacherBudget(0)
     if resume:
         try:
             model.load_state_dict(payload["model_state"])
@@ -278,6 +416,15 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
         random.setstate(payload["python_rng"])
         torch.set_rng_state(payload["torch_rng"])
         calibration = payload.get("value_calibration", calibration)
+        best_validation = payload.get("best_validation")
+        if replay is not None:
+            replay.load_state_dict(payload["replay_state"])
+            prediction_calibration.load_state_dict(payload.get("prediction_calibration", {}))
+    elif initialization:
+        model.load_state_dict(payload["model_state"])
+    if replay is not None and not resume:
+        for source in config.replay_sources:
+            replay.import_run(source)
     if not config.forever and config.episodes < start:
         raise ValueError("--episodes cannot be less than the completed episode count")
     # Invalid weights/configurations must not turn a completed run into a
@@ -286,6 +433,14 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
     store.manifest["config"] = asdict(config)
     store.manifest["resume_boundary"] = "completed_collection_batch; incomplete episodes are retained and restarted"
     store.manifest["trainer_pid"] = os.getpid()
+    if initialization:
+        store.manifest["initialization"] = initialization
+    store.manifest["execution"] = {
+        "collection_episodes": config.workers, "simulation_workers": config.simulation_workers,
+        "scenario_workers": config.scenario_workers, "torch_threads": config.threads,
+        "updates": "one learner after each frozen-policy collection batch",
+        "algorithm": config.algorithm,
+    }
     store.manifest["retention"] = {
         "enabled": config.forever, "checkpoints": config.checkpoint_retention,
         "keep_initial_checkpoint": True, "complete_episode_traces": config.episode_retention,
@@ -312,6 +467,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
     model.eval()
     overall = time.perf_counter()
     engine, engine_size, completed = None, 0, start
+    active_teachers = []
     current_episodes = []
     last_progress = 0.0
 
@@ -332,18 +488,66 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
         store.checkpoint({"schema_version": 1, **model_payload(model), "optimizer_state": optimizer.state_dict(),
                           "train_config": asdict(config), "completed_episodes": count,
                           "numpy_rng": rng.bit_generator.state, "python_rng": random.getstate(),
-                          "torch_rng": torch.get_rng_state(), "value_calibration": calibration})
+                          "torch_rng": torch.get_rng_state(), "value_calibration": calibration,
+                          "best_validation": best_validation,
+                          **({"replay_state": replay.state_dict(),
+                              "prediction_calibration": prediction_calibration.state_dict()}
+                             if replay is not None else {})})
+
+    def retain_best(count):
+        temporary = store.path / "best.pt.tmp"
+        shutil.copyfile(store.path / "checkpoint.pt", temporary)
+        os.replace(temporary, store.path / "best.pt")
+        store.manifest.update(best_checkpoint="best.pt", best_validation=best_validation)
+        atomic_json(store.path / "manifest.json", store.manifest)
+
+    def exploration(episode):
+        if config.algorithm == "legacy":
+            return max(0.05, 0.3 * 0.99**episode)
+        return max(0.005, 0.05 * 0.999**episode)
 
     if not resume:
         save_checkpoint(completed)  # Even an interrupted first batch can be restarted.
     progress("starting")
 
     def teacher_callback(episode):
-        epsilon = max(0.05, 0.3 * 0.99**episode)
+        if not config.search:
+            def no_search(*_args):
+                progress("stopping" if stop_event.is_set() else "collecting", force=False)
+            return no_search
+        epsilon = exploration(episode)
+        if config.algorithm == "hybrid":
+            from .counterfactual import CounterfactualTeacher
+            teacher = CounterfactualTeacher(model, calibration=prediction_calibration, budget=teacher_budget,
+                                            seed=episode + config.seed, workers=config.scenario_workers,
+                                            candidates=config.teacher_candidates, particles=config.teacher_particles,
+                                            decision_ticks=config.decision_ticks, policy_version=completed,
+                                            use_value=continuation_value_valid(calibration, allow_discount=True),
+                                            exploration=epsilon, gamma=config.gamma, stop_event=stop_event)
+            active_teachers.append(teacher)
+            count, decisions = 0, 0
+            def compare(observation, decision, _last_plan):
+                nonlocal count, decisions
+                teacher.observe(observation)
+                decisions += 1
+                progress("stopping" if stop_event.is_set() else "collecting", force=False)
+                if stop_event.is_set() or episode < config.warmup_episodes or count >= config.teacher_limit:
+                    return None
+                pressure = max((station.get("pressure", 0) for station in observation.get("stations", [])), default=0)
+                event = bool(observation.get("upgrade_offers")) or (pressure >= .75 and decisions % 8 == 0)
+                if decisions % config.search_every and not event:
+                    return None
+                result = teacher.compare(observation, decision)
+                if result is not None:
+                    count += 1
+                return result
+            return compare
         teacher = SampledPlanner(NeuralPolicy(model, seed=episode, exploration=epsilon),
                                  config=PlannerConfig(decision_ticks=config.decision_ticks,
-                                                      use_value=bool(calibration.get("validated"))),
+                                                      workers=config.scenario_workers,
+                                                      use_value=continuation_value_valid(calibration)),
                                  seed=episode + config.seed)
+        active_teachers.append(teacher)
         teacher_count, decision_count = 0, 0
 
         def collect(observation, decision, last_plan):
@@ -370,10 +574,25 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
         return collect
 
     try:
+        if not resume and config.validation_every and not stop_event.is_set():
+            progress("validating")
+            calibration = calibrate_value(model, config, stop_event=stop_event)
+            store.append("validation.jsonl", {"episode": -1, **calibration})
+            if calibration.get("selection_score") is not None:
+                best_validation = {**calibration, "validation_episodes": calibration.get("completed_episodes"),
+                                   "completed_episodes": 0}
+                save_checkpoint(0)
+                retain_best(0)
         while config.forever or completed < config.episodes:
             if stop_event.is_set():
                 break
             batch_start = completed
+            if config.algorithm == "hybrid":
+                # Leave room for at least a short reanalysis when feasible. It
+                # shares the total cap and receives unused collection credits.
+                reanalysis_reserve = min(config.teacher_budget_ticks // 2,
+                                         config.reanalysis_roots * config.teacher_candidates * config.teacher_particles * 720)
+                teacher_budget = TeacherBudget(config.teacher_budget_ticks - reanalysis_reserve)
             batch_size = config.workers if config.forever else min(config.workers, config.episodes - completed)
             episode_ids = list(range(batch_start, batch_start + batch_size))
             current_episodes = episode_ids
@@ -381,7 +600,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
             seeds, policies, epsilons = [], [], []
             for episode in episode_ids:
                 seeds.append(int(rng.integers(1, 2**62)))
-                epsilon = max(0.05, 0.3 * 0.99**episode)
+                epsilon = exploration(episode)
                 epsilons.append(epsilon)
                 policies.append(NeuralPolicy(model, seed=int(rng.integers(2**32)), exploration=epsilon))
             if engine is not None and engine_size != len(policies):
@@ -390,24 +609,91 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
             metrics, traces, engine = play_batch(
                 policies, seeds=seeds, decision_ticks=config.decision_ticks, max_ticks=config.max_ticks,
                 store=store, episodes=episode_ids, callbacks=[teacher_callback(episode) for episode in episode_ids],
-                engine=engine)
+                engine=engine, simulation_workers=config.simulation_workers)
             engine_size = len(policies)
+            for teacher, trace in zip(active_teachers, traces):
+                if config.algorithm == "hybrid" and trace:
+                    teacher.observe(trace[-1]["next_observation"])
+            for teacher in active_teachers:
+                teacher.close()
+            active_teachers.clear()
             progress("stopping" if stop_event.is_set() else "optimizing")
-            for episode, metric, trace, epsilon in zip(episode_ids, metrics, traces, epsilons):
-                update = fit_episode(model, optimizer, trace, terminal=metric["terminal"])
-                calibration = {"validated": False, "reason": "weights_updated_since_validation"}
-                if not stop_event.is_set() and config.validation_every \
-                        and (episode + 1) % config.validation_every == 0:
-                    calibration = calibrate_value(model, config, stop_event=stop_event)
-                    store.append("validation.jsonl", {"episode": episode, **calibration})
+            if config.algorithm in {"ppo", "hybrid"}:
+                if config.algorithm == "hybrid":
+                    from .hybrid import fit_hybrid, replay_memory
+                    from .counterfactual import CounterfactualTeacher
+                    extra_teachers = []
+                    teacher_budget.remaining += reanalysis_reserve
+                    if config.search and completed >= config.warmup_episodes and not stop_event.is_set():
+                        for archived, index in replay.sample(config.reanalysis_roots):
+                            policy = NeuralPolicy(model, seed=int(rng.integers(2**32)))
+                            policy.hidden = replay_memory(model, archived, index)
+                            root = archived["rows"][index]
+                            policy.context = root["context"]
+                            decision = policy.act(root["observation"])
+                            teacher = CounterfactualTeacher(model, calibration=prediction_calibration, budget=teacher_budget,
+                                                            seed=int(rng.integers(2**32)), workers=config.scenario_workers,
+                                                            candidates=config.teacher_candidates, particles=config.teacher_particles,
+                                                            decision_ticks=config.decision_ticks, policy_version=completed,
+                                                            use_value=continuation_value_valid(calibration, allow_discount=True),
+                                                            gamma=config.gamma, stop_event=stop_event)
+                            try:
+                                label = teacher.compare(root["observation"], decision)
+                                if label:
+                                    extra_teachers.append({"observation": root["observation"], "decision": decision,
+                                                           "teacher": label, "replay_episode": archived, "replay_index": index})
+                            finally:
+                                teacher.close()
+                    for trace, metric in zip(traces, metrics):
+                        replay.add(trace, metric, policy_version=completed)
+                    batch_update = fit_hybrid(model, optimizer, traces, metrics, config, replay,
+                                             extra_teachers=extra_teachers)
+                    batch_update.update(counterfactual_ticks=teacher_budget.spent,
+                                        reanalysis_roots=len(extra_teachers),
+                                        prediction_calibration=prediction_calibration.state_dict())
+                else:
+                    batch_update = fit_batch(model, optimizer, traces, metrics, config)
+                updates = [{**batch_update, "update_scope": "collection_batch",
+                            "batch_optimizer_steps": batch_update["optimizer_steps"],
+                            "optimizer_steps": batch_update["optimizer_steps"] if index == 0 else 0,
+                            "value_samples": len(trace) if metric["terminal"] or metric.get("bootstrap_value") is not None else 0,
+                            "teacher_samples": sum(teacher_sample_count(item) for item in trace)}
+                           for index, (trace, metric) in enumerate(zip(traces, metrics))]
+                print(f"batch={batch_start + 1}:{batch_start + len(traces)} "
+                      f"mean_score={statistics.fmean(metric['score'] for metric in metrics):.1f} "
+                      f"updates={batch_update['optimizer_steps']} kl={batch_update.get('approx_kl')}", flush=True)
+            else:
+                updates = [fit_episode(model, optimizer, trace, terminal=metric["terminal"],
+                                       bootstrap_value=metric.get("bootstrap_value"))
+                           for trace, metric in zip(traces, metrics)]
+            calibration = {"validated": False, "reason": "weights_updated_since_validation"}
+            next_completed = batch_start + len(policies)
+            improved = False
+            if not stop_event.is_set() and config.validation_every \
+                    and next_completed // config.validation_every > batch_start // config.validation_every:
+                progress("validating")
+                calibration = calibrate_value(model, config, stop_event=stop_event)
+                store.append("validation.jsonl", {"episode": next_completed - 1, **calibration})
+                score = calibration.get("selection_score")
+                if score is not None and (best_validation is None or score > best_validation["selection_score"]):
+                    best_validation = {**calibration, "validation_episodes": calibration.get("completed_episodes"),
+                                       "completed_episodes": next_completed}
+                    improved = True
+                if score is not None:
+                    print(f"validation episode={next_completed} mean={calibration['mean_score']:.1f} "
+                          f"std={calibration['score_std']:.1f} best={best_validation['mean_score']:.1f}", flush=True)
+            for episode, metric, trace, epsilon, update in zip(episode_ids, metrics, traces, epsilons, updates):
                 store.append("learning.jsonl", {"episode": episode, "score": metric["score"],
                                                 "exploration": epsilon, "wall_seconds": time.perf_counter() - overall,
+                                                "batch_start": batch_start, "batch_size": batch_size,
                                                 "value_calibration": calibration, **update})
                 print(f"episode={episode + 1} score={metric['score']:g} terminal={metric['terminal']} "
-                      f"updates={update['optimizer_steps']} teachers={update['teacher_samples']}", flush=True)
-            next_completed = batch_start + len(policies)
+                      f"batch_updates={update.get('batch_optimizer_steps', update['optimizer_steps'])} "
+                      f"teachers={update['teacher_samples']}", flush=True)
             progress("checkpointing")
             save_checkpoint(next_completed)
+            if improved:
+                retain_best(next_completed)
             completed = next_completed
             current_episodes = []
             _retain_heavy_artifacts(store, config, completed)
@@ -431,6 +717,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
         store.finish("failed", error=str(error), completed_episodes=completed)
         raise
     finally:
+        for teacher in active_teachers:
+            teacher.close()
         if engine is not None:
             engine.close()
     return store.path

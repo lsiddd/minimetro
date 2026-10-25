@@ -231,6 +231,23 @@ mod tests {
         assert_eq!(simulator.advance_ticks(900).observation, expected);
     }
     #[test]
+    fn local_and_parallel_fixed_executors_produce_the_same_moving_city() {
+        let mut local = Simulator::new(42);
+        let mut parallel = Simulator::new(42);
+        parallel.app.edit_schedule(FixedUpdate, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::MultiThreadedExecutor::default());
+        });
+        connect(&mut local);
+        connect(&mut parallel);
+        for _ in 0..5 {
+            let actual = local.advance_ticks(360);
+            let expected = parallel.advance_ticks(360);
+            assert_eq!(actual.executed_ticks, expected.executed_ticks);
+            assert_eq!(actual.reward, expected.reward);
+            assert_eq!(actual.observation, expected.observation);
+        }
+    }
+    #[test]
     fn checkpoint_restores_an_upgrade_without_advancing_time() {
         let mut simulator = Simulator::new(42);
         simulator
@@ -325,5 +342,81 @@ mod tests {
         assert_eq!(simulator.observe().revision, before);
         connect(&mut simulator);
         assert_ne!(simulator.observe().revision, before);
+    }
+
+    #[test]
+    fn compact_queue_sensor_preserves_visible_counts_without_leaking_overflow_order() {
+        use crate::application::{agent::PublicViewport, passenger_view::QUEUE_GLYPH_LIMIT};
+        use crate::game::stations::Station;
+        let mut simulator = Simulator::new(42);
+        let world = simulator.app.world_mut();
+        let station = world
+            .query_filtered::<Entity, With<Station>>()
+            .iter(world)
+            .next()
+            .unwrap();
+        world.get_mut::<Station>(station).unwrap().position = Vec2::ZERO;
+        let id = commands::object_id(world, station).unwrap();
+        let original = std::iter::repeat_n(Passenger::new(Shape::Triangle), QUEUE_GLYPH_LIMIT)
+            .chain(
+                (0..4096 - QUEUE_GLYPH_LIMIT).map(|index| Passenger::new(Shape::BASIC[index % 3])),
+            )
+            .collect::<std::collections::VecDeque<_>>();
+        world.get_mut::<StationQueue>(station).unwrap().passengers = original.clone();
+        let checkpoint = simulator.exact_checkpoint();
+        let observed = simulator
+            .observe()
+            .stations
+            .into_iter()
+            .find(|station| station.id == id)
+            .unwrap()
+            .queue;
+        assert_eq!(observed.len(), original.len());
+        for shape in Shape::ALL {
+            assert_eq!(
+                observed.iter().filter(|value| **value == shape).count(),
+                original
+                    .iter()
+                    .filter(|passenger| passenger.destination == shape)
+                    .count()
+            );
+        }
+        let queue = &mut simulator
+            .app
+            .world_mut()
+            .get_mut::<StationQueue>(station)
+            .unwrap()
+            .passengers;
+        let tail = queue.make_contiguous();
+        tail[QUEUE_GLYPH_LIMIT..].reverse();
+        assert_eq!(
+            simulator
+                .observe()
+                .stations
+                .into_iter()
+                .find(|station| station.id == id)
+                .unwrap()
+                .queue,
+            observed
+        );
+        simulator.restore(&checkpoint);
+        let world = simulator.app.world_mut();
+        let restored = commands::entity_for(world, id).unwrap();
+        assert_eq!(
+            world.get::<StationQueue>(restored).unwrap().passengers,
+            original
+        );
+        world.insert_resource(PublicViewport {
+            width: 100.,
+            height: 100.,
+        });
+        let clipped = simulator
+            .observe()
+            .stations
+            .into_iter()
+            .find(|station| station.id == id)
+            .unwrap()
+            .queue;
+        assert!(clipped.len() <= QUEUE_GLYPH_LIMIT);
     }
 }

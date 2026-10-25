@@ -184,7 +184,7 @@ impl Snapshot {
         if self.stations.len() > 10_000
             || self.trains.len() > 10_000
             || all_ids.len() != self.stations.len() + self.trains.len()
-            || !finite(self.clock.elapsed as f64)
+            || !finite(self.clock.elapsed)
             || self.clock.elapsed > 1e8
             || ![1., 2.].contains(&self.speed)
             || !(1..=self.maps.active.rules().maximum_lines).contains(&self.network.unlocked)

@@ -24,7 +24,7 @@ use std::time::Duration;
 #[derive(Resource, Default)]
 struct Check {
     previous_distance: f32,
-    started: f32,
+    started: f64,
 }
 
 #[derive(SystemParam)]
@@ -93,7 +93,8 @@ fn check_simulation(
             let (train, leg, transform, _) = trains.single().unwrap();
             let elapsed = clock.elapsed - check.started;
             assert!(
-                (train.distance - check.previous_distance - TRAIN_SPEED * elapsed).abs() < 0.02
+                (train.distance - check.previous_distance - TRAIN_SPEED * elapsed as f32).abs()
+                    < 0.02
             );
             assert!(
                 leg.path

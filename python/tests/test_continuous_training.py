@@ -106,7 +106,8 @@ def test_forever_crosses_episode_limit_and_stops_after_committed_batch(tmp_path,
     assert payload["completed_episodes"] == 6  # The finite episodes=1 was not a cycle.
     assert [row["episodes"] for row in harness.batches] == [[0, 1], [2, 3], [4, 5]]
     assert len(harness.engines) == 1 and harness.engines[0].closed
-    assert max(float(state["step"]) for state in payload["optimizer_state"]["state"].values()) == 6
+    # Both games share one minibatch, reused for four PPO epochs per collection.
+    assert max(float(state["step"]) for state in payload["optimizer_state"]["state"].values()) == 3 * config().ppo_epochs
     manifest = read(directory / "manifest.json")
     assert manifest["status"] == "interrupted" and manifest["graceful_stop"]
     assert manifest["completed_episodes"] == 6
@@ -125,14 +126,19 @@ def test_stop_requested_before_collection_saves_initial_model_only(tmp_path, har
 
 
 def test_stop_does_not_start_four_extra_validation_games(tmp_path, harness, monkeypatch):
-    def unexpected_validation(*args, **kwargs):
-        raise AssertionError("validation must be skipped after a stop request")
+    initial = []
 
-    monkeypatch.setattr(training, "calibrate_value", unexpected_validation)
+    def initial_validation(*args, **kwargs):
+        assert not harness.stop_event.is_set(), "validation must be skipped after a stop request"
+        initial.append(True)
+        return {"validated": False, "selection_score": None}
+
+    monkeypatch.setattr(training, "calibrate_value", initial_validation)
     harness.stop_after = 1
     train(replace(config(), validation_every=1), directory=tmp_path / "stop-before-validation",
           stop_event=harness.stop_event)
     assert len(harness.batches) == 1
+    assert len(initial) == 1  # Initial frozen reference only, before collecting.
 
 
 def test_continuous_resume_preserves_model_optimizer_and_rng_across_aligned_batches(tmp_path, harness):
@@ -188,6 +194,46 @@ def test_only_continuous_mode_prunes_large_artifacts(tmp_path, harness):
           directory=finite, stop_event=harness.stop_event)
     assert len(list((finite / "episodes").glob("*.jsonl"))) == 6
     assert len(list((finite / "checkpoints").glob("*.pt"))) == 4
+
+
+def test_best_validation_survives_regression_and_checkpoint_retention(tmp_path, harness, monkeypatch):
+    scores = iter((10., 20., 15.))
+
+    def validate(*args, **kwargs):
+        score = next(scores)
+        return {"validated": False, "selection_score": score, "mean_score": score, "score_std": 0.0,
+                "completed_episodes": 8}
+
+    monkeypatch.setattr(training, "calibrate_value", validate)
+    harness.stop_after = 3
+    directory = tmp_path / "best"
+    train(replace(config(), validation_every=2, checkpoint_retention=1), directory=directory,
+          stop_event=harness.stop_event)
+    best = torch.load(directory / "best.pt", map_location="cpu", weights_only=True)
+    assert best["completed_episodes"] == 2
+    assert best["best_validation"]["mean_score"] == 20
+    assert best["best_validation"]["completed_episodes"] == 2
+    assert best["best_validation"]["validation_episodes"] == 8
+    assert checkpoint(directory)["completed_episodes"] == 6
+    assert checkpoint(directory)["best_validation"] == best["best_validation"]
+    assert not (directory / "checkpoints" / "episode-000002.pt").exists()
+    assert read(directory / "manifest.json")["best_checkpoint"] == "best.pt"
+
+
+def test_new_run_can_start_from_validated_weights_with_fresh_optimizer_and_rng(tmp_path, harness):
+    source = tmp_path / "source"
+    train(replace(config(), forever=False, episodes=2), directory=source, stop_event=harness.stop_event)
+    original = checkpoint(source)
+    harness.stop_event.set()
+    destination = tmp_path / "initialized"
+    train(replace(config(), seed=99, initial_checkpoint=str(source / "checkpoint.pt")),
+          directory=destination, stop_event=harness.stop_event)
+    actual = checkpoint(destination)
+    assert actual["completed_episodes"] == 0
+    assert not actual["optimizer_state"]["state"]
+    assert actual["train_config"]["seed"] == 99
+    assert all(torch.equal(value, original["model_state"][key]) for key, value in actual["model_state"].items())
+    assert read(destination / "manifest.json")["initialization"]["completed_episodes"] == 2
 
 
 def test_forced_interrupt_keeps_checkpoint_and_preserves_partial_episode_on_resume(tmp_path, harness):

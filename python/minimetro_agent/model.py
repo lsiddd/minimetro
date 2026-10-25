@@ -5,13 +5,15 @@ No learned dynamics: hypothetical transport always runs in the Rust engine.
 from __future__ import annotations
 
 import copy
+from collections import Counter
 from dataclasses import asdict, dataclass
+import warnings
 
 import numpy as np
 import torch
 from torch import nn
 
-from .actions import action_features, catalog
+from .actions import UPGRADE_TYPES, action_context, action_features, catalog
 from .contracts import Decision, plan, public_observation
 
 SHAPES = ("circle", "triangle", "square", "pentagon", "star", "diamond",
@@ -32,7 +34,7 @@ def queue_shapes(values):
     return result
 
 
-def encode_objects(observation):
+def encode_objects(observation, *, architecture_version=1):
     rows, identities, edges = [], {}, []
 
     def node(identity, kind, x=0.0, y=0.0):
@@ -80,6 +82,11 @@ def encode_objects(observation):
     global_row[27] = float(observation.get("elapsed_seconds", 0)) / 600
     for offset, name in enumerate(("locomotives", "carriages", "tunnels", "interchanges", "unlocked_lines")):
         global_row[29 + offset] = float(stock.get(name, 0)) / 8
+    if architecture_version >= 2:
+        offers = [str(value).lower() for value in observation.get("upgrade_offers") or []]
+        for offset, name in enumerate(UPGRADE_TYPES):
+            global_row[34 + offset] = offers.count(name)
+        global_row[38] = float(bool(offers))
     global_index = identities[("global", 0)]
     for index in range(len(rows)):
         edge(index, global_index, 0)
@@ -110,6 +117,22 @@ def encode_objects(observation):
 class ModelConfig:
     width: int = 64
     graph_layers: int = 2
+    architecture_version: int = 3
+
+    def __post_init__(self):
+        if self.width < 1 or self.graph_layers < 0:
+            raise ValueError("model width must be positive and graph layers non-negative")
+        if self.architecture_version not in {1, 2, 3, 4}:
+            raise ValueError(f"unsupported model architecture: {self.architecture_version}")
+
+    @classmethod
+    def from_checkpoint(cls, value):
+        config = dict(value)
+        if "architecture_version" not in config:
+            warnings.warn("Loading legacy model architecture v1; ordered route encoding requires a new v2 run.",
+                          UserWarning, stacklevel=2)
+            config["architecture_version"] = 1
+        return cls(**config)
 
 
 class ObjectPolicyValue(nn.Module):
@@ -121,17 +144,67 @@ class ObjectPolicyValue(nn.Module):
         self.messages = nn.ModuleList(nn.Linear(width + EDGE_DIM, width) for _ in range(self.config.graph_layers))
         self.updates = nn.ModuleList(nn.Linear(2 * width, width) for _ in range(self.config.graph_layers))
         self.memory = nn.GRUCell(width, width)
-        self.action_head = nn.Sequential(nn.Linear(2 * width + 20, width), nn.Tanh(), nn.Linear(width, 1))
+        if self.config.architecture_version >= 2:
+            self.route_segments = nn.Sequential(nn.Linear(2 * width + 2, width), nn.Tanh())
+        action_dim = 36 if self.config.architecture_version >= 3 else 20
+        self.action_head = nn.Sequential(nn.Linear(2 * width + action_dim, width), nn.Tanh(), nn.Linear(width, 1))
         self.value_head = nn.Sequential(nn.Linear(width, width), nn.Tanh(), nn.Linear(width, 1))
         # Return scaling is fitted from complete policy trajectories, saved with
         # the checkpoint, and inverted before any planner comparison.
         self.register_buffer("return_scale", torch.tensor(10.0))
 
-    def initial_state(self):
-        return torch.zeros(1, self.config.width, device=self.return_scale.device)
+    def initial_state(self, batch_size=1):
+        return torch.zeros(batch_size, self.config.width, device=self.return_scale.device)
 
-    def forward(self, observation, actions, hidden=None):
-        rows, identities, edges = encode_objects(public_observation(observation))
+    def candidates(self, observation):
+        return catalog(observation)
+
+    def candidate_plan(self, action):
+        return plan([action])
+
+    def potential(self, observation):
+        """Visible service potential; terminal states have no remaining potential.
+
+        PPO uses r + gamma*Phi(next) - Phi(now). Complete undiscounted
+        returns still equal delivered passengers minus the initial potential.
+        The value head predicts shaped returns; public values add Phi back.
+        """
+        if self.config.architecture_version < 3 or observation.get("terminal"):
+            return 0.0
+        _, _, covered, served = action_context(observation)
+        stations = observation.get("stations", [])
+        queues = sum(len(station.get("queue", [])) for station in stations)
+        pressure = sum(float(station.get("pressure", 0)) ** 2 for station in stations)
+        return 0.5 * len(covered) + 2.0 * len(served) - 0.05 * queues - pressure
+
+    def exploration_prior(self, actions):
+        """Give action families equal proposal mass, independent of catalog size.
+
+        This is a grammar correction, with no preferred route or action type.
+        Legacy checkpoints retain their original uniform-candidate distribution.
+        """
+        if self.config.architecture_version < 3:
+            return self.return_scale.new_full((len(actions),), 1 / len(actions))
+        counts = Counter(action["type"] for action in actions)
+        return self.return_scale.new_tensor([1 / (len(counts) * counts[action["type"]]) for action in actions])
+
+    def forward(self, observation, actions, hidden=None, *, contexts=None):
+        logits, values, next_hidden = self.forward_batch([observation], [actions], hidden, contexts=contexts)
+        return logits[0], values[0], next_hidden
+
+    def encode_batch(self, observations, *, contexts=None):
+        """Encode disjoint public graphs together; no recurrent state is changed."""
+        if not observations:
+            raise ValueError("model batch must contain at least one observation")
+        rows, identities, edges, graph_ids = [], [], [], []
+        for graph_index, observation in enumerate(observations):
+            graph_rows, graph_identities, graph_edges = encode_objects(
+                public_observation(observation), architecture_version=self.config.architecture_version)
+            offset = len(rows)
+            rows.extend(graph_rows)
+            identities.append({identity: index + offset for identity, index in graph_identities.items()})
+            edges.extend((source + offset, target + offset, values) for source, target, values in graph_edges)
+            graph_ids.extend([graph_index] * len(graph_rows))
         device = self.return_scale.device
         nodes = self.project(torch.tensor(rows, dtype=torch.float32, device=device))
         source = torch.tensor([item[0] for item in edges], dtype=torch.long, device=device)
@@ -144,23 +217,84 @@ class ObjectPolicyValue(nn.Module):
                 0, target, torch.ones(len(edges), 1, device=device)
             ).clamp_min(1)
             nodes = torch.tanh(update(torch.cat((nodes, aggregate / count), dim=1)))
-        hidden = self.initial_state() if hidden is None else hidden
-        hidden = self.memory(nodes.mean(dim=0, keepdim=True), hidden)
-        action_rows = []
-        for action in actions:
-            targets = []
-            for identity in [("line", action.get("line")), ("station", action.get("station")),
-                             ("train", action.get("train")), ("train", action.get("target"))]:
-                if identity in identities:
-                    targets.append(identities[identity])
-            targets.extend(identities[("station", station)] for station in action.get("stops", [])
-                           if ("station", station) in identities)
-            local = nodes[targets].mean(dim=0) if targets else nodes.mean(dim=0)
-            descriptors = torch.tensor(action_features(observation, action), dtype=torch.float32, device=device)
-            action_rows.append(torch.cat((hidden[0], local, descriptors)))
-        logits = self.action_head(torch.stack(action_rows)).squeeze(-1)
-        value = self.value_head(hidden).squeeze() * self.return_scale
-        return logits, value, hidden
+        graph_index = torch.tensor(graph_ids, dtype=torch.long, device=device)
+        pooled = nodes.new_zeros((len(observations), self.config.width)).index_add(0, graph_index, nodes)
+        counts = torch.bincount(graph_index, minlength=len(observations)).unsqueeze(1)
+        return nodes, identities, pooled / counts
+
+    def score_batch(self, observations, action_lists, encoded, hidden):
+        """Score variable-sized action catalogs with shared tensor operations."""
+        nodes, identities, pooled = encoded
+        device = nodes.device
+        action_graphs, descriptors, targets, target_actions = [], [], [], []
+        segment_sources, segment_targets, segment_positions, segment_actions = [], [], [], []
+        sizes = []
+        for graph_index, (observation, actions, identity) in enumerate(zip(observations, action_lists, identities)):
+            if not actions:
+                raise ValueError("each observation needs at least one candidate action")
+            sizes.append(len(actions))
+            stations = {station["id"]: station for station in observation.get("stations", [])}
+            context = action_context(observation) if self.config.architecture_version >= 3 else None
+            for action in actions:
+                action_index = len(action_graphs)
+                action_graphs.append(graph_index)
+                descriptors.append(action_features(observation, action, stations=stations,
+                                                   architecture_version=self.config.architecture_version,
+                                                   context=context))
+                local_targets = [identity[key] for key in
+                                 (("line", action.get("line")), ("station", action.get("station")),
+                                  ("train", action.get("train")), ("train", action.get("target")))
+                                 if key in identity]
+                route = [identity[("station", station)] for station in action.get("stops", [])
+                         if ("station", station) in identity]
+                local_targets.extend(route)
+                targets.extend(local_targets)
+                target_actions.extend([action_index] * len(local_targets))
+                if self.config.architecture_version >= 2 and len(route) > 1:
+                    pairs = list(zip(route, route[1:]))
+                    if action.get("closed") and len(route) > 2:
+                        pairs.append((route[-1], route[0]))
+                    for index, (source, target) in enumerate(pairs):
+                        segment_sources.append(source)
+                        segment_targets.append(target)
+                        segment_positions.append((index / len(pairs), (index + 1) / len(pairs)))
+                        segment_actions.append(action_index)
+        action_index = torch.tensor(action_graphs, dtype=torch.long, device=device)
+        local = nodes.new_zeros((len(action_graphs), self.config.width))
+        counts = nodes.new_zeros((len(action_graphs), 1))
+        if targets:
+            target_index = torch.tensor(targets, dtype=torch.long, device=device)
+            target_action = torch.tensor(target_actions, dtype=torch.long, device=device)
+            local = local.index_add(0, target_action, nodes[target_index])
+            counts = counts.index_add(0, target_action, nodes.new_ones((len(targets), 1)))
+        local = torch.where(counts > 0, local / counts.clamp_min(1), pooled[action_index])
+        if segment_sources:
+            source_index = torch.tensor(segment_sources, dtype=torch.long, device=device)
+            target_index = torch.tensor(segment_targets, dtype=torch.long, device=device)
+            positions = nodes.new_tensor(segment_positions)
+            segments = self.route_segments(torch.cat((nodes[source_index], nodes[target_index], positions), dim=1))
+            segment_action = torch.tensor(segment_actions, dtype=torch.long, device=device)
+            route_values = local.new_zeros(local.shape).index_add(0, segment_action, segments)
+            route_counts = counts.new_zeros(counts.shape).index_add(0, segment_action,
+                                                                   counts.new_ones((len(segments), 1)))
+            local = local + route_values / route_counts.clamp_min(1)
+        action_rows = torch.cat((hidden[action_index], local, nodes.new_tensor(descriptors)), dim=1)
+        logits = self.action_head(action_rows).squeeze(-1)
+        if self.config.architecture_version >= 3:
+            logits = logits + torch.cat([self.exploration_prior(actions).log() for actions in action_lists])
+        values = self.value_head(hidden).squeeze(-1) * self.return_scale
+        return list(logits.split(sizes)), values
+
+    def forward_batch(self, observations, action_lists, hidden=None, *, contexts=None):
+        if len(observations) != len(action_lists):
+            raise ValueError("provide one action catalog per observation")
+        encoded = self.encode_batch(observations, contexts=contexts)
+        hidden = self.initial_state(len(observations)) if hidden is None else hidden
+        if hidden.shape != (len(observations), self.config.width):
+            raise ValueError("hidden state must have shape (batch_size, model_width)")
+        hidden = self.memory(encoded[2], hidden)
+        logits, values = self.score_batch(observations, action_lists, encoded, hidden)
+        return logits, values, hidden
 
 
 class NeuralPolicy:
@@ -171,9 +305,19 @@ class NeuralPolicy:
         self.rng = np.random.default_rng(seed)
         self.exploration = exploration
         self.hidden = model.initial_state()
+        self.context = [0.0] * 32
+        self.last_observation = None
+        self.last_proposal = plan()
+        self.hold_until = -1
+        self.hold_observation = None
 
     def reset(self):
         self.hidden = self.model.initial_state()
+        self.context = [0.0] * 32
+        self.last_observation = None
+        self.last_proposal = plan()
+        self.hold_until = -1
+        self.hold_observation = None
 
     def reseed(self, seed):
         self.rng = np.random.default_rng(seed)
@@ -182,42 +326,132 @@ class NeuralPolicy:
         value = NeuralPolicy(self.model, exploration=self.exploration)
         value.hidden = self.hidden.detach().clone()
         value.rng.bit_generator.state = copy.deepcopy(self.rng.bit_generator.state)
+        value.context = list(self.context)
+        value.last_observation = copy.deepcopy(self.last_observation)
+        value.last_proposal = copy.deepcopy(self.last_proposal)
+        value.hold_until = self.hold_until
+        value.hold_observation = copy.deepcopy(self.hold_observation)
         return value
+
+    def observe_transition(self, before, decision, following, outcomes, executed_ticks):
+        if self.model.config.architecture_version >= 4:
+            from .transport_features import transition_context
+            self.context = transition_context(before, decision.plan, following, outcomes, executed_ticks)
+
+    def confirm_previous(self, observation, previous_plan):
+        """Deployment feedback contains accepted commands, never assumed proposals."""
+        if self.model.config.architecture_version >= 4 and self.last_observation is not None:
+            from .transport_features import transition_context
+            self.context = transition_context(self.last_observation, previous_plan, observation, None,
+                                              max(0, observation.get("tick", 0) - self.last_observation.get("tick", 0)))
 
     def consume(self, observation):
         """Remember a visible frame without sampling or submitting an action."""
+        if self.model.config.architecture_version >= 4:
+            # V4 recurrence advances at decisions, matching accelerated collection.
+            # Sensor frequency must not silently change the recurrent dynamics.
+            return
         with torch.no_grad():
             _, _, self.hidden = self.model(observation, [{"type": "wait"}], self.hidden)
         self.hidden = self.hidden.detach()
 
     def act(self, observation, *, deterministic=False):
-        choices = catalog(observation)
-        hidden = self.hidden.detach().clone()
+        return self.act_batch([self], [observation], deterministic=deterministic)[0]
+
+    @staticmethod
+    def act_batch(policies, observations, *, deterministic=False):
+        if len(policies) != len(observations):
+            raise ValueError("provide one observation per policy")
+        if not policies:
+            return []
+        model = policies[0].model
+        if any(policy.model is not model for policy in policies):
+            raise ValueError("batched policies must share the same model")
+        if len({id(policy) for policy in policies}) != len(policies):
+            raise ValueError("each batch slot needs an independent policy state")
+        if model.config.architecture_version >= 4:
+            from .plans import interrupt_hold
+            held, active = {}, []
+            for index, (policy, observation) in enumerate(zip(policies, observations)):
+                if int(observation.get("tick", 0)) < policy.hold_until and policy.hold_observation \
+                        and not interrupt_hold(policy.hold_observation, observation):
+                    held[index] = Decision(plan(), {"holding": True, "hold_until": policy.hold_until})
+                else:
+                    active.append(index)
+            if held:
+                fresh = NeuralPolicy.act_batch([policies[i] for i in active], [observations[i] for i in active],
+                                               deterministic=deterministic) if active else []
+                held.update(zip(active, fresh))
+                return [held[i] for i in range(len(policies))]
+        choices = [model.candidates(observation) for observation in observations]
+        hidden = torch.cat([policy.hidden.detach() for policy in policies], dim=0)
         with torch.no_grad():
-            logits, value, next_hidden = self.model(observation, choices, hidden)
-            probabilities = torch.softmax(logits, dim=0).cpu().numpy()
-        self.hidden = next_hidden.detach()
-        mixture = (1 - self.exploration) * probabilities + self.exploration / len(choices)
-        index = int(np.argmax(mixture)) if deterministic else int(self.rng.choice(len(choices), p=mixture))
-        return Decision(plan([choices[index]]), {"value": float(value), "catalog_size": len(choices)},
-                        {"catalog": choices, "action_index": index, "hidden": hidden,
-                         "exploration": self.exploration})
+            logits, values, next_hidden = model.forward_batch(observations, choices, hidden,
+                                                              contexts=[policy.context for policy in policies])
+        decisions = []
+        for offset, (policy, actions, scores) in enumerate(zip(policies, choices, logits)):
+            probabilities = torch.softmax(scores, dim=0).cpu().numpy()
+            policy.hidden = next_hidden[offset:offset + 1].detach()
+            prior = model.exploration_prior(actions).cpu().numpy()
+            mixture = (1 - policy.exploration) * probabilities + policy.exploration * prior
+            if deterministic and model.config.architecture_version == 4:
+                index = model.select_deterministic(actions, mixture)
+            elif deterministic and model.config.architecture_version == 3:
+                # Choose the modal family, then its modal edit. Comparing single
+                # candidates would always favor singleton wait over many routes.
+                masses = {}
+                for action, probability in zip(actions, mixture):
+                    masses[action["type"]] = masses.get(action["type"], 0.0) + probability
+                kind = max(masses, key=masses.get)
+                index = max((i for i, action in enumerate(actions) if action["type"] == kind),
+                            key=lambda i: mixture[i])
+            else:
+                index = int(np.argmax(mixture)) if deterministic else int(policy.rng.choice(len(actions), p=mixture))
+            selected_plan = model.candidate_plan(actions[index])
+            diagnostics = {"value": float(values[offset]) + model.potential(observations[offset]),
+                           "catalog_size": len(actions)}
+            if model.config.architecture_version >= 4:
+                from .plans import catalog_hash, family
+                duration = actions[index].get("duration", 1)
+                diagnostics.update(duration=duration, family=family(actions[index]),
+                                   catalog_hash=catalog_hash(actions), grammar_version=1)
+                policy.hold_until = int(observations[offset].get("tick", 0)) + duration * 60
+                policy.hold_observation = public_observation(observations[offset])
+            policy.last_observation = public_observation(observations[offset])
+            policy.last_proposal = copy.deepcopy(selected_plan)
+            decisions.append(Decision(selected_plan,
+                                      diagnostics,
+                                      {"catalog": actions, "action_index": index,
+                                       "hidden": hidden[offset:offset + 1].clone(),
+                                       "context": list(policy.context),
+                                       "exploration": policy.exploration,
+                                       "log_probability": float(np.log(max(float(mixture[index]), 1e-12))),
+                                       "value": float(values[offset])}))
+        return decisions
 
     def value(self, observation, memory=None):
         with torch.no_grad():
-            _, value, _ = self.model(observation, [{"type": "wait"}], self.hidden if memory is None else memory)
-        return float(value)
+            _, value, _ = self.model(observation, [{"type": "wait"}], self.hidden if memory is None else memory,
+                                    contexts=[self.context])
+        return float(value) + self.model.potential(observation)
 
 
 def model_payload(model):
     return {"model_config": asdict(model.config), "model_state": model.state_dict()}
 
 
+def build_model(config):
+    if config.architecture_version == 4:
+        from .transport_model import TransportPolicyValue
+        return TransportPolicyValue(config)
+    return ObjectPolicyValue(config)
+
+
 def load_policy(checkpoint, *, seed=0):
     payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
     if payload.get("schema_version") != 1 or "model_state" not in payload:
         raise ValueError("unsupported policy checkpoint")
-    model = ObjectPolicyValue(ModelConfig(**payload.get("model_config", {})))
+    model = build_model(ModelConfig.from_checkpoint(payload.get("model_config", {})))
     model.load_state_dict(payload["model_state"])
     model.eval()
     return NeuralPolicy(model, seed=seed), payload

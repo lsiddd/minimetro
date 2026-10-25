@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .belief import PublicBelief
 from .contracts import plan, public_observation
-from .planner import PlannerConfig, SampledPlanner
+from .planner import PlannerConfig, SampledPlanner, continuation_value_valid
 from .policies import make_policy
 
 MAX_FRAME_BYTES = 8 * 1024 * 1024
@@ -72,6 +72,9 @@ class BackgroundBelief:
         return None
 
     def close(self):
+        if self.closed:
+            self.thread.join()
+            return
         self.closed = True
         try:
             self.jobs.put_nowait(None)
@@ -81,27 +84,34 @@ class BackgroundBelief:
             except queue.Empty:
                 pass
             self.jobs.put_nowait(None)
+        self.thread.join()
 
     def _work(self):
         epoch, belief = None, None
-        while not self.closed:
-            job = self.jobs.get()
-            if job is None:
-                return
-            current_epoch, observation, previous_plan = job
-            try:
-                if current_epoch != epoch or belief is None or previous_plan is None:
-                    belief, epoch = PublicBelief(), current_epoch
-                belief.update(observation, previous_plan)
-                snapshot = {"epoch": epoch, "tick": observation.get("tick", 0),
-                            "seeds": list(belief.seeds), "weights": list(belief.weights),
-                            "diagnostics": dict(belief.diagnostics)}
-            except Exception as error:
-                snapshot = {"epoch": current_epoch, "tick": observation.get("tick", 0),
-                            "diagnostics": {"approximate": True, "calibrated": False,
-                                            "error": str(error)}}
-            with self.lock:
-                self.snapshot = snapshot
+        try:
+            while not self.closed:
+                job = self.jobs.get()
+                if job is None:
+                    return
+                current_epoch, observation, previous_plan = job
+                try:
+                    if current_epoch != epoch or belief is None or previous_plan is None:
+                        if belief is not None:
+                            belief.close()
+                        belief, epoch = PublicBelief(), current_epoch
+                    belief.update(observation, previous_plan)
+                    snapshot = {"epoch": epoch, "tick": observation.get("tick", 0),
+                                "seeds": list(belief.seeds), "weights": list(belief.weights),
+                                "diagnostics": dict(belief.diagnostics)}
+                except Exception as error:
+                    snapshot = {"epoch": current_epoch, "tick": observation.get("tick", 0),
+                                "diagnostics": {"approximate": True, "calibrated": False,
+                                                "error": str(error)}}
+                with self.lock:
+                    self.snapshot = snapshot
+        finally:
+            if belief is not None:
+                belief.close()
 
 
 def prepare_background_belief(planner, background, epoch, observation, previous_plan):
@@ -129,19 +139,22 @@ def serve(*, socket_path, checkpoint=None, agent="planner", threads=1):
     if checkpoint and agent in {"policy", "planner"}:
         from .model import load_policy
         policy, metadata = load_policy(checkpoint)
-        validated_value = bool(metadata.get("value_calibration", {}).get("validated"))
+        validated_value = continuation_value_valid(metadata.get("value_calibration", {}))
     planner = SampledPlanner(policy, config=PlannerConfig(use_value=validated_value)) if agent == "planner" else None
-    background = BackgroundBelief() if planner else None
+    background = None
     path = Path(socket_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         raise FileExistsError(f"socket already exists: {path}")
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(str(path))
-    server.listen(1)
+    bound = False
     epoch, last_tick, previous_plan = None, -1, plan()
-    print(f"agent socket ready: {path}", flush=True)
     try:
+        server.bind(str(path))
+        bound = True
+        server.listen(1)
+        background = BackgroundBelief() if planner else None
+        print(f"agent socket ready: {path}", flush=True)
         while True:
             stream, _ = server.accept()
             with stream:
@@ -161,6 +174,8 @@ def serve(*, socket_path, checkpoint=None, agent="planner", threads=1):
                             epoch, last_tick, previous_plan = request.get("session_epoch"), -1, plan()
                             policy.reset()
                         history = request.get("history") or []
+                        if hasattr(policy, "confirm_previous"):
+                            policy.confirm_previous(observation, request.get("previous_plan", plan()))
                         for value in history:
                             tick = int(value.get("tick", -1))
                             if last_tick < tick < int(observation.get("tick", 0)) and hasattr(policy, "consume"):
@@ -187,5 +202,8 @@ def serve(*, socket_path, checkpoint=None, agent="planner", threads=1):
     finally:
         if background:
             background.close()
+        if planner:
+            planner.close()
         server.close()
-        path.unlink(missing_ok=True)
+        if bound:
+            path.unlink(missing_ok=True)

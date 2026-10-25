@@ -17,7 +17,7 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frozen: Option<f32>,
+    frozen: Option<f64>,
     previous: Option<std::path::PathBuf>,
     frozen_load: Option<(usize, usize)>,
     frozen_scales: Option<Vec<(Entity, Vec3)>>,

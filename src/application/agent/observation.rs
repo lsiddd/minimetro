@@ -1,4 +1,5 @@
 //! Semantic projection of visible glyphs and HUD values, without hidden dynamics.
+use crate::application::passenger_view::{QUEUE_GLYPH_LIMIT, queue_glyph_position, queue_overflow};
 use crate::game::{
     commands::{ObjectId, sync_object_ids},
     fleet::{Fleet, RollingStock, TrainTrail},
@@ -22,6 +23,9 @@ pub struct PublicStation {
     pub x: f32,
     pub y: f32,
     pub shape: Shape,
+    /// Visible FIFO prefix, then visible overflow destination counts expanded in
+    /// Shape::ALL order. Counted riders retain their destinations, never their
+    /// hidden FIFO order; the wire format remains compatible with schema 1.
     pub queue: Vec<Shape>,
     /// Rendered ring fraction, quantized to 1/64. Full rings hide the grace window.
     pub pressure: f32,
@@ -130,15 +134,29 @@ pub fn observe_world(world: &mut World, tick: u64) -> PublicObservation {
                 queue: queue
                     .passengers
                     .iter()
+                    .take(QUEUE_GLYPH_LIMIT)
                     .enumerate()
                     .filter_map(|(index, p)| {
-                        let point = station.position
-                            + Vec2::new(
-                                (if interchange { 32. } else { 24. }) + (index % 6) as f32 * 16.,
-                                8. - (index / 6) as f32 * 16.,
-                            );
+                        let point = station.position + queue_glyph_position(index, interchange);
                         in_view(point, scale, viewport).then_some(p.destination)
                     })
+                    .chain(
+                        queue_overflow(queue, interchange)
+                            .into_iter()
+                            .filter(|count| {
+                                let glyph = station.position + count.position;
+                                // Only sense a count when both its symbol and its entire
+                                // decimal label fit in the visible viewport.
+                                let label_end = glyph
+                                    + Vec2::new(
+                                        12. + count.count.to_string().len() as f32 * 8.,
+                                        0.,
+                                    );
+                                in_view(glyph, scale, viewport)
+                                    && in_view(label_end, scale, viewport)
+                            })
+                            .flat_map(|count| std::iter::repeat_n(count.destination, count.count)),
+                    )
                     .collect(),
                 pressure: quantize(pressure.fraction(), 1. / 64.).clamp(0., 1.),
                 interchange,
@@ -268,7 +286,7 @@ pub fn observe_world(world: &mut World, tick: u64) -> PublicObservation {
     let mut observation = PublicObservation {
         schema_version: 1,
         tick,
-        elapsed_seconds: quantize(elapsed, 0.1),
+        elapsed_seconds: ((elapsed / 0.1).round() * 0.1) as f32,
         score: world.resource::<PassengerStats>().delivered,
         terminal: state == GameState::GameOver,
         upgrade_offers: if state == GameState::Upgrade {

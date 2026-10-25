@@ -54,7 +54,7 @@ pub struct ModeSelection {
 }
 #[derive(Resource, Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Efficiency {
-    deliveries: VecDeque<(f32, u64)>,
+    deliveries: VecDeque<(f64, u64)>,
     last_delivered: u64,
     recent: u64,
     pub rewards: usize,
@@ -91,7 +91,7 @@ impl Efficiency {
             .copied()
             .unwrap_or_else(|| 90. + (self.rewards - 16) as f32 * 15.)
     }
-    fn record(&mut self, now: f32, delivered: u64) {
+    fn record(&mut self, now: f64, delivered: u64) {
         if delivered < self.last_delivered {
             *self = Self::default();
         }

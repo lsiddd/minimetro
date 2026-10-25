@@ -71,7 +71,7 @@ struct Store {
     actions: MessageCursor<SessionAction>,
     exits: MessageCursor<AppExit>,
     last_save: f64,
-    last_elapsed: f32,
+    last_elapsed: f64,
     blocked: bool,
     reported: bool,
     defeated: bool,

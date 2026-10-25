@@ -2,13 +2,112 @@
 from __future__ import annotations
 
 import time
+import math
 
 from .contracts import SCHEMA_VERSION, plan
 from .native import NativeBatch
 from .planner import rejected
 
 
+def step_decisions(engine, observations, decisions, limits, decision_ticks):
+    """Execute plans once, then advance interruptible options in public chunks."""
+    from .plans import interrupt_hold
+    targets = [min(limit, decision_ticks * int(decision.diagnostics.get("duration", 1)))
+               if decision is not None else 0 for decision, limit in zip(decisions, limits)]
+    result = engine.step([decision.plan if decision else plan() for decision in decisions],
+                         [min(decision_ticks, target) for target in targets])
+    outcomes = result.get("outcomes", [[] for _ in decisions])
+    starts = [int(value.get("tick", 0)) for value in observations]
+    segments = [[{"offset_ticks": 0, "reward": float(after.get("score", 0)) - float(before.get("score", 0))}]
+                for before, after in zip(observations, result["observations"])]
+    while True:
+        states = result["observations"]
+        executed = [max(0, int(state.get("tick", 0)) - start) for state, start in zip(states, starts)]
+        remaining = [min(decision_ticks, target - count)
+                     if count > 0 and count < target and not interrupt_hold(before, after) else 0
+                     for before, after, count, target in zip(observations, states, executed, targets)]
+        if not any(remaining):
+            result["outcomes"] = outcomes
+            result["executed_ticks"] = executed
+            result["reward_segments"] = segments
+            return result
+        previous = [state.get("tick", 0) for state in states]
+        result = engine.step([plan()] * len(decisions), remaining)
+        for index, (before, after) in enumerate(zip(states, result["observations"])):
+            if remaining[index]:
+                segments[index].append({"offset_ticks": executed[index],
+                                        "reward": float(after.get("score", 0)) - float(before.get("score", 0))})
+        if all(state.get("tick", 0) == tick for state, tick in zip(result["observations"], previous)):
+            result["outcomes"] = outcomes
+            result["executed_ticks"] = executed
+            result["reward_segments"] = segments
+            return result
+
+
+def recorded_behavior(decision):
+    """V4 trajectories retain the actual likelihood context for later audits."""
+    if "grammar_version" not in decision.diagnostics or not decision.training:
+        return None
+    training = decision.training
+    return {"schema_version": 1, "catalog": training["catalog"],
+            "catalog_hash": decision.diagnostics["catalog_hash"],
+            "action_index": training["action_index"], "log_probability": training["log_probability"],
+            "value": training["value"], "exploration": training["exploration"],
+            "context": training["context"], "hidden": training["hidden"].detach().cpu().tolist()}
+
+
+def record_feedback(policy, before, decision, following, outcomes, executed):
+    inner = getattr(policy, "policy", policy)
+    if hasattr(inner, "observe_transition"):
+        inner.observe_transition(before, decision, following, outcomes, executed)
+        # Collection has already completed or interrupted this option.
+        inner.hold_until = int(following.get("tick", 0))
+
+
+def bootstrap_value(policy, observation):
+    if observation.get("terminal"):
+        return 0.0
+    if not callable(getattr(policy, "value", None)):
+        return None
+    value = float(policy.value(observation))
+    return value if math.isfinite(value) else None
+
+
+def act_policies(policies, observations, *, deterministic=False):
+    """Batch shared models while keeping every policy's memory and RNG separate."""
+    if len(policies) != len(observations):
+        raise ValueError("provide one observation per policy")
+    groups, decisions = {}, [None] * len(policies)
+    for index, policy in enumerate(policies):
+        method = getattr(type(policy), "act_batch", None)
+        if callable(method) and hasattr(policy, "model"):
+            groups.setdefault((type(policy), id(policy.model)), []).append(index)
+        else:
+            decisions[index] = policy.act(observations[index], deterministic=deterministic)
+    for indices in groups.values():
+        batch = [policies[index] for index in indices]
+        results = type(batch[0]).act_batch(batch, [observations[index] for index in indices],
+                                         deterministic=deterministic)
+        if len(results) != len(indices):
+            raise RuntimeError("batched policy returned an incorrect decision count")
+        for index, result in zip(indices, results):
+            decisions[index] = result
+    return decisions
+
+
 def play_episode(policy, *, seed, decision_ticks=60, max_ticks=36000, store=None,
+                 episode=0, on_decision=None, deterministic=False, engine_factory=NativeBatch):
+    engine = engine_factory([seed])
+    try:
+        return _play_episode(policy, seed=seed, decision_ticks=decision_ticks, max_ticks=max_ticks,
+                             store=store, episode=episode, on_decision=on_decision,
+                             deterministic=deterministic, engine_factory=lambda _: engine)
+    finally:
+        if hasattr(engine, "close"):
+            engine.close()
+
+
+def _play_episode(policy, *, seed, decision_ticks=60, max_ticks=36000, store=None,
                  episode=0, on_decision=None, deterministic=False, engine_factory=NativeBatch):
     engine = engine_factory([seed])
     observation = engine.observe()[0]
@@ -33,17 +132,24 @@ def play_episode(policy, *, seed, decision_ticks=60, max_ticks=36000, store=None
         latency = (time.perf_counter() - before) * 1000
         teacher = on_decision(observation, decision, last_plan) if on_decision else None
         remaining = max_ticks - (tick - initial_tick)
-        result = engine.step([decision.plan], min(decision_ticks, remaining))
+        result = step_decisions(engine, [observation], [decision], [remaining], decision_ticks)
         following = result["observations"][0]
         reward = float(following.get("score", 0)) - float(observation.get("score", 0))
         outcomes = result.get("outcomes", [[]])[0]
+        executed = max(0, int(following.get("tick", 0)) - tick)
+        record_feedback(policy, observation, decision, following, outcomes, executed)
         refused += int(rejected(outcomes))
-        entry = {"observation": observation, "decision": decision, "reward": reward, "teacher": teacher}
+        entry = {"observation": observation, "next_observation": following,
+                 "decision": decision, "reward": reward, "teacher": teacher,
+                 "rejected": rejected(outcomes), "outcomes": outcomes, "executed_ticks": executed,
+                 "reward_segments": result["reward_segments"][0]}
         trace.append(entry)
         if store:
             store.append(filename, {"type": "decision", "tick": tick, "plan": decision.plan,
                                     "observation": observation, "diagnostics": decision.diagnostics,
-                                    "outcomes": outcomes})
+                                    "outcomes": outcomes, "executed_ticks": executed,
+                                    "reward_segments": result["reward_segments"][0],
+                                    "behavior": recorded_behavior(decision), "teacher": teacher})
         planning_ticks += decision.diagnostics.get("simulated_ticks", 0)
         latencies.append(latency)
         decisions += 1
@@ -64,6 +170,7 @@ def play_episode(policy, *, seed, decision_ticks=60, max_ticks=36000, store=None
                "max_queue": max(peak_queue, max(queues, default=0)), "wall_seconds": elapsed,
                "decision_ms_p50": percentile(0.5), "decision_ms_p95": percentile(0.95),
                "planning_ticks": planning_ticks,
+               "bootstrap_value": bootstrap_value(policy, observation),
                "environment_ticks_per_second": (int(observation.get("tick", 0)) - initial_tick) / max(elapsed, 1e-9)}
     if store:
         store.append(filename, {"type": "result", **metrics})
@@ -72,17 +179,34 @@ def play_episode(policy, *, seed, decision_ticks=60, max_ticks=36000, store=None
 
 
 def play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=None,
-               episodes=None, callbacks=None, engine=None):
-    """Collect independent episodes under frozen policies on persistent owners."""
+               episodes=None, callbacks=None, engine=None, simulation_workers=None, deterministic=False):
     from .native import ParallelBatch
+    count = len(policies)
+    if count < 1 or len(seeds) != count or (episodes is not None and len(episodes) != count) \
+            or (callbacks is not None and len(callbacks) != count):
+        raise ValueError("provide one seed, episode and callback per policy")
+    if decision_ticks < 1 or max_ticks < 1:
+        raise ValueError("episode tick budgets must be positive")
+    created = engine is None
+    if created:
+        engine = ParallelBatch(seeds, workers=simulation_workers)
+    try:
+        return _play_batch(policies, seeds=seeds, decision_ticks=decision_ticks, max_ticks=max_ticks,
+                           store=store, episodes=episodes, callbacks=callbacks, engine=engine,
+                           initial_observations=engine.observe() if created else None,
+                           deterministic=deterministic)
+    except BaseException:
+        engine.close()
+        raise
+
+
+def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=None,
+                episodes=None, callbacks=None, engine, initial_observations=None, deterministic=False):
+    """Collect independent episodes under frozen policies on persistent owners."""
     count = len(policies)
     episodes = episodes or list(range(count))
     callbacks = callbacks or [None] * count
-    if engine is None:
-        engine = ParallelBatch(seeds, workers=count)
-        observations = engine.observe()
-    else:
-        observations = engine.reset(seeds)
+    observations = initial_observations if initial_observations is not None else engine.reset(seeds)
     starts = [int(value.get("tick", 0)) for value in observations]
     traces = [[] for _ in policies]
     previous_plans = [plan() for _ in policies]
@@ -101,31 +225,41 @@ def play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=Non
                   for index, observation in enumerate(observations)]
         if not any(active):
             break
-        decisions, labels, ticks = [], [], []
+        indices = [index for index, running in enumerate(active) if running]
+        before = time.perf_counter()
+        selected = act_policies([policies[index] for index in indices],
+                                [observations[index] for index in indices], deterministic=deterministic)
+        batch_latency = (time.perf_counter() - before) * 1000
+        decisions = [None] * count
+        for index, decision in zip(indices, selected):
+            decisions[index] = decision
+            latencies[index].append(batch_latency)
+        labels, ticks = [], []
         for index, (policy, observation, running) in enumerate(zip(policies, observations, active)):
             if not running:
-                decisions.append(None)
                 labels.append(None)
                 ticks.append(0)
                 continue
             peaks[index] = max(peaks[index], max((len(value.get("queue", []))
                                                   for value in observation.get("stations", [])), default=0))
-            before = time.perf_counter()
-            decision = policy.act(observation)
-            latencies[index].append((time.perf_counter() - before) * 1000)
+            decision = decisions[index]
             label = callbacks[index](observation, decision, previous_plans[index]) if callbacks[index] else None
-            decisions.append(decision)
             labels.append(label)
-            ticks.append(min(decision_ticks, max_ticks - (int(observation.get("tick", 0)) - starts[index])))
-        result = engine.step([decision.plan if decision else plan() for decision in decisions], ticks)
+            ticks.append(max_ticks - (int(observation.get("tick", 0)) - starts[index]))
+        result = step_decisions(engine, observations, decisions, ticks, decision_ticks)
         following = result["observations"]
         outcomes = result.get("outcomes", [[] for _ in policies])
         for index, decision in enumerate(decisions):
             if decision is None:
                 continue
             reward = float(following[index].get("score", 0)) - float(observations[index].get("score", 0))
-            traces[index].append({"observation": observations[index], "decision": decision,
-                                  "reward": reward, "teacher": labels[index]})
+            executed = max(0, int(following[index].get("tick", 0)) - int(observations[index].get("tick", 0)))
+            record_feedback(policies[index], observations[index], decision, following[index], outcomes[index], executed)
+            traces[index].append({"observation": observations[index], "next_observation": following[index],
+                                  "decision": decision,
+                                  "reward": reward, "teacher": labels[index],
+                                  "rejected": rejected(outcomes[index]), "outcomes": outcomes[index],
+                                  "executed_ticks": executed, "reward_segments": result["reward_segments"][index]})
             refused[index] += int(rejected(outcomes[index]))
             planning[index] += decision.diagnostics.get("simulated_ticks", 0)
             executed = max(0, int(following[index].get("tick", 0)) - int(observations[index].get("tick", 0)))
@@ -137,6 +271,8 @@ def play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=Non
                                            "plan": decision.plan, "observation": observations[index],
                                            "diagnostics": decision.diagnostics, "outcomes": outcomes[index],
                                            "executed_ticks": executed, "teacher": labels[index],
+                                           "reward_segments": result["reward_segments"][index],
+                                           "behavior": recorded_behavior(decision),
                                            "decision_ms": latencies[index][-1]})
             previous_plans[index] = decision.plan
         observations = following
@@ -156,6 +292,7 @@ def play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=Non
                   max((len(value.get("queue", [])) for value in observation.get("stations", [])), default=0)),
                   "decision_ms_p50": percentile(0.5), "decision_ms_p95": percentile(0.95),
                   "planning_ticks": planning[index], "wall_seconds": duration,
+                  "bootstrap_value": bootstrap_value(policies[index], observation),
                   "environment_ticks_per_second": ticks / max(duration, 1e-9)}
         metrics.append(metric)
         if store:

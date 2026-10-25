@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from .actions import action_key, catalog, preview
 from .belief import PublicBelief
 from .contracts import Decision, normalize_plan, plan, public_observation
-from .native import NativeBatch
+from .native import ScenarioPool
 
 
 @dataclass
@@ -26,6 +26,7 @@ class PlannerConfig:
     use_value: bool = False
     require_calibration: bool = True
     chunk_ticks: int = 12
+    workers: int = 1
 
     def __post_init__(self):
         if not 2 <= self.candidates <= 64 or not 1 <= self.max_edits <= 3:
@@ -34,6 +35,8 @@ class PlannerConfig:
             raise ValueError("planner tick budgets must be positive")
         if not 1 <= self.particles <= 256 or not 0 <= self.random_fraction <= 1:
             raise ValueError("invalid particles or random proposal fraction")
+        if type(self.workers) is not int or not 1 <= self.workers <= 256:
+            raise ValueError("planner workers must be in 1..256")
 
 
 def clone_policy(policy):
@@ -48,17 +51,27 @@ def rejected(outcomes):
     return False
 
 
+def continuation_value_valid(calibration, *, allow_discount=False):
+    """Search continuations sample actions, even when the deployed root is modal."""
+    sampled = calibration.get("stochastic", calibration)
+    return bool(sampled.get("validated")) and not sampled.get("deterministic", False) \
+        and (allow_discount or sampled.get("gamma", 1.0) == 1.0)
+
+
 class SampledPlanner:
     name = "planner"
 
-    def __init__(self, policy, *, config=None, seed=0, factory=NativeBatch.scenarios,
+    def __init__(self, policy, *, config=None, seed=0, factory=None,
                  budget_ms=None, belief=None, value_model=None):
         self.policy = policy
         self.config = config or PlannerConfig()
         self.rng = random.Random(seed)
-        self.factory = factory
+        self._owned_factory = ScenarioPool(workers=self.config.workers) if factory is None else None
+        self._external_factory = factory
+        self.factory = self._owned_factory if factory is None else factory
         self.budget_ms = budget_ms
-        self.belief = belief or PublicBelief(particles=self.config.particles, seed=seed, factory=factory)
+        self.belief = belief or PublicBelief(particles=self.config.particles, seed=seed, factory=factory,
+                                            workers=self.config.workers)
         self._custom_belief = belief is not None
         self.value_model = value_model
         self.last_plan = plan()
@@ -70,13 +83,44 @@ class SampledPlanner:
         if self._custom_belief:
             self.belief.reset()
         else:
+            self.belief.close()
             self.belief = PublicBelief(particles=self.config.particles,
-                                       seed=self.rng.randrange(2**32), factory=self.factory)
+                                       seed=self.rng.randrange(2**32), factory=self._external_factory,
+                                       workers=self.config.workers)
         self.last_plan = plan()
+
+    def close(self):
+        if self._owned_factory is not None:
+            self._owned_factory.close()
+        if hasattr(self.belief, "close"):
+            self.belief.close()
 
     def candidate_plans(self, observation, reference, memory=None, deadline=None):
         plans = [plan(), normalize_plan(reference)]
         keys = {tuple(action_key(action) for action in value["actions"]) for value in plans}
+        if getattr(getattr(self.policy, "model", None), "config", None) is not None \
+                and self.policy.model.config.architecture_version == 4:
+            import torch
+            from .plans import as_plan
+            # Complete v4 plans must survive proposal sampling intact.
+            choices = self.policy.model.candidates(observation)
+            with torch.no_grad():
+                scores, _, _ = self.policy.model(observation, choices, memory,
+                                                  contexts=[self.policy.context])
+            weights = scores.softmax(0).cpu().tolist()
+            available = list(range(len(choices)))
+            while available and len(plans) < self.config.candidates:
+                if deadline is not None and time.perf_counter() >= deadline:
+                    break
+                index = (self.rng.choice(available) if self.rng.random() < self.config.random_fraction
+                         else self.rng.choices(available, weights=[weights[i] for i in available])[0])
+                available.remove(index)
+                candidate = as_plan(choices[index])
+                key = tuple(action_key(action) for action in candidate["actions"])
+                if key not in keys and len(candidate["actions"]) <= self.config.max_edits:
+                    keys.add(key)
+                    plans.append(candidate)
+            return plans
         attempts = 0
         while len(plans) < self.config.candidates and attempts < self.config.candidates * 8:
             if deadline is not None and time.perf_counter() >= deadline:
@@ -110,6 +154,13 @@ class SampledPlanner:
         observations = [observation for _ in ids for _ in seeds]
         paired_seeds = [seed for _ in ids for seed in seeds]
         batch = self.factory(observations, paired_seeds)
+        try:
+            return self._run_rollouts(observation, candidates, ids, seeds, deadline, paired_seeds, batch)
+        finally:
+            if self._owned_factory is None and hasattr(batch, "close"):
+                batch.close()
+
+    def _run_rollouts(self, observation, candidates, ids, seeds, deadline, paired_seeds, batch):
         initial_plans = [candidates[index] for index in ids for _ in seeds]
         result = batch.step(initial_plans, 0)
         states = result["observations"]
@@ -124,6 +175,12 @@ class SampledPlanner:
                 policy.reseed(seed ^ 0x6A09E667F3BCC909)
         advanced = [0] * len(states)
         continuation_at = [self.config.decision_ticks] * len(states)
+        before_action = [observation] * len(states)
+        previous_decisions = [Decision(value) for value in initial_plans]
+        previous_outcomes = result.get("outcomes", [None] * len(states))
+        action_ticks = [0] * len(states)
+        uses_options = getattr(getattr(getattr(self.policy, "model", None), "config", None),
+                               "architecture_version", 0) == 4
         stalled = 0
         while any(tick < self.config.horizon_ticks and not state.get("terminal") and not bad
                   for tick, state, bad in zip(advanced, states, invalid)):
@@ -137,16 +194,30 @@ class SampledPlanner:
                 if estimate > max(0, deadline - time.perf_counter()):
                     self._last_budget_guard = "estimated_horizon_exceeds_remaining_budget"
                     break
-            needs_action = [not state.get("terminal") and
-                            (bool(state.get("upgrade_offers")) or tick >= target)
-                            for state, tick, target in zip(states, advanced, continuation_at)]
+            from .plans import interrupt_hold
+            needs_action = [not state.get("terminal") and (not bad or not uses_options) and
+                            (bool(state.get("upgrade_offers")) or tick >= target
+                             or (uses_options and interrupt_hold(before, state)))
+                            for state, tick, target, bad, before in
+                            zip(states, advanced, continuation_at, invalid, before_action)]
             if any(needs_action):
-                continuations = [policy.act(state).plan if needed else plan()
-                                 for policy, state, needed in zip(policies, states, needs_action)]
-                states = batch.step(continuations, 0)["observations"]
-                for index, needed in enumerate(needs_action):
-                    if needed:
-                        continuation_at[index] = advanced[index] + self.config.decision_ticks
+                from .episodes import act_policies, record_feedback
+                indices = [index for index, needed in enumerate(needs_action) if needed]
+                for index in indices:
+                    record_feedback(policies[index], before_action[index], previous_decisions[index], states[index],
+                                    previous_outcomes[index], advanced[index] - action_ticks[index])
+                decisions = act_policies([policies[index] for index in indices],
+                                         [states[index] for index in indices])
+                continuations = [plan() for _ in states]
+                for index, decision in zip(indices, decisions):
+                    continuations[index] = decision.plan
+                    before_action[index], previous_decisions[index] = states[index], decision
+                    action_ticks[index] = advanced[index]
+                    continuation_at[index] = advanced[index] + self.config.decision_ticks * int(decision.diagnostics.get("duration", 1))
+                committed = batch.step(continuations, 0)
+                states = committed["observations"]
+                for index in indices:
+                    previous_outcomes[index] = committed.get("outcomes", [None] * len(states))[index]
             ticks = [0 if state.get("terminal") or bad else min(self.config.chunk_ticks,
                      self.config.horizon_ticks - tick, max(1, target - tick))
                      for state, tick, target, bad in zip(states, advanced, continuation_at, invalid)]
@@ -168,7 +239,10 @@ class SampledPlanner:
             if all(state.get("terminal") or bad for state, bad in zip(states, invalid)):
                 break
         values = []
-        for state, policy, bad in zip(states, policies, invalid):
+        from .episodes import record_feedback
+        for index, (state, policy, bad) in enumerate(zip(states, policies, invalid)):
+            record_feedback(policy, before_action[index], previous_decisions[index], state,
+                            previous_outcomes[index], advanced[index] - action_ticks[index])
             value = float(state.get("score", 0)) - float(observation.get("score", 0))
             evaluator = self.value_model or policy
             if self.config.use_value and not state.get("terminal") and hasattr(evaluator, "value"):
@@ -197,7 +271,8 @@ class SampledPlanner:
         reference = self.policy.act(observation, deterministic=deterministic)
         if update_belief:
             self.belief.update(observation, self.last_plan)
-        diagnostics = {"belief": dict(self.belief.diagnostics), "planner_config": asdict(self.config)}
+        diagnostics = {**reference.diagnostics, "belief": dict(self.belief.diagnostics),
+                       "planner_config": asdict(self.config)}
         if self.config.require_calibration and not self.belief.diagnostics.get("calibrated"):
             self.last_plan = reference.plan
             return Decision(reference.plan, {**diagnostics, "fallback": "belief_uncalibrated",
@@ -259,6 +334,11 @@ class SampledPlanner:
                 best, best_margin = index, margin
         selected = candidates[best]
         self.last_plan = selected
+        if "duration" in diagnostics:
+            # The legacy online planner compares roots at one fixed interval.
+            # Multi-interval options remain available in its continuations.
+            diagnostics["duration"] = 1
+            self.policy.hold_until = int(observation.get("tick", 0)) + self.config.decision_ticks
         summary = [{"index": index, "plan": candidate,
                     "returns": [value for value in returns[index].values() if value is not None]}
                    for index, candidate in enumerate(candidates)]

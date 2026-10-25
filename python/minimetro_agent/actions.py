@@ -16,6 +16,7 @@ ACTION_TYPES = (
     "wait", "set_line", "deploy_train", "recall_train", "attach_carriage",
     "move_train", "move_carriage", "install_interchange", "choose_upgrade",
 )
+UPGRADE_TYPES = ("line", "carriage", "tunnels", "interchange")
 
 
 def action_key(action: Action) -> str:
@@ -137,13 +138,15 @@ def preview(observation: Observation, action: Action) -> Observation:
     return value
 
 
-def action_features(observation: Observation, action: Action) -> list[float]:
+def action_features(observation: Observation, action: Action, *, stations=None,
+                    architecture_version=1, context=None) -> list[float]:
     features = [float(action["type"] == kind) for kind in ACTION_TYPES] + [0.0] * 11
     features[9] = float(action.get("line", 0)) / 7
     features[10] = float(action.get("closed", False))
     stops = action.get("stops", [])
     features[11] = len(stops) / 32
-    stations = {station["id"]: station for station in observation.get("stations", [])}
+    if stations is None:
+        stations = {station["id"]: station for station in observation.get("stations", [])}
     route = [stations[station] for station in stops if station in stations]
     if route:
         features[12] = route[0]["x"] / 1000
@@ -156,5 +159,50 @@ def action_features(observation: Observation, action: Action) -> list[float]:
     if target:
         features[17] = len(target.get("queue", [])) / 24
         features[18] = float(target.get("pressure", 0))
+    if architecture_version >= 2 and action["type"] == "choose_upgrade":
+        offers = observation.get("upgrade_offers") or []
+        index = action.get("index", 0)
+        if isinstance(index, int) and 0 <= index < len(offers):
+            offered = str(offers[index]).lower()
+            # Route coordinate slots are unused for upgrade actions. Encode
+            # the actual offered resource as well as its displayed position.
+            features[12:16] = [float(offered == kind) for kind in UPGRADE_TYPES]
     features[19] = float(action.get("index", 0)) / 4
+    if architecture_version >= 3:
+        context = action_context(observation) if context is None else context
+        lines, fleets, covered, served = context
+        previous = lines.get(action.get("line"), {}).get("stops", [])
+        other = {stop for index, line in lines.items() if index != action.get("line")
+                 for stop in line.get("stops", [])}
+        features.extend([
+            fleets.get(action.get("line"), 0) / 8,
+            len(previous) / 32,
+            (len(stops) - len(previous)) / 32 if action["type"] == "set_line" else 0.0,
+            len({value.get("shape") for value in route}) / 10,
+            len(set(stops) - covered) / max(1, len(stations)),
+            len(set(previous) - set(stops) - other) / max(1, len(stations))
+            if action["type"] == "set_line" else 0.0,
+            sum(len(value.get("queue", [])) for value in route) / 96,
+            max((value.get("pressure", 0) for value in route), default=0),
+            len(covered) / max(1, len(stations)),
+            len(served) / max(1, len(stations)),
+            sum(len(value.get("queue", [])) for value in stations.values()) / 96,
+            max((value.get("pressure", 0) for value in stations.values()), default=0),
+            len(observation.get("trains", [])) / 8,
+            observation.get("stock", {}).get("locomotives", 0) / 8,
+            len(stations) / 32,
+            float(observation.get("elapsed_seconds", 0)) / 600,
+        ])
     return features
+
+
+def action_context(observation):
+    """Public relational counts shared by every proposal in one catalog."""
+    lines = {line["index"]: line for line in observation.get("lines", [])}
+    fleets = {}
+    for train in observation.get("trains", []):
+        fleets[train["line"]] = fleets.get(train["line"], 0) + 1
+    covered = {stop for line in lines.values() for stop in line.get("stops", [])}
+    served = {stop for index, line in lines.items() if fleets.get(index, 0)
+              for stop in line.get("stops", [])}
+    return lines, fleets, covered, served

@@ -149,7 +149,7 @@ impl GrowthScheduler {
         Self {
             random: Random::seeded(seed),
             patterns,
-            cooldown: f64::from(cooldown_days) * f64::from(DAY_SECONDS),
+            cooldown: f64::from(cooldown_days) * DAY_SECONDS,
             elapsed: 0.,
             next_start: 0.,
             pending: VecDeque::new(),
@@ -177,7 +177,7 @@ impl GrowthScheduler {
     }
     fn begin(&mut self) {
         let pattern = self.patterns[self.random.index(self.patterns.len())];
-        let duration = f64::from(pattern.days) * f64::from(DAY_SECONDS);
+        let duration = f64::from(pattern.days) * DAY_SECONDS;
         let mut random_times = (0..pattern.types.len())
             .map(|_| f64::from(self.random.unit()) * duration)
             .collect::<Vec<_>>();

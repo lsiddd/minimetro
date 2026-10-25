@@ -13,14 +13,14 @@ import time
 
 from .contracts import plan
 from .episodes import play_episode
-from .native import NativeBatch
-from .planner import PlannerConfig, SampledPlanner
+from .native import NativeBatch, ParallelBatch, default_worker_count
+from .planner import PlannerConfig, SampledPlanner, continuation_value_valid
 from .policies import make_policy
 from .runs import RunStore, atomic_json, read_jsonl
 
 
 def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60,
-             max_ticks=36000, budget_ms=None, use_value=True, realtime=False):
+             max_ticks=36000, budget_ms=None, use_value=True, realtime=False, deterministic=True):
     if realtime and budget_ms is None:
         budget_ms = 200
     policy = make_policy(agent, checkpoint=checkpoint)
@@ -30,13 +30,14 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
         policy, payload = load_policy(checkpoint)
         value_calibration = payload.get("value_calibration", value_calibration)
     planner_config = PlannerConfig(decision_ticks=decision_ticks,
-                                    use_value=use_value and bool(value_calibration.get("validated")))
+                                    use_value=use_value and continuation_value_valid(value_calibration))
     if agent == "planner":
         policy = SampledPlanner(policy, config=planner_config, budget_ms=budget_ms)
     config = {"agent": agent, "seeds": list(seeds), "checkpoint": str(Path(checkpoint).resolve()) if checkpoint else None,
               "decision_ticks": decision_ticks, "max_ticks": max_ticks,
               "budget_ms": budget_ms, "planner": asdict(planner_config) if agent == "planner" else None,
               "value_calibration": value_calibration,
+              "deterministic": deterministic,
               "evaluation_mode": "realtime" if realtime else "headless_fixed_ticks"}
     if checkpoint:
         config["checkpoint_sha256"] = hashlib.sha256(Path(checkpoint).read_bytes()).hexdigest()
@@ -52,8 +53,12 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
         extra["budget_ms"] = budget_ms if budget_ms is not None else 200
     try:
         for episode, seed in enumerate(seeds):
+            inner = getattr(policy, "policy", policy)
+            if hasattr(inner, "reseed"):
+                inner.reseed(seed ^ 0x5A17)
             metrics, _ = episode_runner(policy, seed=seed, decision_ticks=decision_ticks,
-                                        max_ticks=max_ticks, store=store, episode=episode, **extra)
+                                        max_ticks=max_ticks, store=store, episode=episode,
+                                        deterministic=deterministic, **extra)
             results.append(metrics)
             print(f"seed={seed} score={metrics['score']:g} terminal={metrics['terminal']} "
                   f"p95_ms={metrics['decision_ms_p95']:.1f}", flush=True)
@@ -69,6 +74,9 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
     except Exception as error:
         store.finish("failed", error=str(error), completed_episodes=len(results))
         raise
+    finally:
+        if hasattr(policy, "close"):
+            policy.close()
     return store.path
 
 
@@ -108,7 +116,7 @@ def compare_runs(first, second, *, output=None):
     b_manifest = json.loads((second / "manifest.json").read_text())
     a_config, b_config = a_manifest["config"], b_manifest["config"]
     compatibility = []
-    for key in ("decision_ticks", "max_ticks", "budget_ms", "evaluation_mode"):
+    for key in ("decision_ticks", "max_ticks", "budget_ms", "evaluation_mode", "deterministic"):
         if a_config.get(key) != b_config.get(key):
             compatibility.append(f"different_{key}")
     if a_manifest["environment"]["source_sha256"] != b_manifest["environment"]["source_sha256"]:
@@ -127,26 +135,26 @@ def compare_runs(first, second, *, output=None):
     return report
 
 
-def benchmark(*, ticks=1200, environments=2, seed=42):
+def benchmark(*, ticks=1200, environments=2, seed=42, workers=None):
     started = time.perf_counter()
-    batch = NativeBatch([seed + index for index in range(environments)])
-    construction = time.perf_counter() - started
-    observations = batch.observe()
-    initial = [int(value.get("tick", 0)) for value in observations]
-    started = time.perf_counter()
-    result = batch.step([plan()] * environments, ticks)
-    duration = time.perf_counter() - started
-    advanced = sum(max(0, int(value.get("tick", 0)) - tick)
-                   for value, tick in zip(result["observations"], initial))
-    started = time.perf_counter()
-    scenarios = NativeBatch.scenarios(observations[0], list(range(1, 17)))
-    scenario_duration = time.perf_counter() - started
-    # Observe a real constructed batch so a failed constructor cannot be timed
-    # and accidentally reported as a successful benchmark.
-    scenario_count = len(scenarios.observe())
-    return {"schema_version": 1, "environments": environments, "requested_ticks_per_environment": ticks,
-            "actual_ticks": advanced, "construction_seconds": construction, "step_seconds": duration,
-            "ticks_per_second": advanced / max(duration, 1e-9), "scenario_count": scenario_count,
-            "scenario_construction_seconds": scenario_duration,
-            "simulation_seconds_per_wall_second": advanced / (60 * environments * max(duration, 1e-9)),
-            "scope": "local_cpu_headless_batch_not_live_latency"}
+    workers = default_worker_count() if workers is None else workers
+    with ParallelBatch([seed + index for index in range(environments)], workers=workers) as batch:
+        construction = time.perf_counter() - started
+        observations = batch.observe()
+        initial = [int(value.get("tick", 0)) for value in observations]
+        started = time.perf_counter()
+        result = batch.step([plan()] * environments, ticks)
+        duration = time.perf_counter() - started
+        advanced = sum(max(0, int(value.get("tick", 0)) - tick)
+                       for value, tick in zip(result["observations"], initial))
+        started = time.perf_counter()
+        with NativeBatch.scenarios(observations[0], list(range(1, 17)), workers=workers) as scenarios:
+            scenario_duration = time.perf_counter() - started
+            scenario_count = len(scenarios.observe())
+        return {"schema_version": 1, "environments": environments, "workers": batch.workers,
+                "requested_ticks_per_environment": ticks, "actual_ticks": advanced,
+                "construction_seconds": construction, "step_seconds": duration,
+                "ticks_per_second": advanced / max(duration, 1e-9), "scenario_count": scenario_count,
+                "scenario_construction_seconds": scenario_duration,
+                "simulation_seconds_per_wall_second": advanced / (60 * environments * max(duration, 1e-9)),
+                "scope": "local_cpu_headless_batch_not_live_latency"}

@@ -485,7 +485,7 @@ fn atomic_writes_reject_stale_jobs_and_invalid_snapshots_preserving_the_last_fil
     let gate = Arc::new(Mutex::new(0));
     assert!(file::write(&path, &snapshot, &gate, 0).unwrap());
     let before = std::fs::read(&path).unwrap();
-    app.world_mut().resource_mut::<GameClock>().elapsed = f32::NAN;
+    app.world_mut().resource_mut::<GameClock>().elapsed = f64::NAN;
     assert!(file::write(&path, &Snapshot::capture(app.world_mut()), &gate, 0).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
     file::invalidate(&path, &gate).unwrap();

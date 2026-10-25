@@ -220,7 +220,7 @@ impl ScenarioFactory {
             ..default()
         });
         world.insert_resource(GameClock {
-            elapsed: observation.elapsed_seconds,
+            elapsed: f64::from(observation.elapsed_seconds),
         });
         world.insert_resource(PassengerDemand::public_scenario_prior(
             own_seed ^ 0xe7037ed1a0b428db,
@@ -237,7 +237,7 @@ impl ScenarioFactory {
                 .count() as u32,
         ));
         let mut weekly = WeeklyProgress::seeded(own_seed ^ 0x589965cc75374cc3);
-        weekly.week = (observation.elapsed_seconds / WEEK_SECONDS).floor() as u32 + 1;
+        weekly.week = (f64::from(observation.elapsed_seconds) / WEEK_SECONDS).floor() as u32 + 1;
         if observation.upgrade_offers.len() == 2 {
             let parse = |s: &str| -> Result<Upgrade, String> {
                 match s {

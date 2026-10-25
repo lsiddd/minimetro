@@ -8,8 +8,15 @@ use pyo3::{exceptions::PyRuntimeError, prelude::*};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::mpsc::{self, Sender},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Sender},
+    },
+    thread::JoinHandle,
 };
+
+static NEXT_CHECKPOINT: AtomicU64 = AtomicU64::new(1);
 
 type Reply = Result<Value, String>;
 enum Operation {
@@ -28,15 +35,15 @@ struct Request {
 
 #[pyclass]
 struct SimBatch {
-    sender: Sender<Request>,
+    sender: Mutex<Option<Sender<Request>>>,
+    owner: Mutex<Option<JoinHandle<()>>>,
 }
 impl SimBatch {
-    fn spawn() -> Self {
+    fn spawn() -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel::<Request>();
-        std::thread::Builder::new().name("minimetro-sim-owner".into()).spawn(move || {
+        let owner = std::thread::Builder::new().name("minimetro-sim-owner".into()).spawn(move || {
             let mut simulations = Vec::<Simulator>::new();
             let mut checkpoints = HashMap::<u64,ExactCheckpoint>::new();
-            let mut next_checkpoint = 1_u64;
             while let Ok(request) = receiver.recv() {
                 if matches!(request.operation,Operation::Shutdown) { break; }
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Reply {
@@ -83,8 +90,8 @@ impl SimBatch {
                         Operation::Checkpoint => {
                             let mut tokens=Vec::new();
                             for simulator in &mut simulations {
-                                let token=next_checkpoint;
-                                next_checkpoint=next_checkpoint.checked_add(1).ok_or("checkpoint token space exhausted")?;
+                                let token=NEXT_CHECKPOINT.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
+                                    |value|value.checked_add(1)).map_err(|_|"checkpoint token space exhausted")?;
                                 checkpoints.insert(token,simulator.exact_checkpoint()); tokens.push(token);
                             }
                             Ok(json!(tokens))
@@ -98,16 +105,27 @@ impl SimBatch {
                         Operation::Shutdown => unreachable!(),
                     }
                 }));
+                let panicked = result.is_err();
                 let result = result.unwrap_or_else(|panic| Err(panic.downcast_ref::<String>().cloned()
                     .or_else(||panic.downcast_ref::<&str>().map(|s|s.to_string())).unwrap_or_else(||"simulator panic".into())));
                 let _=request.reply.send(result);
+                // A panic may have interrupted an App mutation. Do not expose
+                // that partially advanced batch to another caller.
+                if panicked { break; }
             }
-        }).expect("start simulator owner thread");
-        Self { sender }
+        }).map_err(|error|format!("start simulator owner thread: {error}"))?;
+        Ok(Self {
+            sender: Mutex::new(Some(sender)),
+            owner: Mutex::new(Some(owner)),
+        })
     }
     fn request(&self, operation: Operation) -> Reply {
         let (reply, receiver) = mpsc::channel();
         self.sender
+            .lock()
+            .map_err(|_| "simulator owner lock poisoned".to_owned())?
+            .as_ref()
+            .ok_or("simulator batch is closed")?
             .send(Request { operation, reply })
             .map_err(|_| "simulator worker stopped".to_owned())?;
         receiver
@@ -117,14 +135,32 @@ impl SimBatch {
     fn serialized(&self, operation: Operation) -> Result<String, String> {
         serde_json::to_string(&self.request(operation)?).map_err(|e| e.to_string())
     }
+    fn shutdown(&self) {
+        if let Some(sender) = self
+            .sender
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .take()
+        {
+            let (reply, _) = mpsc::channel();
+            let _ = sender.send(Request {
+                operation: Operation::Shutdown,
+                reply,
+            });
+        }
+        if let Some(owner) = self
+            .owner
+            .lock()
+            .unwrap_or_else(|lock| lock.into_inner())
+            .take()
+        {
+            let _ = owner.join();
+        }
+    }
 }
 impl Drop for SimBatch {
     fn drop(&mut self) {
-        let (reply, _) = mpsc::channel();
-        let _ = self.sender.send(Request {
-            operation: Operation::Shutdown,
-            reply,
-        });
+        self.shutdown();
     }
 }
 #[pymethods]
@@ -132,7 +168,7 @@ impl SimBatch {
     #[new]
     fn new(py: Python<'_>, seeds: Vec<u64>) -> PyResult<Self> {
         py.detach(move || {
-            let batch = Self::spawn();
+            let batch = Self::spawn().map_err(PyRuntimeError::new_err)?;
             batch
                 .request(Operation::Reset(seeds))
                 .map_err(PyRuntimeError::new_err)?;
@@ -142,6 +178,10 @@ impl SimBatch {
     fn reset(&self, py: Python<'_>, seeds: Vec<u64>) -> PyResult<String> {
         py.detach(|| self.serialized(Operation::Reset(seeds)))
             .map_err(PyRuntimeError::new_err)
+    }
+    /// Wait until all owned Apps are dropped on their owner thread.
+    fn close(&self, py: Python<'_>) {
+        py.detach(|| self.shutdown());
     }
     fn observe(&self, py: Python<'_>) -> PyResult<String> {
         py.detach(|| self.serialized(Operation::Observe))
@@ -165,12 +205,25 @@ impl SimBatch {
         seeds: Vec<u64>,
     ) -> PyResult<Self> {
         py.detach(move || {
-            let batch = Self::spawn();
+            let batch = Self::spawn().map_err(PyRuntimeError::new_err)?;
             batch
                 .request(Operation::Scenario(observations_json, seeds))
                 .map_err(PyRuntimeError::new_err)?;
             Ok(batch)
         })
+    }
+    /// Reconstruct new approximate worlds while retaining the same owner thread.
+    fn replace_scenarios(
+        &self,
+        py: Python<'_>,
+        observations_json: String,
+        seeds: Vec<u64>,
+    ) -> PyResult<()> {
+        py.detach(|| {
+            self.request(Operation::Scenario(observations_json, seeds))
+                .map(|_| ())
+        })
+        .map_err(PyRuntimeError::new_err)
     }
     /// Privileged collector/replay API. Tokens belong to this batch only.
     fn checkpoint(&self, py: Python<'_>) -> PyResult<Vec<u64>> {
@@ -185,9 +238,20 @@ impl SimBatch {
             .map_err(PyRuntimeError::new_err)
     }
 }
+#[pyfunction]
+fn public_plan_costs(py: Python<'_>, observation_json: String, plans_json: String) -> PyResult<String> {
+    py.detach(|| -> Result<String, String> {
+        let observation: PublicObservation = serde_json::from_str(&observation_json).map_err(|e| e.to_string())?;
+        let plans: Vec<ActionPlan> = serde_json::from_str(&plans_json).map_err(|e| e.to_string())?;
+        let costs = mini_metro::application::agent::plan_cost::public_plan_costs(&observation, &plans)?;
+        serde_json::to_string(&costs).map_err(|e| e.to_string())
+    }).map_err(PyRuntimeError::new_err)
+}
+
 #[pymodule]
 fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<SimBatch>()?;
+    module.add_function(wrap_pyfunction!(public_plan_costs, module)?)?;
     module.add("API_VERSION", 1)?;
     Ok(())
 }

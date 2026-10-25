@@ -8,7 +8,7 @@ use crate::game::{
 };
 use bevy::prelude::*;
 
-pub const WEEK_SECONDS: f32 = DAY_SECONDS * 7.0;
+pub const WEEK_SECONDS: f64 = DAY_SECONDS * 7.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Upgrade {
     Line,
@@ -137,7 +137,7 @@ fn weekly_reward(
     let reward_due = if mode.active == crate::game::modes::GameMode::Endless {
         efficiency.per_day() >= efficiency.next_target()
     } else {
-        clock.elapsed >= (weekly.week as f32) * WEEK_SECONDS
+        clock.elapsed >= (weekly.week as f64) * WEEK_SECONDS
     };
     if result.station.is_some() || weekly.offers.is_some() || !reward_due {
         return;

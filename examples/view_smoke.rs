@@ -34,7 +34,7 @@ struct Scenario {
     stations: Vec<Entity>,
     captures: usize,
     palette: Option<Vec2>,
-    frozen: f32,
+    frozen: f64,
 }
 fn main() {
     mini_metro::build_app()

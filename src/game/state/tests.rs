@@ -13,6 +13,30 @@ use crate::{
 use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
 use std::time::Duration;
 
+#[test]
+fn an_hour_of_fixed_ticks_preserves_clock_precision_and_day_boundaries() {
+    let mut world = World::new();
+    let delta = Duration::from_nanos(16_666_667);
+    let mut time = Time::<Fixed>::default();
+    time.advance_by(delta);
+    world.insert_resource(time);
+    world.insert_resource(GameClock::default());
+    let mut schedule = Schedule::default();
+    schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::default());
+    schedule.add_systems(tick_clock);
+    for _ in 0..216_000 {
+        schedule.run(&mut world);
+    }
+    let expected = 216_000. * delta.as_secs_f64();
+    let clock = world.resource::<GameClock>();
+    assert!(
+        (clock.elapsed - expected).abs() < 1e-7,
+        "{} vs {expected}",
+        clock.elapsed
+    );
+    assert_eq!(clock.day(), 301);
+}
+
 fn fixture() -> App {
     let mut app = App::new();
     app.add_plugins((

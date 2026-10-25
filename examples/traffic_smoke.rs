@@ -32,7 +32,7 @@ struct Scenario {
     leader: Option<Entity>,
     follower: Option<Entity>,
     captures: usize,
-    paused_clock: f32,
+    paused_clock: f64,
 }
 fn main() {
     mini_metro::build_app()

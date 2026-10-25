@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(city_scale(1000. * DAY_SECONDS), 1.8);
         let mut previous = 1.;
         for step in 0..1000 {
-            let scale = city_scale(step as f32);
+            let scale = city_scale(step as f64);
             assert!(scale >= previous && (1. ..=1.8).contains(&scale));
             previous = scale;
         }

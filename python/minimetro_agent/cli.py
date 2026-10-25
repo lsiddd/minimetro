@@ -29,6 +29,13 @@ def positive(value):
     return number
 
 
+def worker_count(value):
+    if value == "auto":
+        from .native import default_worker_count
+        return default_worker_count()
+    return positive(value)
+
+
 def training_arguments(command):
     destination = command.add_mutually_exclusive_group()
     destination.add_argument("--run-dir")
@@ -40,10 +47,26 @@ def training_arguments(command):
     for name, kind in (("seed", int), ("decision-ticks", positive), ("max-ticks", positive),
                        ("learning-rate", float), ("warmup-episodes", int), ("search-every", positive),
                        ("teacher-limit", positive), ("width", positive), ("threads", positive),
-                       ("workers", positive), ("validation-every", int),
-                       ("checkpoint-retention", positive), ("episode-retention", positive)):
+                       ("workers", worker_count), ("simulation-workers", worker_count),
+                       ("scenario-workers", worker_count), ("validation-every", int),
+                       ("checkpoint-retention", positive), ("episode-retention", positive),
+                       ("ppo-epochs", positive), ("sequence-length", positive), ("minibatch-size", positive),
+                       ("burn-in", int), ("gamma", float), ("gae-lambda", float),
+                       ("clip-ratio", float), ("target-kl", float), ("value-coefficient", float),
+                       ("entropy-coefficient", float), ("teacher-coefficient", float),
+                       ("graph-layers", int), ("replay-capacity", positive),
+                       ("auxiliary-updates", int), ("auxiliary-batch-size", positive),
+                       ("prediction-coefficient", float), ("teacher-budget-ticks", int),
+                       ("teacher-candidates", positive), ("teacher-particles", positive),
+                       ("reanalysis-roots", int), ("validation-episodes", positive)):
         command.add_argument(f"--{name}", type=kind, default=argparse.SUPPRESS)
     command.add_argument("--search", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
+    command.add_argument("--algorithm", choices=("hybrid", "ppo", "legacy"), default=argparse.SUPPRESS)
+    command.add_argument("--validation-mode", choices=("both", "deterministic", "stochastic"), default=argparse.SUPPRESS)
+    command.add_argument("--replay-source", dest="replay_sources", action="append", default=argparse.SUPPRESS,
+                         help="import public historical trajectories for auxiliary learning only")
+    command.add_argument("--initial-checkpoint", default=argparse.SUPPRESS,
+                         help="start a new run from these weights, with a fresh optimizer and RNG")
 
 
 def resolve_training_config(overrides, resume=None, continuous_default=False):
@@ -51,12 +74,19 @@ def resolve_training_config(overrides, resume=None, continuous_default=False):
     from dataclasses import asdict
     from .training import TrainConfig
     values = asdict(TrainConfig())
+    if not resume and overrides.get("algorithm", "hybrid") == "hybrid":
+        values.update(algorithm="hybrid", width=128, graph_layers=4, learning_rate=.0002,
+                      ppo_epochs=2, sequence_length=64, burn_in=16, search=True,
+                      search_every=32, teacher_limit=2, warmup_episodes=16,
+                      validation_mode="both", validation_episodes=32)
     if resume:
         import torch
         payload = torch.load(Path(resume) / "checkpoint.pt", map_location="cpu", weights_only=True)
         if payload.get("schema_version") != 1 or not isinstance(payload.get("train_config"), dict):
             raise ValueError("unsupported training checkpoint")
         values.update({key: value for key, value in payload["train_config"].items() if key in values})
+        if "algorithm" not in payload["train_config"]:
+            values["algorithm"] = "legacy"
     values.update(overrides)
     if "episodes" in overrides and "forever" not in overrides:
         values["forever"] = False
@@ -92,6 +122,8 @@ def parser():
     evaluate.add_argument("--threads", type=positive, default=1)
     evaluate.add_argument("--realtime", action="store_true",
                           help="advance the city at 60 Hz while the agent plans asynchronously")
+    evaluate.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=True,
+                          help="match the deployed policy; disable to evaluate policy sampling")
     compare = sub.add_parser("compare", help="paired seed bootstrap; insufficient evidence stays inconclusive")
     compare.add_argument("first")
     compare.add_argument("second")
@@ -103,6 +135,7 @@ def parser():
     benchmark.add_argument("--ticks", type=positive, default=1200)
     benchmark.add_argument("--environments", type=positive, default=2)
     benchmark.add_argument("--seed", type=int, default=42)
+    benchmark.add_argument("--workers", type=worker_count, default=None)
     benchmark.add_argument("--output")
     dashboard = sub.add_parser("dashboard", help="browse local run artifacts with Streamlit/Plotly")
     dashboard.add_argument("--runs-dir", default="artifacts/agents/runs")

@@ -21,7 +21,7 @@ def cases(profile):
             "allocation", "audio", "bypass", "convoy_journey", "creative", "direction",
             "edit", "endless", "extreme", "focus", "growth", "guide", "insert",
             "interchange", "island", "journey", "lifecycle", "maps", "night", "palette",
-            "parallel", "partial", "passenger", "photo", "pressure", "reverse",
+            "parallel", "partial", "passenger", "photo", "pressure", "queue", "reverse",
             "river", "statistics", "terminal", "timelapse", "traffic", "train", "view")]
         selected += [
             Case("preferences-write", "preferences_smoke", ("write",), "preferences"),

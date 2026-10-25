@@ -6,7 +6,7 @@ use crate::game::{
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-pub const DAY_SECONDS: f32 = 12.0;
+pub const DAY_SECONDS: f64 = 12.0;
 /// The sector fills before the final, invisible rescue window expires.
 /// Historical developer reference: Steam discussion 35221584552224188 (2014).
 pub const OVERCROWDING_SECONDS: f32 = 45.0;
@@ -52,7 +52,9 @@ impl CommandState<'_> {
 
 #[derive(Resource, Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameClock {
-    pub elapsed: f32,
+    /// Canonical simulation seconds. RON keeps the existing numeric field so
+    /// legacy f32 saves load without a migration or loss of stored progress.
+    pub elapsed: f64,
 }
 impl GameClock {
     pub fn day(&self) -> u32 {
@@ -125,7 +127,7 @@ impl Plugin for GameStatePlugin {
     }
 }
 fn tick_clock(time: Res<Time<Fixed>>, mut clock: ResMut<GameClock>) {
-    clock.elapsed += time.delta_secs();
+    clock.elapsed += time.delta_secs_f64();
 }
 fn update_overcrowding(
     context: (

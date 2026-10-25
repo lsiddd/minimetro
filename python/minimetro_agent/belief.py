@@ -10,7 +10,7 @@ import math
 import random
 
 from .contracts import plan, public_observation
-from .native import NativeBatch
+from .native import ScenarioPool
 
 
 def prediction_error(predicted, actual):
@@ -24,20 +24,32 @@ def prediction_error(predicted, actual):
 
 
 class PublicBelief:
-    def __init__(self, *, particles=16, seed=0, factory=NativeBatch.scenarios):
+    def __init__(self, *, particles=16, seed=0, factory=None, workers=1):
         if not 1 <= particles <= 256:
             raise ValueError("belief needs 1..256 particles")
         self.rng = random.Random(seed)
         self.seeds = [self.rng.randrange(1, 2**63) for _ in range(particles)]
         self.weights = [1 / particles] * particles
-        self.factory = factory
+        self.workers = workers
+        self._owned_factory = ScenarioPool(workers=workers) if factory is None else None
+        self.factory = self._owned_factory if factory is None else factory
         self.predictions = None
         self.last_observation = None
         self.updates = 0
         self.diagnostics = {"approximate": True, "calibrated": False, "particles": particles}
 
     def reset(self):
-        self.__init__(particles=len(self.seeds), seed=self.rng.randrange(2**32), factory=self.factory)
+        particles, seed = len(self.seeds), self.rng.randrange(2**32)
+        factory = None if self._owned_factory is not None else self.factory
+        self.close()
+        self.__init__(particles=particles, seed=seed, factory=factory, workers=self.workers)
+
+    def close(self):
+        if self._owned_factory is not None:
+            self._owned_factory.close()
+        elif self.predictions is not None and hasattr(self.predictions, "close"):
+            self.predictions.close()
+        self.predictions = None
 
     def update(self, observation, previous_plan=None):
         observation = public_observation(observation)
@@ -72,7 +84,11 @@ class PublicBelief:
                     self.seeds[index] = self.rng.randrange(1, 2**63)
                 self.weights = [1 / len(self.seeds)] * len(self.seeds)
         self.last_observation = observation
+        previous_predictions = self.predictions
         self.predictions = self.factory(observation, self.seeds)
+        if previous_predictions is not None and previous_predictions is not self.predictions \
+                and hasattr(previous_predictions, "close"):
+            previous_predictions.close()
 
     def scenario_seeds(self, count):
         # Weighted sampling is shared across candidate actions, not across the

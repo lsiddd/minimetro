@@ -8,14 +8,14 @@ pub(crate) const MAX_FRAMES: usize = 64;
 
 #[derive(Clone)]
 pub(crate) struct Sample {
-    pub(crate) elapsed: f32,
+    pub(crate) elapsed: f64,
     pub(crate) frame: Arc<gif::Frame<'static>>,
 }
 #[derive(Clone)]
 pub(crate) struct History {
     pub(crate) samples: Vec<Sample>,
-    pub(crate) interval: f32,
-    pub(crate) next_at: f32,
+    pub(crate) interval: f64,
+    pub(crate) next_at: f64,
 }
 impl Default for History {
     fn default() -> Self {
@@ -43,9 +43,9 @@ impl History {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ArchivedHistory {
-    elapsed: Vec<f32>,
-    pub(crate) interval: f32,
-    pub(crate) next_at: f32,
+    elapsed: Vec<f64>,
+    pub(crate) interval: f64,
+    pub(crate) next_at: f64,
     gif: Vec<u8>,
 }
 impl serde::Serialize for History {

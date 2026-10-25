@@ -131,7 +131,7 @@ pub(super) fn update_text(
     }
     for mut transform in &mut hands {
         transform.rotation = Quat::from_rotation_z(
-            -clock.elapsed / crate::game::state::DAY_SECONDS * std::f32::consts::TAU,
+            (-clock.elapsed / crate::game::state::DAY_SECONDS * std::f64::consts::TAU) as f32,
         );
     }
 }

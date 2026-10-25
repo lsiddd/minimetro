@@ -45,28 +45,51 @@ impl ObjectIds {
     }
 }
 
+/// Query states belong to one World and survive the per-tick public-ID sync.
+/// Reusing archetype metadata avoids rebuilding three queries every fixed tick.
+#[derive(Resource)]
+struct ObjectIdQueries {
+    assigned: QueryState<&'static ObjectId>,
+    stations: QueryState<(Entity, &'static Station), Without<ObjectId>>,
+    trains: QueryState<(Entity, &'static Train), Without<ObjectId>>,
+}
+impl FromWorld for ObjectIdQueries {
+    fn from_world(world: &mut World) -> Self {
+        Self {
+            assigned: world.query(),
+            stations: world.query_filtered(),
+            trains: world.query_filtered(),
+        }
+    }
+}
+
 /// Assign missing IDs once. Geometry orders pre-existing stations independently
 /// of ECS allocation; subsequent snapshots retain the assigned components.
 pub fn sync_object_ids(world: &mut World) {
     world.init_resource::<ObjectIds>();
-    let highest = world
-        .query::<&ObjectId>()
-        .iter(world)
-        .map(|id| id.0)
-        .max()
-        .unwrap_or(0);
+    world.init_resource::<ObjectIdQueries>();
+    let (highest, mut missing_stations, mut missing_trains) =
+        world.resource_scope(|world, mut queries: Mut<ObjectIdQueries>| {
+            let highest = queries
+                .assigned
+                .iter(world)
+                .map(|id| id.0)
+                .max()
+                .unwrap_or(0);
+            let stations = queries
+                .stations
+                .iter(world)
+                .map(|(entity, station)| (entity, station.position))
+                .collect::<Vec<_>>();
+            let trains = queries
+                .trains
+                .iter(world)
+                .map(|(entity, train)| (entity, train.line, train.distance))
+                .collect::<Vec<_>>();
+            (highest, stations, trains)
+        });
     let next = highest.saturating_add(1).max(1);
-    let mut missing_stations = world
-        .query_filtered::<(Entity, &Station), Without<ObjectId>>()
-        .iter(world)
-        .map(|(entity, station)| (entity, station.position))
-        .collect::<Vec<_>>();
     missing_stations.sort_by(|a, b| a.1.x.total_cmp(&b.1.x).then(a.1.y.total_cmp(&b.1.y)));
-    let mut missing_trains = world
-        .query_filtered::<(Entity, &Train), Without<ObjectId>>()
-        .iter(world)
-        .map(|(entity, train)| (entity, train.line, train.distance))
-        .collect::<Vec<_>>();
     missing_trains.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)));
     let missing = missing_stations
         .into_iter()

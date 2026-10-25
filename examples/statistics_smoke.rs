@@ -21,7 +21,7 @@ use mini_metro::{
 #[derive(Resource, Default)]
 struct Scenario {
     captures: usize,
-    frozen_clock: f32,
+    frozen_clock: f64,
 }
 fn main() {
     mini_metro::build_app()
@@ -147,7 +147,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .unwrap()
                 .parse::<usize>()
                 .unwrap();
-            world.resource_mut::<GameClock>().elapsed = (day as f32 - 1.) * DAY_SECONDS + 6.;
+            world.resource_mut::<GameClock>().elapsed = (day as f64 - 1.) * DAY_SECONDS + 6.;
             let delivered = (day * (day + 1)) as u64;
             let waiting = day * 2;
             let mut queues = world.query::<&mut StationQueue>();

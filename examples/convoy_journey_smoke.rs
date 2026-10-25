@@ -28,7 +28,7 @@ use mini_metro::{
 struct Scenario {
     follower: Option<Entity>,
     alternative: Option<Entity>,
-    frozen: (f32, f32),
+    frozen: (f64, f32),
     captures: usize,
 }
 fn main() {

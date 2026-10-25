@@ -37,7 +37,7 @@ struct Scenario {
     ids: Vec<Entity>,
     captures: usize,
     old_blue: Option<TrackPath>,
-    last_red: Option<(Entity, Entity, f32, f32, f32, f32)>,
+    last_red: Option<(Entity, Entity, f32, f32, f64, f32)>,
 }
 fn main() {
     mini_metro::build_app()
@@ -185,7 +185,9 @@ fn verify(world: &mut World) {
         && after.5 == mini_metro::game::simulation::TRAIN_SPEED
     {
         assert!(
-            (after.2 - before.2 - mini_metro::game::simulation::TRAIN_SPEED * (after.4 - before.4))
+            (after.2
+                - before.2
+                - mini_metro::game::simulation::TRAIN_SPEED * (after.4 - before.4) as f32)
                 .abs()
                 < 0.01,
             "Lane geometry must preserve constant speed"

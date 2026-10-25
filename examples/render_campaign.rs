@@ -52,7 +52,7 @@ struct Scenario {
     captures: usize,
     probe_pending: bool,
     endpoints: [Option<Entity>; 2],
-    clock: f32,
+    clock: f64,
     distance: f32,
     baseline: Option<Metrics>,
     busy: u64,

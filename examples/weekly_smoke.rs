@@ -30,7 +30,7 @@ use std::time::Duration;
 #[derive(Resource, Default)]
 struct Scenario {
     captures: usize,
-    frozen: f32,
+    frozen: f64,
 }
 #[derive(SystemParam)]
 struct Scene<'w, 's> {

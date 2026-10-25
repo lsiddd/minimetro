@@ -311,7 +311,7 @@ impl Campaign {
         self.app.update();
         assert_invariants(self.app.world_mut());
         let after = self.app.world().resource::<GameClock>().elapsed;
-        self.report.simulated_seconds += (after - before).max(0.) as f64;
+        self.report.simulated_seconds += (after - before).max(0.);
         self.report.delivered += self
             .app
             .world()

@@ -89,13 +89,13 @@ pub(super) fn spawn_passengers(
     if !demand.enabled {
         return;
     }
-    demand.elapsed += time.delta_secs();
+    demand.elapsed += time.delta_secs_f64();
     let passenger_scale = maps
         .as_ref()
         .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active)
         .rules()
         .passenger_scale;
-    let interval = (16.2 - demand.elapsed / 25.).max(3.9) / passenger_scale;
+    let interval = (16.2 - demand.elapsed / 25.).max(3.9) as f32 / passenger_scale;
     let delta = time.delta_secs();
     let PassengerDemand { random, clocks, .. } = &mut *demand;
     for flow in &topology.flows {

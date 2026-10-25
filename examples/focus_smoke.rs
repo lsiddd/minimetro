@@ -11,7 +11,7 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    frozen: Option<f32>,
+    frozen: Option<f64>,
     lost_focus: bool,
 }
 fn main() {

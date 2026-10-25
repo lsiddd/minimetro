@@ -27,7 +27,7 @@ use mini_metro::{
 struct Scenario {
     trains: Vec<Entity>,
     frozen: Vec<(f32, Vec3)>,
-    clock: f32,
+    clock: f64,
     captures: usize,
 }
 fn main() {
