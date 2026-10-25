@@ -114,13 +114,20 @@ def catalog(observation: Observation, *, limit: int = 128, seed: int | None = No
     return result
 
 
-def preview(observation: Observation, action: Action) -> Observation:
-    """Update the proposal grammar for the next edit; never used to score returns."""
-    value = copy.deepcopy(observation)
+def preview(observation: Observation, action: Action, *, isolate=True) -> Observation:
+    """Update proposal grammar, never score returns.
+
+    Feature extraction can use ``isolate=False``: copy only changed containers,
+    sharing all untouched data read-only. The default retains an isolated copy.
+    """
+    value = copy.deepcopy(observation) if isolate else dict(observation)
     kind = action["type"]
-    stock = value.setdefault("stock", {})
+    stock = dict(value.get("stock", {}))
+    value["stock"] = stock
     if kind == "set_line":
-        lines = value.setdefault("lines", [])
+        lines = [dict(line) if line["index"] == action["line"] else line
+                 for line in value.get("lines", [])]
+        value["lines"] = lines
         target = next((line for line in lines if line["index"] == action["line"]), None)
         if target is None:
             target = {"index": action["line"]}
@@ -132,14 +139,13 @@ def preview(observation: Observation, action: Action) -> Observation:
         stock["carriages"] = max(0, stock.get("carriages", 0) - 1)
     elif kind == "install_interchange":
         stock["interchanges"] = max(0, stock.get("interchanges", 0) - 1)
-        for station in value.get("stations", []):
-            if station["id"] == action["station"]:
-                station["interchange"] = True
+        value["stations"] = [{**station, "interchange": True} if station["id"] == action["station"] else station
+                             for station in value.get("stations", [])]
     return value
 
 
 def action_features(observation: Observation, action: Action, *, stations=None,
-                    architecture_version=1, context=None) -> list[float]:
+                    architecture_version=1, context=None, aggregates=None) -> list[float]:
     features = [float(action["type"] == kind) for kind in ACTION_TYPES] + [0.0] * 11
     features[9] = float(action.get("line", 0)) / 7
     features[10] = float(action.get("closed", False))
@@ -172,8 +178,14 @@ def action_features(observation: Observation, action: Action, *, stations=None,
         context = action_context(observation) if context is None else context
         lines, fleets, covered, served = context
         previous = lines.get(action.get("line"), {}).get("stops", [])
-        other = {stop for index, line in lines.items() if index != action.get("line")
-                 for stop in line.get("stops", [])}
+        if aggregates is None:
+            other = {stop for index, line in lines.items() if index != action.get("line")
+                     for stop in line.get("stops", [])}
+            queued = sum(len(value.get("queue", [])) for value in stations.values())
+            pressure = max((value.get("pressure", 0) for value in stations.values()), default=0)
+        else:
+            queued, pressure, other_lines = aggregates
+            other = other_lines.get(action.get("line"), covered)
         features.extend([
             fleets.get(action.get("line"), 0) / 8,
             len(previous) / 32,
@@ -186,14 +198,23 @@ def action_features(observation: Observation, action: Action, *, stations=None,
             max((value.get("pressure", 0) for value in route), default=0),
             len(covered) / max(1, len(stations)),
             len(served) / max(1, len(stations)),
-            sum(len(value.get("queue", [])) for value in stations.values()) / 96,
-            max((value.get("pressure", 0) for value in stations.values()), default=0),
+            queued / 96,
+            pressure,
             len(observation.get("trains", [])) / 8,
             observation.get("stock", {}).get("locomotives", 0) / 8,
             len(stations) / 32,
             float(observation.get("elapsed_seconds", 0)) / 600,
         ])
     return features
+
+
+def action_aggregates(stations, context):
+    """Observation totals and other-line coverage shared by all its commands."""
+    lines = context[0]
+    other_lines = {excluded: {stop for index, line in lines.items() if index != excluded
+                              for stop in line.get("stops", [])} for excluded in lines}
+    return (sum(len(value.get("queue", [])) for value in stations.values()),
+            max((value.get("pressure", 0) for value in stations.values()), default=0), other_lines)
 
 
 def action_context(observation):

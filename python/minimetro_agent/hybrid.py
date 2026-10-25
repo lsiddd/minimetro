@@ -10,11 +10,13 @@ from __future__ import annotations
 import copy
 from dataclasses import replace
 import statistics
+import time
 
 import torch
 from torch.nn import functional as F
 
-from .ppo import advantage_targets, current_prefix_memory, fit_batch, sequence_scores, teacher_loss, transition_reward
+from .ppo import (advantage_targets, current_prefix_memory, current_prefix_memories,
+                  fit_batch, sequence_scores, teacher_loss, transition_reward)
 from .replay import following_observation, future_observation
 from .transport_features import state_summary
 
@@ -31,18 +33,7 @@ def quantile_loss(predictions, targets):
 
 def replay_memory(model, episode, index):
     """Recompute the complete public prefix under current weights, without BPTT."""
-    hidden = model.initial_state()
-    if not index:
-        return hidden
-    rows = episode["rows"][:index]
-    with torch.no_grad():
-        for start in range(0, len(rows), 64):
-            chunk = rows[start:start + 64]
-            encoded = model.encode_batch([row["observation"] for row in chunk],
-                                         contexts=[row["context"] for row in chunk])
-            for pooled in encoded[2].split(1):
-                hidden = model.memory(pooled, hidden)
-    return hidden.detach()
+    return current_prefix_memory(model, episode["rows"], index)
 
 
 def replay_prediction_loss(model, samples):
@@ -54,7 +45,7 @@ def replay_prediction_loss(model, samples):
     # Actual future states are positive representation examples, not assumed
     # counterfactual successes or current-policy value targets.
     goals = [future_observation(episode, index, 900) for episode, index in samples]
-    memories = torch.cat([replay_memory(model, episode, index) for episode, index in samples])
+    memories = torch.cat(current_prefix_memories(model, [(episode["rows"], index) for episode, index in samples]))
     prediction = model.auxiliary(observations, [row["candidate"] for row in rows], memories,
                                  contexts=[row["context"] for row in rows],
                                  durations=[row["executed_ticks"] / 240 for row in rows],
@@ -77,7 +68,7 @@ def replay_prediction_loss(model, samples):
 
 
 def fresh_auxiliary_loss(model, traces, metrics, config):
-    selected, targets, horizon_targets, horizon_masks, memories = [], [], [], [], []
+    selected, targets, horizon_targets, horizon_masks, prefixes = [], [], [], [], []
     for trace, metric in zip(traces, metrics):
         if not trace:
             continue
@@ -94,7 +85,7 @@ def fresh_auxiliary_loss(model, traces, metrics, config):
                 break
             item = trace[index]
             selected.append(item)
-            memories.append(current_prefix_memory(model, trace, index))
+            prefixes.append((trace, index))
             targets.append(result[1][index])
             root = item["observation"]
             expected, masks = [], []
@@ -113,7 +104,7 @@ def fresh_auxiliary_loss(model, traces, metrics, config):
     training = [item["decision"].training for item in selected]
     prediction = model.auxiliary([item["observation"] for item in selected],
                                  [row["catalog"][row["action_index"]] for row in training],
-                                 torch.cat(memories),
+                                 torch.cat(current_prefix_memories(model, prefixes)),
                                  contexts=[row["context"] for row in training])
     scale = model.return_scale.detach()
     values = prediction["value_quantiles"]
@@ -153,7 +144,19 @@ def comparison_value_loss(model, items):
 
 
 def fit_hybrid(model, optimizer, traces, metrics, config, replay, *, extra_teachers=()):
+    with model.cached_features():
+        return _fit_hybrid(model, optimizer, traces, metrics, config, replay, extra_teachers=extra_teachers)
+
+
+def _fit_hybrid(model, optimizer, traces, metrics, config, replay, *, extra_teachers=()):
+    started = time.perf_counter()
     update = fit_batch(model, optimizer, traces, metrics, replace(config, teacher_coefficient=0.0))
+    update["ppo_seconds"] = time.perf_counter() - started
+    started = time.perf_counter()
+    if not config.auxiliary_updates:
+        update.update(algorithm="hybrid", auxiliary_steps=0, auxiliary_rejected_updates=0,
+                      replay_episodes=len(replay.entries), replay_seen=replay.seen, auxiliary_seconds=0.0)
+        return update
     # Prefix anchors start at true episode boundaries. Their recurrent context
     # is rebuilt, rather than accepting stale hidden states from old policies.
     anchors = [{"trace": trace, "start": start, "items": trace[start:start + 4]}
@@ -218,6 +221,7 @@ def fit_hybrid(model, optimizer, traces, metrics, config, replay, *, extra_teach
                      "comparison_roots": comparisons})
     update.update(algorithm="hybrid", auxiliary_steps=steps, auxiliary_rejected_updates=rejected_updates,
                   replay_episodes=len(replay.entries), replay_seen=replay.seen,
+                  auxiliary_seconds=time.perf_counter() - started,
                   optimizer_steps=update["optimizer_steps"] + steps)
     for key in {key for row in logs for key in row}:
         update[key] = statistics.fmean(row[key] for row in logs if key in row)

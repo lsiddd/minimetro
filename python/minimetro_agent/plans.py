@@ -75,7 +75,7 @@ def plan_catalog(observation, *, limit=192, seed=None):
     if limit < 3:
         raise ValueError("plan catalog needs at least three slots")
     rng = random.Random(int(observation.get("tick", 0)) if seed is None else seed)
-    groups, seen = defaultdict(list), set()
+    groups, seen, proposal_keys = defaultdict(list), set(), {}
     lines = {row["index"]: row for row in observation.get("lines", [])}
     stations = sorted(row["id"] for row in observation.get("stations", []))
     stock = observation.get("stock", {})
@@ -88,6 +88,7 @@ def plan_catalog(observation, *, limit=192, seed=None):
         if identity in seen or not public_valid(observation, actions):
             return
         seen.add(identity)
+        proposal_keys[id(candidate)] = identity
         groups[(kind, object_key(candidate))].append(candidate)
 
     if observation.get("terminal"):
@@ -169,7 +170,7 @@ def plan_catalog(observation, *, limit=192, seed=None):
     # Stable candidates plus a coverage sample; balance both operation and object.
     # Randomness changes support, never the native meaning of an action.
     for values in groups.values():
-        values.sort(key=key)
+        values.sort(key=lambda candidate: proposal_keys[id(candidate)])
         stable = values[:max(1, min(4, len(values) // 2))]
         remainder = values[len(stable):]
         rng.shuffle(remainder)

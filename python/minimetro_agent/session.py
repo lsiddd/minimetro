@@ -113,7 +113,9 @@ def start_dashboard(runs_dir, log_path, *, port=8501, startup_timeout=20):
 
 
 def launch(config, *, directory=None, resume=None, port=8501, open_browser=True,
-           trainer=None, dashboard_factory=None, browser_opener=None):
+           trainer=None, dashboard_factory=None, browser_opener=None, allow_source_change=False):
+    if allow_source_change and not resume:
+        raise ValueError("--allow-source-change requires --resume")
     if directory is not None and resume is not None:
         raise ValueError("choose --run-dir for a new run or --resume for an existing run")
     if directory is None and resume is None:
@@ -147,6 +149,7 @@ def launch(config, *, directory=None, resume=None, port=8501, open_browser=True,
                     opened = False
                 if not opened:
                     print(f"Não consegui abrir o navegador. Abra o link: {dashboard.url}", flush=True)
-            return trainer(config, directory=run, resume=resume, stop_event=stop.event)
+            options = {"allow_source_change": True} if allow_source_change else {}
+            return trainer(config, directory=run, resume=resume, stop_event=stop.event, **options)
         finally:
             dashboard.close()

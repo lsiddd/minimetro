@@ -5,20 +5,30 @@ plan. Auxiliary predictions share the encoder but never observe private state.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
+from contextlib import contextmanager
 import math
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .actions import action_context, action_features, preview
+from .actions import action_aggregates, action_context, action_features, preview
 from .contracts import public_observation
 from .model import EDGE_DIM, SHAPES, TOKEN_DIM, ObjectPolicyValue, encode_objects
 from .plans import FAMILIES, as_plan, commands, family, object_key, plan_catalog
 from .transport_features import CONTEXT_DIM, SUMMARY_DIM, reachable_shapes
 
 QUANTILES = 16
+
+
+def grouped_log_softmax(values, groups, count):
+    """Independent stable normalizations without one autograd graph per group."""
+    maxima = values.new_full((count,), -torch.inf).scatter_reduce_(
+        0, groups, values.detach(), reduce="amax", include_self=True)
+    shifted = values - maxima[groups]
+    totals = values.new_zeros(count).index_add(0, groups, shifted.exp())
+    return shifted - totals[groups].log()
 
 
 class TransportPolicyValue(ObjectPolicyValue):
@@ -51,6 +61,56 @@ class TransportPolicyValue(ObjectPolicyValue):
         self.future_head = nn.Sequential(nn.Linear(2 * width + 1, width), nn.SiLU(), nn.Linear(width, width))
         self.goal_project = nn.Sequential(nn.Linear(SUMMARY_DIM, width), nn.SiLU(), nn.Linear(width, width))
         self.horizon_head = nn.Sequential(nn.Linear(2 * width, width), nn.SiLU(), nn.Linear(width, 6))
+        self._feature_caches = None
+
+    @contextmanager
+    def cached_features(self):
+        """Cache only weight-independent inputs while learner data is immutable.
+
+        Bounded CPU caches are released even on failure. No encoder output,
+        recurrent state or autograd tensor survives an optimizer step here.
+        """
+        if self._feature_caches is not None:
+            yield
+            return
+        self._feature_caches = {"graphs": OrderedDict(), "plans": OrderedDict()}
+        try:
+            yield
+        finally:
+            self._feature_caches = None
+
+    def _prepared(self, kind, inputs, prepare):
+        if self._feature_caches is None:
+            return prepare()
+        cache = self._feature_caches[kind]
+        key = tuple(id(value) for value in inputs)
+        if key in cache:
+            cache.move_to_end(key)
+            return cache[key][1]
+        value = prepare()
+        # Retain the referenced inputs as well: Python must not recycle their
+        # ids while a cached feature is still eligible for reuse.
+        cache[key] = (inputs, value)
+        if len(cache) > (2048 if kind == "graphs" else 1024):
+            cache.popitem(last=False)
+        return value
+
+    @staticmethod
+    def _graph_features(raw):
+        observation = public_observation(raw)
+        rows, identities, edges = encode_objects(observation, architecture_version=4)
+        reachable = reachable_shapes(observation)
+        stations = {row["id"]: row for row in observation.get("stations", [])}
+        for identity, index in identities.items():
+            extra = [0.0] * 12
+            if identity[0] == "station":
+                shapes = reachable.get(identity[1], set())
+                extra[:10] = [float(shape in shapes) for shape in SHAPES]
+                queue = [str(value).lower() for value in stations[identity[1]].get("queue", [])]
+                extra[10] = sum(shape not in shapes for shape in queue) / max(1, len(queue))
+                extra[11] = len(shapes) / len(SHAPES)
+            rows[index].extend(extra)
+        return rows, identities, edges
 
     def candidates(self, observation):
         return plan_catalog(public_observation(observation))
@@ -85,20 +145,8 @@ class TransportPolicyValue(ObjectPolicyValue):
             raise ValueError("one public history context is required per observation")
         rows, identities, edges, graph_ids = [], [], [], []
         for graph_index, raw in enumerate(observations):
-            observation = public_observation(raw)
-            graph_rows, graph_identities, graph_edges = encode_objects(observation, architecture_version=4)
-            reachable = reachable_shapes(observation)
-            station_rows = {row["id"]: row for row in observation.get("stations", [])}
-            for identity, index in graph_identities.items():
-                extra = [0.0] * 12
-                if identity[0] == "station":
-                    shapes = reachable.get(identity[1], set())
-                    extra[:10] = [float(shape in shapes) for shape in SHAPES]
-                    station = station_rows[identity[1]]
-                    queue = [str(value).lower() for value in station.get("queue", [])]
-                    extra[10] = sum(shape not in shapes for shape in queue) / max(1, len(queue))
-                    extra[11] = len(shapes) / len(SHAPES)
-                graph_rows[index].extend(extra)
+            graph_rows, graph_identities, graph_edges = self._prepared(
+                "graphs", (raw,), lambda: self._graph_features(raw))
             offset = len(rows)
             rows.extend(graph_rows)
             identities.append({identity: index + offset for identity, index in graph_identities.items()})
@@ -116,14 +164,16 @@ class TransportPolicyValue(ObjectPolicyValue):
             aggregate = torch.zeros_like(nodes).index_add(0, target, messages) / count
             nodes = nodes + update(torch.cat((normalized, aggregate), dim=1)) / math.sqrt(max(1, len(self.messages)))
         graph_index = torch.tensor(graph_ids, dtype=torch.long, device=device)
-        representations = []
-        for index, identity in enumerate(identities):
-            local = nodes[graph_index == index]
-            attention = self.read_attention(local).softmax(dim=0)
-            representations.append(torch.cat((local.mean(0), local.amax(0), (attention * local).sum(0),
-                                               nodes[identity[("global", 0)]],
-                                               nodes.new_tensor([math.log1p(len(local)) / 5]))))
-        pooled = self.readout(torch.stack(representations))
+        shape = (len(observations), self.config.width)
+        counts = torch.bincount(graph_index, minlength=len(observations)).unsqueeze(1)
+        mean = nodes.new_zeros(shape).index_add(0, graph_index, nodes) / counts
+        maximum = nodes.new_full(shape, -torch.inf).scatter_reduce(
+            0, graph_index.unsqueeze(1).expand_as(nodes), nodes, reduce="amax", include_self=True)
+        attention = grouped_log_softmax(self.read_attention(nodes).squeeze(1), graph_index, len(observations)).exp()
+        weighted = nodes.new_zeros(shape).index_add(0, graph_index, attention.unsqueeze(1) * nodes)
+        global_nodes = nodes[[identity[("global", 0)] for identity in identities]]
+        sizes = nodes.new_tensor([[math.log1p(len(identity)) / 5] for identity in identities])
+        pooled = self.readout(torch.cat((mean, maximum, weighted, global_nodes, sizes), 1))
         if contexts is not None:
             context = pooled.new_tensor(contexts)
             if context.shape != (len(observations), CONTEXT_DIM) or not torch.isfinite(context).all():
@@ -131,97 +181,155 @@ class TransportPolicyValue(ObjectPolicyValue):
             pooled = pooled + self.context_project(context)
         return nodes, identities, pooled
 
+    @staticmethod
+    def _plan_features(observation, actions, identity):
+        command_sources, source_commands, descriptors, command_plan, command_position = [], [], [], [], []
+        segment_starts, segment_ends, segment_positions, segment_commands = [], [], [], []
+        durations, costs, objects = [], [], []
+        count = 0
+        root_context = action_context(observation)
+        root_stations = {station["id"]: station for station in observation.get("stations", [])}
+        feature_cache, preview_cache = {}, {}
+        contexts = {(): root_context}
+        aggregates = {(): action_aggregates(root_stations, root_context)}
+        for candidate in actions:
+            current = observation
+            prefix = ()
+            objects.append(identity.get(object_key(candidate), identity[("global", 0)]))
+            duration = candidate.get("duration", 1)
+            durations.append([float(duration == value) for value in (1, 2, 4)])
+            cost = candidate.get("public_cost", {})
+            costs.append([cost.get("estimated_tunnels", 0) / 8, cost.get("tunnel_budget", 0) / 8,
+                          float(cost.get("complete_geometry", False)), float(bool(cost))])
+            plan_commands = commands(candidate)
+            for position, action in enumerate(plan_commands):
+                if position >= 3:
+                    raise ValueError("a plan may contain at most three commands")
+                keys = [("line", action.get("line")), ("station", action.get("station")),
+                        ("train", action.get("train")), ("train", action.get("target"))]
+                keys += [("station", stop) for stop in action.get("stops", [])]
+                indices = [identity[key] for key in keys if key in identity]
+                indices = indices or [identity[("global", 0)]]
+                command_sources.extend(indices)
+                source_commands.extend([len(descriptors)] * len(indices))
+                route = [identity[("station", stop)] for stop in action.get("stops", [])
+                         if ("station", stop) in identity]
+                pairs = list(zip(route, route[1:]))
+                if action.get("closed") and len(route) >= 3:
+                    pairs.append((route[-1], route[0]))
+                if pairs:
+                    starts, ends = zip(*pairs)
+                    segment_starts.extend(starts)
+                    segment_ends.extend(ends)
+                    segment_positions.extend((i / len(pairs), (i + 1) / len(pairs)) for i in range(len(pairs)))
+                    segment_commands.extend([len(descriptors)] * len(pairs))
+                path = (*prefix, id(action))
+                if path not in feature_cache:
+                    if prefix not in contexts:
+                        contexts[prefix] = action_context(current)
+                        aggregates[prefix] = action_aggregates(root_stations, contexts[prefix])
+                    feature_cache[path] = action_features(current, action, architecture_version=3,
+                                                          stations=root_stations, context=contexts[prefix],
+                                                          aggregates=aggregates[prefix])
+                descriptors.append(feature_cache[path])
+                command_plan.append(count)
+                command_position.append(position)
+                if position + 1 < len(plan_commands):
+                    if path not in preview_cache:
+                        preview_cache[path] = preview(current, action, isolate=False)
+                    current = preview_cache[path]
+                prefix = path
+            count += 1
+        floats = {"descriptors": descriptors, "segment_positions": segment_positions,
+                  "durations": durations, "costs": costs}
+        integers = {"command_sources": command_sources, "source_commands": source_commands,
+                    "command_plan": command_plan, "command_position": command_position,
+                    "segment_starts": segment_starts, "segment_ends": segment_ends,
+                    "segment_commands": segment_commands, "objects": objects}
+        result = {**{name: torch.tensor(values, dtype=torch.long) for name, values in integers.items()},
+                  **{name: torch.tensor(values, dtype=torch.float32) for name, values in floats.items()}}
+        result["segment_positions"] = result["segment_positions"].reshape(-1, 2)
+        return result
+
     def plan_embeddings(self, observations, action_lists, encoded):
         nodes, identities, _ = encoded
         width = self.config.width
-        command_nodes, descriptors, command_plan, command_position = [], [], [], []
-        segment_starts, segment_ends, segment_positions, segment_commands = [], [], [], []
-        durations, costs, graph_ids, objects = [], [], [], []
-        count = 0
+        parts = defaultdict(list)
+        command_offset = plan_offset = 0
         for graph_index, (observation, actions, identity) in enumerate(zip(observations, action_lists, identities)):
-            root_context = action_context(observation)
-            root_stations = {station["id"]: station for station in observation.get("stations", [])}
-            for candidate in actions:
-                current = observation
-                graph_ids.append(graph_index)
-                objects.append(identity.get(object_key(candidate), identity[("global", 0)]))
-                duration = candidate.get("duration", 1)
-                durations.append([float(duration == value) for value in (1, 2, 4)])
-                cost = candidate.get("public_cost", {})
-                costs.append([cost.get("estimated_tunnels", 0) / 8, cost.get("tunnel_budget", 0) / 8,
-                              float(cost.get("complete_geometry", False)), float(bool(cost))])
-                plan_commands = commands(candidate)
-                for position, action in enumerate(plan_commands):
-                    if position >= 3:
-                        raise ValueError("a plan may contain at most three commands")
-                    keys = [("line", action.get("line")), ("station", action.get("station")),
-                            ("train", action.get("train")), ("train", action.get("target"))]
-                    keys += [("station", stop) for stop in action.get("stops", [])]
-                    indices = [identity[key] for key in keys if key in identity]
-                    local = nodes[indices].mean(0) if indices else nodes[identity[("global", 0)]]
-                    route = [identity[("station", stop)] for stop in action.get("stops", [])
-                             if ("station", stop) in identity]
-                    pairs = list(zip(route, route[1:]))
-                    if action.get("closed") and len(route) >= 3:
-                        pairs.append((route[-1], route[0]))
-                    if pairs:
-                        starts, ends = zip(*pairs)
-                        segment_starts.extend(starts)
-                        segment_ends.extend(ends)
-                        segment_positions.extend((i / len(pairs), (i + 1) / len(pairs)) for i in range(len(pairs)))
-                        segment_commands.extend([len(command_nodes)] * len(pairs))
-                    command_nodes.append(local)
-                    descriptors.append(action_features(current, action, architecture_version=3,
-                                                        stations=root_stations,
-                                                        context=root_context if position == 0 else action_context(current)))
-                    command_plan.append(count)
-                    command_position.append(position)
-                    if position + 1 < len(plan_commands):
-                        current = preview(current, action)
-                count += 1
-        local = torch.stack(command_nodes)
-        if segment_commands:
-            segments = self.route_segments(torch.cat((nodes[segment_starts], nodes[segment_ends],
-                                                       nodes.new_tensor(segment_positions)), 1))
-            indices = torch.tensor(segment_commands, device=nodes.device)
+            if not actions:
+                raise ValueError("each observation needs at least one candidate action")
+            node_offset = min(identity.values())
+            local_identity = {key: value - node_offset for key, value in identity.items()}
+            features = self._prepared("plans", (observation, actions),
+                                      lambda: self._plan_features(observation, actions, local_identity))
+            for name, values in features.items():
+                offset = (node_offset if name in {"command_sources", "segment_starts", "segment_ends", "objects"}
+                          else command_offset if name in {"source_commands", "segment_commands"}
+                          else plan_offset if name == "command_plan" else 0)
+                parts[name].append(values + offset if offset else values)
+            parts["graph_ids"].append(torch.full((len(actions),), graph_index, dtype=torch.long))
+            command_offset += len(features["descriptors"])
+            plan_offset += len(actions)
+        data = {name: torch.cat(values).to(nodes.device) for name, values in parts.items()}
+        source_index = data["source_commands"]
+        local = nodes.new_zeros((command_offset, width)).index_add(0, source_index, nodes[data["command_sources"]])
+        local = local / torch.bincount(source_index, minlength=command_offset).unsqueeze(1)
+        if data["segment_commands"].numel():
+            segments = self.route_segments(torch.cat((nodes[data["segment_starts"]], nodes[data["segment_ends"]],
+                                                       data["segment_positions"].reshape(-1, 2)), 1))
+            indices = data["segment_commands"]
             summed = local.new_zeros(local.shape).index_add(0, indices, segments)
-            sizes = torch.bincount(indices, minlength=len(command_nodes)).unsqueeze(1).clamp_min(1)
+            sizes = torch.bincount(indices, minlength=command_offset).unsqueeze(1).clamp_min(1)
             local = local + summed / sizes
-        embedded = self.command_project(torch.cat((local, nodes.new_tensor(descriptors)), 1))
-        plan_index = torch.tensor(command_plan, dtype=torch.long, device=nodes.device)
-        position_index = torch.tensor(command_position, dtype=torch.long, device=nodes.device)
-        result = nodes.new_zeros((count, width))
+        embedded = self.command_project(torch.cat((local, data["descriptors"]), 1))
+        result = nodes.new_zeros((plan_offset, width))
         for position in range(3):
-            mask = position_index == position
+            mask = data["command_position"] == position
             if mask.any():
-                indices = plan_index[mask]
+                indices = data["command_plan"][mask]
                 result = result.index_copy(0, indices, self.plan_memory(embedded[mask], result[indices]))
-        result = result + self.duration_embedding(nodes.new_tensor(durations)) + self.cost_embedding(nodes.new_tensor(costs))
-        return result, torch.tensor(graph_ids, dtype=torch.long, device=nodes.device), nodes[objects]
+        result = result + self.duration_embedding(data["durations"]) + self.cost_embedding(data["costs"])
+        return result, data["graph_ids"], nodes[data["objects"]]
 
     def score_batch(self, observations, action_lists, encoded, hidden):
         embeddings, graph_ids, objects = self.plan_embeddings(observations, action_lists, encoded)
         raw = self.action_head(torch.cat((hidden[graph_ids], embeddings), 1)).squeeze(-1)
-        object_scores = self.object_head(torch.cat((hidden[graph_ids], objects), 1)).squeeze(-1)
         family_scores = self.family_head(hidden)
-        outputs, offset = [], 0
+        family_graphs, family_indices = [], []
+        object_families, object_representatives, candidate_objects = [], [], []
+        sizes, offset = [], 0
         for graph_index, actions in enumerate(action_lists):
+            if not actions:
+                raise ValueError("each observation needs at least one candidate action")
             groups = defaultdict(lambda: defaultdict(list))
             for index, action in enumerate(actions):
                 groups[family(action)][object_key(action)].append(index)
-            kinds = list(groups)
-            family_log = family_scores[graph_index, [FAMILIES.index(kind) for kind in kinds]].log_softmax(0)
-            scores = raw.new_empty(len(actions))
-            for kind_index, kind in enumerate(kinds):
-                objects_in_family = list(groups[kind].values())
-                object_log = torch.stack([object_scores[offset + values[0]] for values in objects_in_family]).log_softmax(0)
-                for object_index, indices in enumerate(objects_in_family):
-                    local = raw[[offset + index for index in indices]].log_softmax(0)
-                    scores = scores.index_copy(0, torch.tensor(indices, device=raw.device),
-                                              family_log[kind_index] + object_log[object_index] + local)
-            outputs.append(scores)
+            local_objects = [0] * len(actions)
+            for kind, grouped_objects in groups.items():
+                family_index = len(family_graphs)
+                family_graphs.append(graph_index)
+                family_indices.append(FAMILIES.index(kind))
+                for indices in grouped_objects.values():
+                    object_index = len(object_families)
+                    object_families.append(family_index)
+                    object_representatives.append(offset + indices[0])
+                    for index in indices:
+                        local_objects[index] = object_index
+            candidate_objects.extend(local_objects)
+            sizes.append(len(actions))
             offset += len(actions)
-        return outputs, self.value_head(hidden).squeeze(-1) * self.return_scale
+        family_graphs = torch.tensor(family_graphs, dtype=torch.long, device=raw.device)
+        object_families = torch.tensor(object_families, dtype=torch.long, device=raw.device)
+        candidate_objects = torch.tensor(candidate_objects, dtype=torch.long, device=raw.device)
+        representatives = torch.tensor(object_representatives, dtype=torch.long, device=raw.device)
+        # The object head is identical for every candidate targeting that object.
+        object_scores = self.object_head(torch.cat((hidden[graph_ids[representatives]], objects[representatives]), 1)).squeeze(-1)
+        family_log = grouped_log_softmax(family_scores[family_graphs, family_indices], family_graphs, len(action_lists))
+        object_log = grouped_log_softmax(object_scores, object_families, len(family_indices))
+        local_log = grouped_log_softmax(raw, candidate_objects, len(object_representatives))
+        scores = local_log + (object_log + family_log[object_families])[candidate_objects]
+        return list(scores.split(sizes)), self.value_head(hidden).squeeze(-1) * self.return_scale
 
     def auxiliary(self, observations, candidates, hidden, *, contexts=None, durations=None,
                   future_durations=None, q_horizons=None, q_bootstrap=None):

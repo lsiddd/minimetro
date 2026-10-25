@@ -265,6 +265,41 @@ def test_incompatible_checkpoint_does_not_mark_a_completed_run_running(tmp_path,
     assert read(directory / "manifest.json") == before
 
 
+def test_changed_source_requires_explicit_resume_and_keeps_checkpoint_state(tmp_path, harness, monkeypatch):
+    directory = tmp_path / "source-change"
+    finite = replace(config(), forever=False, episodes=2)
+    train(finite, directory=directory, stop_event=harness.stop_event)
+    before = read(directory / "manifest.json")
+    checkpoint_bytes = (directory / "checkpoint.pt").read_bytes()
+    monkeypatch.setattr(runs, "source_identity", lambda: {"source_sha256": "optimized-source"})
+    with pytest.raises(ValueError, match="allow-source-change"):
+        train(finite, resume=directory, stop_event=harness.stop_event)
+    assert read(directory / "manifest.json") == before
+    train(finite, resume=directory, stop_event=harness.stop_event, allow_source_change=True)
+    manifest = read(directory / "manifest.json")
+    assert manifest["environment"]["source_sha256"] == "fixture-source"
+    assert manifest["current_environment"]["source_sha256"] == "optimized-source"
+    assert manifest["source_changes"][0]["completed_episodes"] == 2
+    assert (directory / "checkpoint.pt").read_bytes() == checkpoint_bytes
+    # The next ordinary resume checks the last accepted source, not the initial one.
+    train(finite, resume=directory, stop_event=harness.stop_event)
+    assert len(read(directory / "manifest.json")["source_changes"]) == 1
+
+
+def test_resume_records_execution_changes_but_preserves_learning_configuration(tmp_path, harness):
+    directory = tmp_path / "execution-change"
+    finite = replace(config(), forever=False, episodes=2)
+    train(finite, directory=directory, stop_event=harness.stop_event)
+    train(replace(finite, episodes=4, threads=2, simulation_workers=1), resume=directory,
+          stop_event=harness.stop_event)
+    event = read(directory / "manifest.json")["execution_changes"][0]
+    assert event["completed_episodes"] == 2
+    assert event["changes"]["threads"] == {"before": 1, "after": 2}
+    assert checkpoint(directory)["train_config"]["threads"] == 2
+    with pytest.raises(ValueError, match="resume config differs at workers"):
+        train(replace(finite, episodes=6, threads=2, workers=3), resume=directory, stop_event=harness.stop_event)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX desktop run lock")
 def test_one_writer_per_run_and_lock_is_released(tmp_path):
     with training._exclusive_training_directory(tmp_path):

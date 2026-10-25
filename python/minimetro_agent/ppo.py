@@ -83,15 +83,47 @@ def update_return_scale(model, optimizer, targets):
 
 def current_prefix_memory(model, trace, end):
     """Current recurrent state from a true episode boundary, without gradients."""
-    hidden = model.initial_state()
+    return current_prefix_memories(model, [(trace, end)])[0]
+
+
+def current_prefix_memories(model, requests):
+    """Rebuild overlapping prefixes once per episode, under the current weights.
+
+    Requests can use fresh collector rows or archived public replay rows. This
+    cache exists only for this call: it cannot survive an optimizer update.
+    """
+    groups = {}
+    for trace, end in requests:
+        if not 0 <= end <= len(trace):
+            raise ValueError("prefix boundary is outside the episode")
+        groups.setdefault(id(trace), (trace, set()))[1].add(end)
+    result = {}
     with torch.no_grad():
-        for start in range(0, end, 64):
-            rows = trace[start:min(end, start + 64)]
-            encoded = model.encode_batch([row["observation"] for row in rows],
-                                         contexts=[row["decision"].training.get("context", [0.0] * 32) for row in rows])
-            for pooled in encoded[2].split(1):
-                hidden = model.memory(pooled, hidden)
-    return hidden.detach()
+        entries = [(identity, trace, boundaries) for identity, (trace, boundaries) in groups.items()]
+        hidden = [model.initial_state() for _ in entries]
+        ends = [max(boundaries) for _, _, boundaries in entries]
+        for index, (identity, _, _) in enumerate(entries):
+            result[(identity, 0)] = hidden[index]
+        for start in range(0, max(ends, default=0), 64):
+            rows, offsets, lengths = [], [], []
+            for (_, trace, _), end in zip(entries, ends):
+                offsets.append(len(rows))
+                segment = trace[start:min(end, start + 64)]
+                lengths.append(len(segment))
+                rows.extend(segment)
+            contexts = [(row["decision"].training if "decision" in row else row).get("context", [0.0] * 32)
+                        for row in rows]
+            encoded = model.encode_batch([row["observation"] for row in rows], contexts=contexts)
+            for step in range(max(lengths)):
+                active = [index for index, length in enumerate(lengths) if step < length]
+                pooled = encoded[2][[offsets[index] + step for index in active]]
+                updated = model.memory(pooled, torch.cat([hidden[index] for index in active]))
+                for slot, index in enumerate(active):
+                    hidden[index] = updated[slot:slot + 1]
+                    identity, _, boundaries = entries[index]
+                    if start + step + 1 in boundaries:
+                        result[(identity, start + step + 1)] = hidden[index].detach()
+    return [result[(id(trace), end)] for trace, end in requests]
 
 
 def sequence_scores(model, chunks, burn_in):
@@ -100,11 +132,14 @@ def sequence_scores(model, chunks, burn_in):
     actions = [item["decision"].training["catalog"] for chunk in chunks for item in chunk["items"]]
     encoded = model.encode_batch(observations, contexts=[item["decision"].training.get("context", [0.0] * 32)
                                                          for chunk in chunks for item in chunk["items"]])
-    memories, offset = [], 0
-    for chunk in chunks:
+    memories = [None] * len(observations)
+    hidden_states, offsets, offset = [], [], 0
+    prefixes = (current_prefix_memories(model, [(chunk["trace"], chunk["start"]) for chunk in chunks])
+                if model.config.architecture_version == 4 else None)
+    for chunk_index, chunk in enumerate(chunks):
         trace, start = chunk["trace"], chunk["start"]
         if model.config.architecture_version == 4:
-            hidden = current_prefix_memory(model, trace, start)
+            hidden = prefixes[chunk_index]
             prefix = start
         else:
             prefix = max(0, start - burn_in)
@@ -114,10 +149,18 @@ def sequence_scores(model, chunks, burn_in):
                 for item in trace[prefix:start]:
                     _, _, hidden = model(item["observation"], [{"type": "wait"}], hidden,
                                           contexts=[item["decision"].training.get("context", [0.0] * 32)])
-        for index in range(len(chunk["items"])):
-            hidden = model.memory(encoded[2][offset + index:offset + index + 1], hidden)
-            memories.append(hidden)
+        hidden_states.append(hidden)
+        offsets.append(offset)
         offset += len(chunk["items"])
+    # Each slot is one independent truncated-BPTT sequence. Batching the GRU
+    # across slots preserves the detach boundary and never crosses episodes.
+    for step in range(max(len(chunk["items"]) for chunk in chunks)):
+        active = [index for index, chunk in enumerate(chunks) if step < len(chunk["items"])]
+        positions = [offsets[index] + step for index in active]
+        updated = model.memory(encoded[2][positions], torch.cat([hidden_states[index] for index in active]))
+        for slot, (index, position) in enumerate(zip(active, positions)):
+            hidden_states[index] = updated[slot:slot + 1]
+            memories[position] = hidden_states[index]
     return model.score_batch(observations, actions, encoded, torch.cat(memories))
 
 

@@ -21,7 +21,7 @@ import numpy as np
 import torch
 
 from .actions import action_key, catalog, preview
-from .episodes import play_batch, play_episode
+from .episodes import play_batch
 from .model import ModelConfig, NeuralPolicy, ObjectPolicyValue, build_model, model_payload
 from .native import default_worker_count
 from .planner import PlannerConfig, SampledPlanner, continuation_value_valid
@@ -277,16 +277,33 @@ def fit_episode(model, optimizer, trace, *, terminal, bootstrap_value=None):
             "return_target_mean": statistics.fmean(returns) if returns else None}
 
 
+def _calibration_episodes(model, config, seeds, stop_event, deterministic):
+    """Reuse native owners and batch inference across independent held-out games."""
+    engine, size = None, 0
+    try:
+        for start in range(0, len(seeds), config.workers):
+            if stop_event is not None and stop_event.is_set():
+                break
+            selected = seeds[start:start + config.workers]
+            if engine is not None and size != len(selected):
+                engine.close()
+                engine = None
+            metrics, traces, engine = play_batch(
+                [NeuralPolicy(model, seed=seed) for seed in selected], seeds=selected,
+                decision_ticks=config.decision_ticks, max_ticks=config.max_ticks,
+                deterministic=deterministic, engine=engine, simulation_workers=config.simulation_workers)
+            size = len(selected)
+            yield from zip(metrics, traces)
+    finally:
+        if engine is not None:
+            engine.close()
+
+
 def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=False):
     errors, zero_errors, constant_errors, targets = [], [], [], []
     scores, decisions, refused = [], 0, 0
     completed = 0
-    for seed in seeds:
-        if stop_event is not None and stop_event.is_set():
-            break
-        policy = NeuralPolicy(model, seed=seed)
-        metrics, trace = play_episode(policy, seed=seed, decision_ticks=config.decision_ticks,
-                                      max_ticks=config.max_ticks, deterministic=deterministic)
+    for metrics, trace in _calibration_episodes(model, config, seeds, stop_event, deterministic):
         scores.append(metrics["score"])
         decisions += metrics["decisions"]
         refused += metrics["rejected_decisions"]
@@ -333,7 +350,7 @@ def calibrate_value(model, config, *, seeds=None, stop_event=None):
     return result
 
 
-def train(config: TrainConfig, *, directory=None, resume=None, stop_event=None):
+def train(config: TrainConfig, *, directory=None, resume=None, stop_event=None, allow_source_change=False):
     """Train continuously or to a finite target, committing complete batches.
 
     A supplied event is controlled by the caller. Otherwise the first SIGINT or
@@ -342,6 +359,8 @@ def train(config: TrainConfig, *, directory=None, resume=None, stop_event=None):
     """
     if resume and directory and Path(resume).resolve() != Path(directory).resolve():
         raise ValueError("--run-dir and --resume refer to different runs")
+    if allow_source_change and not resume:
+        raise ValueError("--allow-source-change requires --resume")
     if resume or directory:
         destination = Path(resume or directory)
     else:
@@ -351,10 +370,11 @@ def train(config: TrainConfig, *, directory=None, resume=None, stop_event=None):
     stop_event = stop_event if external_event else threading.Event()
     with _exclusive_training_directory(destination) as destination:
         with _managed_stop_signals(stop_event, not external_event):
-            return _train_owned(config, directory=destination, resume=resume, stop_event=stop_event)
+            return _train_owned(config, directory=destination, resume=resume, stop_event=stop_event,
+                                allow_source_change=allow_source_change)
 
 
-def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
+def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_source_change=False):
     if not resume and (Path(directory) / "manifest.json").exists():
         raise ValueError(f"run already exists: {directory}; use --resume")
     torch.set_num_threads(config.threads)
@@ -363,6 +383,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
     torch.manual_seed(config.seed)
     payload = None
     initialization = None
+    execution_changes = {}
     if resume:
         payload = torch.load(Path(resume) / "checkpoint.pt", map_location="cpu", weights_only=True)
         if payload.get("schema_version") != 1:
@@ -370,8 +391,10 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
         old_config = payload["train_config"]
         defaults = {**asdict(TrainConfig()), "algorithm": "legacy"}
         for key, value in asdict(config).items():
-            if key not in {"episodes", "forever", "checkpoint_retention", "episode_retention"} \
-                    and old_config.get(key, defaults[key]) != value:
+            previous = old_config.get(key, defaults[key])
+            if key in {"threads", "simulation_workers", "scenario_workers"} and previous != value:
+                execution_changes[key] = {"before": previous, "after": value}
+            elif key not in {"episodes", "forever", "checkpoint_retention", "episode_retention"} and previous != value:
                 raise ValueError(f"resume config differs at {key}; preserve it or start a new run")
         if not config.forever and config.episodes < payload["completed_episodes"]:
             raise ValueError("--episodes cannot be less than the completed episode count")
@@ -429,10 +452,14 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
         raise ValueError("--episodes cannot be less than the completed episode count")
     # Invalid weights/configurations must not turn a completed run into a
     # misleading 'running' entry or append a false resumed_at timestamp.
-    store = RunStore(resume or directory, kind="train", config=asdict(config), resume=bool(resume))
+    store = RunStore(resume or directory, kind="train", config=asdict(config), resume=bool(resume),
+                     allow_source_change=allow_source_change, resume_episode=start)
     store.manifest["config"] = asdict(config)
     store.manifest["resume_boundary"] = "completed_collection_batch; incomplete episodes are retained and restarted"
     store.manifest["trainer_pid"] = os.getpid()
+    if execution_changes:
+        store.manifest.setdefault("execution_changes", []).append({
+            "at": utc_now(), "completed_episodes": start, "changes": execution_changes})
     if initialization:
         store.manifest["initialization"] = initialization
     store.manifest["execution"] = {
@@ -455,7 +482,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
             destination.parent.mkdir(parents=True, exist_ok=True)
             path.rename(destination)
     if resume:
-        for filename in ("metrics.jsonl", "learning.jsonl", "validation.jsonl"):
+        for filename in ("metrics.jsonl", "learning.jsonl", "validation.jsonl", "performance.jsonl"):
             path = store.path / filename
             rows = read_jsonl(path)
             kept = [row for row in rows if row.get("episode", -1) < start]
@@ -468,6 +495,10 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
     overall = time.perf_counter()
     engine, engine_size, completed = None, 0, start
     active_teachers = []
+    scenario_pool = None
+    if config.algorithm == "hybrid" and config.search:
+        from .native import ScenarioPool
+        scenario_pool = ScenarioPool(workers=config.scenario_workers)
     current_episodes = []
     last_progress = 0.0
 
@@ -523,7 +554,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
                                             candidates=config.teacher_candidates, particles=config.teacher_particles,
                                             decision_ticks=config.decision_ticks, policy_version=completed,
                                             use_value=continuation_value_valid(calibration, allow_discount=True),
-                                            exploration=epsilon, gamma=config.gamma, stop_event=stop_event)
+                                            exploration=epsilon, gamma=config.gamma, stop_event=stop_event,
+                                            pool=scenario_pool)
             active_teachers.append(teacher)
             count, decisions = 0, 0
             def compare(observation, decision, _last_plan):
@@ -587,6 +619,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
             if stop_event.is_set():
                 break
             batch_start = completed
+            batch_started = time.perf_counter()
+            timing = {"reanalysis_seconds": 0.0, "replay_write_seconds": 0.0, "validation_seconds": 0.0}
             if config.algorithm == "hybrid":
                 # Leave room for at least a short reanalysis when feasible. It
                 # shares the total cap and receives unused collection credits.
@@ -606,10 +640,12 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
             if engine is not None and engine_size != len(policies):
                 engine.close()
                 engine = None
+            phase_started = time.perf_counter()
             metrics, traces, engine = play_batch(
                 policies, seeds=seeds, decision_ticks=config.decision_ticks, max_ticks=config.max_ticks,
                 store=store, episodes=episode_ids, callbacks=[teacher_callback(episode) for episode in episode_ids],
                 engine=engine, simulation_workers=config.simulation_workers)
+            timing["collection_seconds"] = time.perf_counter() - phase_started
             engine_size = len(policies)
             for teacher, trace in zip(active_teachers, traces):
                 if config.algorithm == "hybrid" and trace:
@@ -618,6 +654,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
                 teacher.close()
             active_teachers.clear()
             progress("stopping" if stop_event.is_set() else "optimizing")
+            phase_started = time.perf_counter()
             if config.algorithm in {"ppo", "hybrid"}:
                 if config.algorithm == "hybrid":
                     from .hybrid import fit_hybrid, replay_memory
@@ -636,7 +673,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
                                                             candidates=config.teacher_candidates, particles=config.teacher_particles,
                                                             decision_ticks=config.decision_ticks, policy_version=completed,
                                                             use_value=continuation_value_valid(calibration, allow_discount=True),
-                                                            gamma=config.gamma, stop_event=stop_event)
+                                                            gamma=config.gamma, stop_event=stop_event, pool=scenario_pool)
                             try:
                                 label = teacher.compare(root["observation"], decision)
                                 if label:
@@ -644,8 +681,12 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
                                                            "teacher": label, "replay_episode": archived, "replay_index": index})
                             finally:
                                 teacher.close()
+                    timing["reanalysis_seconds"] = time.perf_counter() - phase_started
+                    phase_started = time.perf_counter()
                     for trace, metric in zip(traces, metrics):
                         replay.add(trace, metric, policy_version=completed)
+                    timing["replay_write_seconds"] = time.perf_counter() - phase_started
+                    phase_started = time.perf_counter()
                     batch_update = fit_hybrid(model, optimizer, traces, metrics, config, replay,
                                              extra_teachers=extra_teachers)
                     batch_update.update(counterfactual_ticks=teacher_budget.spent,
@@ -666,13 +707,16 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
                 updates = [fit_episode(model, optimizer, trace, terminal=metric["terminal"],
                                        bootstrap_value=metric.get("bootstrap_value"))
                            for trace, metric in zip(traces, metrics)]
+            timing["learner_seconds"] = time.perf_counter() - phase_started
             calibration = {"validated": False, "reason": "weights_updated_since_validation"}
             next_completed = batch_start + len(policies)
             improved = False
             if not stop_event.is_set() and config.validation_every \
                     and next_completed // config.validation_every > batch_start // config.validation_every:
                 progress("validating")
+                phase_started = time.perf_counter()
                 calibration = calibrate_value(model, config, stop_event=stop_event)
+                timing["validation_seconds"] = time.perf_counter() - phase_started
                 store.append("validation.jsonl", {"episode": next_completed - 1, **calibration})
                 score = calibration.get("selection_score")
                 if score is not None and (best_validation is None or score > best_validation["selection_score"]):
@@ -691,12 +735,27 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
                       f"batch_updates={update.get('batch_optimizer_steps', update['optimizer_steps'])} "
                       f"teachers={update['teacher_samples']}", flush=True)
             progress("checkpointing")
+            phase_started = time.perf_counter()
             save_checkpoint(next_completed)
             if improved:
                 retain_best(next_completed)
             completed = next_completed
             current_episodes = []
             _retain_heavy_artifacts(store, config, completed)
+            timing["checkpoint_seconds"] = time.perf_counter() - phase_started
+            timing["batch_seconds"] = time.perf_counter() - batch_started
+            ticks = sum(metric["ticks"] for metric in metrics)
+            decisions = sum(len(trace) for trace in traces)
+            performance = {"episode": completed - 1, "batch_start": batch_start,
+                           "batch_size": batch_size, "updated_at": utc_now(), **timing,
+                           "environment_ticks": ticks, "decisions": decisions,
+                           "episodes_per_minute": 60 * batch_size / max(timing["batch_seconds"], 1e-9),
+                           "collection_ticks_per_second": ticks / max(timing["collection_seconds"], 1e-9),
+                           "collection_timing": metrics[0].get("collection_timing", {})}
+            store.append("performance.jsonl", performance)
+            print(f"performance episodes/min={performance['episodes_per_minute']:.2f} "
+                  f"collect={timing['collection_seconds']:.1f}s learn={timing['learner_seconds']:.1f}s "
+                  f"validate={timing['validation_seconds']:.1f}s", flush=True)
             atomic_json(store.path / "batch.json", {"start_episode": batch_start,
                         "completed_episodes": completed, "size": batch_size, "updated_at": utc_now()})
         graceful = bool(stop_event.is_set()) and (config.forever or completed < config.episodes)
@@ -719,6 +778,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event):
     finally:
         for teacher in active_teachers:
             teacher.close()
+        if scenario_pool is not None:
+            scenario_pool.close()
         if engine is not None:
             engine.close()
     return store.path

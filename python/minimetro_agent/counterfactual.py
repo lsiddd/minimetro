@@ -66,12 +66,15 @@ class TeacherBudget:
 class CounterfactualTeacher:
     def __init__(self, model, *, calibration, budget, seed, workers=1, candidates=8,
                  particles=4, horizons=(720, 1800, 3600), decision_ticks=60,
-                 use_value=False, policy_version=0, exploration=0.0, gamma=1.0, stop_event=None):
+                 use_value=False, policy_version=0, exploration=0.0, gamma=1.0, stop_event=None, pool=None):
         self.model = model
         self.calibration = calibration
         self.budget = budget
         self.rng = random.Random(seed)
-        self.pool = ScenarioPool(workers=workers)
+        # Collection and replay reanalysis are sequential. A trainer can own one
+        # pool for all roots while each teacher retains its own RNG/calibration.
+        self.pool = ScenarioPool(workers=workers) if pool is None else pool
+        self._owns_pool = pool is None
         self.candidates = candidates
         self.particles = particles
         self.horizons = tuple(horizons)
@@ -84,7 +87,8 @@ class CounterfactualTeacher:
         self.pending = []
 
     def close(self):
-        self.pool.close()
+        if self._owns_pool:
+            self.pool.close()
 
     def observe(self, observation):
         keep = []

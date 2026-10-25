@@ -213,6 +213,8 @@ def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=No
     latencies = [[] for _ in policies]
     peaks, refused, planning, stalls = [0] * count, [0] * count, [0] * count, [0] * count
     started = time.perf_counter()
+    timing = {"policy_seconds": 0.0, "teacher_seconds": 0.0,
+              "simulation_seconds": 0.0, "record_seconds": 0.0}
     files = [f"episodes/{episode:06d}.jsonl" for episode in episodes]
     for index, policy in enumerate(policies):
         policy.reset()
@@ -230,11 +232,13 @@ def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=No
         selected = act_policies([policies[index] for index in indices],
                                 [observations[index] for index in indices], deterministic=deterministic)
         batch_latency = (time.perf_counter() - before) * 1000
+        timing["policy_seconds"] += batch_latency / 1000
         decisions = [None] * count
         for index, decision in zip(indices, selected):
             decisions[index] = decision
             latencies[index].append(batch_latency)
         labels, ticks = [], []
+        before = time.perf_counter()
         for index, (policy, observation, running) in enumerate(zip(policies, observations, active)):
             if not running:
                 labels.append(None)
@@ -246,7 +250,11 @@ def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=No
             label = callbacks[index](observation, decision, previous_plans[index]) if callbacks[index] else None
             labels.append(label)
             ticks.append(max_ticks - (int(observation.get("tick", 0)) - starts[index]))
+        timing["teacher_seconds"] += time.perf_counter() - before
+        before = time.perf_counter()
         result = step_decisions(engine, observations, decisions, ticks, decision_ticks)
+        timing["simulation_seconds"] += time.perf_counter() - before
+        before = time.perf_counter()
         following = result["observations"]
         outcomes = result.get("outcomes", [[] for _ in policies])
         for index, decision in enumerate(decisions):
@@ -276,6 +284,7 @@ def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=No
                                            "decision_ms": latencies[index][-1]})
             previous_plans[index] = decision.plan
         observations = following
+        timing["record_seconds"] += time.perf_counter() - before
     duration = time.perf_counter() - started
     metrics = []
     for index, observation in enumerate(observations):
@@ -292,6 +301,7 @@ def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=No
                   max((len(value.get("queue", [])) for value in observation.get("stations", [])), default=0)),
                   "decision_ms_p50": percentile(0.5), "decision_ms_p95": percentile(0.95),
                   "planning_ticks": planning[index], "wall_seconds": duration,
+                  "collection_timing": {"scope": "whole_collection_batch", **timing},
                   "bootstrap_value": bootstrap_value(policies[index], observation),
                   "environment_ticks_per_second": ticks / max(duration, 1e-9)}
         metrics.append(metric)

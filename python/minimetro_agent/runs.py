@@ -92,7 +92,8 @@ def source_identity(root=None):
 
 
 class RunStore:
-    def __init__(self, directory=None, *, kind="train", config=None, resume=False):
+    def __init__(self, directory=None, *, kind="train", config=None, resume=False,
+                 allow_source_change=False, resume_episode=None):
         if directory is None:
             stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             directory = Path("artifacts/agents/runs") / f"{stamp}-{uuid.uuid4().hex[:8]}"
@@ -104,8 +105,15 @@ class RunStore:
             if self.manifest.get("schema_version") != SCHEMA_VERSION:
                 raise ValueError("unsupported run schema")
             current = source_identity()
-            if self.manifest["environment"]["source_sha256"] != current["source_sha256"]:
-                raise ValueError("source files changed since this run; start a new run to preserve comparability")
+            previous = self.manifest.get("current_environment", self.manifest["environment"])
+            if previous["source_sha256"] != current["source_sha256"]:
+                if not allow_source_change:
+                    raise ValueError("source files changed since this run; start a new run or explicitly "
+                                     "use --allow-source-change to record a continuation with changed code")
+                self.manifest.setdefault("source_changes", []).append({
+                    "at": utc_now(), "completed_episodes": resume_episode,
+                    "previous_environment": previous, "environment": current})
+                self.manifest["current_environment"] = current
             self.manifest.setdefault("resumed_at", []).append(utc_now())
         else:
             if manifest_path.exists():

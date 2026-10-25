@@ -40,6 +40,8 @@ def training_arguments(command):
     destination = command.add_mutually_exclusive_group()
     destination.add_argument("--run-dir")
     destination.add_argument("--resume", metavar="RUN_DIR")
+    command.add_argument("--allow-source-change", action="store_true",
+                         help="explicitly resume after code changes, recording provenance and keeping optimizer/RNG/replay")
     duration = command.add_mutually_exclusive_group()
     duration.add_argument("--episodes", type=positive, default=argparse.SUPPRESS)
     duration.add_argument("--forever", action="store_true", default=argparse.SUPPRESS,
@@ -75,7 +77,9 @@ def resolve_training_config(overrides, resume=None, continuous_default=False):
     from .training import TrainConfig
     values = asdict(TrainConfig())
     if not resume and overrides.get("algorithm", "hybrid") == "hybrid":
+        from .native import default_worker_count
         values.update(algorithm="hybrid", width=128, graph_layers=4, learning_rate=.0002,
+                      threads=min(2, default_worker_count()),
                       ppo_epochs=2, sequence_length=64, burn_in=16, search=True,
                       search_every=32, teacher_limit=2, warmup_episodes=16,
                       validation_mode="both", validation_episodes=32)
@@ -155,15 +159,20 @@ def main(argv=None):
         if command in {"train", "start"}:
             directory = arguments.pop("run_dir")
             resume = arguments.pop("resume")
+            allow_source_change = arguments.pop("allow_source_change")
+            if allow_source_change and not resume:
+                raise ValueError("--allow-source-change requires --resume")
             if command == "start":
                 from .session import launch
                 port = arguments.pop("port")
                 browser = arguments.pop("browser")
                 config = resolve_training_config(arguments, resume, continuous_default=True)
-                print(launch(config, directory=directory, resume=resume, port=port, open_browser=browser))
+                print(launch(config, directory=directory, resume=resume, port=port, open_browser=browser,
+                             allow_source_change=allow_source_change))
             else:
                 from .training import train
-                print(train(resolve_training_config(arguments, resume), directory=directory, resume=resume))
+                print(train(resolve_training_config(arguments, resume), directory=directory, resume=resume,
+                            allow_source_change=allow_source_change))
         elif command == "evaluate":
             from .evaluation import evaluate
             if arguments["agent"] in {"policy", "planner"}:
