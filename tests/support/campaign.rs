@@ -5,7 +5,7 @@ use mini_metro::{
     build_seeded_headless_app,
     game::{
         creative::CreativeEditor,
-        fleet::{Fleet, FleetCommand, FleetUsage, MAX_CARRIAGES, RollingStock, StockReservations},
+        fleet::{Fleet, FleetCommand, FleetUsage, RollingStock, StockReservations},
         interchanges::{InstallInterchange, Interchange, InterchangeStock},
         modes::{GameMode, ModeSelection},
         network::{Line, Network},
@@ -207,7 +207,7 @@ pub fn assert_invariants(world: &mut World) {
         assert!(stations.contains_key(&leg.from) && stations.contains_key(&leg.to));
         assert!(leg.path.length.is_finite() && leg.path.length >= 0.);
         assert!(leg.path.points.iter().all(|p| p.is_finite()));
-        assert!(stock.carriages <= MAX_CARRIAGES);
+        assert!(stock.carriages <= world.resource::<Fleet>().carriages);
         assert_eq!(onboard.capacity, TRAIN_CAPACITY * (1 + stock.carriages));
         assert!(onboard.passengers.len() <= onboard.capacity);
         for p in &onboard.passengers {

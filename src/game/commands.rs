@@ -4,7 +4,7 @@
 //! validates a small staging model first; publication never advances time.
 use crate::game::{
     allocation::LineLoad,
-    fleet::{Fleet, MAX_CARRIAGES, RollingStock, StockReservations, TrainTrail},
+    fleet::{Fleet, RollingStock, StockReservations, TrainTrail},
     geometry::TrackPath,
     interchanges::{INTERCHANGE_CAPACITY, INTERCHANGE_DWELL, Interchange, InterchangeStock},
     maps::{CityMap, MapSelection},
@@ -438,17 +438,8 @@ impl Stage {
         }
         load.allows_for_city(line, source.map(|v| v.line), self.mode, self.city)
     }
-    fn incoming(&self, target: Entity) -> usize {
-        self.vehicles
-            .iter()
-            .filter(|v| v.pending.is_some_and(|p| p.incoming_to(target)))
-            .count()
-    }
     fn can_attach(&self, train: &Vehicle) -> bool {
-        self.active_line(train.line)
-            && !train.retiring
-            && train.pending.is_none()
-            && train.carriages + train.entity.map_or(0, |e| self.incoming(e)) < MAX_CARRIAGES
+        self.active_line(train.line) && !train.retiring && train.pending.is_none()
     }
     fn placement(&self, line: usize, count: usize) -> Result<(Train, RailLeg, TrainTrail), String> {
         if !self.active_line(line) {

@@ -3,7 +3,7 @@ use crate::{
     application::media::{CaptureHistory, History, RestoreHistory},
     game::{
         creative::{CreativeEditor, StationDemand},
-        fleet::{Fleet, MAX_CARRIAGES, RollingStock, TrainTrail},
+        fleet::{Fleet, RollingStock, TrainTrail},
         interchanges::{Interchange, InterchangeStock},
         maps::MapSelection,
         modes::{Efficiency, ModeSelection},
@@ -265,9 +265,12 @@ impl Snapshot {
                 || !finite(t.train.dwell as f64)
                 || !station_ids.contains(&t.leg.from)
                 || !station_ids.contains(&t.leg.to)
-                || t.stock.carriages > MAX_CARRIAGES
-                || t.onboard.capacity
-                    != crate::game::passengers::TRAIN_CAPACITY * (1 + t.stock.carriages)
+                || t.stock.carriages > self.fleet.carriages
+                || t.stock
+                    .carriages
+                    .checked_add(1)
+                    .and_then(|units| units.checked_mul(crate::game::passengers::TRAIN_CAPACITY))
+                    != Some(t.onboard.capacity)
                 || t.onboard.passengers.len() > t.onboard.capacity
                 || !t.onboard.passengers.iter().all(passenger)
                 || !t.trail.save_valid()

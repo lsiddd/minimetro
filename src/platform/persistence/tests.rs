@@ -49,6 +49,75 @@ fn fixture() -> App {
     app
 }
 #[test]
+fn long_train_and_backlog_efficiency_survive_save_and_restore() {
+    use crate::game::modes::{Efficiency, GameMode, ModeSelection};
+    let mut app = fixture();
+    app.world_mut().resource_mut::<ModeSelection>().selected = GameMode::Endless;
+    app.update();
+    action(&mut app, SessionAction::NewGame);
+    app.world_mut().resource_mut::<PassengerDemand>().enabled = false;
+    let ids = app
+        .world_mut()
+        .query_filtered::<Entity, With<Station>>()
+        .iter(app.world())
+        .collect::<Vec<_>>();
+    app.world_mut().resource_mut::<Network>().lines[0].stops = ids;
+    app.world_mut().resource_mut::<Fleet>().carriages = 10;
+    run(&mut app, 3);
+    let train = app
+        .world_mut()
+        .query_filtered::<Entity, With<Train>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut()
+        .get_mut::<RollingStock>(train)
+        .unwrap()
+        .carriages = 10;
+    app.world_mut().get_mut::<Onboard>(train).unwrap().capacity = 66;
+    let station = app
+        .world_mut()
+        .query_filtered::<Entity, With<Station>>()
+        .iter(app.world())
+        .next()
+        .unwrap();
+    app.world_mut()
+        .get_mut::<StationQueue>(station)
+        .unwrap()
+        .passengers
+        .extend([Passenger::new(Shape::Star); 7]);
+    app.world_mut().resource_mut::<PassengerStats>().delivered = 14;
+    app.world_mut().resource_mut::<PassengerStats>().generated = 21;
+    run(&mut app, 2);
+    let before = app.world().resource::<Efficiency>().per_day();
+    assert_eq!(before, 1.);
+    let snapshot = Snapshot::capture(app.world_mut());
+    let decoded: Snapshot = ron::from_str(&ron::to_string(&snapshot).unwrap()).unwrap();
+    decoded.validate().unwrap();
+    let mut restored = fixture();
+    restored.update();
+    decoded.restore(restored.world_mut());
+    assert_eq!(
+        restored
+            .world_mut()
+            .query::<&RollingStock>()
+            .single(restored.world())
+            .unwrap()
+            .carriages,
+        10
+    );
+    assert_eq!(
+        restored
+            .world_mut()
+            .query::<&Onboard>()
+            .single(restored.world())
+            .unwrap()
+            .capacity,
+        66
+    );
+    assert_eq!(restored.world().resource::<Efficiency>().per_day(), before);
+}
+
+#[test]
 fn all_city_profiles_and_osaka_spawn_limits_survive_a_snapshot_round_trip() {
     use crate::game::{
         maps::{CityMap, MapSelection},

@@ -1,6 +1,6 @@
 //! Transactional vehicle placement. Loaded stock changes ownership only at a station.
 use crate::game::{
-    fleet::{Fleet, MAX_CARRIAGES, RollingStock, TrainTrail},
+    fleet::{Fleet, RollingStock, TrainTrail},
     geometry::TrackPath,
     network::Network,
     passengers::{Onboard, PassengerService, PassengerStats, StationQueue, TRAIN_CAPACITY},
@@ -120,13 +120,6 @@ fn allowed(world: &World) -> bool {
             .station
             .is_none()
 }
-fn incoming(world: &mut World, target: Entity) -> usize {
-    world
-        .query::<&PendingTransfer>()
-        .iter(world)
-        .filter(|p| p.incoming_to(target))
-        .count()
-}
 fn active_vehicle(world: &World, target: Entity) -> bool {
     world.get::<Train>(target).is_some_and(|t| {
         t.line < world.resource::<Network>().unlocked
@@ -137,11 +130,7 @@ fn can_attach(world: &mut World, target: Entity) -> bool {
     active_vehicle(world, target)
         && world.get::<RetiringTrain>(target).is_none()
         && world.get::<PendingTransfer>(target).is_none()
-        && world
-            .get::<RollingStock>(target)
-            .is_some_and(|s| s.carriages < MAX_CARRIAGES)
-        && world.get::<RollingStock>(target).unwrap().carriages + incoming(world, target)
-            < MAX_CARRIAGES
+        && world.get::<RollingStock>(target).is_some()
 }
 fn placement_path(world: &World, target: RailPlacement) -> Option<TrackPath> {
     if !target.valid(world.resource::<Network>()) {
@@ -380,9 +369,7 @@ fn resolve_transfers(world: &mut World) {
                         active_vehicle(world, t)
                             && world.get::<RetiringTrain>(t).is_none()
                             && world.get::<PendingTransfer>(t).is_none()
-                            && world
-                                .get::<RollingStock>(t)
-                                .is_some_and(|s| s.carriages < MAX_CARRIAGES)
+                            && world.get::<RollingStock>(t).is_some()
                     });
                 if !valid {
                     world.entity_mut(source).remove::<PendingTransfer>();

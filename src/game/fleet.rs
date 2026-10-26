@@ -15,7 +15,6 @@ pub struct StockReservations {
     pub carriages: usize,
 }
 
-pub const MAX_CARRIAGES: usize = 4;
 pub const CARRIAGE_SPACING: f32 = 31.;
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Fleet {
@@ -79,11 +78,24 @@ impl TrainTrail {
                 .all(|(a, b)| a.0 < b.0)
     }
     pub fn record(&mut self, travelled: f32, position: Vec2, angle: f32) {
+        self.record_retaining(travelled, position, angle, 180.);
+    }
+    pub fn record_for_carriages(
+        &mut self,
+        travelled: f32,
+        position: Vec2,
+        angle: f32,
+        carriages: usize,
+    ) {
+        let retention = (carriages as f32 * CARRIAGE_SPACING + 64.).max(180.);
+        self.record_retaining(travelled, position, angle, retention);
+    }
+    fn record_retaining(&mut self, travelled: f32, position: Vec2, angle: f32, retention: f32) {
         self.distance += travelled;
         if travelled > 0.0001 || self.samples.is_empty() {
             self.samples.push_back((self.distance, position, angle));
         }
-        while self.samples.len() > 2 && self.samples[1].0 < self.distance - 180.0 {
+        while self.samples.len() > 2 && self.samples[1].0 < self.distance - retention {
             self.samples.pop_front();
         }
     }
@@ -240,14 +252,11 @@ fn apply_commands(
             {
                 let target = vehicles
                     .iter()
-                    .filter(|(e, t, _, s, _, r)| {
+                    .filter(|(e, t, _, _, _, r)| {
                         t.line == line
                             && r.is_none()
                             && !retirements.contains(e)
                             && pending.get(*e).is_err()
-                            && s.carriages
-                                + pending.iter().filter(|(_, p)| p.incoming_to(*e)).count()
-                                < MAX_CARRIAGES
                     })
                     .min_by_key(|(e, _, _, s, _, _)| (s.carriages, e.to_bits()))
                     .map(|(e, _, _, _, _, _)| e);

@@ -238,7 +238,7 @@ fn removing_the_destination_cancels_a_pending_move_without_losing_riders() {
     conserved(&mut app);
 }
 #[test]
-fn pending_carriage_reserves_capacity_against_other_attachment_commands() {
+fn pending_carriage_and_stock_attachments_can_exceed_four_without_overspending() {
     let (mut app, ids, source, target) = fixture();
     app.world_mut().resource_mut::<Fleet>().carriages = 5;
     for _ in 0..3 {
@@ -263,14 +263,15 @@ fn pending_carriage_reserves_capacity_against_other_attachment_commands() {
     run(&mut app, 1);
     assert_eq!(
         app.world().get::<RollingStock>(target).unwrap().carriages,
-        3
+        4
     );
     finish(&mut app, source);
     assert_eq!(
         app.world().get::<RollingStock>(target).unwrap().carriages,
-        4
+        5
     );
-    assert_eq!(app.world().resource::<FleetUsage>().carriages_free, 1);
+    assert_eq!(app.world().get::<Onboard>(target).unwrap().capacity, 36);
+    assert_eq!(app.world().resource::<FleetUsage>().carriages_free, 0);
     conserved(&mut app);
 }
 #[test]

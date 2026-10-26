@@ -56,30 +56,33 @@ fn invalid_later_action_leaves_all_game_edits_unpublished() {
 #[test]
 fn sequential_plan_builds_deploys_and_attaches_without_advancing_time() {
     let (mut app, ids) = fixture();
-    app.world_mut().resource_mut::<Fleet>().carriages = 1;
+    app.world_mut().resource_mut::<Fleet>().carriages = 10;
     let before = app
         .world()
         .resource::<crate::game::state::GameClock>()
         .elapsed;
-    let outcome = apply_plan(
-        app.world_mut(),
-        &ActionPlan {
-            actions: vec![
-                route(0, &ids[..2]),
-                GameCommand::DeployTrain { line: 0 },
-                GameCommand::AttachCarriage { line: 0 },
-            ],
-        },
-    );
-    assert!(outcome.accepted, "{outcome:?}");
-    assert_eq!(outcome.applied, 3);
+    let mut actions = vec![route(0, &ids[..2]), GameCommand::DeployTrain { line: 0 }];
+    actions.extend(std::iter::repeat_n(
+        GameCommand::AttachCarriage { line: 0 },
+        10,
+    ));
+    for actions in actions.chunks(3) {
+        let outcome = apply_plan(
+            app.world_mut(),
+            &ActionPlan {
+                actions: actions.to_vec(),
+            },
+        );
+        assert!(outcome.accepted, "{outcome:?}");
+        assert_eq!(outcome.applied, actions.len());
+    }
     let (_, stock, onboard, id) = app
         .world_mut()
         .query::<(&Train, &RollingStock, &Onboard, &ObjectId)>()
         .single(app.world())
         .unwrap();
-    assert_eq!(stock.carriages, 1);
-    assert_eq!(onboard.capacity, 2 * TRAIN_CAPACITY);
+    assert_eq!(stock.carriages, 10);
+    assert_eq!(onboard.capacity, 11 * TRAIN_CAPACITY);
     assert!(!ids.contains(&id.0));
     assert_eq!(
         app.world()

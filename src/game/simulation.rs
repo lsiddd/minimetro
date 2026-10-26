@@ -382,7 +382,7 @@ fn move_trains(
         let (position, angle) = leg.path.sample(train.distance);
         transform.translation = position.extend(4.0);
         transform.rotation = Quat::from_rotation_z(angle);
-        trail.record(travelled, position, angle);
+        trail.record_for_carriages(travelled, position, angle, stock.carriages);
         if travelled > 0. {
             if !onboard.passengers.is_empty() {
                 for passenger in &mut onboard.bypass_change_detection().passengers {

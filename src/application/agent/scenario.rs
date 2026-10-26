@@ -333,8 +333,7 @@ fn validate(obs: &PublicObservation) -> Result<(), String> {
             || !t.x.is_finite()
             || !t.y.is_finite()
             || !t.angle.is_finite()
-            || t.carriages > crate::game::fleet::MAX_CARRIAGES
-            || t.passengers.len() != t.carriages + 1
+            || t.carriages.checked_add(1) != Some(t.passengers.len())
             || t.passengers.iter().any(|unit| unit.len() > 6)
         {
             return fail();

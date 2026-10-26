@@ -2,7 +2,7 @@
 use crate::{
     application::session::{SessionAction, SessionActionsSet},
     game::{
-        fleet::{FleetCommand, FleetUsage, MAX_CARRIAGES, RollingStock, TrainTrail},
+        fleet::{FleetCommand, FleetUsage, RollingStock, TrainTrail},
         network::Network,
         simulation::{RetiringTrain, Train},
         state::GameState,
@@ -113,7 +113,6 @@ struct Scene<'w, 's> {
     usage: Res<'w, FleetUsage>,
     state: crate::game::state::CommandState<'w>,
     weekly: Res<'w, crate::game::progression::WeeklyProgress>,
-    pending: Query<'w, 's, &'static PendingTransfer>,
     pointer: Res<'w, crate::presentation::input::PointerState>,
     result: Res<'w, crate::game::state::GameResult>,
     mode: Res<'w, crate::game::modes::ModeSelection>,
@@ -234,13 +233,6 @@ fn carriage_target(scene: &Scene, p: Vec2, source: VehicleSource) -> Option<Enti
             || matches!(source, VehicleSource::Carriage { train, .. } if train == entity)
             || train.line >= scene.network.unlocked
             || scene.network.lines[train.line].stops.len() < 2
-            || stock.carriages
-                + scene
-                    .pending
-                    .iter()
-                    .filter(|pending| pending.incoming_to(entity))
-                    .count()
-                >= MAX_CARRIAGES
         {
             continue;
         }

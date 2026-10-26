@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     application::session::{SessionAction, SessionPlugin},
     game::{
-        fleet::{FleetCommand, FleetPlugin, MAX_CARRIAGES, RollingStock},
+        fleet::{FleetCommand, FleetPlugin, RollingStock},
         passengers::{
             Onboard, Passenger, PassengerDemand, PassengerStats, PassengersPlugin, StationQueue,
         },
@@ -200,7 +200,7 @@ fn attaching_a_carriage_adds_six_seats_and_recovery_returns_every_resource() {
     assert_eq!(count(&mut app), 1);
 }
 #[test]
-fn stock_assignment_is_available_while_paused_and_carriage_limit_is_enforced() {
+fn stock_assignment_while_paused_supports_long_trains_and_respects_inventory() {
     let (mut app, ids) = fixture();
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
     run(&mut app, 3);
@@ -209,7 +209,7 @@ fn stock_assignment_is_available_while_paused_and_carriage_limit_is_enforced() {
         .set(GameState::Paused);
     run(&mut app, 2);
     app.world_mut().resource_mut::<Fleet>().carriages = 10;
-    for _ in 0..8 {
+    for _ in 0..12 {
         app.world_mut().write_message(FleetCommand::Attach(0));
     }
     run(&mut app, 2);
@@ -220,17 +220,17 @@ fn stock_assignment_is_available_while_paused_and_carriage_limit_is_enforced() {
             .single(world)
             .unwrap()
             .carriages,
-        MAX_CARRIAGES
+        10
     );
     assert_eq!(
         world.query::<&Onboard>().single(world).unwrap().capacity,
-        6 * (1 + MAX_CARRIAGES)
+        6 * (1 + 10)
     );
     assert_eq!(
         world
             .resource::<crate::game::fleet::FleetUsage>()
             .carriages_free,
-        10 - MAX_CARRIAGES
+        10 - 10
     );
 }
 #[test]
@@ -298,6 +298,59 @@ fn carriage_history_follows_the_same_rounded_track_at_fixed_distance() {
     let expected = path.sample(169.0);
     assert!(p.distance(expected.0) < 0.05);
     assert!((a - expected.1).abs() < 0.1);
+}
+
+#[test]
+fn long_train_retains_the_trail_for_every_carriage_through_a_curve() {
+    let path = crate::game::geometry::TrackPath::between(Vec2::ZERO, Vec2::new(600., 300.));
+    let mut trail = crate::game::fleet::TrainTrail::default();
+    for i in 0..=650 {
+        let (point, angle) = path.sample(i as f32);
+        trail.record_for_carriages(if i == 0 { 0. } else { 1. }, point, angle, 10);
+    }
+    for carriage in 1..=10 {
+        let offset = carriage as f32 * crate::game::fleet::CARRIAGE_SPACING;
+        let actual = trail.pose(offset, Vec2::ZERO, 0.);
+        let expected = path.sample(650. - offset);
+        assert!(actual.0.distance(expected.0) < 0.05);
+        assert!((actual.1 - expected.1).abs() < 0.1);
+    }
+}
+
+#[test]
+fn endless_backlog_blocks_a_reward_until_the_queue_is_served() {
+    use crate::game::modes::{Efficiency, GameMode, ModeSelection};
+    let (mut app, ids) = fixture();
+    app.world_mut().resource_mut::<ModeSelection>().active = GameMode::Endless;
+    app.world_mut().resource_mut::<PassengerStats>().delivered = 28;
+    app.world_mut().resource_mut::<PassengerStats>().generated = 35;
+    app.world_mut()
+        .get_mut::<StationQueue>(ids[0])
+        .unwrap()
+        .passengers
+        .extend([Passenger::new(Shape::Square); 7]);
+    run(&mut app, 3);
+    assert_eq!(app.world().resource::<Efficiency>().per_day(), 3.);
+    assert!(app.world().resource::<WeeklyProgress>().offers.is_none());
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Paused);
+    run(&mut app, 2);
+    let frozen = app.world().resource::<Efficiency>().per_day();
+    run(&mut app, 120);
+    assert_eq!(app.world().resource::<Efficiency>().per_day(), frozen);
+    app.world_mut()
+        .get_mut::<StationQueue>(ids[0])
+        .unwrap()
+        .passengers
+        .clear();
+    app.world_mut().resource_mut::<PassengerStats>().delivered += 7;
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Playing);
+    run(&mut app, 3);
+    assert_eq!(app.world().resource::<Efficiency>().rewards, 1);
+    assert!(app.world().resource::<WeeklyProgress>().offers.is_some());
 }
 
 #[test]

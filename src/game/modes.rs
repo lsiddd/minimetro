@@ -1,6 +1,6 @@
 //! Session modes and rolling throughput for the endless efficiency budget.
 use crate::game::{
-    passengers::PassengerStats,
+    passengers::{PassengerStats, StationQueue},
     state::{DAY_SECONDS, GameClock, LifecycleSet},
 };
 use bevy::prelude::*;
@@ -57,6 +57,8 @@ pub struct Efficiency {
     deliveries: VecDeque<(f64, u64)>,
     last_delivered: u64,
     recent: u64,
+    #[serde(default)]
+    waiting: u64,
     pub rewards: usize,
 }
 impl Efficiency {
@@ -79,7 +81,9 @@ impl Efficiency {
                 == Some(self.recent)
     }
     pub fn per_day(&self) -> f32 {
-        self.recent as f32 / 7.0
+        // Wiki specifies a queue penalty, but no exact formula. One waiting
+        // passenger offsets one recent delivery; empty queues retain throughput.
+        self.recent.saturating_sub(self.waiting) as f32 / 7.0
     }
     pub fn next_target(&self) -> f32 {
         // Historical developer-published targets; tuning remains independent.
@@ -91,10 +95,11 @@ impl Efficiency {
             .copied()
             .unwrap_or_else(|| 90. + (self.rewards - 16) as f32 * 15.)
     }
-    fn record(&mut self, now: f64, delivered: u64) {
+    fn record(&mut self, now: f64, delivered: u64, waiting: u64) {
         if delivered < self.last_delivered {
             *self = Self::default();
         }
+        self.waiting = waiting;
         let count = delivered - self.last_delivered;
         self.last_delivered = delivered;
         if count > 0 {
@@ -127,24 +132,50 @@ fn track_efficiency(
     clock: Res<GameClock>,
     stats: Option<Res<PassengerStats>>,
     mut efficiency: ResMut<Efficiency>,
+    queues: Query<&StationQueue>,
 ) {
     if let Some(stats) = stats {
-        efficiency.record(clock.elapsed, stats.delivered);
+        efficiency.record(
+            clock.elapsed,
+            stats.delivered,
+            queues.iter().map(|q| q.passengers.len() as u64).sum(),
+        );
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn efficiency_falls_with_backlog_recovers_and_survives_serialization() {
+        let mut efficiency = Efficiency::default();
+        efficiency.record(1., 70, 0);
+        assert_eq!(efficiency.per_day(), 10.);
+        efficiency.record(2., 70, 35);
+        assert_eq!(efficiency.per_day(), 5.);
+        let saved = ron::to_string(&efficiency).unwrap();
+        let mut restored: Efficiency = ron::from_str(&saved).unwrap();
+        assert_eq!(restored.per_day(), 5.);
+        assert!(restored.save_valid());
+        restored.record(3., 70, 100);
+        assert_eq!(restored.per_day(), 0.);
+        restored.record(4., 70, 0);
+        assert_eq!(restored.per_day(), 10.);
+        restored.record(86., 70, 0);
+        assert_eq!(restored.per_day(), 0.);
+        let legacy: Efficiency =
+            ron::from_str("(deliveries:[],last_delivered:0,recent:0,rewards:0)").unwrap();
+        assert_eq!(legacy.per_day(), 0.);
+    }
+    #[test]
     fn throughput_uses_a_rolling_week_and_expires_old_deliveries() {
         let mut efficiency = Efficiency::default();
-        efficiency.record(1., 28);
+        efficiency.record(1., 28, 0);
         assert_eq!(efficiency.per_day(), 4.);
-        efficiency.record(40., 42);
+        efficiency.record(40., 42, 0);
         assert_eq!(efficiency.per_day(), 6.);
-        efficiency.record(85., 42);
+        efficiency.record(85., 42, 0);
         assert_eq!(efficiency.per_day(), 2.);
-        efficiency.record(124., 42);
+        efficiency.record(124., 42, 0);
         assert_eq!(efficiency.per_day(), 0.);
     }
 }
