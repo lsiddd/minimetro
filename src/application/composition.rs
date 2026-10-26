@@ -5,6 +5,7 @@ use crate::{
     presentation::{PresentationPlugin, config},
 };
 use bevy::{
+    ecs::schedule::ScheduleLabel,
     prelude::*,
     state::app::StatesPlugin,
     window::{PresentMode, WindowResolution},
@@ -57,9 +58,26 @@ pub fn build_headless_app() -> App {
     // costs more than executing them locally; independent headless worlds can
     // still run concurrently in their owning threads. Desktop keeps its normal
     // executor and no process-wide task pool is reconfigured here.
-    app.edit_schedule(FixedUpdate, |schedule| {
-        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::default());
-    });
+    // Every phase belongs to this world's owner. Parallelism is across worlds;
+    // dispatching the small frame/bookkeeping systems to a second pool each
+    // tick adds synchronization without useful parallel work.
+    for label in [
+        First.intern(),
+        PreUpdate.intern(),
+        StateTransition.intern(),
+        FixedFirst.intern(),
+        FixedPreUpdate.intern(),
+        FixedUpdate.intern(),
+        FixedPostUpdate.intern(),
+        FixedLast.intern(),
+        Update.intern(),
+        PostUpdate.intern(),
+        Last.intern(),
+    ] {
+        app.edit_schedule(label, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::default());
+        });
+    }
     app
 }
 

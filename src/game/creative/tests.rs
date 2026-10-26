@@ -297,3 +297,39 @@ fn unlimited_stock_can_be_allocated_repeatedly_and_normal_restart_restores_limit
             .is_empty()
     );
 }
+
+#[test]
+fn removing_a_platform_preserves_accrued_waiting_on_a_different_clock() {
+    let mut app = fixture();
+    let world = app.world_mut();
+    let stations = world
+        .query_filtered::<Entity, With<Station>>()
+        .iter(world)
+        .collect::<Vec<_>>();
+    let source = stations[0];
+    world
+        .get_mut::<StationQueue>(source)
+        .unwrap()
+        .passengers
+        .push_back(Passenger::new(crate::game::stations::Shape::Circle));
+    run(&mut app, 90);
+    let queue = app.world().get::<StationQueue>(source).unwrap();
+    let before = queue.waiting_time(queue.passengers.front().unwrap());
+    assert!(before > 1.);
+    // Newly created platforms can have a much younger local waiting clock.
+    for &station in &stations[1..] {
+        app.world_mut()
+            .entity_mut(station)
+            .insert(StationQueue::default());
+    }
+    delete_station(app.world_mut(), source);
+    run(&mut app, 2);
+    let world = app.world_mut();
+    let waiting = world
+        .query::<&StationQueue>()
+        .iter(world)
+        .flat_map(|q| q.settled_passengers())
+        .collect::<Vec<_>>();
+    assert_eq!(waiting.len(), 1);
+    assert!(waiting[0].waiting >= before && waiting[0].waiting < before + 0.1);
+}

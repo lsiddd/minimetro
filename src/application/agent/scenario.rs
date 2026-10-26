@@ -65,6 +65,7 @@ impl ScenarioFactory {
                     } else {
                         observation.map.rules().station_capacity
                     },
+                    ..default()
                 },
                 Overcrowding { seconds: pressure },
             ));

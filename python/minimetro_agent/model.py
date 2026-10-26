@@ -301,8 +301,9 @@ class ObjectPolicyValue(nn.Module):
 class NeuralPolicy:
     name = "policy"
 
-    def __init__(self, model, *, seed=0, exploration=0.0):
+    def __init__(self, model, *, seed=0, exploration=0.0, retain_inputs=False):
         self.model = model
+        self.retain_inputs = retain_inputs
         self.rng = np.random.default_rng(seed)
         self.exploration = exploration
         self.hidden = model.initial_state()
@@ -437,12 +438,14 @@ class NeuralPolicy:
         choices = [policy.available_candidates(observation) for policy, observation in zip(policies, observations)]
         hidden = torch.cat([policy.hidden.detach() for policy in policies], dim=0)
         from contextlib import nullcontext
-        scope = model.cached_features() if model.config.architecture_version == 4 else nullcontext()
+        retain = model.config.architecture_version == 4 and any(policy.retain_inputs for policy in policies)
+        scope = model.cached_features() if retain else nullcontext()
         with scope, torch.no_grad():
             logits, values, next_hidden = model.forward_batch(observations, choices, hidden,
                                                               contexts=[policy.context for policy in policies])
-            if model.config.architecture_version == 4:
-                model.remember_inputs(observations, choices)
+            if retain:
+                retained = [i for i, policy in enumerate(policies) if policy.retain_inputs]
+                model.remember_inputs([observations[i] for i in retained], [choices[i] for i in retained])
         decisions = []
         for offset, (policy, actions, scores) in enumerate(zip(policies, choices, logits)):
             probabilities = torch.softmax(scores, dim=0).cpu().numpy()

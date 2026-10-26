@@ -232,11 +232,22 @@ mod tests {
     }
     #[test]
     fn local_and_parallel_fixed_executors_produce_the_same_moving_city() {
+        use bevy::ecs::schedule::ScheduleLabel;
         let mut local = Simulator::new(42);
         let mut parallel = Simulator::new(42);
-        parallel.app.edit_schedule(FixedUpdate, |schedule| {
-            schedule.set_executor(bevy::ecs::schedule::MultiThreadedExecutor::default());
-        });
+        for label in [
+            First.intern(),
+            PreUpdate.intern(),
+            StateTransition.intern(),
+            FixedUpdate.intern(),
+            Update.intern(),
+            PostUpdate.intern(),
+            Last.intern(),
+        ] {
+            parallel.app.edit_schedule(label, |schedule| {
+                schedule.set_executor(bevy::ecs::schedule::MultiThreadedExecutor::default());
+            });
+        }
         connect(&mut local);
         connect(&mut parallel);
         for _ in 0..5 {

@@ -74,10 +74,10 @@ PUBLIC_FIELDS = frozenset({
 })
 
 
-def public_observation(value: Observation) -> Observation:
-    import copy
+def public_observation(value: Observation, *, copy=True) -> Observation:
+    from copy import deepcopy
 
-    result = copy.deepcopy({key: item for key, item in value.items() if key in PUBLIC_FIELDS})
+    result = {key: item for key, item in value.items() if key in PUBLIC_FIELDS}
     nested = {
         "stations": {"id", "x", "y", "shape", "queue", "pressure", "interchange"},
         "lines": {"index", "stops", "closed"},
@@ -89,4 +89,6 @@ def public_observation(value: Observation) -> Observation:
     if "stock" in result:
         allowed = {"locomotives", "carriages", "tunnels", "interchanges", "unlocked_lines"}
         result["stock"] = {key: item for key, item in result["stock"].items() if key in allowed}
-    return result
+    # Internal readers can share immutable leaf arrays. External snapshots retain
+    # the historical ownership guarantee, after stripping every private field.
+    return deepcopy(result) if copy else result

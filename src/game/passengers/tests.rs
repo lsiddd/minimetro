@@ -1174,17 +1174,67 @@ fn nonvisual_trip_statistics_do_not_invalidate_queue_or_train_glyphs_each_step()
     run(&mut app, 20);
     assert_eq!(app.world().resource::<Changes>().queues, 0);
     assert_eq!(app.world().resource::<Changes>().trains, 0);
-    assert!(
-        app.world()
-            .get::<StationQueue>(a)
-            .unwrap()
-            .passengers
-            .front()
-            .unwrap()
-            .waiting
-            > 0.
-    );
+    let queue = app.world().get::<StationQueue>(a).unwrap();
+    assert!(queue.waiting_time(queue.passengers.front().unwrap()) > 0.);
     let world = app.world_mut();
     assert!(world.query::<&Onboard>().single(world).unwrap().passengers[0].distance > 0.);
     assert_conserved(&mut app);
+}
+
+#[test]
+fn platform_clock_preserves_eager_waiting_across_arrivals_boarding_and_saves() {
+    let mut app = App::new();
+    let mut time = Time::<Fixed>::default();
+    time.advance_by(std::time::Duration::from_millis(20));
+    app.insert_resource(time)
+        .add_systems(Update, super::wait_on_platforms);
+    let entity = app.world_mut().spawn(StationQueue::default()).id();
+    let mut eager = VecDeque::<Passenger>::new();
+    for tick in 0..600 {
+        if tick % 7 == 0 {
+            let mut passenger = Passenger::new(Shape::Circle);
+            passenger.waiting = 3.25;
+            eager.push_back(passenger);
+            app.world_mut()
+                .get_mut::<StationQueue>(entity)
+                .unwrap()
+                .passengers
+                .push_back(passenger);
+        }
+        for p in &mut eager {
+            p.waiting += 0.02;
+        }
+        app.update();
+        if tick % 11 == 0 && !eager.is_empty() {
+            let mut queue = app.world_mut().get_mut::<StationQueue>(entity).unwrap();
+            let actual = queue
+                .passengers
+                .pop_front()
+                .unwrap()
+                .settle_waiting(queue.wait_clock);
+            let expected = eager.pop_front().unwrap();
+            assert!((actual.waiting - expected.waiting).abs() < 1e-10);
+            assert_eq!(actual.waiting_since, None);
+        }
+        if tick % 79 == 0 {
+            let queue = app.world().get::<StationQueue>(entity).unwrap();
+            let saved = ron::to_string(queue).unwrap();
+            #[derive(serde::Deserialize)]
+            struct LegacyQueue {
+                passengers: VecDeque<Passenger>,
+                capacity: usize,
+            }
+            let legacy: LegacyQueue = ron::from_str(&saved).unwrap();
+            assert_eq!(legacy.capacity, queue.capacity);
+            for (actual, expected) in legacy.passengers.iter().zip(&eager) {
+                assert!((actual.waiting - expected.waiting).abs() < 1e-10);
+            }
+            let restored: StationQueue = ron::from_str(&saved).unwrap();
+            assert_eq!(&restored, queue);
+            for (actual, expected) in restored.passengers.iter().zip(&eager) {
+                assert!((restored.waiting_time(actual) - expected.waiting).abs() < 1e-10);
+            }
+            app.world_mut().entity_mut(entity).insert(restored);
+        }
+    }
 }

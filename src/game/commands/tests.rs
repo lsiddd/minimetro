@@ -516,3 +516,29 @@ fn a_self_crossing_route_is_rejected_but_a_simple_loop_is_allowed() {
         validate_tunnel_budget(&network, 0, &simple, &terrain, &budget, &positions, &[]).is_ok()
     );
 }
+
+#[test]
+fn id_sync_observes_replacements_removals_and_allocator_restores() {
+    let mut world = World::new();
+    let station = world
+        .spawn(Station {
+            position: Vec2::ZERO,
+            shape: crate::game::stations::Shape::Circle,
+        })
+        .id();
+    sync_object_ids(&mut world);
+    let initial = object_id(&world, station).unwrap();
+    sync_object_ids(&mut world);
+    assert!(!world.resource::<ObjectIdChanges>().0);
+    world.entity_mut(station).insert(ObjectId(900));
+    world.insert_resource(ObjectIds::default());
+    sync_object_ids(&mut world);
+    assert_eq!(world.resource_mut::<ObjectIds>().allocate().unwrap().0, 901);
+    world.entity_mut(station).remove::<ObjectId>();
+    sync_object_ids(&mut world);
+    assert!(object_id(&world, station).unwrap() > 900);
+    assert_ne!(object_id(&world, station).unwrap(), initial);
+    world.insert_resource(ObjectIds::default());
+    sync_object_ids(&mut world);
+    assert!(world.resource_mut::<ObjectIds>().allocate().unwrap().0 > 902);
+}

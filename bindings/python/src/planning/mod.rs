@@ -1,0 +1,210 @@
+//! Public proposal grammar and weight-independent preparation. Never reads a World.
+mod catalog;
+mod features;
+mod random;
+use pyo3::{
+    exceptions::PyValueError,
+    prelude::*,
+    types::{PyByteArray, PyDict},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Station {
+    id: u64,
+    x: f64,
+    y: f64,
+    shape: String,
+    queue: Vec<String>,
+    pressure: f64,
+    interchange: bool,
+}
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Line {
+    index: usize,
+    stops: Vec<u64>,
+    closed: bool,
+}
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Train {
+    id: u64,
+    line: usize,
+    carriages: usize,
+}
+#[derive(Clone, Deserialize)]
+#[serde(default)]
+pub struct Stock {
+    locomotives: usize,
+    carriages: usize,
+    interchanges: usize,
+    unlocked_lines: usize,
+}
+impl Default for Stock {
+    fn default() -> Self {
+        Self {
+            locomotives: 0,
+            carriages: 0,
+            interchanges: 0,
+            unlocked_lines: 3,
+        }
+    }
+}
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Observation {
+    terminal: bool,
+    elapsed_seconds: f64,
+    upgrade_offers: Vec<String>,
+    stations: Vec<Station>,
+    lines: Vec<Line>,
+    trains: Vec<Train>,
+    stock: Stock,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Action {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    station: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    train: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stops: Option<Vec<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closed: Option<bool>,
+}
+impl Action {
+    fn new(kind: &str) -> Self {
+        Self {
+            kind: kind.into(),
+            ..Self::default()
+        }
+    }
+    fn route(line: usize, stops: Vec<u64>, closed: bool) -> Self {
+        Self {
+            line: Some(line),
+            stops: Some(stops),
+            closed: Some(closed),
+            ..Self::new("set_line")
+        }
+    }
+    fn line(kind: &str, line: usize) -> Self {
+        Self {
+            line: Some(line),
+            ..Self::new(kind)
+        }
+    }
+    fn stops(&self) -> &[u64] {
+        self.stops.as_deref().unwrap_or(&[])
+    }
+    fn object(&self) -> (&'static str, u64) {
+        if let Some(n) = self.line {
+            ("line", n as u64)
+        } else if let Some(n) = self.station {
+            ("station", n)
+        } else if let Some(n) = self.train {
+            ("train", n)
+        } else {
+            ("global", 0)
+        }
+    }
+}
+fn one() -> usize {
+    1
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Candidate {
+    #[serde(rename = "type")]
+    kind: String,
+    actions: Vec<Action>,
+    family: String,
+    #[serde(default = "one")]
+    duration: usize,
+    #[serde(default = "one")]
+    grammar_version: usize,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    public_cost: BTreeMap<String, Value>,
+}
+impl Candidate {
+    fn new(actions: Vec<Action>, family: &str, duration: usize) -> Self {
+        Self {
+            kind: "plan".into(),
+            actions,
+            family: family.into(),
+            duration,
+            grammar_version: 1,
+            public_cost: BTreeMap::new(),
+        }
+    }
+    fn key(&self) -> String {
+        serde_json::json!({"actions":self.actions,"duration":self.duration}).to_string()
+    }
+}
+
+#[pyfunction]
+pub fn plan_catalog(
+    py: Python<'_>,
+    observation: &Bound<'_, PyAny>,
+    limit: usize,
+    state: Vec<u32>,
+) -> PyResult<Py<PyAny>> {
+    let source = crate::objects::extract(observation)?;
+    let result = py
+        .detach(move || -> Result<Value, String> {
+            let obs: Observation =
+                serde_json::from_value(source.clone()).map_err(|e| e.to_string())?;
+            let rng = random::Random::new(state)?;
+            let mut candidates = catalog::generate(&obs, limit, rng)?;
+            if source
+                .get("schema_version")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                > 0
+                && source.get("map").is_some()
+                && !obs.terminal
+                && obs.upgrade_offers.is_empty()
+                && !candidates.is_empty()
+            {
+                catalog::costs(source, &mut candidates)?;
+            }
+            serde_json::to_value(candidates).map_err(|e| e.to_string())
+        })
+        .map_err(PyValueError::new_err)?;
+    Ok(crate::objects::convert(py, result)?.unbind())
+}
+
+#[pyfunction]
+pub fn plan_features(
+    py: Python<'_>,
+    observation: &Bound<'_, PyAny>,
+    candidates: &Bound<'_, PyAny>,
+    identities: BTreeMap<(String, u64), i64>,
+) -> PyResult<Py<PyDict>> {
+    let source = crate::objects::extract(observation)?;
+    let actions = crate::objects::extract(candidates)?;
+    let data = py
+        .detach(move || -> Result<_, String> {
+            let obs = serde_json::from_value(source).map_err(|e| e.to_string())?;
+            let plans: Vec<Candidate> =
+                serde_json::from_value(actions).map_err(|e| e.to_string())?;
+            features::prepare(&obs, &plans, &identities)
+        })
+        .map_err(PyValueError::new_err)?;
+    let dict = PyDict::new(py);
+    for (name, bytes) in data {
+        dict.set_item(name, PyByteArray::new(py, &bytes))?;
+    }
+    Ok(dict.unbind())
+}

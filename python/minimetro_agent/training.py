@@ -44,6 +44,7 @@ class TrainConfig:
     width: int = 64
     graph_layers: int = 2
     threads: int = 1
+    compile_model: bool = False
     workers: int = field(default_factory=lambda: 4 * default_worker_count())
     simulation_workers: int = field(default_factory=default_worker_count)
     scenario_workers: int = field(default_factory=default_worker_count)
@@ -291,7 +292,8 @@ def _calibration_episodes(model, config, seeds, stop_event, deterministic):
             metrics, traces, engine = play_batch(
                 [NeuralPolicy(model, seed=seed) for seed in selected], seeds=selected,
                 decision_ticks=config.decision_ticks, max_ticks=config.max_ticks,
-                deterministic=deterministic, engine=engine, simulation_workers=config.simulation_workers)
+                deterministic=deterministic, engine=engine, simulation_workers=config.simulation_workers,
+                retain_inputs=False)
             size = len(selected)
             yield from zip(metrics, traces)
     finally:
@@ -392,7 +394,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         defaults = {**asdict(TrainConfig()), "algorithm": "legacy"}
         for key, value in asdict(config).items():
             previous = old_config.get(key, defaults[key])
-            if key in {"threads", "simulation_workers", "scenario_workers"} and previous != value:
+            if key in {"threads", "simulation_workers", "scenario_workers", "compile_model"} and previous != value:
                 execution_changes[key] = {"before": previous, "after": value}
             elif key not in {"episodes", "forever", "checkpoint_retention", "episode_retention"} and previous != value:
                 raise ValueError(f"resume config differs at {key}; preserve it or start a new run")
@@ -416,6 +418,10 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                            or model_config.graph_layers != config.graph_layers):
         raise ValueError("initial checkpoint must match model width and algorithm architecture")
     model = build_model(model_config)
+    if config.compile_model:
+        if model_config.architecture_version != 4:
+            raise ValueError("compiled numerics require the hybrid transport model")
+        model.compile_numerics()
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate)
     start = 0
     rng = np.random.default_rng(config.seed)

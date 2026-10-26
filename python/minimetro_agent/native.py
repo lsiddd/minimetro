@@ -1,4 +1,4 @@
-"""JSON is used once per batch, never once per simulation tick."""
+"""Direct in-process batches; JSON compatibility for older native extensions."""
 from __future__ import annotations
 
 import importlib
@@ -60,15 +60,19 @@ class NativeBatch:
         if workers != 1:
             return ParallelBatch.scenarios(observations, seeds, workers=workers)
         observations = _observations(observations, len(seeds))
-        inner = native_module().SimBatch.scenario_from_observations(
-            json.dumps(observations, allow_nan=False), seeds
-        )
+        batch = native_module().SimBatch
+        inner = (batch.scenario_from_objects(observations, seeds) if hasattr(batch, "scenario_from_objects")
+                 else batch.scenario_from_observations(json.dumps(observations, allow_nan=False), seeds))
         return cls(_inner=inner)
 
     def replace_scenarios(self, observations, seeds):
         seeds = _seeds(seeds)
-        source = json.dumps(_observations(observations, len(seeds)), allow_nan=False)
-        self._require_open().replace_scenarios(source, seeds)
+        values = _observations(observations, len(seeds))
+        inner = self._require_open()
+        if hasattr(inner, "replace_scenario_objects"):
+            inner.replace_scenario_objects(values, seeds)
+        else:
+            inner.replace_scenarios(json.dumps(values, allow_nan=False), seeds)
 
     def close(self):
         """Release the Rust owner even if this Python wrapper remains referenced."""
@@ -90,28 +94,32 @@ class NativeBatch:
         return self._inner
 
     def observe(self):
-        values = decode(self._require_open().observe())
+        inner = self._require_open()
+        values = inner.observe_objects() if hasattr(inner, "observe_objects") else decode(inner.observe())
         if isinstance(values, dict):
             values = values["observations"]
-        return [public_observation(value) for value in values]
+        return [public_observation(value, copy=False) for value in values]
 
     def reset(self, seeds: list[int]):
-        values = decode(self._require_open().reset(_seeds(seeds)))
+        inner = self._require_open()
+        values = inner.reset_objects(_seeds(seeds)) if hasattr(inner, "reset_objects") else decode(inner.reset(_seeds(seeds)))
         if isinstance(values, dict):
             values = values["observations"]
-        return [public_observation(value) for value in values]
+        return [public_observation(value, copy=False) for value in values]
 
     def step(self, plans: list[dict[str, Any]], n_ticks: int | list[int]):
         inner = self._require_open()
         if isinstance(n_ticks, list):
             if len(n_ticks) != len(plans) or any(value < 0 for value in n_ticks):
                 raise ValueError("one non-negative tick count is required per plan")
-            result = decode(inner.step_each(json.dumps(plans, allow_nan=False), n_ticks))
+            result = (inner.step_objects(plans, n_ticks) if hasattr(inner, "step_objects")
+                      else decode(inner.step_each(json.dumps(plans, allow_nan=False), n_ticks)))
         elif n_ticks < 0:
             raise ValueError("n_ticks must be non-negative")
         else:
-            result = decode(inner.step(json.dumps(plans, allow_nan=False), n_ticks))
-        result["observations"] = [public_observation(value) for value in result["observations"]]
+            result = (inner.step_objects(plans, [n_ticks]) if hasattr(inner, "step_objects")
+                      else decode(inner.step(json.dumps(plans, allow_nan=False), n_ticks)))
+        result["observations"] = [public_observation(value, copy=False) for value in result["observations"]]
         return result
 
     def checkpoint(self):

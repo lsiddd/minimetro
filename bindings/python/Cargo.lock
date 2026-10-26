@@ -2984,6 +2984,7 @@ version = "0.1.0"
 dependencies = [
  "mini-metro",
  "pyo3",
+ "serde",
  "serde_json",
 ]
 

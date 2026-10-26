@@ -22,6 +22,9 @@ pub struct Passenger {
     pub destination: Shape,
     pub distance: f64,
     pub waiting: f64,
+    /// Platform-local clock at enqueue; materialized before boarding or saving.
+    #[serde(skip)]
+    waiting_since: Option<f64>,
     pub transfers: u32,
     #[serde(with = "crate::game::serialization::option_entity")]
     pub last_train: Option<Entity>,
@@ -33,28 +36,124 @@ impl Passenger {
             destination,
             distance: 0.,
             waiting: 0.,
+            waiting_since: None,
             transfers: 0,
             last_train: None,
         }
     }
+
+    fn settle_waiting(mut self, clock: f64) -> Self {
+        if let Some(start) = self.waiting_since.take() {
+            self.waiting += clock - start;
+        }
+        self
+    }
 }
 
-#[derive(Component, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Component, Debug, Clone, PartialEq)]
 pub struct StationQueue {
     pub passengers: VecDeque<Passenger>,
     pub capacity: usize,
+    pub(crate) wait_clock: f64,
 }
 impl Default for StationQueue {
     fn default() -> Self {
         Self {
             passengers: VecDeque::new(),
             capacity: STATION_CAPACITY,
+            wait_clock: 0.,
         }
     }
 }
 impl StationQueue {
     pub fn overcrowded(&self) -> bool {
         self.passengers.len() > self.capacity
+    }
+
+    pub fn waiting_time(&self, passenger: &Passenger) -> f64 {
+        passenger.settle_waiting(self.wait_clock).waiting
+    }
+
+    pub(crate) fn settled_passengers(&self) -> impl Iterator<Item = Passenger> + '_ {
+        self.passengers
+            .iter()
+            .map(|p| p.settle_waiting(self.wait_clock))
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WaitingIntervals {
+    clock: f64,
+    origins: Vec<Option<(f64, f64)>>,
+}
+
+impl<'de> serde::Deserialize<'de> for StationQueue {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct SavedQueue {
+            passengers: VecDeque<Passenger>,
+            capacity: usize,
+            #[serde(default)]
+            waiting_intervals: Option<WaitingIntervals>,
+        }
+        let saved = SavedQueue::deserialize(deserializer)?;
+        let mut queue = Self {
+            passengers: saved.passengers,
+            capacity: saved.capacity,
+            wait_clock: 0.,
+        };
+        if let Some(intervals) = saved.waiting_intervals {
+            if !intervals.clock.is_finite()
+                || intervals.clock < 0.
+                || intervals.origins.len() != queue.passengers.len()
+            {
+                return Err(serde::de::Error::custom(
+                    "invalid platform waiting intervals",
+                ));
+            }
+            queue.wait_clock = intervals.clock;
+            for (passenger, origin) in queue.passengers.iter_mut().zip(intervals.origins) {
+                if let Some((base, start)) = origin {
+                    if !base.is_finite()
+                        || base < 0.
+                        || !start.is_finite()
+                        || start < 0.
+                        || start > queue.wait_clock
+                        || passenger.waiting != base + (queue.wait_clock - start)
+                    {
+                        return Err(serde::de::Error::custom(
+                            "inconsistent passenger waiting interval",
+                        ));
+                    }
+                    passenger.waiting = base;
+                    passenger.waiting_since = Some(start);
+                }
+            }
+        }
+        Ok(queue)
+    }
+}
+
+// Materialized passenger records remain readable by older saves/readers. The
+// optional interval metadata also preserves floating-point evaluation order on
+// resume, so an interrupted and uninterrupted campaign stay exactly identical.
+impl serde::Serialize for StationQueue {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut value = serializer.serialize_struct("StationQueue", 3)?;
+        let passengers = self.settled_passengers().collect::<VecDeque<_>>();
+        value.serialize_field("passengers", &passengers)?;
+        value.serialize_field("capacity", &self.capacity)?;
+        let intervals = WaitingIntervals {
+            clock: self.wait_clock,
+            origins: self
+                .passengers
+                .iter()
+                .map(|p| p.waiting_since.map(|start| (p.waiting, start)))
+                .collect(),
+        };
+        value.serialize_field("waiting_intervals", &Some(intervals))?;
+        value.end()
     }
 }
 
@@ -224,10 +323,14 @@ fn rebuild_routing(
 
 fn wait_on_platforms(time: Res<Time<Fixed>>, mut queues: Query<&mut StationQueue>) {
     for mut queue in &mut queues {
-        // Statistical metadata does not change the visible queue slots.
-        for passenger in &mut queue.bypass_change_detection().passengers {
-            passenger.waiting += time.delta_secs_f64();
+        let changed = queue.is_changed();
+        let queue = queue.bypass_change_detection();
+        if changed {
+            for passenger in &mut queue.passengers {
+                passenger.waiting_since.get_or_insert(queue.wait_clock);
+            }
         }
+        queue.wait_clock += time.delta_secs_f64();
     }
 }
 
@@ -296,9 +399,10 @@ fn service_trains(
             .iter()
             .any(|passenger| passenger.destination == station.shape)
         {
+            let clock = queue.wait_clock;
             queue.passengers.retain(|passenger| {
                 if passenger.destination == station.shape {
-                    stats.record_delivery(*passenger);
+                    stats.record_delivery(passenger.settle_waiting(clock));
                     false
                 } else {
                     true
@@ -436,6 +540,7 @@ fn service_trains(
             continue;
         }
         let mut boarded = false;
+        let clock = queue.wait_clock;
         queue
             .bypass_change_detection()
             .passengers
@@ -446,7 +551,7 @@ fn service_trains(
                 });
                 if let Some(index) = chosen {
                     let (_, _, _, mut onboard, _) = trains.get_mut(services[index].entity).unwrap();
-                    let mut passenger = *passenger;
+                    let mut passenger = passenger.settle_waiting(clock);
                     if passenger
                         .last_train
                         .is_some_and(|previous| previous != services[index].entity)

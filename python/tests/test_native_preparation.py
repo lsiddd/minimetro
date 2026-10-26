@@ -1,0 +1,96 @@
+"""Differential tests against the public Python grammar and feature definitions."""
+from copy import deepcopy
+import json
+import random
+
+import pytest
+import torch
+
+from minimetro_agent.contracts import public_observation
+from minimetro_agent.model import ModelConfig, build_model
+from minimetro_agent.native import NativeBatch, native_module
+from minimetro_agent.plans import plan_catalog, reference_plan_catalog
+
+
+def observation(count, seed):
+    rng = random.Random(seed)
+    stations = [{"id": 10 + i * 3, "x": rng.uniform(-800, 800), "y": rng.uniform(-500, 500),
+                 "shape": rng.choice(["Circle", "Triangle", "Square"]),
+                 "queue": ["Circle"] * rng.randrange(7), "pressure": rng.random(),
+                 "interchange": i % 11 == 0} for i in range(count)]
+    ids = [row["id"] for row in stations]
+    lines = [{"index": i, "stops": rng.sample(ids, min(len(ids), max(2, count // (i + 2)))),
+              "closed": count > 5 and i == 0} for i in range(3)]
+    return {"tick": seed * 17, "elapsed_seconds": 42.25, "stations": stations, "lines": lines,
+            "trains": [{"id": 999 + i, "line": i, "carriages": i} for i in range(3)],
+            "stock": {"locomotives": 2, "carriages": 1, "interchanges": 2, "unlocked_lines": 3}}
+
+
+@pytest.mark.parametrize("count", [0, 2, 5, 18, 67, 350])
+@pytest.mark.parametrize("seed", [0, 71, 2**42 + 13])
+def test_native_catalog_matches_reference_sampling_and_features(count, seed):
+    raw = observation(count, seed)
+    original = deepcopy(raw)
+    for limit in (3, 17, 192):
+        actual = plan_catalog(raw, limit=limit, seed=seed)
+        assert actual == reference_plan_catalog(raw, limit=limit, seed=seed)
+    model = build_model(ModelConfig(width=8, graph_layers=0, architecture_version=4))
+    _, identity, _ = model._graph_features(raw)
+    actual_features = model._plan_features(raw, actual, identity)
+    reference = model._reference_plan_features(raw, actual, identity)
+    assert actual_features.keys() == reference.keys()
+    for name in reference:
+        torch.testing.assert_close(actual_features[name], reference[name], atol=1e-7, rtol=1e-6)
+    assert raw == original
+
+
+def test_special_catalogs_and_multi_command_previews():
+    model = build_model(ModelConfig(width=8, graph_layers=0, architecture_version=4))
+    raw = observation(5, 2)
+    for extra in ({"terminal": True}, {"upgrade_offers": ["Carriage", "Interchange"]}):
+        current = {**raw, **extra}
+        assert plan_catalog(current) == reference_plan_catalog(current)
+    actions = [{"type": "plan", "family": "route_fleet", "duration": 2, "grammar_version": 1,
+                "actions": [{"type": "set_line", "line": 0, "stops": [10, 13, 16], "closed": True},
+                            {"type": "deploy_train", "line": 0}, {"type": "attach_carriage", "line": 0}]}]
+    _, identities, _ = model._graph_features(raw)
+    actual = model._plan_features(raw, actions, identities)
+    expected = model._reference_plan_features(raw, actions, identities)
+    for name in expected:
+        torch.testing.assert_close(actual[name], expected[name])
+
+
+def test_object_bridge_matches_json_and_keeps_public_projection():
+    native = native_module()
+    left, right = native.SimBatch([71, 72]), native.SimBatch([71, 72])
+    try:
+        assert left.observe_objects() == json.loads(right.observe())
+        for ticks in ([0, 60], [120, 300], [600, 500]):
+            actions = [{"actions": [{"type": "wait"}]}] * 2
+            assert left.step_objects(actions, ticks) == json.loads(right.step_each(json.dumps(actions), ticks))
+        assert left.reset_objects([3, 4]) == json.loads(right.reset([3, 4]))
+    finally:
+        left.close()
+        right.close()
+    with NativeBatch([71]) as engine:
+        raw = engine.observe()[0]
+        assert plan_catalog(raw) == reference_plan_catalog(raw)
+        assert "shinkansens" not in raw["stock"]
+    left = native.SimBatch.scenario_from_objects([raw], [81, 82])
+    right = native.SimBatch.scenario_from_observations(json.dumps([raw]), [81, 82])
+    try:
+        assert left.observe_objects() == json.loads(right.observe())
+        left.replace_scenario_objects([raw], [91, 92])
+        right.replace_scenarios(json.dumps([raw]), [91, 92])
+        assert left.step_objects(actions, [120]) == json.loads(right.step(json.dumps(actions), 120))
+    finally:
+        left.close()
+        right.close()
+    contaminated = {**raw, "private": ["secret"]}
+    contaminated["stations"][0]["latent"] = "secret"
+    shared = public_observation(contaminated, copy=False)
+    isolated = public_observation(contaminated)
+    assert shared == isolated
+    assert "private" not in shared and "latent" not in shared["stations"][0]
+    isolated["stations"][0]["queue"].append("Square")
+    assert isolated != shared

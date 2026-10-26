@@ -91,7 +91,10 @@ pub fn signature(world: &mut World) -> String {
                 s.shape,
                 s.position.to_array(),
                 q.capacity,
-                passengers(q.passengers.iter().collect()),
+                q.passengers
+                    .iter()
+                    .map(|p| (p.destination, p.distance, q.waiting_time(p), p.transfers))
+                    .collect::<Vec<_>>(),
                 world.get::<Overcrowding>(*id).unwrap().seconds,
                 world.get::<Interchange>(*id).is_some(),
             )

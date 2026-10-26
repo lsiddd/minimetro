@@ -93,7 +93,7 @@ class TransportPolicyValue(ObjectPolicyValue):
         if self._feature_caches is not None:
             yield
             return
-        self._feature_caches = {"graphs": OrderedDict(), "plans": OrderedDict()}
+        self._feature_caches = {name: OrderedDict() for name in ("graphs", "plans", "graph_batches", "hierarchies")}
         try:
             yield
         finally:
@@ -111,13 +111,13 @@ class TransportPolicyValue(ObjectPolicyValue):
         # Retain the referenced inputs as well: Python must not recycle their
         # ids while a cached feature is still eligible for reuse.
         cache[key] = (inputs, value)
-        if len(cache) > (2048 if kind == "graphs" else 1024):
+        if len(cache) > {"graphs": 2048, "plans": 1024, "graph_batches": 8, "hierarchies": 1024}[kind]:
             cache.popitem(last=False)
         return value
 
     @staticmethod
     def _graph_features(raw):
-        observation = public_observation(raw)
+        observation = public_observation(raw, copy=False)
         rows, identities, edges = encode_objects(observation, architecture_version=4)
         reachable = reachable_shapes(observation)
         stations = {row["id"]: row for row in observation.get("stations", [])}
@@ -133,7 +133,7 @@ class TransportPolicyValue(ObjectPolicyValue):
         return rows, identities, edges
 
     def candidates(self, observation):
-        return plan_catalog(public_observation(observation))
+        return plan_catalog(public_observation(observation, copy=False))
 
     def candidate_plan(self, action):
         return as_plan(action)
@@ -163,37 +163,13 @@ class TransportPolicyValue(ObjectPolicyValue):
             raise ValueError("model batch must contain observations")
         if contexts is not None and len(contexts) != len(observations):
             raise ValueError("one public history context is required per observation")
-        rows, identities, edges, graph_ids = [], [], [], []
-        for graph_index, raw in enumerate(observations):
-            graph_rows, graph_identities, graph_edges = self._prepared(
-                "graphs", (raw,), lambda: self._graph_features(raw))
-            offset = len(rows)
-            rows.extend(graph_rows)
-            identities.append({identity: index + offset for identity, index in graph_identities.items()})
-            edges.extend((source + offset, target + offset, values) for source, target, values in graph_edges)
-            graph_ids.extend([graph_index] * len(graph_rows))
+        packed = self._prepared("graph_batches", tuple(observations), lambda: self._pack_graphs(observations))
+        rows, source, target, edge_values, count, graph_index, counts, global_indices, sizes, identities = packed
         device = self.return_scale.device
-        nodes = self.project(torch.tensor(rows, dtype=torch.float32, device=device))
-        source = torch.tensor([item[0] for item in edges], dtype=torch.long, device=device)
-        target = torch.tensor([item[1] for item in edges], dtype=torch.long, device=device)
-        edge_values = nodes.new_tensor([item[2] for item in edges])
-        count = nodes.new_zeros((len(rows), 1)).index_add(0, target, nodes.new_ones((len(edges), 1))).clamp_min(1)
-        for message, update, norm in zip(self.messages, self.updates, self.norms):
-            normalized = norm(nodes)
-            messages = F.silu(message(torch.cat((normalized[source], edge_values), dim=1)))
-            aggregate = torch.zeros_like(nodes).index_add(0, target, messages) / count
-            nodes = nodes + update(torch.cat((normalized, aggregate), dim=1)) / math.sqrt(max(1, len(self.messages)))
-        graph_index = torch.tensor(graph_ids, dtype=torch.long, device=device)
-        shape = (len(observations), self.config.width)
-        counts = torch.bincount(graph_index, minlength=len(observations)).unsqueeze(1)
-        mean = nodes.new_zeros(shape).index_add(0, graph_index, nodes) / counts
-        maximum = nodes.new_full(shape, -torch.inf).scatter_reduce(
-            0, graph_index.unsqueeze(1).expand_as(nodes), nodes, reduce="amax", include_self=True)
-        attention = grouped_log_softmax(self.read_attention(nodes).squeeze(1), graph_index, len(observations)).exp()
-        weighted = nodes.new_zeros(shape).index_add(0, graph_index, attention.unsqueeze(1) * nodes)
-        global_nodes = nodes[[identity[("global", 0)] for identity in identities]]
-        sizes = nodes.new_tensor([[math.log1p(len(identity)) / 5] for identity in identities])
-        pooled = self.readout(torch.cat((mean, maximum, weighted, global_nodes, sizes), 1))
+        rows, source, target, edge_values, count, graph_index, counts, global_indices, sizes = (
+            value.to(device) for value in packed[:-1])
+        encode = self.__dict__.get("_compiled_graph", self._encode_graph)
+        nodes, pooled = encode(rows, source, target, edge_values, count, graph_index, counts, global_indices, sizes)
         if contexts is not None:
             context = pooled.new_tensor(contexts)
             if context.shape != (len(observations), CONTEXT_DIM) or not torch.isfinite(context).all():
@@ -201,8 +177,74 @@ class TransportPolicyValue(ObjectPolicyValue):
             pooled = pooled + self.context_project(context)
         return nodes, identities, pooled
 
+    def compile_numerics(self):
+        """Opt-in compilation of tensor-only work; checkpoint names stay stable."""
+        self.__dict__["_compiled_graph"] = torch.compile(self._encode_graph, dynamic=True)
+
+    def _encode_graph(self, rows, source, target, edge_values, count, graph_index, counts, global_indices, sizes):
+        nodes = self.project(rows)
+        for message, update, norm in zip(self.messages, self.updates, self.norms):
+            normalized = norm(nodes)
+            messages = F.silu(message(torch.cat((normalized[source], edge_values), dim=1)))
+            aggregate = torch.zeros_like(nodes).index_add(0, target, messages) / count
+            nodes = nodes + update(torch.cat((normalized, aggregate), dim=1)) / math.sqrt(max(1, len(self.messages)))
+        shape = (len(counts), self.config.width)
+        mean = nodes.new_zeros(shape).index_add(0, graph_index, nodes) / counts
+        maximum = nodes.new_full(shape, -torch.inf).scatter_reduce(
+            0, graph_index.unsqueeze(1).expand_as(nodes), nodes, reduce="amax", include_self=True)
+        attention = grouped_log_softmax(self.read_attention(nodes).squeeze(1), graph_index, len(counts)).exp()
+        weighted = nodes.new_zeros(shape).index_add(0, graph_index, attention.unsqueeze(1) * nodes)
+        global_nodes = nodes[global_indices]
+        pooled = self.readout(torch.cat((mean, maximum, weighted, global_nodes, sizes), 1))
+        return nodes, pooled
+
+    def _pack_graphs(self, observations):
+        rows, sources, targets, edge_values, graph_ids = [], [], [], [], []
+        identities, globals_, sizes, offset = [], [], [], 0
+        for index, raw in enumerate(observations):
+            values, identity, source, target, features = self._prepared(
+                "graphs", (raw,), lambda: self._graph_tensors(raw))
+            rows.append(values)
+            sources.append(source + offset)
+            targets.append(target + offset)
+            edge_values.append(features)
+            graph_ids.append(torch.full((len(values),), index, dtype=torch.long))
+            identities.append({key: value + offset for key, value in identity.items()})
+            globals_.append(identity[("global", 0)] + offset)
+            sizes.append([math.log1p(len(identity)) / 5])
+            offset += len(values)
+        rows, source, target, edge_values, graph_index = (
+            torch.cat(parts) for parts in (rows, sources, targets, edge_values, graph_ids))
+        count = torch.bincount(target, minlength=len(rows)).to(torch.float32).unsqueeze(1).clamp_min(1)
+        counts = torch.bincount(graph_index, minlength=len(observations)).unsqueeze(1)
+        return (rows, source, target, edge_values, count, graph_index, counts,
+                torch.tensor(globals_, dtype=torch.long), torch.tensor(sizes, dtype=torch.float32), identities)
+
+    @staticmethod
+    def _graph_tensors(raw):
+        rows, identity, edges = TransportPolicyValue._graph_features(raw)
+        return (torch.tensor(rows, dtype=torch.float32), identity,
+                torch.tensor([item[0] for item in edges], dtype=torch.long),
+                torch.tensor([item[1] for item in edges], dtype=torch.long),
+                torch.tensor([item[2] for item in edges], dtype=torch.float32).reshape(-1, EDGE_DIM))
+
     @staticmethod
     def _plan_features(observation, actions, identity):
+        from .native import native_module
+        native = native_module()
+        if hasattr(native, "plan_features") and all(item.get("type") == "plan" for item in actions):
+            buffers = native.plan_features(observation, actions, identity)
+            columns = {"descriptors": 36, "segment_positions": 2, "durations": 3, "costs": 4}
+            result = {}
+            for name, buffer in buffers.items():
+                dtype = torch.float32 if name in columns else torch.long
+                value = torch.frombuffer(buffer, dtype=dtype) if buffer else torch.empty(0, dtype=dtype)
+                result[name] = value.reshape(-1, columns[name]) if name in columns else value
+            return result
+        return TransportPolicyValue._reference_plan_features(observation, actions, identity)
+
+    @staticmethod
+    def _reference_plan_features(observation, actions, identity):
         command_sources, source_commands, descriptors, command_plan, command_position = [], [], [], [], []
         segment_starts, segment_ends, segment_positions, segment_commands = [], [], [], []
         durations, costs, objects = [], [], []
@@ -317,6 +359,20 @@ class TransportPolicyValue(ObjectPolicyValue):
         embeddings, graph_ids, objects = self.plan_embeddings(observations, action_lists, encoded)
         raw = self.action_head(torch.cat((hidden[graph_ids], embeddings), 1)).squeeze(-1)
         family_scores = self.family_head(hidden)
+        hierarchy = self._prepared("hierarchies", tuple(action_lists), lambda: self._hierarchy(action_lists))
+        family_graphs, family_indices, object_families, candidate_objects, representatives = (
+            value.to(raw.device) for value in hierarchy[:-1])
+        sizes = hierarchy[-1]
+        # The object head is identical for every candidate targeting that object.
+        object_scores = self.object_head(torch.cat((hidden[graph_ids[representatives]], objects[representatives]), 1)).squeeze(-1)
+        family_log = grouped_log_softmax(family_scores[family_graphs, family_indices], family_graphs, len(action_lists))
+        object_log = grouped_log_softmax(object_scores, object_families, len(family_indices))
+        local_log = grouped_log_softmax(raw, candidate_objects, len(representatives))
+        scores = local_log + (object_log + family_log[object_families])[candidate_objects]
+        return list(scores.split(sizes)), self.value_head(hidden).squeeze(-1) * self.return_scale
+
+    @staticmethod
+    def _hierarchy(action_lists):
         family_graphs, family_indices = [], []
         object_families, object_representatives, candidate_objects = [], [], []
         sizes, offset = [], 0
@@ -340,17 +396,11 @@ class TransportPolicyValue(ObjectPolicyValue):
             candidate_objects.extend(local_objects)
             sizes.append(len(actions))
             offset += len(actions)
-        family_graphs = torch.tensor(family_graphs, dtype=torch.long, device=raw.device)
-        object_families = torch.tensor(object_families, dtype=torch.long, device=raw.device)
-        candidate_objects = torch.tensor(candidate_objects, dtype=torch.long, device=raw.device)
-        representatives = torch.tensor(object_representatives, dtype=torch.long, device=raw.device)
-        # The object head is identical for every candidate targeting that object.
-        object_scores = self.object_head(torch.cat((hidden[graph_ids[representatives]], objects[representatives]), 1)).squeeze(-1)
-        family_log = grouped_log_softmax(family_scores[family_graphs, family_indices], family_graphs, len(action_lists))
-        object_log = grouped_log_softmax(object_scores, object_families, len(family_indices))
-        local_log = grouped_log_softmax(raw, candidate_objects, len(object_representatives))
-        scores = local_log + (object_log + family_log[object_families])[candidate_objects]
-        return list(scores.split(sizes)), self.value_head(hidden).squeeze(-1) * self.return_scale
+        family_graphs = torch.tensor(family_graphs, dtype=torch.long)
+        object_families = torch.tensor(object_families, dtype=torch.long, device="cpu")
+        candidate_objects = torch.tensor(candidate_objects, dtype=torch.long, device="cpu")
+        representatives = torch.tensor(object_representatives, dtype=torch.long)
+        return family_graphs, torch.tensor(family_indices), object_families, candidate_objects, representatives, sizes
 
     def auxiliary(self, observations, candidates, hidden, *, contexts=None, durations=None,
                   future_durations=None, q_horizons=None, q_bootstrap=None):

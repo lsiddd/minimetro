@@ -179,7 +179,8 @@ def _play_episode(policy, *, seed, decision_ticks=60, max_ticks=36000, store=Non
 
 
 def play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=None,
-               episodes=None, callbacks=None, engine=None, simulation_workers=None, deterministic=False):
+               episodes=None, callbacks=None, engine=None, simulation_workers=None, deterministic=False,
+               retain_inputs=True):
     from .native import ParallelBatch
     count = len(policies)
     if count < 1 or len(seeds) != count or (episodes is not None and len(episodes) != count) \
@@ -194,14 +195,15 @@ def play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=Non
         return _play_batch(policies, seeds=seeds, decision_ticks=decision_ticks, max_ticks=max_ticks,
                            store=store, episodes=episodes, callbacks=callbacks, engine=engine,
                            initial_observations=engine.observe() if created else None,
-                           deterministic=deterministic)
+                           deterministic=deterministic, retain_inputs=retain_inputs)
     except BaseException:
         engine.close()
         raise
 
 
 def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=None,
-                episodes=None, callbacks=None, engine, initial_observations=None, deterministic=False):
+                episodes=None, callbacks=None, engine, initial_observations=None, deterministic=False,
+                retain_inputs=True):
     """Collect independent episodes under frozen policies on persistent owners."""
     count = len(policies)
     episodes = episodes or list(range(count))
@@ -218,6 +220,8 @@ def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=No
     files = [f"episodes/{episode:06d}.jsonl" for episode in episodes]
     for index, policy in enumerate(policies):
         policy.reset()
+        if hasattr(policy, "retain_inputs"):
+            policy.retain_inputs = retain_inputs
         if store:
             store.append(files[index], {"type": "episode", "schema_version": SCHEMA_VERSION,
                                        "seed": seeds[index], "map": observations[index].get("map", "London"),

@@ -211,7 +211,7 @@ def test_prefix_workspace_reuses_intermediate_states_and_invalidates_weights(mon
 def test_collected_features_are_reused_without_retaining_weight_dependent_tensors(monkeypatch):
     model = network()
     observation = visible()
-    decision = NeuralPolicy(model).act(observation)
+    decision = NeuralPolicy(model, retain_inputs=True).act(observation)
     prepare = model._plan_features
     calls = []
     def counted(*args):

@@ -25,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 pub const MAX_PLAN_ACTIONS: usize = 3;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[component(immutable)]
 pub struct ObjectId(pub u64);
 
 /// Preserve this allocator and the ObjectId components when forking a simulation.
@@ -53,6 +54,34 @@ struct ObjectIdQueries {
     stations: QueryState<(Entity, &'static Station), Without<ObjectId>>,
     trains: QueryState<(Entity, &'static Train), Without<ObjectId>>,
 }
+
+#[derive(Resource)]
+struct ObjectIdChanges(bool, u64);
+
+fn track_object_id_changes(world: &mut World) {
+    if world.contains_resource::<ObjectIdChanges>() {
+        return;
+    }
+    world.insert_resource(ObjectIdChanges(true, 0));
+    world.add_observer(
+        |_: On<Add<Station>>, mut changed: ResMut<ObjectIdChanges>| {
+            changed.0 = true;
+        },
+    );
+    world.add_observer(|_: On<Add<Train>>, mut changed: ResMut<ObjectIdChanges>| {
+        changed.0 = true;
+    });
+    world.add_observer(
+        |_: On<Insert<ObjectId>>, mut changed: ResMut<ObjectIdChanges>| {
+            changed.0 = true;
+        },
+    );
+    world.add_observer(
+        |_: On<Remove<ObjectId>>, mut changed: ResMut<ObjectIdChanges>| {
+            changed.0 = true;
+        },
+    );
+}
 impl FromWorld for ObjectIdQueries {
     fn from_world(world: &mut World) -> Self {
         Self {
@@ -66,6 +95,14 @@ impl FromWorld for ObjectIdQueries {
 /// Assign missing IDs once. Geometry orders pre-existing stations independently
 /// of ECS allocation; subsequent snapshots retain the assigned components.
 pub fn sync_object_ids(world: &mut World) {
+    track_object_id_changes(world);
+    if !world.resource::<ObjectIdChanges>().0
+        && world
+            .get_resource::<ObjectIds>()
+            .is_some_and(|ids| ids.next_id > world.resource::<ObjectIdChanges>().1)
+    {
+        return;
+    }
     world.init_resource::<ObjectIds>();
     world.init_resource::<ObjectIdQueries>();
     let (highest, mut missing_stations, mut missing_trains) =
@@ -102,6 +139,9 @@ pub fn sync_object_ids(world: &mut World) {
         };
         world.entity_mut(entity).insert(id);
     }
+    world.resource_mut::<ObjectIdChanges>().0 = false;
+    world.resource_mut::<ObjectIdChanges>().1 =
+        world.resource::<ObjectIds>().next_id.saturating_sub(1);
 }
 
 pub fn object_id(world: &World, entity: Entity) -> Option<u64> {

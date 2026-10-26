@@ -1,5 +1,8 @@
 //! Bevy Apps are created, used and dropped on their owning Rust thread. Python
-//! exchanges one JSON document per batch, never a call for each simulation tick.
+//! exchanges public Python objects per batch; legacy JSON methods remain compatible.
+mod objects;
+mod planning;
+
 use mini_metro::{
     application::agent::{ExactCheckpoint, PublicObservation, ScenarioFactory, Simulator},
     game::commands::ActionPlan,
@@ -16,14 +19,24 @@ use std::{
     thread::JoinHandle,
 };
 
+fn decode_observations(value: Value) -> Result<Vec<PublicObservation>, String> {
+    if value.is_array() {
+        serde_json::from_value(value).map_err(|e| e.to_string())
+    } else {
+        serde_json::from_value(value)
+            .map(|v| vec![v])
+            .map_err(|e| e.to_string())
+    }
+}
+
 static NEXT_CHECKPOINT: AtomicU64 = AtomicU64::new(1);
 
 type Reply = Result<Value, String>;
 enum Operation {
     Reset(Vec<u64>),
     Observe,
-    Step(String, Vec<u64>),
-    Scenario(String, Vec<u64>),
+    Step(Vec<ActionPlan>, Vec<u64>),
+    Scenario(Vec<PublicObservation>, Vec<u64>),
     Checkpoint,
     Restore(Vec<u64>),
     Shutdown,
@@ -55,10 +68,9 @@ impl SimBatch {
                             Ok(json!(simulations.iter_mut().map(Simulator::observe).collect::<Vec<_>>()))
                         },
                         Operation::Observe => Ok(json!(simulations.iter_mut().map(Simulator::observe).collect::<Vec<_>>())),
-                        Operation::Step(source,ticks) => {
+                        Operation::Step(plans,ticks) => {
                             if ticks.iter().any(|n| *n>1_000_000) { return Err("step tick budget exceeds 1000000".into()); }
                             if ticks.len()!=1 && ticks.len()!=simulations.len() { return Err("provide one tick budget or one per simulator".into()); }
-                            let plans:Vec<ActionPlan> = serde_json::from_str(&source).map_err(|e| e.to_string())?;
                             if plans.len()!=simulations.len() { return Err("one plan is required per simulator".into()); }
                             let mut outcomes=Vec::new(); let mut results=Vec::new();
                             for (index,(simulator,plan)) in simulations.iter_mut().zip(&plans).enumerate() {
@@ -72,12 +84,8 @@ impl SimBatch {
                                 "executed_ticks":results.iter().map(|r| r.executed_ticks).collect::<Vec<_>>(),
                                 "outcomes":outcomes}))
                         },
-                        Operation::Scenario(source,seeds) => {
+                        Operation::Scenario(observations,seeds) => {
                             if seeds.is_empty() || seeds.len()>256 { return Err("scenario batch needs 1..256 seeds".into()); }
-                            let value:Value=serde_json::from_str(&source).map_err(|e|e.to_string())?;
-                            let observations:Vec<PublicObservation> = if value.is_array() {
-                                serde_json::from_value(value).map_err(|e|e.to_string())?
-                            } else { vec![serde_json::from_value(value).map_err(|e|e.to_string())?] };
                             if observations.len()!=1 && observations.len()!=seeds.len() {
                                 return Err("provide one public observation or one per scenario seed".into());
                             }
@@ -179,6 +187,58 @@ impl SimBatch {
         py.detach(|| self.serialized(Operation::Reset(seeds)))
             .map_err(PyRuntimeError::new_err)
     }
+    fn reset_objects(&self, py: Python<'_>, seeds: Vec<u64>) -> PyResult<Py<PyAny>> {
+        let result = py
+            .detach(|| self.request(Operation::Reset(seeds)))
+            .map_err(PyRuntimeError::new_err)?;
+        Ok(objects::convert(py, result)?.unbind())
+    }
+    fn observe_objects(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let result = py
+            .detach(|| self.request(Operation::Observe))
+            .map_err(PyRuntimeError::new_err)?;
+        Ok(objects::convert(py, result)?.unbind())
+    }
+    fn step_objects(
+        &self,
+        py: Python<'_>,
+        plans: &Bound<'_, PyAny>,
+        ticks: Vec<u64>,
+    ) -> PyResult<Py<PyAny>> {
+        let plans = serde_json::from_value(objects::extract(plans)?)
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        let result = py
+            .detach(|| self.request(Operation::Step(plans, ticks)))
+            .map_err(PyRuntimeError::new_err)?;
+        Ok(objects::convert(py, result)?.unbind())
+    }
+    #[staticmethod]
+    fn scenario_from_objects(
+        py: Python<'_>,
+        observations: &Bound<'_, PyAny>,
+        seeds: Vec<u64>,
+    ) -> PyResult<Self> {
+        let values = decode_observations(objects::extract(observations)?)
+            .map_err(PyRuntimeError::new_err)?;
+        py.detach(move || {
+            let batch = Self::spawn().map_err(PyRuntimeError::new_err)?;
+            batch
+                .request(Operation::Scenario(values, seeds))
+                .map_err(PyRuntimeError::new_err)?;
+            Ok(batch)
+        })
+    }
+    fn replace_scenario_objects(
+        &self,
+        py: Python<'_>,
+        observations: &Bound<'_, PyAny>,
+        seeds: Vec<u64>,
+    ) -> PyResult<()> {
+        let values = decode_observations(objects::extract(observations)?)
+            .map_err(PyRuntimeError::new_err)?;
+        py.detach(|| self.request(Operation::Scenario(values, seeds)).map(|_| ()))
+            .map_err(PyRuntimeError::new_err)
+    }
     /// Wait until all owned Apps are dropped on their owner thread.
     fn close(&self, py: Python<'_>) {
         py.detach(|| self.shutdown());
@@ -188,14 +248,24 @@ impl SimBatch {
             .map_err(PyRuntimeError::new_err)
     }
     fn step(&self, py: Python<'_>, plans_json: String, n_ticks: u64) -> PyResult<String> {
-        py.detach(|| self.serialized(Operation::Step(plans_json, vec![n_ticks])))
-            .map_err(PyRuntimeError::new_err)
+        py.detach(|| {
+            self.serialized(Operation::Step(
+                serde_json::from_str(&plans_json).map_err(|e| e.to_string())?,
+                vec![n_ticks],
+            ))
+        })
+        .map_err(PyRuntimeError::new_err)
     }
     /// Advance each scenario by its own remaining budget, so upgrade boundaries
     /// cannot silently shorten one candidate's comparison horizon.
     fn step_each(&self, py: Python<'_>, plans_json: String, n_ticks: Vec<u64>) -> PyResult<String> {
-        py.detach(|| self.serialized(Operation::Step(plans_json, n_ticks)))
-            .map_err(PyRuntimeError::new_err)
+        py.detach(|| {
+            self.serialized(Operation::Step(
+                serde_json::from_str(&plans_json).map_err(|e| e.to_string())?,
+                n_ticks,
+            ))
+        })
+        .map_err(PyRuntimeError::new_err)
     }
     /// Bootstrap scenarios use only public data and independent own seeds.
     #[staticmethod]
@@ -207,7 +277,14 @@ impl SimBatch {
         py.detach(move || {
             let batch = Self::spawn().map_err(PyRuntimeError::new_err)?;
             batch
-                .request(Operation::Scenario(observations_json, seeds))
+                .request(Operation::Scenario(
+                    decode_observations(
+                        serde_json::from_str(&observations_json)
+                            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?,
+                    )
+                    .map_err(PyRuntimeError::new_err)?,
+                    seeds,
+                ))
                 .map_err(PyRuntimeError::new_err)?;
             Ok(batch)
         })
@@ -220,8 +297,13 @@ impl SimBatch {
         seeds: Vec<u64>,
     ) -> PyResult<()> {
         py.detach(|| {
-            self.request(Operation::Scenario(observations_json, seeds))
-                .map(|_| ())
+            self.request(Operation::Scenario(
+                decode_observations(
+                    serde_json::from_str(&observations_json).map_err(|e| e.to_string())?,
+                )?,
+                seeds,
+            ))
+            .map(|_| ())
         })
         .map_err(PyRuntimeError::new_err)
     }
@@ -239,18 +321,28 @@ impl SimBatch {
     }
 }
 #[pyfunction]
-fn public_plan_costs(py: Python<'_>, observation_json: String, plans_json: String) -> PyResult<String> {
+fn public_plan_costs(
+    py: Python<'_>,
+    observation_json: String,
+    plans_json: String,
+) -> PyResult<String> {
     py.detach(|| -> Result<String, String> {
-        let observation: PublicObservation = serde_json::from_str(&observation_json).map_err(|e| e.to_string())?;
-        let plans: Vec<ActionPlan> = serde_json::from_str(&plans_json).map_err(|e| e.to_string())?;
-        let costs = mini_metro::application::agent::plan_cost::public_plan_costs(&observation, &plans)?;
+        let observation: PublicObservation =
+            serde_json::from_str(&observation_json).map_err(|e| e.to_string())?;
+        let plans: Vec<ActionPlan> =
+            serde_json::from_str(&plans_json).map_err(|e| e.to_string())?;
+        let costs =
+            mini_metro::application::agent::plan_cost::public_plan_costs(&observation, &plans)?;
         serde_json::to_string(&costs).map_err(|e| e.to_string())
-    }).map_err(PyRuntimeError::new_err)
+    })
+    .map_err(PyRuntimeError::new_err)
 }
 
 #[pymodule]
 fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<SimBatch>()?;
+    module.add_function(wrap_pyfunction!(planning::plan_catalog, module)?)?;
+    module.add_function(wrap_pyfunction!(planning::plan_features, module)?)?;
     module.add_function(wrap_pyfunction!(public_plan_costs, module)?)?;
     module.add("API_VERSION", 1)?;
     Ok(())

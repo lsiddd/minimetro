@@ -83,6 +83,7 @@ fn live_replacement_preserves_routes_upgrades_queues_and_moving_riders() {
                     StationQueue {
                         capacity: crate::game::interchanges::INTERCHANGE_CAPACITY,
                         passengers: [Passenger::new(Shape::Diamond); 2].into(),
+                        ..default()
                     },
                     Overcrowding { seconds: 12. },
                     crate::game::interchanges::Interchange,

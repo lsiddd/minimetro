@@ -90,6 +90,18 @@ def _public_valid(actions, known, unlocked):
 
 
 def plan_catalog(observation, *, limit=192, seed=None):
+    """Native grammar with the reference implementation's exact sampling stream."""
+    if limit < 3:
+        raise ValueError("plan catalog needs at least three slots")
+    from .native import native_module
+    native = native_module()
+    if hasattr(native, "plan_catalog"):
+        rng = random.Random(int(observation.get("tick", 0)) if seed is None else seed)
+        return native.plan_catalog(observation, limit, rng.getstate()[1])
+    return reference_plan_catalog(observation, limit=limit, seed=seed)
+
+
+def reference_plan_catalog(observation, *, limit=192, seed=None):
     if limit < 3:
         raise ValueError("plan catalog needs at least three slots")
     rng = random.Random(int(observation.get("tick", 0)) if seed is None else seed)

@@ -63,6 +63,8 @@ def training_arguments(command):
                        ("reanalysis-roots", int), ("validation-episodes", positive)):
         command.add_argument(f"--{name}", type=kind, default=argparse.SUPPRESS)
     command.add_argument("--search", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
+    command.add_argument("--compile-model", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS,
+                         help="compile hybrid tensor kernels; incurs startup cost and uses extra memory")
     command.add_argument("--algorithm", choices=("hybrid", "ppo", "legacy"), default=argparse.SUPPRESS)
     command.add_argument("--validation-mode", choices=("both", "deterministic", "stochastic"), default=argparse.SUPPRESS)
     command.add_argument("--replay-source", dest="replay_sources", action="append", default=argparse.SUPPRESS,

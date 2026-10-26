@@ -174,6 +174,7 @@ fn apply(world: &mut World) {
                         StationQueue {
                             passengers: passengers.into(),
                             capacity: rules.station_capacity,
+                            ..default()
                         },
                     ));
                     "Estação adicionada".to_owned()
@@ -232,9 +233,7 @@ fn delete_station(world: &mut World, station: Entity) {
     let mut passengers = world
         .get::<StationQueue>(station)
         .unwrap()
-        .passengers
-        .iter()
-        .copied()
+        .settled_passengers()
         .collect::<Vec<_>>();
     for (entity, line) in affected {
         passengers.extend_from_slice(&world.get::<Onboard>(entity).unwrap().passengers);
