@@ -263,10 +263,10 @@ fn drive(
                 "Score must stay in the upper-right HUD"
             );
             for (x, value) in [
-                (-120., scene.usage.locomotives_free.to_string()),
-                (-60., scene.usage.carriages_free.to_string()),
-                (60., scene.interchanges.free.to_string()),
-                (120., scene.tunnels.available.to_string()),
+                (-235., scene.usage.locomotives_free.to_string()),
+                (-180., scene.usage.carriages_free.to_string()),
+                (-125., scene.interchanges.free.to_string()),
+                (280., scene.tunnels.available.to_string()),
             ] {
                 await_condition!(
                     flow,
@@ -274,7 +274,7 @@ fn drive(
                         && transform
                             .translation()
                             .truncate()
-                            .distance(Vec2::new(x, -238.))
+                            .distance(Vec2::new(x, -309.))
                             < 0.01),
                     "Missing resource counter {value} at {x}"
                 );

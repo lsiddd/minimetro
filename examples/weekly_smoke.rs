@@ -113,7 +113,10 @@ fn capture(commands: &mut Commands, path: &'static str, centers: Vec<Vec2>) {
                         ..=(center.x as u32 + 24).min(image.width() - 1)
                     {
                         let c = image.get_color_at(x, y).unwrap().to_srgba();
-                        if c.red < 0.4 && c.green < 0.4 && c.blue < 0.4 {
+                        if (c.red < 0.4 && c.green < 0.4 && c.blue < 0.4)
+                            || c.red.max(c.green).max(c.blue) - c.red.min(c.green).min(c.blue)
+                                > 0.35
+                        {
                             ink += 1;
                         }
                     }

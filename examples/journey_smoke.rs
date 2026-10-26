@@ -70,7 +70,11 @@ fn capture(world: &mut World, output: &'static str, point: Vec3) {
             for y in center.y as u32 - 12..=center.y as u32 + 12 {
                 for x in center.x as u32 - 16..=center.x as u32 + 16 {
                     let color = event.image.get_color_at(x, y).unwrap().to_srgba();
-                    if color.red < 0.4 && color.green < 0.4 && color.blue < 0.4 {
+                    if (color.red < 0.4 && color.green < 0.4 && color.blue < 0.4)
+                        || color.red.max(color.green).max(color.blue)
+                            - color.red.min(color.green).min(color.blue)
+                            > 0.35
+                    {
                         ink += 1;
                     }
                 }

@@ -321,14 +321,9 @@ fn draw_trains(
                     .with_children(|p| {
                         p.spawn((
                             Mesh2d(assets.square.clone()),
-                            MeshMaterial2d(assets.stroke.clone()),
-                            Transform::from_scale(Vec3::new(13.0, 6.5, 1.0)),
-                        ));
-                        p.spawn((
-                            Mesh2d(assets.square.clone()),
                             MeshMaterial2d(assets.lines[train.line].clone()),
                             Transform::from_xyz(0.0, 0.0, 0.1)
-                                .with_scale(Vec3::new(11.0, 4.5, 1.0)),
+                                .with_scale(Vec3::new(13.0, 6.5, 1.0)),
                         ));
                         if index == 0 && motion.shinkansen == Some(true) {
                             p.spawn((

@@ -151,18 +151,18 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
     });
     for (x, action, counter) in [
         (
-            -120.,
+            -260.,
             SessionAction::DeployTrain,
             Some(DynamicText::Locomotives),
         ),
         (
-            -60.,
+            -205.,
             SessionAction::AttachCarriage,
             Some(DynamicText::Carriages),
         ),
-        (0., SessionAction::RecallTrain, None),
+        (320., SessionAction::RecallTrain, None),
         (
-            60.,
+            -150.,
             SessionAction::PlaceInterchange,
             Some(DynamicText::Interchanges),
         ),
@@ -175,11 +175,17 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             assets,
             "",
             action,
-            LayoutAnchor::Fixed(Vec2::new(x, -265.)),
+            LayoutAnchor::Fixed(Vec2::new(x, -325.)),
             Vec2::new(48., 36.),
         );
         if let Some(counter) = counter {
-            let entity = label(p, "", 16., INK, LayoutAnchor::Fixed(Vec2::new(x, -238.)));
+            let entity = label(
+                p,
+                "",
+                16.,
+                INK,
+                LayoutAnchor::Fixed(Vec2::new(x + 25., -309.)),
+            );
             p.commands().entity(entity).insert(counter);
         }
     }
@@ -188,7 +194,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             text: "Túneis livres · Travessias são usadas ao cruzar a água",
             size: Vec2::new(48., 64.),
         },
-        LayoutAnchor::Fixed(Vec2::new(120., -265.)),
+        LayoutAnchor::Fixed(Vec2::new(255., -325.)),
         Transform::from_xyz(0., 0., 52.),
         Visibility::default(),
     ))
@@ -200,9 +206,9 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             rect(p, assets, Vec2::new(x, 0.), Vec2::new(2., 18.), 0.);
         }
     });
-    let tunnels = label(p, "", 16., INK, LayoutAnchor::Fixed(Vec2::new(120., -238.)));
+    let tunnels = label(p, "", 16., INK, LayoutAnchor::Fixed(Vec2::new(280., -309.)));
     p.commands().entity(tunnels).insert(DynamicText::Tunnels);
-    let slots = label(p, "", 12., MUTED, LayoutAnchor::Fixed(Vec2::new(0., -212.)));
+    let slots = label(p, "", 12., MUTED, LayoutAnchor::Fixed(Vec2::new(0., -275.)));
     p.commands().entity(slots).insert(DynamicText::LineSlots);
     if paused {
         label(

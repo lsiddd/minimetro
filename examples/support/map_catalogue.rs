@@ -117,7 +117,7 @@ fn capture(world: &mut World, city: CityMap, menu: bool) {
         .unwrap();
     let land = grid()
         .filter(unobstructed)
-        .find(|point| terrain.is_land(*point, 22.))
+        .find(|point| terrain.is_land(*point, if menu { 45. } else { 22. }))
         .unwrap();
     let ui_scale = if menu {
         world

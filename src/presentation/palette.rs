@@ -112,10 +112,7 @@ pub fn water(city: crate::game::maps::CityMap) -> (Color, Option<Color>) {
             Some(Color::srgb(107. / 255., 192. / 255., 219. / 255.)),
         ),
         crate::game::maps::CityMap::Procedural => (Color::srgb(0.66, 0.81, 0.85), None),
-        _ => (
-            Color::srgb(0.80, 0.90, 0.95),
-            Some(Color::srgb(0.45, 0.75, 0.85)),
-        ),
+        _ => (Color::srgb(0.80, 0.90, 0.95), None),
     }
 }
 pub fn materials(

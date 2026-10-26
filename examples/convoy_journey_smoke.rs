@@ -66,7 +66,11 @@ fn capture(world: &mut World) {
             for y in point.y as u32 - 12..=point.y as u32 + 12 {
                 for x in point.x as u32 - 18..=point.x as u32 + 18 {
                     let color = event.image.get_color_at(x, y).unwrap().to_srgba();
-                    if color.red < 0.4 && color.green < 0.4 && color.blue < 0.4 {
+                    if (color.red < 0.4 && color.green < 0.4 && color.blue < 0.4)
+                        || color.red.max(color.green).max(color.blue)
+                            - color.red.min(color.green).min(color.blue)
+                            > 0.35
+                    {
                         dark += 1;
                     }
                 }

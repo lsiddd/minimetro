@@ -95,11 +95,11 @@ pub(super) fn assets(
             }),
         );
         let land = mesh(river.islands.iter().map(|island| island.outline.clone()));
-        let shore = mesh(river.banks().map(|(a, b)| {
+        let (fill, outline) = crate::presentation::palette::water(city);
+        let shore = mesh(river.banks().filter(|_| outline.is_some()).map(|(a, b)| {
             let n = (b - a).normalize_or_zero().perp() * 3.5;
             vec![a - n, b - n, b + n, a + n]
         }));
-        let (fill, outline) = crate::presentation::palette::water(city);
         Preview {
             water: meshes.add(water),
             land: (!river.islands.is_empty()).then(|| meshes.add(land)),

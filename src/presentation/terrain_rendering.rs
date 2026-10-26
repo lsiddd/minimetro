@@ -13,6 +13,7 @@ use bevy::{
 struct TerrainAssets {
     bar: Handle<Mesh>,
     portal: Handle<ColorMaterial>,
+    cut: Handle<ColorMaterial>,
 }
 #[derive(Component)]
 struct PortalVisual;
@@ -39,6 +40,7 @@ fn setup_terrain(
 ) {
     commands.insert_resource(TerrainAssets {
         bar: meshes.add(Rectangle::new(2.5, 13.0)),
+        cut: materials.add(crate::presentation::config::BACKGROUND),
         portal: materials.add(Color::srgb(0.25, 0.34, 0.37)),
     });
     spawn_river(
@@ -210,6 +212,27 @@ fn draw_portals(
         return;
     };
     for (_, path) in &allocated {
+        let mut cuts = vec![0.];
+        cuts.extend(river.shore_crossings(path));
+        cuts.push(path.length);
+        for interval in cuts.windows(2) {
+            if !river.contains(path.sample((interval[0] + interval[1]) * 0.5).0) {
+                continue;
+            }
+            let mut distance = interval[0] + 3.;
+            while distance + 1.25 < interval[1] {
+                let (p, angle) = path.sample(distance);
+                commands.spawn((
+                    PortalVisual,
+                    Mesh2d(assets.bar.clone()),
+                    MeshMaterial2d(assets.cut.clone()),
+                    Transform::from_translation(p.extend(2.1))
+                        .with_rotation(Quat::from_rotation_z(angle))
+                        .with_scale(Vec3::new(1., 7. / 13., 1.)),
+                ));
+                distance += 7.;
+            }
+        }
         for distance in river.shore_crossings(path) {
             let (p, angle) = path.sample(distance);
             commands.spawn((

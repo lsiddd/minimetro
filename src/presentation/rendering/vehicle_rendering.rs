@@ -51,14 +51,9 @@ fn setup(
         ))
         .with_children(|p| {
             p.spawn((
-                bevy::camera::visibility::RenderLayers::layer(1),
-                Mesh2d(meshes.add(Rectangle::new(28.0, 15.0))),
-                MeshMaterial2d(materials.add(Color::srgba(0.2, 0.22, 0.23, 0.6))),
-            ));
-            p.spawn((
                 GhostFill,
                 bevy::camera::visibility::RenderLayers::layer(1),
-                Mesh2d(meshes.add(Rectangle::new(24.0, 11.0))),
+                Mesh2d(meshes.add(Rectangle::new(26.0, 13.0))),
                 MeshMaterial2d(invalid.clone()),
                 Transform::from_xyz(0.0, 0.0, 0.1),
             ));

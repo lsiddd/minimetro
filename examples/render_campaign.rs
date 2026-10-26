@@ -221,7 +221,7 @@ fn capture(world: &mut World, name: &'static str, map: bool) {
                         ..=(point.x as u32 + 16).min(image.width() - 1)
                     {
                         let c = image.get_color_at(x, y).unwrap().to_srgba();
-                        if c.red < 0.3 && c.green < 0.3 && c.blue < 0.3 {
+                        if c.red > 0.65 && c.green < 0.45 && c.blue < 0.45 {
                             vehicle_ink += 1;
                         }
                     }

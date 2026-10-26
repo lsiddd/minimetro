@@ -64,6 +64,25 @@ pub(super) fn button(
     anchor: LayoutAnchor,
     size: Vec2,
 ) {
+    if stock_icons::hint(action).is_some() {
+        parent
+            .spawn((
+                UiButton { action, size },
+                anchor,
+                Transform::from_xyz(0., 0., 52.),
+                Visibility::default(),
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    ButtonFill,
+                    Mesh2d(assets.circle.clone()),
+                    MeshMaterial2d(assets.background.clone()),
+                    Transform::from_scale(Vec3::new(23., 23., 1.)),
+                ));
+                stock_icons::draw(p, assets, action);
+            });
+        return;
+    }
     parent
         .spawn((
             UiButton { action, size },

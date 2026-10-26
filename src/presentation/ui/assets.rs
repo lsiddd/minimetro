@@ -25,7 +25,7 @@ pub(super) fn setup_assets(
         .insert(
             AssetId::default(),
             Font::from_bytes(
-                include_bytes!("../../../assets/fonts/IBMPlexSans-Light.ttf").to_vec(),
+                include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf").to_vec(),
             ),
         )
         .expect("Default font asset");
@@ -38,6 +38,6 @@ pub(super) fn setup_assets(
         hover: materials.add(Color::srgb(0.91, 0.89, 0.84)),
         muted: materials.add(MUTED),
         ink: materials.add(INK),
-        veil: materials.add(config::BACKGROUND.with_alpha(0.96)),
+        veil: materials.add(config::BACKGROUND.with_alpha(0.82)),
     });
 }

@@ -25,8 +25,8 @@ pub(super) fn draw(
     );
     label(
         p,
-        "A cidade está crescendo",
-        40.0,
+        "Escolha uma melhoria",
+        32.0,
         INK,
         LayoutAnchor::Fixed(Vec2::new(0.0, 130.0)),
     );
@@ -44,20 +44,41 @@ pub(super) fn draw(
     if let Some(offers) = weekly.offers {
         for (i, upgrade) in offers.into_iter().enumerate() {
             let x = if i == 0 { -190.0 } else { 190.0 };
-            button(
+            p.spawn((
+                UiButton {
+                    action: SessionAction::ChooseUpgrade(i),
+                    size: Vec2::new(130., 130.),
+                },
+                LayoutAnchor::Fixed(Vec2::new(x, -10.)),
+                Transform::from_xyz(0., 0., 52.),
+                Visibility::default(),
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    ButtonFill,
+                    Mesh2d(assets.circle.clone()),
+                    MeshMaterial2d(assets.background.clone()),
+                    Transform::from_scale(Vec3::new(52., 52., 1.)),
+                ));
+                p.spawn((
+                    Transform::from_scale(Vec3::new(2.4, 2.4, 1.)),
+                    Visibility::default(),
+                ))
+                .with_children(|p| stock_icons::upgrade(p, assets, upgrade));
+            });
+            label(
                 p,
-                assets,
                 upgrade.title(),
-                SessionAction::ChooseUpgrade(i),
-                LayoutAnchor::Fixed(Vec2::new(x, -30.0)),
-                Vec2::new(290.0, 50.0),
+                22.,
+                INK,
+                LayoutAnchor::Fixed(Vec2::new(x, -80.)),
             );
             label(
                 p,
                 upgrade.description(),
                 13.0,
                 MUTED,
-                LayoutAnchor::Fixed(Vec2::new(x, -95.0)),
+                LayoutAnchor::Fixed(Vec2::new(x, -120.0)),
             );
         }
     }
