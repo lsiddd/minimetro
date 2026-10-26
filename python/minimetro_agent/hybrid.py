@@ -16,7 +16,7 @@ import torch
 from torch.nn import functional as F
 
 from .ppo import (advantage_targets, current_prefix_memory, current_prefix_memories,
-                  fit_batch, sequence_scores, teacher_loss, transition_reward)
+                  fit_batch, recurrent_workspace, sequence_scores, teacher_loss, transition_reward)
 from .replay import following_observation, future_observation
 from .transport_features import state_summary
 
@@ -147,7 +147,8 @@ def comparison_value_loss(model, items):
 
 
 def fit_hybrid(model, optimizer, traces, metrics, config, replay, *, extra_teachers=()):
-    with model.cached_features():
+    with model.cached_features(), recurrent_workspace(model):
+        model.reuse_collected_inputs()
         return _fit_hybrid(model, optimizer, traces, metrics, config, replay, extra_teachers=extra_teachers)
 
 

@@ -436,9 +436,13 @@ class NeuralPolicy:
                 return [held[i] for i in range(len(policies))]
         choices = [policy.available_candidates(observation) for policy, observation in zip(policies, observations)]
         hidden = torch.cat([policy.hidden.detach() for policy in policies], dim=0)
-        with torch.no_grad():
+        from contextlib import nullcontext
+        scope = model.cached_features() if model.config.architecture_version == 4 else nullcontext()
+        with scope, torch.no_grad():
             logits, values, next_hidden = model.forward_batch(observations, choices, hidden,
                                                               contexts=[policy.context for policy in policies])
+            if model.config.architecture_version == 4:
+                model.remember_inputs(observations, choices)
         decisions = []
         for offset, (policy, actions, scores) in enumerate(zip(policies, choices, logits)):
             probabilities = torch.softmax(scores, dim=0).cpu().numpy()

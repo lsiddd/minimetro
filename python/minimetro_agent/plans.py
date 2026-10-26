@@ -7,6 +7,7 @@ The grammar specifies operations, never a score, preferred route or hidden state
 from __future__ import annotations
 
 from collections import defaultdict
+from functools import lru_cache
 import hashlib
 import json
 import random
@@ -42,9 +43,22 @@ def object_key(candidate):
     return "global", 0
 
 
-def key(candidate):
-    return json.dumps({"actions": commands(candidate), "duration": candidate.get("duration", 1)},
+def command_identity(action):
+    """Immutable command operands; optional fields remain distinct."""
+    return tuple((name, tuple(value) if isinstance(value, list) else value)
+                 for name, value in sorted(action.items()))
+
+
+@lru_cache(maxsize=16384)
+def _encoded_key(actions, duration):
+    # Keep the historical JSON ordering and hashes, including lexical ID order.
+    return json.dumps({"actions": [dict(action) for action in actions], "duration": duration},
                       sort_keys=True, separators=(",", ":"))
+
+
+def key(candidate):
+    return _encoded_key(tuple(command_identity(action) for action in commands(candidate)),
+                        candidate.get("duration", 1))
 
 
 def catalog_hash(candidates):
@@ -61,6 +75,10 @@ def public_valid(observation, actions):
         return False
     known = {row["id"] for row in observation.get("stations", [])}
     unlocked = observation.get("stock", {}).get("unlocked_lines", 3)
+    return _public_valid(actions, known, unlocked)
+
+
+def _public_valid(actions, known, unlocked):
     for action in actions:
         if action.get("type") == "set_line":
             stops = action.get("stops", [])
@@ -80,12 +98,14 @@ def plan_catalog(observation, *, limit=192, seed=None):
     stations = sorted(row["id"] for row in observation.get("stations", []))
     stock = observation.get("stock", {})
     trains = observation.get("trains", [])
+    known = set(stations)
+    unlocked = stock.get("unlocked_lines", 3)
 
     def add(actions, kind, duration=1):
         candidate = {"type": "plan", "actions": actions, "family": kind,
                      "duration": duration, "grammar_version": GRAMMAR_VERSION}
         identity = key(candidate)
-        if identity in seen or not public_valid(observation, actions):
+        if identity in seen or not _public_valid(actions, known, unlocked):
             return
         seen.add(identity)
         proposal_keys[id(candidate)] = identity

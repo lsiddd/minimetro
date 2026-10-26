@@ -92,6 +92,41 @@ pub(crate) struct Journeys {
     best: HashMap<(Entity, Shape), f32>,
     decisions: HashMap<(Entity, Shape), bool>,
     search: SearchScratch,
+    visits: HashMap<(Entity, Entity, i8), (usize, f32)>,
+    forecast: Vec<(Entity, Ride)>,
+}
+
+/// Topology survives fixed ticks; live times and seat availability never do.
+/// Comparing the complete input also handles removals, restores and creative edits.
+#[derive(Default)]
+pub(crate) struct JourneyCache {
+    stations: Vec<(Entity, Shape, Vec2)>,
+    unlocked: usize,
+    journeys: Option<Journeys>,
+}
+impl JourneyCache {
+    pub fn refresh(
+        &mut self,
+        network: &Network,
+        stations: &[(Entity, Shape, Vec2)],
+        interchanges: &HashSet<Entity>,
+        services: &[Service],
+    ) -> &mut Journeys {
+        let rebuild = self.unlocked != network.unlocked
+            || self.stations != stations
+            || self.journeys.as_ref().is_none_or(|journeys| {
+                journeys.lines != network.lines || journeys.interchanges != *interchanges
+            });
+        if rebuild {
+            self.stations.clear();
+            self.stations.extend_from_slice(stations);
+            self.unlocked = network.unlocked;
+            self.journeys = Some(Journeys::build(network, stations, interchanges, services));
+        } else if let Some(journeys) = &mut self.journeys {
+            journeys.refresh_services(services);
+        }
+        self.journeys.as_mut().unwrap()
+    }
 }
 
 /// One search workspace per snapshot, reused for all present and future choices.
@@ -139,6 +174,8 @@ impl Journeys {
             best: HashMap::new(),
             decisions: HashMap::new(),
             search: SearchScratch::default(),
+            visits: HashMap::new(),
+            forecast: Vec::new(),
         };
         journeys.refresh_services(services);
         journeys
@@ -153,8 +190,8 @@ impl Journeys {
         }
         self.best.clear();
         self.decisions.clear();
-        let mut visits = HashMap::new();
-        let mut forecast: Vec<(Entity, Ride)> = Vec::new();
+        let visits = &mut self.visits;
+        let forecast = &mut self.forecast;
         for service in services {
             if !service.dwell.is_finite() {
                 continue;
@@ -231,7 +268,7 @@ impl Journeys {
             if full {
                 // Repeating a timetable does not by itself create seats. A later
                 // live snapshot can release this restriction after a transfer.
-                for (_, ride) in &mut forecast {
+                for (_, ride) in forecast.iter_mut() {
                     ride.no_known_vacancy = true;
                 }
             }

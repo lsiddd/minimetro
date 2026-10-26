@@ -259,6 +259,7 @@ fn service_trains(
     )>,
     mut trains: ServiceVehicles,
     mut stations: Query<(Entity, &Station, &mut StationQueue)>,
+    mut cache: Local<crate::game::journeys::JourneyCache>,
 ) {
     // Complete destination arrivals across the whole platform snapshot before
     // publishing capacity to the planner. Query order must not hide freed seats
@@ -380,8 +381,7 @@ fn service_trains(
         }
     }
     let interchanges = facilities.iter().collect();
-    let mut journeys =
-        crate::game::journeys::Journeys::build(&network, &map, &interchanges, &services);
+    let journeys = cache.refresh(&network, &map, &interchanges, &services);
     // Resolve all transfers before boarding anyone. An available connection
     // must not depend on which vehicle's ECS row happens to be visited first.
     for service in &services {

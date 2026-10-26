@@ -2,7 +2,7 @@
 use super::*;
 use crate::game::{
     interchanges::{INTERCHANGE_DWELL, Interchange},
-    journeys::{Journeys, Service},
+    journeys::{JourneyCache, Service},
     motion::braking_distance,
     passengers::StationQueue,
     transfers::PendingTransfer,
@@ -29,6 +29,7 @@ pub(super) fn plan_stops(
     stations: Query<(Entity, &Station, &StationQueue)>,
     facilities: Query<Entity, With<Interchange>>,
     mut vehicles: Vehicles,
+    mut cache: Local<JourneyCache>,
 ) {
     // Most ticks need only local stop rules. Defer the immutable city/fleet
     // snapshot until at least one approaching train needs a journey decision.
@@ -95,7 +96,7 @@ pub(super) fn plan_stops(
             .ok()
             .map(|(_, station, _)| station.position)
     });
-    let mut journeys = None;
+    let journeys = cache.refresh(&network, &map, &facilities, &services);
     for (id, next, direction) in candidates {
         let (_, train, leg, onboard, mut motion, _, _) = vehicles.get_mut(id).unwrap();
         let (_, station, queue) = stations.get(leg.to).unwrap();
@@ -120,8 +121,6 @@ pub(super) fn plan_stops(
             speed: 0.,
             ..current
         };
-        let journeys =
-            journeys.get_or_insert_with(|| Journeys::build(&network, &map, &facilities, &services));
         // Many passengers share a destination; solve each choice only once.
         let mut decisions = HashMap::new();
         let mut boards = |destination| {

@@ -157,6 +157,94 @@ def test_prefix_rebuild_shares_work_only_within_current_weight_version(monkeypat
     assert not torch.allclose(current_prefix_memories(model, requests)[0], actual[0])
 
 
+def test_sequence_gru_preserves_parameters_rng_outputs_and_gradients():
+    from minimetro_agent.ppo import recurrent_sequences
+    torch.manual_seed(19)
+    cell = torch.nn.GRUCell(7, 7)
+    reference = deepcopy(cell)
+    sequences = [torch.randn(length, 7, requires_grad=True) for length in (5, 2, 1)]
+    originals = [value.detach().clone().requires_grad_() for value in sequences]
+    initial = torch.randn(3, 7, requires_grad=True)
+    initial_reference = initial.detach().clone().requires_grad_()
+    rng = torch.get_rng_state().clone()
+    actual = recurrent_sequences(cell, sequences, initial)
+    assert torch.equal(torch.get_rng_state(), rng)
+    expected = []
+    for index, sequence in enumerate(originals):
+        hidden, states = initial_reference[index:index + 1], []
+        for row in sequence:
+            hidden = reference(row.unsqueeze(0), hidden)
+            states.append(hidden)
+        expected.append(torch.cat(states))
+    for left, right in zip(actual, expected):
+        torch.testing.assert_close(left, right)
+    sum(value.square().sum() for value in actual).backward()
+    sum(value.square().sum() for value in expected).backward()
+    for left, right in zip([*cell.parameters(), *sequences, initial],
+                           [*reference.parameters(), *originals, initial_reference]):
+        torch.testing.assert_close(left.grad, right.grad)
+    assert set(cell.state_dict()) == set(reference.state_dict())
+
+
+def test_prefix_workspace_reuses_intermediate_states_and_invalidates_weights(monkeypatch):
+    from minimetro_agent.ppo import recurrent_workspace
+    model = network()
+    trace = [{"observation": visible(index * 60), "context": [0.] * 32} for index in range(12)]
+    calls = []
+    encode = model.encode_batch
+    def counted(observations, **kwargs):
+        calls.append(len(observations))
+        return encode(observations, **kwargs)
+    monkeypatch.setattr(model, "encode_batch", counted)
+    with recurrent_workspace(model):
+        first = current_prefix_memories(model, [(trace, 10)])[0]
+        current_prefix_memories(model, [(trace, 4), (trace, 8)])
+        assert calls == [10]
+        with torch.no_grad():
+            model.memory.bias_ih.add_(.3)
+        changed = current_prefix_memories(model, [(trace, 10)])[0]
+        assert calls == [10, 10]
+        assert not torch.allclose(first, changed)
+    assert model._prefix_workspace is None
+
+
+def test_collected_features_are_reused_without_retaining_weight_dependent_tensors(monkeypatch):
+    model = network()
+    observation = visible()
+    decision = NeuralPolicy(model).act(observation)
+    prepare = model._plan_features
+    calls = []
+    def counted(*args):
+        calls.append(1)
+        return prepare(*args)
+    monkeypatch.setattr(model, "_plan_features", counted)
+    with model.cached_features():
+        model.reuse_collected_inputs()
+        model(observation, decision.training["catalog"])
+        assert calls == []
+        with torch.no_grad():
+            model.command_project[0].weight.add_(.01)
+        model(observation, decision.training["catalog"])
+        assert calls == []
+    assert not model._collected_features
+
+
+def test_plan_keys_preserve_historical_json_and_catalog_sampling():
+    import json
+    from minimetro_agent import plans
+    observation = visible(120)
+    observation["stations"] += [{"id": value, "shape": "Circle", "x": value, "y": 0, "queue": []}
+                                for value in (9, 10, 11, 100)]
+    actual = plans.plan_catalog(observation, seed=81)
+    def original(candidate):
+        return json.dumps({"actions": plans.commands(candidate), "duration": candidate.get("duration", 1)},
+                          sort_keys=True, separators=(",", ":"))
+    assert [plans.key(candidate) for candidate in actual] == [original(candidate) for candidate in actual]
+    from unittest.mock import patch
+    with patch.object(plans, "key", original):
+        assert plans.plan_catalog(observation, seed=81) == actual
+
+
 @pytest.mark.parametrize("deterministic", [False, True])
 def test_parallel_v4_collection_preserves_independent_games(deterministic):
     model = network()

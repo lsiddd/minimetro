@@ -1,6 +1,58 @@
 use super::*;
 use crate::game::simulation::TRAIN_SPEED;
 use crate::game::{geometry::TrackPath, network::Line};
+
+#[test]
+fn persistent_forecasts_match_fresh_planners_after_live_and_topology_changes() {
+    let [a, b, c, d] = ids();
+    let mut map = vec![
+        (a, Shape::Circle, Vec2::ZERO),
+        (b, Shape::Triangle, Vec2::new(0., 200.)),
+        (c, Shape::Square, Vec2::new(260., 0.)),
+        (d, Shape::Star, Vec2::new(260., 200.)),
+    ];
+    let mut network = Network::default();
+    network.lines[0].stops = vec![a, b, d, c];
+    network.lines[1].stops = vec![a, c];
+    let mut cache = JourneyCache::default();
+    let mut interchanges = HashSet::new();
+    for step in 0..12 {
+        match step {
+            3 => map[1].2.x += 80.,
+            4 => map[3].1 = Shape::Pentagon,
+            5 => {
+                interchanges.insert(b);
+            }
+            6 => {
+                interchanges.clear();
+            }
+            7 => {
+                network.lines[0].stops = vec![a, b, c];
+                map.pop();
+            }
+            8 => network.lines[1].stops.clear(),
+            9 => network.lines[0].closed = true,
+            _ => {}
+        }
+        let mut service = sample(&network, &map, 0, a, b, 1);
+        service.dwell = step as f32 * 0.3;
+        service.full = step % 2 == 0;
+        service.unload_destinations[1] = true;
+        let mut fresh = Journeys::build(&network, &map, &interchanges, &[service]);
+        let cached = cache.refresh(&network, &map, &interchanges, &[service]);
+        for destination in Shape::ALL {
+            assert_eq!(
+                cached.board(service, destination),
+                fresh.board(service, destination)
+            );
+            assert_eq!(
+                cached.would_board(service, 0.5, destination),
+                fresh.would_board(service, 0.5, destination)
+            );
+        }
+    }
+}
+
 fn ids() -> [Entity; 4] {
     [1, 2, 3, 4].map(Entity::from_bits)
 }
@@ -156,6 +208,8 @@ fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
         best: HashMap::new(),
         decisions: HashMap::new(),
         search: SearchScratch::default(),
+        visits: HashMap::new(),
+        forecast: Vec::new(),
     };
     assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 50.);
     journeys.rides.get_mut(&x).unwrap()[0].train = one;
@@ -193,6 +247,8 @@ fn converging_rides_choose_the_earliest_arrival_and_searches_do_not_leak_state()
         best: default(),
         decisions: default(),
         search: default(),
+        visits: HashMap::new(),
+        forecast: Vec::new(),
     };
     assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 9.);
     assert_eq!(journeys.earliest(a, None, 0., Shape::Triangle), 7.);

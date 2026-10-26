@@ -62,6 +62,26 @@ class TransportPolicyValue(ObjectPolicyValue):
         self.goal_project = nn.Sequential(nn.Linear(SUMMARY_DIM, width), nn.SiLU(), nn.Linear(width, width))
         self.horizon_head = nn.Sequential(nn.Linear(2 * width, width), nn.SiLU(), nn.Linear(width, 6))
         self._feature_caches = None
+        self._collected_features = OrderedDict()
+
+    def remember_inputs(self, observations, actions):
+        """Retain only prepared CPU inputs from immutable collector transitions."""
+        if self._feature_caches is None:
+            return
+        for observation, catalog in zip(observations, actions):
+            for kind, inputs in (("graphs", (observation,)), ("plans", (observation, catalog))):
+                key = tuple(id(value) for value in inputs)
+                entry = self._feature_caches[kind].get(key)
+                if entry is not None:
+                    self._collected_features[(kind, key)] = entry
+        while len(self._collected_features) > 2048:
+            self._collected_features.popitem(last=False)
+
+    def reuse_collected_inputs(self):
+        """Consume the bounded collector cache inside an update's feature scope."""
+        for (kind, key), entry in self._collected_features.items():
+            self._feature_caches[kind][key] = entry
+        self._collected_features.clear()
 
     @contextmanager
     def cached_features(self):
