@@ -60,7 +60,8 @@ impl Plugin for SimulationPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                sync_trains
+                (sync_trains, assign_locomotives)
+                    .chain()
                     .in_set(SimulationSet::Create)
                     .run_if(crate::game::state::simulation_running),
             )
@@ -71,6 +72,28 @@ impl Plugin for SimulationPlugin {
                     .in_set(SimulationSet::Move)
                     .run_if(crate::game::state::simulation_running),
             );
+    }
+}
+
+fn assign_locomotives(
+    fleet: Res<Fleet>,
+    mut trains: Query<(Entity, &mut TrainMotion), With<Train>>,
+) {
+    let used = trains
+        .iter()
+        .filter(|(_, m)| m.shinkansen == Some(true))
+        .count();
+    let mut available = fleet.shinkansens.saturating_sub(used);
+    let mut unassigned = trains
+        .iter()
+        .filter(|(_, m)| m.shinkansen.is_none())
+        .map(|(e, _)| e)
+        .collect::<Vec<_>>();
+    unassigned.sort_by_key(|e| e.to_bits());
+    for id in unassigned {
+        let (_, mut motion) = trains.get_mut(id).unwrap();
+        motion.shinkansen = Some(available > 0);
+        available = available.saturating_sub(1);
     }
 }
 
@@ -243,7 +266,8 @@ fn move_trains(
             &network,
             &mut lengths,
             |entity| stations.get(entity).ok().map(|station| station.position),
-            crate::game::motion::braking_distance(motion.speed) + TRAIN_SPEED * time.delta_secs(),
+            crate::game::motion::braking_distance(motion.speed)
+                + motion.max_speed() * time.delta_secs(),
         );
         let mut travelled = 0.0;
         let mut remaining = time.delta_secs();
@@ -277,7 +301,7 @@ fn move_trains(
             } else {
                 available
             };
-            let profile = crate::game::motion::Profile::new(
+            let profile = crate::game::motion::Profile::with_speed(
                 if limit.is_finite() {
                     limit
                 } else {
@@ -285,6 +309,7 @@ fn move_trains(
                 },
                 motion.speed,
                 limit.is_finite(),
+                motion.max_speed(),
             );
             let boundary = leg_remaining.min(limit);
             let until_boundary = profile.time_to_distance(boundary);

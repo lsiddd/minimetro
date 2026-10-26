@@ -10,12 +10,32 @@ use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 /// A dependency exists only while another composition currently blocks movement.
 /// Traversing it includes the leader's body clearance and any intervening platform.
+#[cfg(test)]
 pub(crate) fn holds(
     frame: &TrafficFrame,
     network: &Network,
     position: impl Fn(Entity) -> Option<Vec2>,
     dwell: impl Fn(Entity) -> f32,
     speed: impl Fn(Entity) -> f32,
+    station_dwell: impl Fn(Entity) -> f32,
+) -> HashMap<Entity, f32> {
+    holds_with_limits(
+        frame,
+        network,
+        position,
+        dwell,
+        speed,
+        |_| crate::game::motion::MAX_SPEED,
+        station_dwell,
+    )
+}
+pub(crate) fn holds_with_limits(
+    frame: &TrafficFrame,
+    network: &Network,
+    position: impl Fn(Entity) -> Option<Vec2>,
+    dwell: impl Fn(Entity) -> f32,
+    speed: impl Fn(Entity) -> f32,
+    max_speed: impl Fn(Entity) -> f32,
     station_dwell: impl Fn(Entity) -> f32,
 ) -> HashMap<Entity, f32> {
     let mut dependencies: HashMap<Entity, Vec<(Entity, f32)>> = HashMap::new();
@@ -50,7 +70,7 @@ pub(crate) fn holds(
                 &mut lengths,
                 &position,
                 &station_dwell,
-                speed(leader.entity),
+                (speed(leader.entity), max_speed(leader.entity)),
             );
             dependencies
                 .entry(follower.entity)
@@ -98,8 +118,9 @@ fn clear_time(
     lengths: &mut RouteLengths,
     position: &impl Fn(Entity) -> Option<Vec2>,
     station_dwell: &impl Fn(Entity) -> f32,
-    mut speed: f32,
+    motion: (f32, f32),
 ) -> f32 {
+    let (mut speed, max_speed) = motion;
     let Some(line) = network.lines.get(leader.line) else {
         return f32::INFINITY;
     };
@@ -108,7 +129,7 @@ fn clear_time(
     let mut direction = leader.direction;
     let mut time = 0.;
     for _ in 0..=line.stops.len() * 2 + 2 {
-        let profile = Profile::new(remaining, speed, true);
+        let profile = Profile::with_speed(remaining, speed, true, max_speed);
         if needed <= remaining {
             return time + profile.time_to_distance(needed);
         }

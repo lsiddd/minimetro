@@ -23,6 +23,47 @@ pub fn path_for(
 ) -> Option<TrackPath> {
     crate::game::corridors::path_for(network, line, from, to, position)
 }
+/// Validate the actual rounded paths, allowing the common endpoints of adjacent legs.
+pub fn valid_route_geometry(
+    network: &Network,
+    index: usize,
+    line: &Line,
+    positions: &std::collections::HashMap<Entity, Vec2>,
+) -> bool {
+    let mut proposed = network.clone();
+    proposed.lines[index] = line.clone();
+    let paths = line
+        .connections()
+        .filter_map(|(a, b)| {
+            path_for(&proposed, index, a, b, |e| positions.get(&e).copied()).map(|p| (a, b, p))
+        })
+        .collect::<Vec<_>>();
+    for (i, (a, b, left)) in paths.iter().enumerate() {
+        for (c, d, right) in paths.iter().skip(i + 1) {
+            if a == c || a == d || b == c || b == d {
+                continue;
+            }
+            for ab in left.points.windows(2) {
+                for cd in right.points.windows(2) {
+                    let u = ab[1] - ab[0];
+                    let v = cd[1] - cd[0];
+                    let denominator = u.perp_dot(v);
+                    if denominator.abs() < 0.00001 {
+                        continue;
+                    }
+                    let delta = cd[0] - ab[0];
+                    let t = delta.perp_dot(v) / denominator;
+                    let q = delta.perp_dot(u) / denominator;
+                    if (0. ..=1.).contains(&t) && (0. ..=1.).contains(&q) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

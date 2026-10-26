@@ -39,6 +39,8 @@ pub struct PublicLine {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PublicTrain {
+    #[serde(default)]
+    pub shinkansen: bool,
     pub id: u64,
     pub line: usize,
     pub x: f32,
@@ -50,6 +52,8 @@ pub struct PublicTrain {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PublicStock {
+    #[serde(default)]
+    pub shinkansens: usize,
     pub locomotives: usize,
     pub carriages: usize,
     pub tunnels: usize,
@@ -211,12 +215,14 @@ pub fn observe_world(world: &mut World, tick: u64) -> PublicObservation {
             &RollingStock,
             &Onboard,
             &TrainTrail,
+            &crate::game::motion::TrainMotion,
         )>()
         .iter(world)
-        .filter(|(_, _, pose, _, _, _)| in_view(pose.translation.truncate(), scale, viewport))
-        .map(|(id, train, pose, stock, onboard, trail)| {
+        .filter(|(_, _, pose, _, _, _, _)| in_view(pose.translation.truncate(), scale, viewport))
+        .map(|(id, train, pose, stock, onboard, trail, motion)| {
             let angle = pose.rotation.to_euler(EulerRot::XYZ).2;
             PublicTrain {
+                shinkansen: motion.shinkansen == Some(true),
                 id: id.0,
                 line: train.line,
                 x: quantize(pose.translation.x, scale),
@@ -281,6 +287,11 @@ pub fn observe_world(world: &mut World, tick: u64) -> PublicObservation {
         &occupied,
     )
     .len();
+    let used_shinkansens = world
+        .query::<&crate::game::motion::TrainMotion>()
+        .iter(world)
+        .filter(|m| m.shinkansen == Some(true))
+        .count();
     let fleet = world.resource::<Fleet>();
     let held = world.resource::<crate::game::fleet::StockReservations>();
     let mut observation = PublicObservation {
@@ -302,6 +313,7 @@ pub fn observe_world(world: &mut World, tick: u64) -> PublicObservation {
         lines,
         trains,
         stock: PublicStock {
+            shinkansens: fleet.shinkansens.saturating_sub(used_shinkansens),
             locomotives: fleet
                 .locomotives
                 .saturating_sub(used_trains + held.locomotives),

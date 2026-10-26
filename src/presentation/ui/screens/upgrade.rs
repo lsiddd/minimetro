@@ -32,7 +32,11 @@ pub(super) fn draw(
     );
     label(
         p,
-        "Você recebeu uma locomotiva. Escolha uma melhoria.",
+        if weekly.pending_upgrades.is_some() {
+            "Escolha a frota; depois, uma melhoria."
+        } else {
+            "Frota recebida. Escolha uma melhoria."
+        },
         17.0,
         MUTED,
         LayoutAnchor::Fixed(Vec2::new(0.0, 65.0)),
@@ -46,7 +50,7 @@ pub(super) fn draw(
                 upgrade.title(),
                 SessionAction::ChooseUpgrade(i),
                 LayoutAnchor::Fixed(Vec2::new(x, -30.0)),
-                Vec2::new(230.0, 50.0),
+                Vec2::new(290.0, 50.0),
             );
             label(
                 p,

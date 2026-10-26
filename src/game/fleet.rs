@@ -19,6 +19,8 @@ pub const MAX_CARRIAGES: usize = 4;
 pub const CARRIAGE_SPACING: f32 = 31.;
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Fleet {
+    #[serde(default)]
+    pub shinkansens: usize,
     pub locomotives: usize,
     pub carriages: usize,
     pub serviced: HashSet<usize>,
@@ -27,6 +29,7 @@ impl Default for Fleet {
     fn default() -> Self {
         Self {
             locomotives: 3,
+            shinkansens: 0,
             carriages: 0,
             serviced: HashSet::new(),
         }

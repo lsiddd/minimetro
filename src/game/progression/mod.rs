@@ -15,10 +15,14 @@ pub enum Upgrade {
     Carriage,
     Tunnels,
     Interchange,
+    Locomotives,
+    Shinkansen,
 }
 impl Upgrade {
     pub fn title(self) -> &'static str {
         match self {
+            Self::Locomotives => "DUAS LOCOMOTIVAS",
+            Self::Shinkansen => "SHINKANSEN",
             Self::Line => "NOVA LINHA",
             Self::Carriage => "VAGÃO",
             Self::Tunnels => "DOIS TÚNEIS",
@@ -27,6 +31,8 @@ impl Upgrade {
     }
     pub fn description(self) -> &'static str {
         match self {
+            Self::Locomotives => "Duas locomotivas convencionais",
+            Self::Shinkansen => "Um trem com velocidade máxima duas vezes maior",
             Self::Line => "Mais uma cor para expandir sua rede",
             Self::Carriage => "Seis lugares extras em uma locomotiva",
             Self::Tunnels => "Duas novas travessias sobre a água",
@@ -38,6 +44,8 @@ impl Upgrade {
 pub struct WeeklyProgress {
     pub week: u32,
     pub offers: Option<[Upgrade; 2]>,
+    #[serde(default)]
+    pub pending_upgrades: Option<[Upgrade; 2]>,
     random: Random,
 }
 impl Default for WeeklyProgress {
@@ -45,6 +53,7 @@ impl Default for WeeklyProgress {
         Self {
             week: 1,
             offers: None,
+            pending_upgrades: None,
             random: Random::default(),
         }
     }
@@ -95,11 +104,16 @@ impl WeeklyProgress {
                 }
                 network.unlocked += 1;
             }
+            Upgrade::Locomotives => fleet.locomotives += 2,
+            Upgrade::Shinkansen => {
+                fleet.locomotives += 1;
+                fleet.shinkansens += 1;
+            }
             Upgrade::Carriage => fleet.carriages += 1,
             Upgrade::Tunnels => tunnels.total += 2,
             Upgrade::Interchange => interchanges.total += 1,
         }
-        self.offers = None;
+        self.offers = self.pending_upgrades.take();
         true
     }
 }
@@ -147,7 +161,12 @@ fn weekly_reward(
     } else {
         weekly.week += 1;
     }
-    fleet.locomotives += 1;
+    let city = maps
+        .as_ref()
+        .map_or(crate::game::maps::CityMap::Procedural, |m| m.active);
+    if city != crate::game::maps::CityMap::Osaka {
+        fleet.locomotives += 1;
+    }
     let mut choices = vec![Upgrade::Carriage, Upgrade::Tunnels, Upgrade::Interchange];
     if network.unlocked
         < maps
@@ -156,10 +175,47 @@ fn weekly_reward(
     {
         choices.push(Upgrade::Line);
     }
-    let index = weekly.random.index(choices.len());
+    let draw = |random: &mut Random, choices: &[Upgrade]| {
+        if city != crate::game::maps::CityMap::NewYork {
+            return random.index(choices.len());
+        }
+        // Wiki specifies lower odds, not a numeric probability: use half weight.
+        let weights = choices
+            .iter()
+            .map(|u| {
+                if city == crate::game::maps::CityMap::NewYork && *u == Upgrade::Tunnels {
+                    1
+                } else {
+                    2
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut pick = random.index(weights.iter().sum());
+        for (i, w) in weights.iter().enumerate() {
+            if pick < *w {
+                return i;
+            }
+            pick -= w;
+        }
+        0
+    };
+    let index = draw(&mut weekly.random, &choices);
     let first = choices.remove(index);
-    let second = choices[weekly.random.index(choices.len())];
+    let second = choices[draw(&mut weekly.random, &choices)];
     weekly.offers = Some([first, second]);
+    if city == crate::game::maps::CityMap::Osaka {
+        if mode.active == crate::game::modes::GameMode::Endless {
+            if weekly.random.index(2) == 0 {
+                fleet.locomotives += 2;
+            } else {
+                fleet.locomotives += 1;
+                fleet.shinkansens += 1;
+            }
+        } else {
+            weekly.pending_upgrades = weekly.offers;
+            weekly.offers = Some([Upgrade::Locomotives, Upgrade::Shinkansen]);
+        }
+    }
     next.set(GameState::Upgrade);
 }
 

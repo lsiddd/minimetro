@@ -188,6 +188,17 @@ pub fn validate_line_edit(
     {
         return Err("Invalid line or repeated stations".into());
     }
+    for (a, b) in line.connections() {
+        let shared = network
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(i, other)| *i != index && crate::game::tracks::connects(other, a, b))
+            .count();
+        if shared >= 4 {
+            return Err("At most four lines may share the same connection".into());
+        }
+    }
     if !mode.allows_line_change(&network.lines[index], line) {
         return Err("Game mode forbids this route change".into());
     }
@@ -205,6 +216,14 @@ pub fn validate_tunnel_budget(
     occupied: &[(usize, Entity, Entity, TrackPath)],
 ) -> Result<(), TunnelError> {
     if index >= network.lines.len() {
+        return Err(TunnelError {
+            required: usize::MAX,
+            total: budget.total,
+        });
+    }
+    if validate_line_edit(network, index, line, GameMode::Normal).is_err()
+        || !crate::game::tracks::valid_route_geometry(network, index, line, positions)
+    {
         return Err(TunnelError {
             required: usize::MAX,
             total: budget.total,
@@ -489,7 +508,11 @@ impl Stage {
             {
                 return Err("Upgrade is not available".into());
             }
-            self.state = GameState::Playing;
+            self.state = if self.weekly.offers.is_some() {
+                GameState::Upgrade
+            } else {
+                GameState::Playing
+            };
             return Ok(Prepared::Upgrade);
         }
         if !self.editable() {

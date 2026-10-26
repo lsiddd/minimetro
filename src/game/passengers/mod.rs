@@ -339,12 +339,19 @@ fn service_trains(
         .iter()
         .map(|(entity, _, _, _, motion)| (entity, motion.speed))
         .collect::<std::collections::HashMap<_, _>>();
-    let holds = crate::game::departure::holds(
+    let holds = crate::game::departure::holds_with_limits(
         &frame,
         &network,
         |entity| positions.get(&entity).copied(),
         |entity| dwells.get(&entity).copied().unwrap_or(0.),
         |entity| speeds.get(&entity).copied().unwrap_or(0.),
+        |entity| {
+            traffic
+                .get(entity)
+                .map_or(crate::game::motion::MAX_SPEED, |(_, _, _, _, m)| {
+                    m.max_speed()
+                })
+        },
         |entity| {
             if facilities.contains(entity) {
                 crate::game::interchanges::INTERCHANGE_DWELL

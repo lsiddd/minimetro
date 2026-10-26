@@ -195,6 +195,13 @@ impl Snapshot {
                     || line.stops.iter().collect::<HashSet<_>>().len() != line.stops.len()
                     || (line.closed && line.stops.len() < 3)
             })
+            || self.fleet.shinkansens > self.fleet.locomotives
+            || self
+                .trains
+                .iter()
+                .filter(|t| t.motion.shinkansen == Some(true))
+                .count()
+                > self.fleet.shinkansens
             || self.fleet.serviced.iter().any(|line| *line >= 7)
             || self.weekly.week == 0
             || self.weekly.week > 10_000_000
@@ -251,7 +258,7 @@ impl Snapshot {
         for t in &self.trains {
             if t.train.line >= 7
                 || !t.motion.speed.is_finite()
-                || !(0. ..=crate::game::motion::MAX_SPEED).contains(&t.motion.speed)
+                || !(0. ..=t.motion.max_speed()).contains(&t.motion.speed)
                 || ![-1, 1].contains(&t.train.direction)
                 || !t.train.distance.is_finite()
                 || !(0. ..=t.leg.path.length + 0.01).contains(&t.train.distance)

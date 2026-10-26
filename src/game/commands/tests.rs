@@ -451,3 +451,65 @@ fn line_limits_include_pending_incoming_reservations() {
         .accepted
     );
 }
+
+#[test]
+fn a_fifth_shared_connection_is_rejected_in_both_directions() {
+    let [a, b] = [1, 2].map(Entity::from_bits);
+    let mut network = Network {
+        unlocked: 7,
+        ..default()
+    };
+    let route = Line {
+        stops: vec![a, b],
+        closed: false,
+    };
+    for i in 0..4 {
+        assert!(network.replace_line(i, route.clone(), GameMode::Normal));
+    }
+    assert!(!network.replace_line(4, route, GameMode::Normal));
+    assert!(!network.replace_line(
+        4,
+        Line {
+            stops: vec![b, a],
+            closed: false
+        },
+        GameMode::Normal
+    ));
+    assert!(network.replace_line(0, Line::default(), GameMode::Normal));
+    assert!(network.replace_line(
+        4,
+        Line {
+            stops: vec![b, a],
+            closed: false
+        },
+        GameMode::Normal
+    ));
+}
+
+#[test]
+fn a_self_crossing_route_is_rejected_but_a_simple_loop_is_allowed() {
+    let [a, b, c, d] = [1, 2, 3, 4].map(Entity::from_bits);
+    let positions = HashMap::from([
+        (a, Vec2::new(-200., -200.)),
+        (b, Vec2::new(200., 200.)),
+        (c, Vec2::new(-200., 200.)),
+        (d, Vec2::new(200., -200.)),
+    ]);
+    let network = Network::default();
+    let terrain = Terrain::default();
+    let budget = TunnelBudget::default();
+    let crossed = Line {
+        stops: vec![a, b, c, d],
+        closed: false,
+    };
+    assert!(
+        validate_tunnel_budget(&network, 0, &crossed, &terrain, &budget, &positions, &[]).is_err()
+    );
+    let simple = Line {
+        stops: vec![a, c, b, d],
+        closed: true,
+    };
+    assert!(
+        validate_tunnel_budget(&network, 0, &simple, &terrain, &budget, &positions, &[]).is_ok()
+    );
+}

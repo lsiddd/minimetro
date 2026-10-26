@@ -125,13 +125,13 @@ fn a_waiting_passenger_is_picked_up_and_delivered_after_a_real_stop() {
 }
 
 #[test]
-fn waiting_passengers_with_no_route_do_not_make_the_train_stop() {
+fn waiting_passengers_without_a_route_still_require_a_stop() {
     let (mut app, [_, middle, _, _]) = fixture();
     queue(&mut app, middle, Shape::Star, 2);
     app.update();
     let id = train(&mut app);
     wait(&mut app, |w| w.get::<RailLeg>(id).unwrap().from == middle);
-    assert!((app.world().get::<TrainMotion>(id).unwrap().speed - MAX_SPEED).abs() < 0.001);
+    assert_eq!(app.world().get::<TrainMotion>(id).unwrap().speed, 0.);
     assert_eq!(
         app.world()
             .get::<StationQueue>(middle)
@@ -143,7 +143,7 @@ fn waiting_passengers_with_no_route_do_not_make_the_train_stop() {
 }
 
 #[test]
-fn a_full_train_skips_pickup_only_stations_but_stops_to_deliver() {
+fn a_full_train_stops_at_occupied_stations_and_to_deliver() {
     let (mut app, [start, middle, _, _]) = fixture();
     queue(&mut app, start, Shape::Square, 6);
     queue(&mut app, middle, Shape::Square, 2);
@@ -151,8 +151,8 @@ fn a_full_train_skips_pickup_only_stations_but_stops_to_deliver() {
     let id = train(&mut app);
     wait(&mut app, |w| w.get::<RailLeg>(id).unwrap().from == middle);
     assert_eq!(app.world().get::<Onboard>(id).unwrap().passengers.len(), 6);
-    assert_eq!(app.world().get::<Train>(id).unwrap().dwell, 0.);
-    assert!((app.world().get::<TrainMotion>(id).unwrap().speed - MAX_SPEED).abs() < 0.001);
+    assert!(app.world().get::<Train>(id).unwrap().dwell > 0.);
+    assert_eq!(app.world().get::<TrainMotion>(id).unwrap().speed, 0.);
     assert_eq!(
         app.world()
             .get::<StationQueue>(middle)
@@ -296,4 +296,32 @@ fn save_resume_and_pause_preserve_velocity_and_a_committed_stop() {
         w.resource::<PassengerStats>().delivered == 1
     });
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn shinkansen_reaches_double_speed_on_a_long_leg_and_survives_save_resume() {
+    let (mut app, [start, _, end, _]) = fixture();
+    app.world_mut().get_mut::<Station>(end).unwrap().position = Vec2::new(1800., 0.);
+    app.world_mut().resource_mut::<Network>().lines[0].stops = vec![start, end];
+    app.world_mut().resource_mut::<Fleet>().shinkansens = 1;
+    app.update();
+    let id = train(&mut app);
+    wait(&mut app, |w| {
+        w.get::<TrainMotion>(id).unwrap().speed > MAX_SPEED * 1.99
+    });
+    assert_eq!(
+        app.world().get::<TrainMotion>(id).unwrap().shinkansen,
+        Some(true)
+    );
+    let saved =
+        std::env::temp_dir().join(format!("minimetro-shinkansen-{}.ron", std::process::id()));
+    save_session(app.world_mut(), &saved).unwrap();
+    assert!(load_session(app.world_mut(), &saved).unwrap());
+    std::fs::remove_file(saved).unwrap();
+    let id = train(&mut app);
+    assert_eq!(
+        app.world().get::<TrainMotion>(id).unwrap().shinkansen,
+        Some(true)
+    );
+    assert!(app.world().get::<TrainMotion>(id).unwrap().speed > MAX_SPEED);
 }

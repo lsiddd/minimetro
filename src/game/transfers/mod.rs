@@ -343,6 +343,7 @@ fn resolve_transfers(world: &mut World) {
                     } else {
                         0.0
                     };
+                    let shinkansen = world.get::<TrainMotion>(source).and_then(|m| m.shinkansen);
                     world
                         .entity_mut(source)
                         .remove::<(PendingTransfer, RetiringTrain)>()
@@ -353,7 +354,10 @@ fn resolve_transfers(world: &mut World) {
                                 direction,
                                 dwell,
                             },
-                            TrainMotion::default(),
+                            TrainMotion {
+                                shinkansen,
+                                ..default()
+                            },
                             RailLeg {
                                 from: target.from,
                                 to: target.to,

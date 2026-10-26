@@ -24,6 +24,7 @@ struct StationVisual;
 struct StationIcon;
 #[derive(Component)]
 struct TrainPaint {
+    shinkansen: bool,
     line: usize,
 }
 #[derive(Component)]
@@ -272,6 +273,7 @@ type PaintedTrains<'w, 's> = Query<
         &'static TrainTrail,
         &'static Transform,
         Option<&'static TrainPaint>,
+        &'static crate::game::motion::TrainMotion,
     ),
 >;
 fn draw_trains(
@@ -280,13 +282,18 @@ fn draw_trains(
     trains: PaintedTrains,
     old: Query<(Entity, &TrainUnit)>,
 ) {
-    for (entity, train, stock, trail, transform, paint) in &trains {
-        if !stock.is_changed() && paint.is_some_and(|p| p.line == train.line) {
+    for (entity, train, stock, trail, transform, paint, motion) in &trains {
+        if !stock.is_changed()
+            && paint.is_some_and(|p| {
+                p.line == train.line && p.shinkansen == (motion.shinkansen == Some(true))
+            })
+        {
             continue;
         }
-        commands
-            .entity(entity)
-            .insert(TrainPaint { line: train.line });
+        commands.entity(entity).insert(TrainPaint {
+            line: train.line,
+            shinkansen: motion.shinkansen == Some(true),
+        });
         for (unit_entity, unit) in &old {
             if unit.train == entity {
                 commands.entity(unit_entity).despawn();
@@ -323,6 +330,14 @@ fn draw_trains(
                             Transform::from_xyz(0.0, 0.0, 0.1)
                                 .with_scale(Vec3::new(11.0, 4.5, 1.0)),
                         ));
+                        if index == 0 && motion.shinkansen == Some(true) {
+                            p.spawn((
+                                Mesh2d(assets.square.clone()),
+                                MeshMaterial2d(assets.background.clone()),
+                                Transform::from_xyz(5.5, 0., 0.2)
+                                    .with_scale(Vec3::new(1.2, 3., 1.)),
+                            ));
+                        }
                         if index == 0 {
                             p.spawn((
                                 Mesh2d(assets.square.clone()),

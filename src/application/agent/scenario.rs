@@ -134,9 +134,10 @@ impl ScenarioFactory {
                     speed: if at_station {
                         0.
                     } else {
-                        random.unit() * MAX_SPEED
+                        random.unit() * MAX_SPEED * if train.shinkansen { 2. } else { 1. }
                     },
                     stop_at_next: false,
+                    shinkansen: Some(train.shinkansen),
                 },
                 RailLeg { from, to, path },
                 RollingStock {
@@ -165,6 +166,8 @@ impl ScenarioFactory {
             .map(|t| t.carriages)
             .sum::<usize>();
         world.insert_resource(Fleet {
+            shinkansens: observation.stock.shinkansens
+                + observation.trains.iter().filter(|t| t.shinkansen).count(),
             locomotives: observation.stock.locomotives + used_trains,
             carriages: observation.stock.carriages + carriages,
             serviced: observation
@@ -241,6 +244,8 @@ impl ScenarioFactory {
         if observation.upgrade_offers.len() == 2 {
             let parse = |s: &str| -> Result<Upgrade, String> {
                 match s {
+                    "Locomotives" => Ok(Upgrade::Locomotives),
+                    "Shinkansen" => Ok(Upgrade::Shinkansen),
                     "Line" => Ok(Upgrade::Line),
                     "Carriage" => Ok(Upgrade::Carriage),
                     "Tunnels" => Ok(Upgrade::Tunnels),
@@ -252,6 +257,10 @@ impl ScenarioFactory {
                 parse(&observation.upgrade_offers[0])?,
                 parse(&observation.upgrade_offers[1])?,
             ]);
+        }
+        if weekly.offers == Some([Upgrade::Locomotives, Upgrade::Shinkansen]) {
+            // An independent scenario prior; the hidden upgrade draw is not observed.
+            weekly.pending_upgrades = Some([Upgrade::Carriage, Upgrade::Tunnels]);
         }
         world.insert_resource(weekly);
         let state = if observation.terminal {

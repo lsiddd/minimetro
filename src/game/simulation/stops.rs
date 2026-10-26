@@ -39,7 +39,7 @@ pub(super) fn plan_stops(
         let remaining = (leg.path.length - train.distance).max(0.);
         let committed = motion.stop_at_next
             && remaining
-                <= braking_distance(motion.speed) + TRAIN_SPEED * time.delta_secs() + 0.001;
+                <= braking_distance(motion.speed) + motion.max_speed() * time.delta_secs() + 0.001;
         if next.is_none()
             || direction != train.direction
             || retiring.is_some()
@@ -57,7 +57,7 @@ pub(super) fn plan_stops(
             .passengers
             .iter()
             .any(|p| p.destination == station.shape);
-        if delivering {
+        if delivering || !queue.passengers.is_empty() {
             motion.stop_at_next = true;
             continue;
         }
@@ -67,7 +67,8 @@ pub(super) fn plan_stops(
         }
         // Do not solve future transfers while the train is still far away.
         // At this distance there is time to brake even from maximum speed.
-        if remaining > braking_distance(TRAIN_SPEED) + TRAIN_SPEED * time.delta_secs() {
+        if remaining > braking_distance(motion.max_speed()) + motion.max_speed() * time.delta_secs()
+        {
             motion.stop_at_next = false;
             continue;
         }

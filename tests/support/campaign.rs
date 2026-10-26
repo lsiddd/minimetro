@@ -202,10 +202,7 @@ pub fn assert_invariants(world: &mut World) {
                 && train.distance <= leg.path.length + 0.01
         );
         assert!(train.dwell.is_finite() && train.dwell >= 0.);
-        assert!(
-            motion.speed.is_finite()
-                && (0. ..=mini_metro::game::motion::MAX_SPEED).contains(&motion.speed)
-        );
+        assert!(motion.speed.is_finite() && (0. ..=motion.max_speed()).contains(&motion.speed));
         assert!(matches!(train.direction, -1 | 1));
         assert!(stations.contains_key(&leg.from) && stations.contains_key(&leg.to));
         assert!(leg.path.length.is_finite() && leg.path.length >= 0.);

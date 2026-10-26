@@ -28,6 +28,7 @@ fn sample(
         .unwrap()
         .length,
         speed: 0.,
+        max_speed: TRAIN_SPEED,
         full: false,
         unload_destinations: [false; 10],
     }
@@ -222,6 +223,7 @@ fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats()
         dwell: STATION_DWELL,
         length: TrackPath::between(Vec2::ZERO, Vec2::new(260., 0.)).length,
         speed: 0.,
+        max_speed: TRAIN_SPEED,
         full: false,
         unload_destinations: [false; 10],
     };

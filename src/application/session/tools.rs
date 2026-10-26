@@ -111,6 +111,10 @@ pub(super) fn upgrade(
         )
     {
         commands.trigger(InteractionRequest::UpgradeChosen);
-        next.set(GameState::Playing);
+        next.set(if weekly.offers.is_some() {
+            GameState::Upgrade
+        } else {
+            GameState::Playing
+        });
     }
 }

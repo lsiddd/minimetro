@@ -8,8 +8,20 @@ pub const DECELERATION: f32 = 130.;
 #[derive(Component, Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct TrainMotion {
     pub speed: f32,
+    #[serde(default)]
+    pub shinkansen: Option<bool>,
     /// A service decision is retained once braking for this station has begun.
     pub stop_at_next: bool,
+}
+
+impl TrainMotion {
+    pub fn max_speed(&self) -> f32 {
+        if self.shinkansen == Some(true) {
+            MAX_SPEED * 2.
+        } else {
+            MAX_SPEED
+        }
+    }
 }
 
 pub fn braking_distance(speed: f32) -> f32 {
@@ -19,6 +31,7 @@ pub fn braking_distance(speed: f32) -> f32 {
 /// An exact accelerate/cruise/brake profile for a single rail leg.
 /// Distances are in map units and times in simulation seconds.
 pub(crate) struct Profile {
+    max_speed: f32,
     initial: f32,
     peak: f32,
     accelerate: f32,
@@ -37,8 +50,11 @@ pub(crate) struct Advance {
 
 impl Profile {
     pub fn new(distance: f32, speed: f32, stop: bool) -> Self {
+        Self::with_speed(distance, speed, stop, MAX_SPEED)
+    }
+    pub fn with_speed(distance: f32, speed: f32, stop: bool, max_speed: f32) -> Self {
         let distance = distance.max(0.);
-        let initial = speed.clamp(0., MAX_SPEED);
+        let initial = speed.clamp(0., max_speed);
         // A last-instant edit or withdrawal can request an unavoidable stop
         // inside the braking envelope. Keep the occupied leg and stop at its
         // endpoint; ordinary approaches never need this emergency correction.
@@ -51,11 +67,11 @@ impl Profile {
             ((2. * ACCELERATION * DECELERATION * distance + DECELERATION * initial * initial)
                 / (ACCELERATION + DECELERATION))
                 .sqrt()
-                .min(MAX_SPEED)
+                .min(max_speed)
         } else {
             (initial * initial + 2. * ACCELERATION * distance)
                 .sqrt()
-                .min(MAX_SPEED)
+                .min(max_speed)
         };
         let accelerate = ((peak - initial) / ACCELERATION).max(0.);
         let brake = if stop { peak / DECELERATION } else { 0. };
@@ -67,6 +83,7 @@ impl Profile {
             0.
         };
         Self {
+            max_speed,
             initial,
             peak,
             accelerate,
@@ -105,7 +122,7 @@ impl Profile {
             } else {
                 self.initial + ACCELERATION * a
             }
-            .clamp(0., MAX_SPEED),
+            .clamp(0., self.max_speed),
             elapsed,
         }
     }

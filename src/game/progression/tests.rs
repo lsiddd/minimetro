@@ -410,3 +410,41 @@ fn extreme_keeps_weekly_budgets_and_can_continue_in_endless_after_defeat() {
         7
     );
 }
+
+#[test]
+fn osaka_selects_fleet_then_upgrade_without_advancing_the_week_twice() {
+    let (mut app, _) = fixture();
+    app.insert_resource(crate::game::maps::MapSelection {
+        active: crate::game::maps::CityMap::Osaka,
+        selected: crate::game::maps::CityMap::Osaka,
+    });
+    app.world_mut().resource_mut::<GameClock>().elapsed = WEEK_SECONDS - 0.001;
+    run(&mut app, 3);
+    assert_eq!(app.world().resource::<Fleet>().locomotives, 3);
+    assert_eq!(
+        app.world().resource::<WeeklyProgress>().offers,
+        Some([Upgrade::Locomotives, Upgrade::Shinkansen])
+    );
+    let elapsed = app.world().resource::<GameClock>().elapsed;
+    app.world_mut()
+        .write_message(SessionAction::ChooseUpgrade(1));
+    run(&mut app, 3);
+    assert_eq!(app.world().resource::<Fleet>().locomotives, 4);
+    assert_eq!(app.world().resource::<Fleet>().shinkansens, 1);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Upgrade
+    );
+    assert_eq!(app.world().resource::<GameClock>().elapsed, elapsed);
+    assert!(
+        app.world()
+            .resource::<WeeklyProgress>()
+            .pending_upgrades
+            .is_none()
+    );
+    app.world_mut()
+        .write_message(SessionAction::ChooseUpgrade(0));
+    run(&mut app, 3);
+    assert!(app.world().resource::<WeeklyProgress>().offers.is_none());
+    assert_eq!(app.world().resource::<Fleet>().locomotives, 4);
+}

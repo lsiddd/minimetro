@@ -1,6 +1,6 @@
 //! Periodic train forecasts and time-dependent passenger journey selection.
 use crate::game::{
-    motion::travel_time,
+    motion::Profile,
     network::{Line, Network},
     simulation::{RailLeg, STATION_DWELL, Train, TrainMotion, next_stop},
     stations::Shape,
@@ -21,6 +21,7 @@ pub(crate) struct Service {
     pub dwell: f32,
     pub length: f32,
     pub speed: f32,
+    pub max_speed: f32,
     pub full: bool,
     pub unload_destinations: [bool; 10],
 }
@@ -42,14 +43,18 @@ impl Service {
             dwell: train.dwell,
             length: leg.path.length,
             speed: motion.speed,
+            max_speed: motion.max_speed(),
             full: onboard.passengers.len() >= onboard.capacity,
             unload_destinations: Shape::ALL
                 .map(|shape| onboard.passengers.iter().any(|p| p.destination == shape)),
         }
     }
 
+    fn travel_time(self, distance: f32, speed: f32) -> f32 {
+        Profile::with_speed(distance, speed, true, self.max_speed).duration()
+    }
     pub fn arrival(self) -> f32 {
-        self.dwell + travel_time((self.length - self.distance).max(0.), self.speed)
+        self.dwell + self.travel_time((self.length - self.distance).max(0.), self.speed)
     }
 }
 #[derive(Clone, Copy)]
@@ -166,7 +171,7 @@ impl Journeys {
             let mut direction = service.direction;
             // Future demand is unknown: assume service at future stations.
             // The current approach uses the actual velocity, including braking.
-            let mut departure = service.arrival() - travel_time(service.length, 0.);
+            let mut departure = service.arrival() - service.travel_time(service.length, 0.);
             let mut length = service.length;
             let mut full = service.full;
             visits.clear();
@@ -196,7 +201,7 @@ impl Journeys {
                         train: service.entity,
                         to,
                         departure,
-                        travel: travel_time(length, 0.),
+                        travel: service.travel_time(length, 0.),
                         period: None,
                         full_initial: full,
                         no_known_vacancy: false,
@@ -207,7 +212,7 @@ impl Journeys {
                 } else {
                     STATION_DWELL
                 };
-                departure += travel_time(length, 0.) + dwell;
+                departure += service.travel_time(length, 0.) + dwell;
                 from = to;
                 let Some(next) = next_stop(line, from, &mut direction) else {
                     break;
@@ -298,7 +303,7 @@ impl Journeys {
             self.best.insert((service.from, destination), cost);
             cost
         };
-        let arrival = service.dwell + travel_time(service.length, service.speed);
+        let arrival = service.dwell + service.travel_time(service.length, service.speed);
         let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
         let decision = riding.is_finite() && riding <= best + 0.02;
         self.decisions
@@ -309,7 +314,7 @@ impl Journeys {
     /// Evaluate a prospective platform visit without polluting present-time caches.
     pub fn would_board(&mut self, service: Service, ready: f32, destination: Shape) -> bool {
         let best = self.earliest(service.from, None, ready, destination);
-        let arrival = service.dwell + travel_time(service.length, 0.);
+        let arrival = service.dwell + service.travel_time(service.length, 0.);
         let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
         riding.is_finite() && riding <= best + 0.02
     }

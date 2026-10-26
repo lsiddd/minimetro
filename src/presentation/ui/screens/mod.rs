@@ -72,6 +72,7 @@ pub(super) fn build_ui(
     };
     memory.city = Some(maps.selected);
     if !state.is_changed()
+        && !(weekly.is_changed() && *state.get() == GameState::Upgrade)
         && !maps.is_changed()
         && !modes.is_changed()
         && !audio.is_changed()
