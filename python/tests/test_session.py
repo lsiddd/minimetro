@@ -132,6 +132,21 @@ def test_continuous_start_and_explicit_finite_episode_count_are_distinct():
     assert finite.episodes == 3
 
 
+def test_hybrid_monitoring_budget_and_explicit_validation_overrides():
+    from minimetro_agent.cli import resolve_training_config
+    default = resolve_training_config({})
+    assert default.validation_every == 128
+    assert default.validation_episodes == 8
+    assert default.validation_mode == "deterministic"
+    assert default.teacher_budget_ticks == 45000
+    explicit = resolve_training_config({"validation_every": 32,
+                                        "validation_episodes": 32,
+                                        "validation_mode": "both"})
+    assert explicit.validation_every == 32
+    assert explicit.validation_episodes == 32
+    assert explicit.validation_mode == "both"
+
+
 def test_dashboard_health_readiness_and_close_own_only_the_started_process(tmp_path, monkeypatch):
     from minimetro_agent import session
     processes = []

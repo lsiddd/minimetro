@@ -197,8 +197,22 @@ def plan_catalog(observation, *, limit=192, seed=None):
         native = native_module()
         if not hasattr(native, "public_plan_costs"):
             raise RuntimeError("v4 requires the public-geometry binding; rebuild with maturin develop --release")
+        cost_plans = [as_plan(item) for item in result]
+        wait_index = next((index for index, item in enumerate(result) if item["family"] == "wait"), None)
+        if wait_index is None:
+            # Tiny catalogs can end before the alphabetically last wait family.
+            wait_index = len(cost_plans)
+            cost_plans.append(plan())
         costs = json.loads(native.public_plan_costs(json.dumps(observation, allow_nan=False),
-                                                    json.dumps([as_plan(item) for item in result])))
+                                                    json.dumps(cost_plans)))
+        # The native estimate is the peak cost of the entire network, whereas
+        # the visible stock is the number of *unused* tunnels. Compare like
+        # quantities in policy features: a route reusing existing crossings
+        # needs no additional stock. Keep the absolute estimate for audits.
+        # Geometry is approximate, so this remains a feature, never a mask.
+        current_tunnels = costs[wait_index]["estimated_tunnels"]
+        costs = [{**cost, "estimated_additional_tunnels":
+                  max(0, cost["estimated_tunnels"] - current_tunnels)} for cost in costs]
         result = [{**item, "public_cost": cost} for item, cost in zip(result, costs) if cost["structural_valid"]]
     return result
 

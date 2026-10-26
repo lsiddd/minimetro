@@ -69,6 +69,7 @@ def replay_prediction_loss(model, samples):
 
 def fresh_auxiliary_loss(model, traces, metrics, config):
     selected, targets, horizon_targets, horizon_masks, prefixes = [], [], [], [], []
+    eligible = []
     for trace, metric in zip(traces, metrics):
         if not trace:
             continue
@@ -79,26 +80,28 @@ def fresh_auxiliary_loss(model, traces, metrics, config):
                                               for item in trace])
         if result is None:
             continue
-        stride = max(1, len(trace) // 4)
-        for index in range(0, len(trace), stride):
-            if len(selected) >= config.auxiliary_batch_size:
-                break
-            item = trace[index]
-            selected.append(item)
-            prefixes.append((trace, index))
-            targets.append(result[1][index])
-            root = item["observation"]
-            expected, masks = [], []
-            for seconds in (5, 15, 30):
-                target_tick = root.get("tick", 0) + seconds * 60
-                following = next((row["next_observation"] for row in trace[index:]
-                                  if row["next_observation"].get("tick", 0) >= target_tick), trace[-1]["next_observation"])
-                exact = following.get("terminal") or abs(following.get("tick", 0) - target_tick) <= config.decision_ticks
-                expected += [float(following.get("score", 0)) - float(root.get("score", 0)),
-                             float(following.get("terminal", False))]
-                masks += [float(exact), float(exact)]
-            horizon_targets.append(expected)
-            horizon_masks.append(masks)
+        eligible.extend((trace, index, target) for index, target in enumerate(result[1]))
+    # Sample the whole frozen collection, not the first few episodes that happen
+    # to fill the budget. Torch RNG is already saved in trainer checkpoints.
+    indices = torch.randperm(len(eligible))[:config.auxiliary_batch_size].tolist()
+    for sample in indices:
+        trace, index, target = eligible[sample]
+        item = trace[index]
+        selected.append(item)
+        prefixes.append((trace, index))
+        targets.append(target)
+        root = item["observation"]
+        expected, masks = [], []
+        for seconds in (5, 15, 30):
+            target_tick = root.get("tick", 0) + seconds * 60
+            following = next((row["next_observation"] for row in trace[index:]
+                              if row["next_observation"].get("tick", 0) >= target_tick), trace[-1]["next_observation"])
+            exact = following.get("terminal") or abs(following.get("tick", 0) - target_tick) <= config.decision_ticks
+            expected += [float(following.get("score", 0)) - float(root.get("score", 0)),
+                         float(following.get("terminal", False))]
+            masks += [float(exact), float(exact)]
+        horizon_targets.append(expected)
+        horizon_masks.append(masks)
     if not selected:
         return None
     training = [item["decision"].training for item in selected]
@@ -172,18 +175,23 @@ def _fit_hybrid(model, optimizer, traces, metrics, config, replay, *, extra_teac
         previous_model = copy.deepcopy(model.state_dict())
         previous_optimizer = copy.deepcopy(optimizer.state_dict())
         model.train()
-        teacher_items = []
+        teacher_items, teacher_prefixes = [], []
         for trace in traces:
             for index, item in enumerate(trace):
                 if item.get("teacher"):
-                    decision = copy.copy(item["decision"])
-                    decision.training = {**decision.training, "hidden": current_prefix_memory(model, trace, index)}
-                    teacher_items.append({**item, "decision": decision})
+                    teacher_items.append(item)
+                    teacher_prefixes.append((trace, index))
         for item in extra_teachers:
+            teacher_items.append(item)
+            teacher_prefixes.append((item["replay_episode"]["rows"], item["replay_index"]))
+        # Reconstruct overlapping prefixes together under the current weights.
+        # Computing one prefix per label repeats encoder and recurrent work.
+        refreshed = []
+        for item, hidden in zip(teacher_items, current_prefix_memories(model, teacher_prefixes)):
             decision = copy.copy(item["decision"])
-            decision.training = {**decision.training,
-                                 "hidden": replay_memory(model, item["replay_episode"], item["replay_index"])}
-            teacher_items.append({**item, "decision": decision})
+            decision.training = {**decision.training, "hidden": hidden}
+            refreshed.append({**item, "decision": decision})
+        teacher_items = refreshed
         prediction, diagnostics = replay_prediction_loss(model, replay.sample(config.auxiliary_batch_size))
         fresh = fresh_auxiliary_loss(model, traces, metrics, config)
         critic, comparisons = comparison_value_loss(model, teacher_items)

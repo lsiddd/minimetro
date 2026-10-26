@@ -59,6 +59,21 @@ def clipped_policy_loss(log_probability, old_log_probability, advantages, clip_r
     return loss, kl, clipped
 
 
+def exploration_entropy(probabilities, prior, *, balanced):
+    """Explore relative to the grammar prior without rewarding catalog size.
+
+    Joint Shannon entropy favors operation families with more concrete plans,
+    even when the hierarchical policy gives families equal initial probability.
+    Relative entropy has its maximum at that balanced proposal distribution.
+    """
+    log_probabilities = probabilities.clamp_min(1e-12).log()
+    entropy = -(probabilities * log_probabilities).sum()
+    if not balanced:
+        return entropy, entropy
+    bonus = -(probabilities * (log_probabilities - prior.clamp_min(1e-12).log())).sum()
+    return entropy, bonus
+
+
 def update_return_scale(model, optimizer, targets):
     """Normalize critic losses without changing any predicted score-unit value."""
     old = float(model.return_scale)
@@ -269,7 +284,7 @@ def fit_batch(model, optimizer, traces, metrics, config):
     for chunk in chunks:
         chunk["advantages"] = [(value - mean) / std for value in chunk["advantages"]]
     update_return_scale(model, optimizer, all_targets)
-    losses, kls, clips, entropies, steps = [], [], [], [], 0
+    losses, kls, clips, entropies, exploration_bonuses, steps = [], [], [], [], [], 0
     stopped = False
     model.train()
     for epoch in range(config.ppo_epochs):
@@ -279,14 +294,18 @@ def fit_batch(model, optimizer, traces, metrics, config):
             selected = [chunks[index] for index in order[offset:offset + per_minibatch]]
             items = [item for chunk in selected for item in chunk["items"]]
             logits, values = sequence_scores(model, selected, config.burn_in)
-            log_probabilities, entropy_terms = [], []
+            log_probabilities, entropy_terms, bonus_terms = [], [], []
             for scores, item in zip(logits, items):
                 training = item["decision"].training
                 probabilities = scores.softmax(dim=0)
                 epsilon = training["exploration"]
-                mixture = (1 - epsilon) * probabilities + epsilon * model.exploration_prior(training["catalog"])
+                prior = model.exploration_prior(training["catalog"])
+                mixture = (1 - epsilon) * probabilities + epsilon * prior
                 log_probabilities.append(mixture[training["action_index"]].clamp_min(1e-12).log())
-                entropy_terms.append(-(mixture * mixture.clamp_min(1e-12).log()).sum())
+                entropy, bonus = exploration_entropy(mixture, prior,
+                                                     balanced=model.config.architecture_version >= 3)
+                entropy_terms.append(entropy)
+                bonus_terms.append(bonus)
             old_log = values.new_tensor([item["decision"].training["log_probability"] for item in items])
             advantages = values.new_tensor([value for chunk in selected for value in chunk["advantages"]])
             targets = values.new_tensor([value for chunk in selected for value in chunk["returns"]])
@@ -299,7 +318,8 @@ def fit_batch(model, optimizer, traces, metrics, config):
             scale = model.return_scale.detach()
             value_loss = F.smooth_l1_loss(values / scale, targets / scale)
             entropy = torch.stack(entropy_terms).mean()
-            loss = policy_loss + config.value_coefficient * value_loss - config.entropy_coefficient * entropy
+            exploration_bonus = torch.stack(bonus_terms).mean()
+            loss = policy_loss + config.value_coefficient * value_loss - config.entropy_coefficient * exploration_bonus
             distillation, _ = teacher_loss(model, items) if config.teacher_coefficient else (None, 0)
             if distillation is not None:
                 loss = loss + config.teacher_coefficient * distillation
@@ -315,6 +335,7 @@ def fit_batch(model, optimizer, traces, metrics, config):
             kls.append(float(kl))
             clips.append(float(clipped))
             entropies.append(float(entropy.detach()))
+            exploration_bonuses.append(float(exploration_bonus.detach()))
             steps += 1
         if stopped:
             break
@@ -328,6 +349,7 @@ def fit_batch(model, optimizer, traces, metrics, config):
             "approx_kl": statistics.fmean(kls) if kls else None,
             "clip_fraction": statistics.fmean(clips) if clips else None,
             "entropy": statistics.fmean(entropies) if entropies else None,
+            "exploration_bonus": statistics.fmean(exploration_bonuses) if exploration_bonuses else None,
             "epochs_completed": epoch if stopped else config.ppo_epochs,
             "kl_early_stop": stopped, "advantage_std": std,
             "return_target_mean": statistics.fmean(raw_targets),

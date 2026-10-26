@@ -5,6 +5,7 @@ No learned dynamics: hypothetical transport always runs in the Rust engine.
 from __future__ import annotations
 
 import copy
+import json
 from collections import Counter
 from dataclasses import asdict, dataclass
 import warnings
@@ -310,6 +311,7 @@ class NeuralPolicy:
         self.last_proposal = plan()
         self.hold_until = -1
         self.hold_observation = None
+        self.rejected_plans = {}
 
     def reset(self):
         self.hidden = self.model.initial_state()
@@ -318,6 +320,7 @@ class NeuralPolicy:
         self.last_proposal = plan()
         self.hold_until = -1
         self.hold_observation = None
+        self.rejected_plans.clear()
 
     def reseed(self, seed):
         self.rng = np.random.default_rng(seed)
@@ -331,11 +334,59 @@ class NeuralPolicy:
         value.last_proposal = copy.deepcopy(self.last_proposal)
         value.hold_until = self.hold_until
         value.hold_observation = copy.deepcopy(self.hold_observation)
+        value.rejected_plans = dict(self.rejected_plans)
         return value
+
+    @staticmethod
+    def rejection_state(observation):
+        """Public resources/topology, excluding clocks and sensor-coordinate jitter.
+
+        Public positions are quantized under changing map zoom; normal gameplay
+        does not relocate existing stations. A short TTL also bounds reuse in
+        editable scenarios where positions can change without new station IDs.
+        """
+        return (observation.get("map"), observation.get("mode"),
+                tuple(sorted(observation.get("stock", {}).items())),
+                tuple(sorted((row["index"], tuple(row.get("stops", [])), bool(row.get("closed")))
+                             for row in observation.get("lines", []))),
+                tuple(sorted((row["id"], bool(row.get("interchange")))
+                             for row in observation.get("stations", []))),
+                tuple(sorted((row["id"], row.get("line"), row.get("carriages", 0))
+                             for row in observation.get("trains", []))))
+
+    @staticmethod
+    def plan_identity(proposal):
+        # Option duration cannot make a rejected command valid.
+        return json.dumps(proposal["actions"], sort_keys=True, separators=(",", ":"))
+
+    def remember_rejection(self, observation, proposal):
+        if self.model.config.architecture_version >= 4:
+            identity = (self.rejection_state(observation), self.plan_identity(proposal))
+            # Occupied old rails can free resources without a topology change;
+            # retry after four simulated seconds rather than masking forever.
+            self.rejected_plans[identity] = int(observation.get("tick", 0)) + 240
+
+    def available_candidates(self, observation):
+        actions = self.model.candidates(observation)
+        if not self.rejected_plans:
+            return actions
+        tick = int(observation.get("tick", 0))
+        state = self.rejection_state(observation)
+        self.rejected_plans = {key: end for key, end in self.rejected_plans.items()
+                               if end > tick and key[0] == state}
+        available = [action for action in actions
+                     if (state, self.plan_identity(self.model.candidate_plan(action))) not in self.rejected_plans]
+        # The ordinary grammar always contains wait. Retain a safe fallback for
+        # custom catalogs rather than producing an empty categorical policy.
+        return available or [next((action for action in actions
+                                   if self.model.candidate_plan(action) == plan()), actions[0])]
 
     def observe_transition(self, before, decision, following, outcomes, executed_ticks):
         if self.model.config.architecture_version >= 4:
+            from .planner import rejected
             from .transport_features import transition_context
+            if rejected(outcomes):
+                self.remember_rejection(before, decision.plan)
             self.context = transition_context(before, decision.plan, following, outcomes, executed_ticks)
 
     def confirm_previous(self, observation, previous_plan):
@@ -383,7 +434,7 @@ class NeuralPolicy:
                                                deterministic=deterministic) if active else []
                 held.update(zip(active, fresh))
                 return [held[i] for i in range(len(policies))]
-        choices = [model.candidates(observation) for observation in observations]
+        choices = [policy.available_candidates(observation) for policy, observation in zip(policies, observations)]
         hidden = torch.cat([policy.hidden.detach() for policy in policies], dim=0)
         with torch.no_grad():
             logits, values, next_hidden = model.forward_batch(observations, choices, hidden,

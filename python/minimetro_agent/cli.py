@@ -82,7 +82,11 @@ def resolve_training_config(overrides, resume=None, continuous_default=False):
                       threads=min(2, default_worker_count()),
                       ppo_epochs=2, sequence_length=64, burn_in=16, search=True,
                       search_every=32, teacher_limit=2, warmup_episodes=16,
-                      validation_mode="both", validation_episodes=32)
+                      teacher_budget_ticks=45000,
+                      # Monitoring must not consume more games than training.
+                      # Broad paired evaluation remains available via evaluate.
+                      validation_every=128, validation_mode="deterministic",
+                      validation_episodes=8)
     if resume:
         import torch
         payload = torch.load(Path(resume) / "checkpoint.pt", map_location="cpu", weights_only=True)

@@ -199,7 +199,8 @@ class TransportPolicyValue(ObjectPolicyValue):
             duration = candidate.get("duration", 1)
             durations.append([float(duration == value) for value in (1, 2, 4)])
             cost = candidate.get("public_cost", {})
-            costs.append([cost.get("estimated_tunnels", 0) / 8, cost.get("tunnel_budget", 0) / 8,
+            costs.append([cost.get("estimated_additional_tunnels", cost.get("estimated_tunnels", 0)) / 8,
+                          cost.get("tunnel_budget", 0) / 8,
                           float(cost.get("complete_geometry", False)), float(bool(cost))])
             plan_commands = commands(candidate)
             for position, action in enumerate(plan_commands):

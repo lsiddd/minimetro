@@ -110,6 +110,11 @@ class CounterfactualTeacher:
         training = decision.training
         catalog = training["catalog"]
         reference = training["action_index"]
+        # Collection keeps invoking the callback after a shared budget is spent.
+        # Even the smallest useful comparison needs two complete particle sets;
+        # avoid another encoder pass when no comparison can possibly be funded.
+        if len(catalog) < 2 or not self.horizons or self.budget.remaining < 2 * self.particles * min(self.horizons):
+            return None
         with torch.no_grad():
             logits, _, root_hidden = self.model(observation, catalog, training["hidden"],
                                                 contexts=[training.get("context", [0.0] * 32)])
@@ -146,6 +151,15 @@ class CounterfactualTeacher:
         committed = batch.step(initial_plans, 0)
         states = committed["observations"]
         bad = [rejected(outcome) for outcome in committed["outcomes"]]
+        valid_candidates = [not any(bad[offset:offset + self.particles])
+                            for offset in range(0, len(bad), self.particles)]
+        # A rejected reference (or no complete alternative) can never yield a
+        # paired label. The zero-tick commit consumed no simulation budget, so
+        # refund it now instead of rolling out alternatives only to discard them.
+        if not valid_candidates[0] or sum(valid_candidates) < 2:
+            self.budget.remaining += reserved
+            self.budget.spent -= reserved
+            return None
         policies = []
         for index, (seed, chosen) in enumerate(zip(paired, initial_plans)):
             policy = NeuralPolicy(self.model, seed=seed ^ 0x6A09E667, exploration=self.exploration)

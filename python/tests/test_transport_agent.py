@@ -86,6 +86,39 @@ def test_v4_likelihoods_replay_with_action_outcome_context():
         assert float(value.detach()) == pytest.approx(frozen["value"], abs=2e-6)
 
 
+def test_refused_plans_are_masked_until_public_state_changes_or_cooldown_expires(monkeypatch):
+    network = model()
+    visible = observation()
+    choices = [{"type": "plan", "actions": [{"type": "wait"}], "family": "wait", "duration": 1},
+               {"type": "plan", "actions": [{"type": "set_line", "line": 0, "stops": [1, 2]}],
+                "family": "remove", "duration": 1}]
+    monkeypatch.setattr(network, "candidates", lambda _: choices)
+    policy = NeuralPolicy(network)
+    following = {**visible, "tick": 60}
+    refused = Decision(as_plan(choices[1]))
+    policy.observe_transition(visible, refused, following, {"accepted": False}, 60)
+    assert policy.available_candidates(following) == choices[:1]
+    jittered = deepcopy(following)
+    jittered["stations"][0]["x"] += .25
+    jittered["stations"][1]["y"] -= .25
+    assert policy.available_candidates(jittered) == choices[:1]
+    fork = policy.fork()
+    fork.reset()
+    assert fork.available_candidates(following) == choices
+    assert policy.available_candidates(following) == choices[:1]
+    changed = deepcopy(following)
+    changed["stock"]["tunnels"] += 1
+    assert policy.available_candidates(changed) == choices
+    policy.observe_transition(visible, refused, following, {"accepted": False}, 60)
+    assert policy.available_candidates({**visible, "tick": 240}) == choices
+    # Inference records the filtered distribution, so PPO need not recreate
+    # a hidden mutable cache to reproduce the behavior probability.
+    policy.observe_transition(visible, refused, following, {"accepted": False}, 60)
+    decision = policy.act(following)
+    assert decision.training["catalog"] == choices[:1]
+    assert decision.training["log_probability"] == pytest.approx(0.)
+
+
 def test_duration_aware_gae_has_consistent_terminal_and_bootstrap_targets():
     advantages, returns = advantage_targets([1, 2], [0, 0], terminal=False, bootstrap_value=4,
                                             gamma=.5, gae_lambda=1, durations=[2, 1])

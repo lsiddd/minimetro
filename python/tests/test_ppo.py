@@ -7,7 +7,8 @@ import torch
 
 from minimetro_agent.actions import action_features, catalog
 from minimetro_agent.model import ModelConfig, NeuralPolicy, ObjectPolicyValue, load_policy, model_payload
-from minimetro_agent.ppo import advantage_targets, clipped_policy_loss, fit_batch, sequence_scores, update_return_scale
+from minimetro_agent.ppo import (advantage_targets, clipped_policy_loss, exploration_entropy,
+                                 fit_batch, sequence_scores, update_return_scale)
 from minimetro_agent.training import TrainConfig
 
 
@@ -114,6 +115,25 @@ def test_catalog_multiplicity_does_not_dominate_family_probability():
     assert float(prior[1:].sum()) == pytest.approx(.5)
     legacy = ObjectPolicyValue(ModelConfig(width=8, architecture_version=2))
     assert float(legacy.exploration_prior(actions)[0]) == pytest.approx(1 / 101)
+
+
+def test_entropy_bonus_does_not_push_balanced_policy_into_largest_family():
+    model = ObjectPolicyValue(ModelConfig(width=8))
+    actions = [{"type": "wait"}] + [{"type": "set_line", "line": 0, "stops": [1, 2]}] * 100
+    prior = model.exploration_prior(actions)
+    scores = prior.log().detach().requires_grad_()
+    entropy, bonus = exploration_entropy(scores.softmax(0), prior, balanced=True)
+    # The previous entropy objective pushes probability away from wait solely
+    # because route edits have more encodings, despite equal family mass.
+    raw_gradient, = torch.autograd.grad(entropy, scores, retain_graph=True)
+    assert float(raw_gradient[0]) < -.5
+    bonus.backward()
+    torch.testing.assert_close(scores.grad, torch.zeros_like(scores), atol=1e-7, rtol=0)
+    assert float(bonus.detach()) == pytest.approx(0, abs=1e-6)
+    uniform = torch.full_like(prior, 1 / len(prior))
+    assert float(exploration_entropy(uniform, prior, balanced=True)[1]) < -.5
+    raw, legacy_bonus = exploration_entropy(uniform, prior, balanced=False)
+    torch.testing.assert_close(raw, legacy_bonus)
 
 
 def test_v3_features_distinguish_connecting_and_removing_service():
