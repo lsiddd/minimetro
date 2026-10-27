@@ -65,6 +65,8 @@ def training_arguments(command):
     command.add_argument("--search", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     command.add_argument("--compile-model", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS,
                          help="compile hybrid tensor kernels; incurs startup cost and uses extra memory")
+    command.add_argument("--lazy-inference", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS,
+                         help="score only the selected hierarchical plan group during collection")
     command.add_argument("--algorithm", choices=("hybrid", "ppo", "legacy"), default=argparse.SUPPRESS)
     command.add_argument("--validation-mode", choices=("both", "deterministic", "stochastic"), default=argparse.SUPPRESS)
     command.add_argument("--replay-source", dest="replay_sources", action="append", default=argparse.SUPPRESS,
@@ -95,6 +97,7 @@ def resolve_training_config(overrides, resume=None, continuous_default=False):
         if payload.get("schema_version") != 1 or not isinstance(payload.get("train_config"), dict):
             raise ValueError("unsupported training checkpoint")
         values.update({key: value for key, value in payload["train_config"].items() if key in values})
+        values["lazy_inference"] = payload["train_config"].get("lazy_inference", False)
         if "algorithm" not in payload["train_config"]:
             values["algorithm"] = "legacy"
     values.update(overrides)
@@ -134,6 +137,8 @@ def parser():
                           help="advance the city at 60 Hz while the agent plans asynchronously")
     evaluate.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=True,
                           help="match the deployed policy; disable to evaluate policy sampling")
+    evaluate.add_argument("--lazy-inference", action=argparse.BooleanOptionalAction, default=True,
+                          help="score only the selected hierarchical group; disable for the original sampling layout")
     compare = sub.add_parser("compare", help="paired seed bootstrap; insufficient evidence stays inconclusive")
     compare.add_argument("first")
     compare.add_argument("second")
@@ -155,6 +160,8 @@ def parser():
     serve.add_argument("--checkpoint")
     serve.add_argument("--agent", choices=("random", "heuristic", "policy", "planner"), default="planner")
     serve.add_argument("--threads", type=positive, default=1)
+    serve.add_argument("--lazy-inference", action=argparse.BooleanOptionalAction, default=True,
+                       help="score only the selected hierarchical group; disable for the original sampling layout")
     return root
 
 

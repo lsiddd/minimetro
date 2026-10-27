@@ -130,7 +130,7 @@ def prepare_background_belief(planner, background, epoch, observation, previous_
         planner.belief.diagnostics = {"approximate": True, "calibrated": False}
 
 
-def serve(*, socket_path, checkpoint=None, agent="planner", threads=1):
+def serve(*, socket_path, checkpoint=None, agent="planner", threads=1, lazy_inference=True):
     if agent in {"policy", "planner"}:
         import torch
         torch.set_num_threads(threads)
@@ -140,6 +140,8 @@ def serve(*, socket_path, checkpoint=None, agent="planner", threads=1):
         from .model import load_policy
         policy, metadata = load_policy(checkpoint)
         validated_value = continuation_value_valid(metadata.get("value_calibration", {}))
+    if hasattr(policy, "model") and hasattr(policy.model, "lazy_inference"):
+        policy.model.lazy_inference = lazy_inference
     planner = SampledPlanner(policy, config=PlannerConfig(use_value=validated_value)) if agent == "planner" else None
     background = None
     path = Path(socket_path)

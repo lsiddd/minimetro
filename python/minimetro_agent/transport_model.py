@@ -61,6 +61,7 @@ class TransportPolicyValue(ObjectPolicyValue):
         self.future_head = nn.Sequential(nn.Linear(2 * width + 1, width), nn.SiLU(), nn.Linear(width, width))
         self.goal_project = nn.Sequential(nn.Linear(SUMMARY_DIM, width), nn.SiLU(), nn.Linear(width, width))
         self.horizon_head = nn.Sequential(nn.Linear(2 * width, width), nn.SiLU(), nn.Linear(width, 6))
+        self.lazy_inference = True
         self._feature_caches = None
         self._collected_features = OrderedDict()
 

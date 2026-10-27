@@ -208,24 +208,35 @@ def test_prefix_workspace_reuses_intermediate_states_and_invalidates_weights(mon
     assert model._prefix_workspace is None
 
 
-def test_collected_features_are_reused_without_retaining_weight_dependent_tensors(monkeypatch):
+@pytest.mark.parametrize("lazy_inference", [False, True])
+def test_collected_features_are_reused_without_retaining_weight_dependent_tensors(monkeypatch, lazy_inference):
     model = network()
+    model.lazy_inference = lazy_inference
     observation = visible()
     decision = NeuralPolicy(model, retain_inputs=True).act(observation)
     prepare = model._plan_features
+    prepare_graph = model._graph_tensors
     calls = []
+    graph_calls = []
     def counted(*args):
         calls.append(1)
         return prepare(*args)
+    def counted_graph(*args):
+        graph_calls.append(1)
+        return prepare_graph(*args)
     monkeypatch.setattr(model, "_plan_features", counted)
+    monkeypatch.setattr(model, "_graph_tensors", counted_graph)
     with model.cached_features():
         model.reuse_collected_inputs()
         model(observation, decision.training["catalog"])
-        assert calls == []
+        # Lazy collection retains graph inputs; the complete PPO catalog is
+        # first prepared here and then remains reusable across weight updates.
+        expected = [1] if lazy_inference else []
+        assert calls == expected and graph_calls == []
         with torch.no_grad():
             model.command_project[0].weight.add_(.01)
         model(observation, decision.training["catalog"])
-        assert calls == []
+        assert calls == expected and graph_calls == []
     assert not model._collected_features
 
 

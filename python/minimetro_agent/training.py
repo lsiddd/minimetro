@@ -28,6 +28,9 @@ from .planner import PlannerConfig, SampledPlanner, continuation_value_valid
 from .ppo import fit_batch, teacher_sample_count
 from .runs import RunStore, atomic_json, atomic_jsonl, read_jsonl, utc_now
 
+EXECUTION_CONFIG_FIELDS = frozenset({"threads", "simulation_workers", "scenario_workers",
+                                     "compile_model", "lazy_inference"})
+
 
 @dataclass
 class TrainConfig:
@@ -45,6 +48,7 @@ class TrainConfig:
     graph_layers: int = 2
     threads: int = 1
     compile_model: bool = False
+    lazy_inference: bool = True
     workers: int = field(default_factory=lambda: 4 * default_worker_count())
     simulation_workers: int = field(default_factory=default_worker_count)
     scenario_workers: int = field(default_factory=default_worker_count)
@@ -391,10 +395,10 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         if payload.get("schema_version") != 1:
             raise ValueError("unsupported training checkpoint")
         old_config = payload["train_config"]
-        defaults = {**asdict(TrainConfig()), "algorithm": "legacy"}
+        defaults = {**asdict(TrainConfig()), "algorithm": "legacy", "lazy_inference": False}
         for key, value in asdict(config).items():
             previous = old_config.get(key, defaults[key])
-            if key in {"threads", "simulation_workers", "scenario_workers", "compile_model"} and previous != value:
+            if key in EXECUTION_CONFIG_FIELDS and previous != value:
                 execution_changes[key] = {"before": previous, "after": value}
             elif key not in {"episodes", "forever", "checkpoint_retention", "episode_retention"} and previous != value:
                 raise ValueError(f"resume config differs at {key}; preserve it or start a new run")
@@ -418,6 +422,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                            or model_config.graph_layers != config.graph_layers):
         raise ValueError("initial checkpoint must match model width and algorithm architecture")
     model = build_model(model_config)
+    if model_config.architecture_version == 4:
+        model.lazy_inference = config.lazy_inference
     if config.compile_model:
         if model_config.architecture_version != 4:
             raise ValueError("compiled numerics require the hybrid transport model")
@@ -471,6 +477,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
     store.manifest["execution"] = {
         "collection_episodes": config.workers, "simulation_workers": config.simulation_workers,
         "scenario_workers": config.scenario_workers, "torch_threads": config.threads,
+        "lazy_inference": bool(getattr(model, "lazy_inference", False)),
         "updates": "one learner after each frozen-policy collection batch",
         "algorithm": config.algorithm,
     }

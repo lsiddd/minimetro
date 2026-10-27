@@ -119,8 +119,20 @@ def test_resume_resolves_checkpoint_settings_before_cli_defaults(tmp_path):
     torch.save({"schema_version": 1, "train_config": asdict(original), "completed_episodes": 6},
                run / "checkpoint.pt")
     resolved = resolve_training_config({}, resume=run, continuous_default=True)
-    for field in ("seed", "workers", "width", "search", "decision_ticks", "validation_every"):
+    for field in ("seed", "workers", "width", "search", "decision_ticks", "validation_every",
+                  "lazy_inference"):
         assert getattr(resolved, field) == getattr(original, field)
+
+
+def test_old_checkpoints_keep_their_sampling_layout_unless_explicitly_overridden(tmp_path):
+    import torch
+    from minimetro_agent.cli import resolve_training_config
+    from minimetro_agent.training import TrainConfig
+    values = asdict(TrainConfig())
+    values.pop("lazy_inference")
+    torch.save({"schema_version": 1, "train_config": values}, tmp_path / "checkpoint.pt")
+    assert resolve_training_config({}, resume=tmp_path).lazy_inference is False
+    assert resolve_training_config({"lazy_inference": True}, resume=tmp_path).lazy_inference is True
 
 
 def test_continuous_start_and_explicit_finite_episode_count_are_distinct():

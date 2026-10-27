@@ -440,31 +440,45 @@ class NeuralPolicy:
         from contextlib import nullcontext
         retain = model.config.architecture_version == 4 and any(policy.retain_inputs for policy in policies)
         scope = model.cached_features() if retain else nullcontext()
+        lazy = model.config.architecture_version == 4 and getattr(model, "lazy_inference", False)
         with scope, torch.no_grad():
-            logits, values, next_hidden = model.forward_batch(observations, choices, hidden,
-                                                              contexts=[policy.context for policy in policies])
+            if lazy:
+                from .hierarchical import select_hierarchical
+                indices, log_probabilities, values, next_hidden = select_hierarchical(
+                    model, observations, choices, hidden, contexts=[policy.context for policy in policies],
+                    explorations=[policy.exploration for policy in policies],
+                    uniforms=[None if deterministic else float(policy.rng.random()) for policy in policies],
+                    deterministic=deterministic)
+                logits = [None] * len(policies)
+            else:
+                logits, values, next_hidden = model.forward_batch(observations, choices, hidden,
+                                                                 contexts=[policy.context for policy in policies])
             if retain:
                 retained = [i for i, policy in enumerate(policies) if policy.retain_inputs]
                 model.remember_inputs([observations[i] for i in retained], [choices[i] for i in retained])
         decisions = []
         for offset, (policy, actions, scores) in enumerate(zip(policies, choices, logits)):
-            probabilities = torch.softmax(scores, dim=0).cpu().numpy()
             policy.hidden = next_hidden[offset:offset + 1].detach()
-            prior = model.exploration_prior(actions).cpu().numpy()
-            mixture = (1 - policy.exploration) * probabilities + policy.exploration * prior
-            if deterministic and model.config.architecture_version == 4:
-                index = model.select_deterministic(actions, mixture)
-            elif deterministic and model.config.architecture_version == 3:
-                # Choose the modal family, then its modal edit. Comparing single
-                # candidates would always favor singleton wait over many routes.
-                masses = {}
-                for action, probability in zip(actions, mixture):
-                    masses[action["type"]] = masses.get(action["type"], 0.0) + probability
-                kind = max(masses, key=masses.get)
-                index = max((i for i, action in enumerate(actions) if action["type"] == kind),
-                            key=lambda i: mixture[i])
+            if lazy:
+                index, log_probability = indices[offset], log_probabilities[offset]
             else:
-                index = int(np.argmax(mixture)) if deterministic else int(policy.rng.choice(len(actions), p=mixture))
+                probabilities = torch.softmax(scores, dim=0).cpu().numpy()
+                prior = model.exploration_prior(actions).cpu().numpy()
+                mixture = (1 - policy.exploration) * probabilities + policy.exploration * prior
+                if deterministic and model.config.architecture_version == 4:
+                    index = model.select_deterministic(actions, mixture)
+                elif deterministic and model.config.architecture_version == 3:
+                    # Choose the modal family, then its modal edit. Comparing single
+                    # candidates would always favor singleton wait over many routes.
+                    masses = {}
+                    for action, probability in zip(actions, mixture):
+                        masses[action["type"]] = masses.get(action["type"], 0.0) + probability
+                    kind = max(masses, key=masses.get)
+                    index = max((i for i, action in enumerate(actions) if action["type"] == kind),
+                                key=lambda i: mixture[i])
+                else:
+                    index = int(np.argmax(mixture)) if deterministic else int(policy.rng.choice(len(actions), p=mixture))
+                log_probability = float(np.log(max(float(mixture[index]), 1e-12)))
             selected_plan = model.candidate_plan(actions[index])
             diagnostics = {"value": float(values[offset]) + model.potential(observations[offset]),
                            "catalog_size": len(actions)}
@@ -483,7 +497,7 @@ class NeuralPolicy:
                                        "hidden": hidden[offset:offset + 1].clone(),
                                        "context": list(policy.context),
                                        "exploration": policy.exploration,
-                                       "log_probability": float(np.log(max(float(mixture[index]), 1e-12))),
+                                       "log_probability": log_probability,
                                        "value": float(values[offset])}))
         return decisions
 

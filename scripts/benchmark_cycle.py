@@ -94,6 +94,7 @@ def main():
     parser.add_argument("--validation-episodes", type=int, default=2)
     parser.add_argument("--validation-mode", choices=("deterministic", "stochastic", "both"), default="both")
     parser.add_argument("--compile-model", action="store_true")
+    parser.add_argument("--lazy-inference", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
     if min(args.samples, args.episodes, args.environments, args.max_ticks, args.threads,
            args.simulation_workers, args.teacher_ticks, args.validation_episodes) < 1:
@@ -115,6 +116,8 @@ def main():
     initial_state = initial_payload["state"] if args.fixture else initial_payload["model_state"]
     model_config = initial_payload["model_config"]
     measurements = []
+    execution = ({"lazy_inference": args.lazy_inference}
+                 if "lazy_inference" in TrainConfig.__dataclass_fields__ else {})
     config = TrainConfig(algorithm="hybrid", episodes=args.episodes, seed=71,
                          width=model_config["width"], graph_layers=model_config["graph_layers"],
                          learning_rate=.0002, ppo_epochs=2, sequence_length=64, minibatch_size=128,
@@ -125,7 +128,8 @@ def main():
                          teacher_budget_ticks=args.teacher_ticks, teacher_candidates=4, teacher_particles=2,
                          reanalysis_roots=1,
                          validation_every=args.environments if args.validation_every is None else args.validation_every,
-                         validation_episodes=args.validation_episodes, validation_mode=args.validation_mode)
+                         validation_episodes=args.validation_episodes, validation_mode=args.validation_mode,
+                         **execution)
     if args.compile_model:
         config.compile_model = True
     for repeat in range(args.samples):
@@ -160,6 +164,8 @@ def main():
                    "trajectory_sha256": hashlib.sha256(json.dumps(trajectories, sort_keys=True).encode()).hexdigest(),
                    "model_state_sha256": model_state_sha256(checkpoint["model_state"]),
                    "teacher_ticks": sum(item.get("counterfactual_ticks", 0) for item in learning[::args.environments]),
+                   "collection_timing": {key: sum(item.get("collection_timing", {}).get(key, 0) for item in phases)
+                                         for key in ("policy_seconds", "teacher_seconds", "simulation_seconds", "record_seconds")},
                    "phases": {key: sum(item[key] for item in phases) for key in
                               ("collection_seconds", "learner_seconds", "reanalysis_seconds", "validation_seconds",
                                "replay_write_seconds", "checkpoint_seconds", "batch_seconds")}}

@@ -20,7 +20,8 @@ from .runs import RunStore, atomic_json, read_jsonl
 
 
 def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60,
-             max_ticks=36000, budget_ms=None, use_value=True, realtime=False, deterministic=True):
+             max_ticks=36000, budget_ms=None, use_value=True, realtime=False, deterministic=True,
+             lazy_inference=True):
     if realtime and budget_ms is None:
         budget_ms = 200
     policy = make_policy(agent, checkpoint=checkpoint)
@@ -29,6 +30,8 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
         from .model import load_policy
         policy, payload = load_policy(checkpoint)
         value_calibration = payload.get("value_calibration", value_calibration)
+    if hasattr(policy, "model") and hasattr(policy.model, "lazy_inference"):
+        policy.model.lazy_inference = lazy_inference
     planner_config = PlannerConfig(decision_ticks=decision_ticks,
                                     use_value=use_value and continuation_value_valid(value_calibration))
     if agent == "planner":
@@ -38,6 +41,7 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
               "budget_ms": budget_ms, "planner": asdict(planner_config) if agent == "planner" else None,
               "value_calibration": value_calibration,
               "deterministic": deterministic,
+              "lazy_inference": lazy_inference,
               "evaluation_mode": "realtime" if realtime else "headless_fixed_ticks"}
     if checkpoint:
         config["checkpoint_sha256"] = hashlib.sha256(Path(checkpoint).read_bytes()).hexdigest()
