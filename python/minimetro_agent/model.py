@@ -298,12 +298,31 @@ class ObjectPolicyValue(nn.Module):
         return logits, values, hidden
 
 
+def candidate_catalogs(policies, observations):
+    """Keep catalog order while independent policies use an optional shared pool."""
+    executor = getattr(policies[0], "candidate_executor", None)
+    if executor is None or any(getattr(policy, "candidate_executor", None) is not executor for policy in policies):
+        return [policy.available_candidates(observation) for policy, observation in zip(policies, observations)]
+    futures = [executor.submit(policy.available_candidates, observation)
+               for policy, observation in zip(policies, observations)]
+    choices, error = [], None
+    for future in futures:
+        try:
+            choices.append(future.result())
+        except BaseException as caught:
+            error = error or caught
+    if error is not None:
+        raise error
+    return choices
+
+
 class NeuralPolicy:
     name = "policy"
 
     def __init__(self, model, *, seed=0, exploration=0.0, retain_inputs=False):
         self.model = model
         self.retain_inputs = retain_inputs
+        self.candidate_executor = None
         self.rng = np.random.default_rng(seed)
         self.exploration = exploration
         self.hidden = model.initial_state()
@@ -435,7 +454,7 @@ class NeuralPolicy:
                                                deterministic=deterministic) if active else []
                 held.update(zip(active, fresh))
                 return [held[i] for i in range(len(policies))]
-        choices = [policy.available_candidates(observation) for policy, observation in zip(policies, observations)]
+        choices = candidate_catalogs(policies, observations)
         hidden = torch.cat([policy.hidden.detach() for policy in policies], dim=0)
         from contextlib import nullcontext
         retain = model.config.architecture_version == 4 and any(policy.retain_inputs for policy in policies)

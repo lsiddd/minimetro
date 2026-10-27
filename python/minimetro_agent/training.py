@@ -29,7 +29,7 @@ from .ppo import fit_batch, teacher_sample_count
 from .runs import RunStore, atomic_json, atomic_jsonl, read_jsonl, utc_now
 
 EXECUTION_CONFIG_FIELDS = frozenset({"threads", "simulation_workers", "scenario_workers",
-                                     "compile_model", "lazy_inference"})
+                                     "catalog_workers", "compile_model", "lazy_inference"})
 
 
 @dataclass
@@ -49,6 +49,7 @@ class TrainConfig:
     threads: int = 1
     compile_model: bool = False
     lazy_inference: bool = True
+    catalog_workers: int = 1
     workers: int = field(default_factory=lambda: 4 * default_worker_count())
     simulation_workers: int = field(default_factory=default_worker_count)
     scenario_workers: int = field(default_factory=default_worker_count)
@@ -84,7 +85,7 @@ class TrainConfig:
         if not self.forever and self.episodes < 1:
             raise ValueError("episodes must be positive for a finite training run")
         if min(self.workers, self.simulation_workers, self.scenario_workers,
-               self.threads, self.decision_ticks, self.max_ticks,
+               self.threads, self.catalog_workers, self.decision_ticks, self.max_ticks,
                self.checkpoint_retention, self.episode_retention) < 1:
             raise ValueError("worker, tick and retention budgets must be positive")
         if self.learning_rate <= 0 or min(self.warmup_episodes, self.validation_every) < 0:
@@ -297,7 +298,7 @@ def _calibration_episodes(model, config, seeds, stop_event, deterministic):
                 [NeuralPolicy(model, seed=seed) for seed in selected], seeds=selected,
                 decision_ticks=config.decision_ticks, max_ticks=config.max_ticks,
                 deterministic=deterministic, engine=engine, simulation_workers=config.simulation_workers,
-                retain_inputs=False)
+                retain_inputs=False, catalog_workers=config.catalog_workers)
             size = len(selected)
             yield from zip(metrics, traces)
     finally:
@@ -477,6 +478,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
     store.manifest["execution"] = {
         "collection_episodes": config.workers, "simulation_workers": config.simulation_workers,
         "scenario_workers": config.scenario_workers, "torch_threads": config.threads,
+        "catalog_workers": config.catalog_workers,
         "lazy_inference": bool(getattr(model, "lazy_inference", False)),
         "updates": "one learner after each frozen-policy collection batch",
         "algorithm": config.algorithm,
@@ -657,7 +659,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             metrics, traces, engine = play_batch(
                 policies, seeds=seeds, decision_ticks=config.decision_ticks, max_ticks=config.max_ticks,
                 store=store, episodes=episode_ids, callbacks=[teacher_callback(episode) for episode in episode_ids],
-                engine=engine, simulation_workers=config.simulation_workers)
+                engine=engine, simulation_workers=config.simulation_workers, catalog_workers=config.catalog_workers)
             timing["collection_seconds"] = time.perf_counter() - phase_started
             engine_size = len(policies)
             for teacher, trace in zip(active_teachers, traces):

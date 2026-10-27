@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import time
 import math
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 from .contracts import SCHEMA_VERSION, plan
 from .native import NativeBatch
@@ -180,7 +182,7 @@ def _play_episode(policy, *, seed, decision_ticks=60, max_ticks=36000, store=Non
 
 def play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=None,
                episodes=None, callbacks=None, engine=None, simulation_workers=None, deterministic=False,
-               retain_inputs=True):
+               retain_inputs=True, catalog_workers=1):
     from .native import ParallelBatch
     count = len(policies)
     if count < 1 or len(seeds) != count or (episodes is not None and len(episodes) != count) \
@@ -188,17 +190,37 @@ def play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=Non
         raise ValueError("provide one seed, episode and callback per policy")
     if decision_ticks < 1 or max_ticks < 1:
         raise ValueError("episode tick budgets must be positive")
+    if type(catalog_workers) is not int or catalog_workers < 1:
+        raise ValueError("catalog workers must be a positive integer")
     created = engine is None
     if created:
         engine = ParallelBatch(seeds, workers=simulation_workers)
     try:
-        return _play_batch(policies, seeds=seeds, decision_ticks=decision_ticks, max_ticks=max_ticks,
-                           store=store, episodes=episodes, callbacks=callbacks, engine=engine,
-                           initial_observations=engine.observe() if created else None,
-                           deterministic=deterministic, retain_inputs=retain_inputs)
+        with _catalog_workers(policies, catalog_workers):
+            return _play_batch(policies, seeds=seeds, decision_ticks=decision_ticks, max_ticks=max_ticks,
+                               store=store, episodes=episodes, callbacks=callbacks, engine=engine,
+                               initial_observations=engine.observe() if created else None,
+                               deterministic=deterministic, retain_inputs=retain_inputs)
     except BaseException:
         engine.close()
         raise
+
+
+@contextmanager
+def _catalog_workers(policies, count):
+    supported = [policy for policy in policies if hasattr(policy, "candidate_executor")]
+    if count == 1 or len(supported) < 2:
+        yield
+        return
+    previous = [policy.candidate_executor for policy in supported]
+    with ThreadPoolExecutor(max_workers=min(count, len(supported)), thread_name_prefix="plan-catalog") as executor:
+        for policy in supported:
+            policy.candidate_executor = executor
+        try:
+            yield
+        finally:
+            for policy, value in zip(supported, previous):
+                policy.candidate_executor = value
 
 
 def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=None,

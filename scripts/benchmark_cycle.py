@@ -86,6 +86,7 @@ def main():
     parser.add_argument("--max-ticks", type=int, default=7200)
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--simulation-workers", type=int, default=4)
+    parser.add_argument("--catalog-workers", type=int, default=1)
     parser.add_argument("--scenario-workers", type=int,
                         help="Teacher scenario owners; defaults to --simulation-workers")
     parser.add_argument("--teacher-ticks", type=int, default=18000)
@@ -99,6 +100,8 @@ def main():
     if min(args.samples, args.episodes, args.environments, args.max_ticks, args.threads,
            args.simulation_workers, args.teacher_ticks, args.validation_episodes) < 1:
         parser.error("budgets must be positive")
+    if args.catalog_workers < 1:
+        parser.error("catalog workers must be positive")
     if args.validation_every is not None and args.validation_every < 0:
         parser.error("--validation-every must be nonnegative")
     if args.scenario_workers is not None and args.scenario_workers < 1:
@@ -116,8 +119,11 @@ def main():
     initial_state = initial_payload["state"] if args.fixture else initial_payload["model_state"]
     model_config = initial_payload["model_config"]
     measurements = []
-    execution = ({"lazy_inference": args.lazy_inference}
-                 if "lazy_inference" in TrainConfig.__dataclass_fields__ else {})
+    execution = {name: value for name, value in (("catalog_workers", args.catalog_workers),
+                                                ("lazy_inference", args.lazy_inference))
+                 if name in TrainConfig.__dataclass_fields__}
+    if "catalog_workers" not in execution and args.catalog_workers != 1:
+        parser.error("this preserved package does not support parallel catalogs")
     config = TrainConfig(algorithm="hybrid", episodes=args.episodes, seed=71,
                          width=model_config["width"], graph_layers=model_config["graph_layers"],
                          learning_rate=.0002, ppo_epochs=2, sequence_length=64, minibatch_size=128,

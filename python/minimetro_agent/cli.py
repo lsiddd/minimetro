@@ -50,7 +50,7 @@ def training_arguments(command):
                        ("learning-rate", float), ("warmup-episodes", int), ("search-every", positive),
                        ("teacher-limit", positive), ("width", positive), ("threads", positive),
                        ("workers", worker_count), ("simulation-workers", worker_count),
-                       ("scenario-workers", worker_count), ("validation-every", int),
+                       ("scenario-workers", worker_count), ("catalog-workers", worker_count), ("validation-every", int),
                        ("checkpoint-retention", positive), ("episode-retention", positive),
                        ("ppo-epochs", positive), ("sequence-length", positive), ("minibatch-size", positive),
                        ("burn-in", int), ("gamma", float), ("gae-lambda", float),
@@ -84,6 +84,7 @@ def resolve_training_config(overrides, resume=None, continuous_default=False):
         from .native import default_worker_count
         values.update(algorithm="hybrid", width=128, graph_layers=4, learning_rate=.0002,
                       threads=min(2, default_worker_count()),
+                      catalog_workers=default_worker_count(),
                       ppo_epochs=2, sequence_length=64, burn_in=16, search=True,
                       search_every=32, teacher_limit=2, warmup_episodes=16,
                       teacher_budget_ticks=45000,
