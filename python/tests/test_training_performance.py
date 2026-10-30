@@ -57,6 +57,26 @@ def test_plan_row_gathers_preserve_joint_scores_memory_and_parameter_gradients(m
     assert torch.equal(initial_rng, torch.get_rng_state())
 
 
+@pytest.mark.parametrize("segments", [0, 4, 400])
+def test_shared_route_projection_preserves_values_and_node_parameter_gradients(segments):
+    optimized = network()
+    reference = deepcopy(optimized)
+    nodes = torch.randn(31, optimized.config.width, requires_grad=True)
+    previous_nodes = nodes.detach().clone().requires_grad_()
+    starts = torch.randint(0, len(nodes), (segments,))
+    ends = torch.randint(0, len(nodes), (segments,))
+    positions = torch.randn(segments, 2)
+    actual = optimized._route_embeddings(nodes, starts, ends, positions)
+    expected = reference.route_segments(torch.cat((previous_nodes[starts], previous_nodes[ends], positions), 1))
+    weights = torch.randn_like(actual) / max(1, segments)
+    (actual * weights).sum().backward()
+    (expected * weights).sum().backward()
+    torch.testing.assert_close(actual, expected, rtol=2e-5, atol=2e-6)
+    torch.testing.assert_close(nodes.grad, previous_nodes.grad, rtol=3e-4, atol=2e-5)
+    for parameter, previous in zip(optimized.route_segments.parameters(), reference.route_segments.parameters()):
+        torch.testing.assert_close(parameter.grad, previous.grad, rtol=3e-4, atol=2e-5)
+
+
 def test_grouped_log_softmax_matches_independent_distributions_and_gradients():
     groups = torch.tensor([2, 0, 2, 1, 0, 2])
     values = torch.tensor([1000., -1000., 999., 0., -1001., 1000.], requires_grad=True)

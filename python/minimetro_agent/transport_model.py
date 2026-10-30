@@ -315,6 +315,20 @@ class TransportPolicyValue(ObjectPolicyValue):
         result["segment_positions"] = result["segment_positions"].reshape(-1, 2)
         return result
 
+    def _route_embeddings(self, nodes, starts, ends, positions):
+        if len(starts) <= 2 * len(nodes):
+            return self.route_segments(torch.cat((nodes.index_select(0, starts),
+                                                   nodes.index_select(0, ends), positions), 1))
+        # Many candidate routes reuse the same station nodes. Project each node
+        # once, rather than repeating the large linear transform for every leg.
+        # Keep the existing parameters/checkpoint names and the final SiLU.
+        linear = self.route_segments[0]
+        width = self.config.width
+        first = F.linear(nodes, linear.weight[:, :width])
+        second = F.linear(nodes, linear.weight[:, width:2 * width])
+        geometry = F.linear(positions, linear.weight[:, 2 * width:], linear.bias)
+        return self.route_segments[1](first.index_select(0, starts) + second.index_select(0, ends) + geometry)
+
     def plan_embeddings(self, observations, action_lists, encoded):
         nodes, identities, _ = encoded
         width = self.config.width
@@ -341,9 +355,8 @@ class TransportPolicyValue(ObjectPolicyValue):
             0, source_index, nodes.index_select(0, data["command_sources"]))
         local = local / torch.bincount(source_index, minlength=command_offset).unsqueeze(1)
         if data["segment_commands"].numel():
-            segments = self.route_segments(torch.cat((nodes.index_select(0, data["segment_starts"]),
-                                                       nodes.index_select(0, data["segment_ends"]),
-                                                       data["segment_positions"].reshape(-1, 2)), 1))
+            segments = self._route_embeddings(nodes, data["segment_starts"], data["segment_ends"],
+                                              data["segment_positions"].reshape(-1, 2))
             indices = data["segment_commands"]
             summed = local.new_zeros(local.shape).index_add(0, indices, segments)
             sizes = torch.bincount(indices, minlength=command_offset).unsqueeze(1).clamp_min(1)
