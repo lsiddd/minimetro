@@ -159,6 +159,11 @@ def parser():
                           help="match the deployed policy; disable to evaluate policy sampling")
     evaluate.add_argument("--lazy-inference", action=argparse.BooleanOptionalAction, default=True,
                           help="score only the selected hierarchical group; disable for the original sampling layout")
+    evaluate.add_argument("--planner-mode", choices=("sampled", "one-option"), default="sampled",
+                          help="opt-in complete-option public-belief evaluation; legacy planner remains the default")
+    evaluate.add_argument("--one-option-candidates", type=positive, default=4)
+    evaluate.add_argument("--one-option-particles", type=positive, default=2)
+    evaluate.add_argument("--one-option-workers", type=positive, default=1)
     compare = sub.add_parser("compare", help="paired seed bootstrap; insufficient evidence stays inconclusive")
     compare.add_argument("first")
     compare.add_argument("second")

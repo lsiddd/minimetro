@@ -21,7 +21,18 @@ from .runs import RunStore, atomic_json, read_jsonl
 
 def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60,
              max_ticks=36000, budget_ms=None, use_value=True, realtime=False, deterministic=True,
-             lazy_inference=True):
+             lazy_inference=True, planner_mode="sampled", one_option_candidates=4,
+             one_option_particles=2, one_option_workers=1):
+    if planner_mode not in {"sampled", "one-option"}:
+        raise ValueError("unknown evaluation planner mode")
+    if planner_mode == "one-option" and (agent != "planner" or realtime):
+        raise ValueError("one-option mode requires the planner agent in headless evaluation")
+    one_option_config = None
+    if planner_mode == "one-option":
+        from .one_option import OneOptionConfig
+        one_option_config = OneOptionConfig(candidates=one_option_candidates, particles=one_option_particles,
+                                             decision_ticks=decision_ticks, use_value=use_value,
+                                             workers=one_option_workers)
     if realtime and budget_ms is None:
         budget_ms = 200
     policy = make_policy(agent, checkpoint=checkpoint)
@@ -38,7 +49,13 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
     planner_config = PlannerConfig(decision_ticks=decision_ticks,
                                     use_value=use_value and continuation_value_valid(value_calibration))
     if agent == "planner":
-        policy = SampledPlanner(policy, config=planner_config, budget_ms=budget_ms)
+        if planner_mode == "one-option":
+            from .one_option import OneOptionPlanner
+            planner_config = one_option_config
+            policy = OneOptionPlanner(policy, config=planner_config, calibration=value_calibration,
+                                      budget_ms=budget_ms)
+        else:
+            policy = SampledPlanner(policy, config=planner_config, budget_ms=budget_ms)
     config = {"agent": agent, "seeds": list(seeds), "checkpoint": str(Path(checkpoint).resolve()) if checkpoint else None,
               "decision_ticks": decision_ticks, "max_ticks": max_ticks,
               "budget_ms": budget_ms, "planner": asdict(planner_config) if agent == "planner" else None,
@@ -46,6 +63,8 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
               "deterministic": deterministic,
               "lazy_inference": effective_lazy,
               "evaluation_mode": "realtime" if realtime else "headless_fixed_ticks"}
+    if planner_mode == "one-option":
+        config["planner_mode"] = planner_mode
     if checkpoint:
         config["checkpoint_sha256"] = hashlib.sha256(Path(checkpoint).read_bytes()).hexdigest()
     store = RunStore(directory, kind="evaluate", config=config)
@@ -60,9 +79,12 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
         extra["budget_ms"] = budget_ms if budget_ms is not None else 200
     try:
         for episode, seed in enumerate(seeds):
-            inner = getattr(policy, "policy", policy)
-            if hasattr(inner, "reseed"):
-                inner.reseed(seed ^ 0x5A17)
+            if planner_mode == "one-option":
+                policy.reseed(seed ^ 0x5A17)
+            else:
+                inner = getattr(policy, "policy", policy)
+                if hasattr(inner, "reseed"):
+                    inner.reseed(seed ^ 0x5A17)
             metrics, _ = episode_runner(policy, seed=seed, decision_ticks=decision_ticks,
                                         max_ticks=max_ticks, store=store, episode=episode,
                                         deterministic=deterministic, **extra)
