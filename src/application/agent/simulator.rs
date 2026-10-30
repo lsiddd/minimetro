@@ -1,7 +1,7 @@
 //! Exact fixed-step controller for collectors and evaluation, without devices or sleeps.
 use super::{
     checkpoint::Snapshot,
-    observation::{PublicObservation, observe_world},
+    observation::{ObservationTunnels, PublicObservation, observe_world_cached},
 };
 use crate::{
     application::session::SessionAction,
@@ -51,6 +51,7 @@ pub struct StepResult {
 pub struct Simulator {
     pub(crate) app: App,
     pub(crate) tick: u64,
+    observation_cache: ObservationTunnels,
 }
 impl Simulator {
     pub fn new(seed: u64) -> Self {
@@ -69,10 +70,14 @@ impl Simulator {
         app.update();
         commands::sync_object_ids(app.world_mut());
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
-        Self { app, tick: 0 }
+        Self {
+            app,
+            tick: 0,
+            observation_cache: ObservationTunnels::default(),
+        }
     }
     pub fn observe(&mut self) -> PublicObservation {
-        observe_world(self.app.world_mut(), self.tick)
+        observe_world_cached(self.app.world_mut(), self.tick, &mut self.observation_cache)
     }
     /// Commands execute synchronously at the boundary before the next fixed tick.
     pub fn apply_plan(&mut self, plan: &ActionPlan) -> CommandOutcome {
