@@ -59,6 +59,7 @@ pub fn public_plan_costs(
         };
     }
     let terrain = observation.map.terrain();
+    let tunnel_query = crate::game::terrain::TunnelQuery::new(&terrain);
     // Share the game's centerline geometry and river intersection code. Full
     // lane layouts per proposal exceed the live decision budget. These public
     // estimates deliberately omit lane offsets/old rails and are never masks.
@@ -80,7 +81,7 @@ pub fn public_plan_costs(
                         counted.insert(key)
                             && *crossings.entry(key).or_insert_with(|| {
                                 let path = TrackPath::between(positions[from], positions[to]);
-                                terrain.needs_tunnel(&path)
+                                tunnel_query.needs_tunnel(&path)
                             })
                     })
                     .count()

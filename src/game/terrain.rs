@@ -1,4 +1,5 @@
 //! River geometry and tunnel allocation use the exact same rendered track paths.
+mod intersections;
 use crate::game::{
     geometry::TrackPath,
     network::{Line, Network},
@@ -6,6 +7,7 @@ use crate::game::{
     stations::Station,
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
+pub(crate) use intersections::TunnelQuery;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -233,7 +235,7 @@ pub struct TunnelKey {
     pub b: Entity,
 }
 impl TunnelKey {
-    fn new(line: usize, a: Entity, b: Entity) -> Self {
+    pub(crate) fn new(line: usize, a: Entity, b: Entity) -> Self {
         if a.to_bits() < b.to_bits() {
             Self { line, a, b }
         } else {
@@ -269,8 +271,9 @@ pub fn crossing_paths(
     }
     let mut result = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let query = TunnelQuery::new(terrain);
     let mut add = |line, from: Entity, to: Entity, path: TrackPath| {
-        if !terrain.needs_tunnel(&path) {
+        if !query.needs_tunnel(&path) {
             return;
         }
         let mut geometry = path
