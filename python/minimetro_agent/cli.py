@@ -144,6 +144,9 @@ def parser():
     compare.add_argument("first")
     compare.add_argument("second")
     compare.add_argument("--output")
+    compare.add_argument("--objective", choices=("score_until_terminal", "score_at_horizon"),
+                         default="score_until_terminal",
+                         help="choose lifetime score or an explicit common evaluation horizon")
     replay = sub.add_parser("replay", help="open a recorded episode in the Bevy game")
     replay.add_argument("episode")
     replay.add_argument("--debug", action="store_true")
