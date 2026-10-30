@@ -101,7 +101,7 @@ class TransportPolicyValue(ObjectPolicyValue):
             yield
             return
         self._feature_caches = {name: OrderedDict() for name in (
-            "graphs", "plans", "graph_batches", "hierarchies", "operands", "history_keys")}
+            "graphs", "plans", "graph_batches", "hierarchies", "operands", "history_keys", "catalog_groups")}
         try:
             yield
         finally:
@@ -120,7 +120,7 @@ class TransportPolicyValue(ObjectPolicyValue):
         # ids while a cached feature is still eligible for reuse.
         cache[key] = (inputs, value)
         if len(cache) > {"graphs": 2048, "plans": 4096, "graph_batches": 8, "hierarchies": 1024,
-                         "operands": 4096, "history_keys": 2048}[kind]:
+                         "operands": 4096, "history_keys": 2048, "catalog_groups": 1024}[kind]:
             cache.popitem(last=False)
         return value
 
@@ -483,6 +483,110 @@ class TransportPolicyValue(ObjectPolicyValue):
         local_log = grouped_log_softmax(raw, candidate_objects, len(representatives))
         scores = local_log + (object_log + family_log[object_families])[candidate_objects]
         return list(scores.split(sizes)), self.value_head(hidden).squeeze(-1) * self.return_scale
+
+    def selected_log_probabilities(self, observations, action_lists, selected_indices, encoded, hidden, *,
+                                   explorations=None):
+        """Differentiate exact selected hierarchical probabilities on the actual support.
+
+        ``hidden`` is the post-GRU decision memory, as in ``score_batch``. The
+        full immutable recorded catalogs determine every family/object/prior
+        denominator. Only the selected (family, object) group's plan embeddings
+        are computed. This is not singleton normalization or a Q-value shortcut.
+
+        The returned ``log_probability`` includes the same global epsilon/prior
+        mixture and 1e-12 floor as the current PPO likelihood. Unfloored policy
+        factors and every parent's mass are also returned with gradients, plus
+        all conditional probabilities only within each selected group. No
+        value head, recurrent update, sampler, or learned-tensor cache is used.
+        """
+        if self.config.architecture_version not in {4, 5} or self.config.actor_distribution != "hierarchical":
+            raise ValueError("selected-group probabilities require hierarchical architecture v4 or v5")
+        count = len(observations)
+        selected = selected_indices.tolist() if isinstance(selected_indices, torch.Tensor) else list(selected_indices)
+        if not count or len(action_lists) != count or len(selected) != count:
+            raise ValueError("one actual catalog and selected index are required per observation")
+        if any(type(index) is not int or not 0 <= index < len(actions)
+               for index, actions in zip(selected, action_lists)):
+            raise ValueError("selected indices must identify actions in their full actual catalogs")
+        nodes, identities, pooled = encoded
+        if len(identities) != count or pooled.shape[0] != count or hidden.shape != (count, self.config.width):
+            raise ValueError("encoded graphs and post-GRU hidden states must match the observation batch")
+        epsilon = hidden.new_zeros(count) if explorations is None else torch.as_tensor(
+            explorations, dtype=hidden.dtype, device=hidden.device)
+        if epsilon.shape != (count,) or not torch.isfinite(epsilon).all() or ((epsilon < 0) | (epsilon > 1)).any():
+            raise ValueError("one finite exploration probability in [0, 1] is required per observation")
+
+        hierarchy = self._prepared("hierarchies", tuple(action_lists), lambda: self._hierarchy(action_lists))
+        family_graphs, family_indices, object_families, candidate_objects, representatives = (
+            value.to(nodes.device) for value in hierarchy[:-1])
+        sizes = hierarchy[-1]
+        offsets, offset = [], 0
+        for size in sizes:
+            offsets.append(offset)
+            offset += size
+        object_graphs = family_graphs[object_families]
+        object_keys = tuple(object_key(action_lists[graph][representative - offsets[graph]])
+                            for graph, representative in zip(object_graphs.tolist(), representatives.tolist()))
+        object_nodes = torch.tensor([identity.get(key, identity[("global", 0)])
+                                     for identity, key in zip((identities[graph] for graph in object_graphs.tolist()),
+                                                              object_keys)], device=nodes.device, dtype=torch.long)
+        family_scores = self.family_head(hidden)
+        object_scores = self.object_head(torch.cat((hidden[object_graphs], nodes[object_nodes]), 1)).squeeze(-1)
+        family_log = grouped_log_softmax(family_scores[family_graphs, family_indices], family_graphs, count)
+        object_log = grouped_log_softmax(object_scores, object_families, len(family_indices))
+        group_log = object_log + family_log[object_families]
+
+        def catalog_groups():
+            # Stable sublist identities let existing CPU plan-feature caches be
+            # reused across epochs; these contain only input references/indices.
+            indices = [[] for _ in range(len(representatives))]
+            for graph, (start, size) in enumerate(zip(offsets, sizes)):
+                for index, group in enumerate(hierarchy[3][start:start + size].tolist()):
+                    indices[group].append(index)
+            actions = [[action_lists[graph][index] for index in indices[group]]
+                       for group, graph in enumerate(object_graphs.tolist())]
+            return indices, actions
+
+        grouped_indices, grouped_actions = self._prepared("catalog_groups", tuple(action_lists), catalog_groups)
+        flat_selected = torch.tensor([start + index for start, index in zip(offsets, selected)],
+                                     device=nodes.device, dtype=torch.long)
+        selected_groups = candidate_objects[flat_selected]
+        local_actions = [grouped_actions[group] for group in selected_groups.tolist()]
+        local_indices = [grouped_indices[group].index(index) for group, index in zip(selected_groups.tolist(), selected)]
+        embeddings, graph_ids, _ = self.plan_embeddings(observations, local_actions, encoded)
+        raw = self.action_head(torch.cat((hidden[graph_ids], embeddings), 1)).squeeze(-1)
+        local_log = grouped_log_softmax(raw, graph_ids, count)
+        local_sizes = [len(actions) for actions in local_actions]
+        conditional_logs = tuple(local_log.split(local_sizes))
+        conditional_log = torch.stack([values[index] for values, index in zip(conditional_logs, local_indices)])
+        selected_families = object_families[selected_groups]
+        parent_log = group_log[selected_groups]
+        policy_log = parent_log + conditional_log
+
+        family_counts = torch.bincount(family_graphs, minlength=count)
+        object_counts = torch.bincount(object_families, minlength=len(family_indices))
+        group_sizes = torch.bincount(candidate_objects, minlength=len(representatives))
+        parent_denominators = family_counts[object_graphs] * object_counts[object_families]
+        group_prior = parent_denominators.to(hidden.dtype).reciprocal()
+        prior = (parent_denominators[selected_groups] * group_sizes[selected_groups]).to(hidden.dtype).reciprocal()
+        mixture = (1 - epsilon) * policy_log.exp() + epsilon * prior
+        return {"log_probability": mixture.clamp_min(1e-12).log(),
+                "policy_log_probability": policy_log,
+                "family_log_probability": family_log[selected_families],
+                "object_log_probability": object_log[selected_groups],
+                "parent_log_probability": parent_log,
+                "conditional_log_probability": conditional_log,
+                "log_prior": prior.log(),
+                "group_policy_log_probabilities": group_log,
+                "group_log_priors": group_prior.log(),
+                "group_graph_indices": object_graphs,
+                "group_family_indices": family_indices[object_families],
+                "group_object_keys": object_keys,
+                "group_sizes": group_sizes,
+                "selected_group_indices": selected_groups,
+                "conditional_log_probabilities": conditional_logs,
+                "selected_local_indices": torch.tensor(local_indices, device=nodes.device, dtype=torch.long),
+                "selected_candidate_indices": tuple(tuple(grouped_indices[group]) for group in selected_groups.tolist())}
 
     @staticmethod
     def _hierarchy(action_lists):
