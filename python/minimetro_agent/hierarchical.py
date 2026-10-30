@@ -41,6 +41,8 @@ def select_hierarchical(model, observations, action_lists, hidden, *, contexts,
     Grouping the same uniform by family/object changes its flat-catalog mapping,
     so stochastic trajectories differ despite the identical joint distribution.
     """
+    if getattr(model.config, "actor_distribution", "hierarchical") != "hierarchical":
+        raise ValueError("joint actor_distribution requires full-catalog inference, not lazy hierarchical sampling")
     encoded = model.encode_batch(observations, contexts=contexts)
     hidden = model.memory(encoded[2], hidden)
     nodes, identities, _ = encoded

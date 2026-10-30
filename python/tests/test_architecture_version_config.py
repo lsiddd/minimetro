@@ -55,6 +55,7 @@ class FixtureModelConfig:
     graph_layers: int = 0
     architecture_version: int = 4
     shaping_coefficient: float = 0.0
+    actor_distribution: str = "hierarchical"
 
     @classmethod
     def from_checkpoint(cls, value):

@@ -31,7 +31,8 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
         policy, payload = load_policy(checkpoint)
         value_calibration = payload.get("value_calibration", value_calibration)
     if hasattr(policy, "model") and hasattr(policy.model, "lazy_inference") \
-            and policy.model.config.architecture_version != 6:
+            and policy.model.config.architecture_version != 6 \
+            and getattr(policy.model.config, "actor_distribution", "hierarchical") == "hierarchical":
         policy.model.lazy_inference = lazy_inference
     effective_lazy = bool(getattr(getattr(policy, "model", None), "lazy_inference", lazy_inference))
     planner_config = PlannerConfig(decision_ticks=decision_ticks,

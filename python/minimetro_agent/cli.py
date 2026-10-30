@@ -77,6 +77,8 @@ def training_arguments(command):
     command.add_argument("--algorithm", choices=("hybrid", "ppo", "legacy", "pqn"), default=argparse.SUPPRESS)
     command.add_argument("--architecture-version", type=int, choices=(2, 3, 4, 5, 6), default=argparse.SUPPRESS,
                          help="explicit model architecture; v5 is hybrid without search/auxiliary updates; v6 is PQN only")
+    command.add_argument("--actor-distribution", choices=("hierarchical", "joint"), default=argparse.SUPPRESS,
+                         help="v4/v5 actor normalization; joint requires --no-lazy-inference and scores every plan")
     command.add_argument("--validation-mode", choices=("both", "deterministic", "stochastic"), default=argparse.SUPPRESS)
     command.add_argument("--replay-source", dest="replay_sources", action="append", default=argparse.SUPPRESS,
                          help="import public historical trajectories for auxiliary learning only")

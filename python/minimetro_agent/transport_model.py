@@ -67,7 +67,7 @@ class TransportPolicyValue(ObjectPolicyValue):
             # nodes would make reversed transfers indistinguishable.
             self.operand_project = nn.Sequential(nn.Linear(4 * width + 4, width), nn.SiLU())
             self.previous_action_project = nn.Sequential(nn.Linear(width, width), nn.Tanh())
-        self.lazy_inference = True
+        self.lazy_inference = config.actor_distribution == "hierarchical"
         self._feature_caches = None
         self._collected_features = OrderedDict()
 
@@ -469,6 +469,15 @@ class TransportPolicyValue(ObjectPolicyValue):
         sizes = hierarchy[-1]
         # The object head is identical for every candidate targeting that object.
         object_scores = self.object_head(torch.cat((hidden[graph_ids[representatives]], objects[representatives]), 1)).squeeze(-1)
+        if self.config.actor_distribution == "joint":
+            # A single normalization lets plan quality change object/family
+            # marginals. Keep the same heads and typed proposal prior so this
+            # opt-in changes the factorization, not inputs or network capacity.
+            priors = torch.cat([self.exploration_prior(actions) for actions in action_lists])
+            family_energy = family_scores[family_graphs, family_indices][object_families]
+            energy = raw + (object_scores + family_energy)[candidate_objects] + priors.log()
+            scores = grouped_log_softmax(energy, graph_ids, len(action_lists))
+            return list(scores.split(sizes)), self.value_head(hidden).squeeze(-1) * self.return_scale
         family_log = grouped_log_softmax(family_scores[family_graphs, family_indices], family_graphs, len(action_lists))
         object_log = grouped_log_softmax(object_scores, object_families, len(family_indices))
         local_log = grouped_log_softmax(raw, candidate_objects, len(representatives))

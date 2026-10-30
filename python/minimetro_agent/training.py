@@ -60,6 +60,7 @@ class TrainConfig:
     episode_retention: int = 100
     algorithm: str = "ppo"
     architecture_version: int | None = None
+    actor_distribution: str = "hierarchical"
     q_lambda: float = 0.95
     q_trace: str = "peng"
     q_epochs: int = 4
@@ -111,6 +112,13 @@ class TrainConfig:
         if self.architecture_version is not None and (
                 type(self.architecture_version) is not int or self.architecture_version not in supported[self.algorithm]):
             raise ValueError(f"architecture_version={self.architecture_version!r} is not supported by {self.algorithm}")
+        if self.actor_distribution not in ("hierarchical", "joint"):
+            raise ValueError("actor_distribution must be hierarchical or joint")
+        if self.actor_distribution == "joint":
+            if self.resolved_architecture_version not in {4, 5}:
+                raise ValueError("joint actor_distribution requires architecture_version=4 or 5")
+            if self.lazy_inference:
+                raise ValueError("joint actor_distribution requires lazy_inference=False; score the full catalog")
         if self.resolved_architecture_version == 5 and (self.auxiliary_updates != 0 or self.search):
             raise ValueError("architecture_version=5 requires auxiliary_updates=0 and search=False")
         if self.algorithm == "pqn" and (self.gamma != 1.0 or self.shaping_coefficient != 0.0
@@ -497,12 +505,15 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
     model_config = (ModelConfig.from_checkpoint(payload.get("model_config", {}))
                     if payload else ModelConfig(width=config.width, graph_layers=config.graph_layers,
                                                 architecture_version=architecture,
-                                                shaping_coefficient=config.shaping_coefficient))
+                                                shaping_coefficient=config.shaping_coefficient,
+                                                actor_distribution=config.actor_distribution))
     if model_config.architecture_version != architecture:
         raise ValueError("checkpoint model architecture_version differs from training config; "
                          "changing architecture requires a new run with matching initialization")
     if model_config.shaping_coefficient != config.shaping_coefficient:
         raise ValueError("checkpoint model shaping_coefficient differs from training config")
+    if model_config.actor_distribution != config.actor_distribution:
+        raise ValueError("checkpoint model actor_distribution differs from training config")
     if initialization and (model_config.width != config.width
                            or model_config.architecture_version != architecture
                            or model_config.graph_layers != config.graph_layers):

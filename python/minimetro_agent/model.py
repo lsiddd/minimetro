@@ -121,6 +121,7 @@ class ModelConfig:
     graph_layers: int = 2
     architecture_version: int = 3
     shaping_coefficient: float = 1.0
+    actor_distribution: str = "hierarchical"
 
     def __post_init__(self):
         if self.width < 1 or self.graph_layers < 0:
@@ -131,6 +132,10 @@ class ModelConfig:
             raise ValueError("shaping coefficient must be finite and non-negative")
         if self.architecture_version == 6 and self.shaping_coefficient != 0:
             raise ValueError("architecture 6 Q-learning requires shaping_coefficient=0")
+        if self.actor_distribution not in ("hierarchical", "joint"):
+            raise ValueError("actor_distribution must be hierarchical or joint")
+        if self.actor_distribution == "joint" and self.architecture_version not in {4, 5}:
+            raise ValueError("joint actor_distribution requires architecture_version=4 or 5")
 
     @classmethod
     def from_checkpoint(cls, value):
@@ -498,6 +503,8 @@ class NeuralPolicy:
         retain = model.config.architecture_version >= 4 and any(policy.retain_inputs for policy in policies)
         scope = model.cached_features() if retain else nullcontext()
         lazy = model.config.architecture_version >= 4 and getattr(model, "lazy_inference", False)
+        if lazy and getattr(model.config, "actor_distribution", "hierarchical") == "joint":
+            raise ValueError("joint actor_distribution requires lazy_inference=False; score the full catalog")
         with scope, torch.no_grad():
             if lazy:
                 from .hierarchical import select_hierarchical
