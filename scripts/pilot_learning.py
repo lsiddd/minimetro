@@ -60,6 +60,61 @@ def consumed_ticks(metrics, *, size, cap, remaining):
     return spent
 
 
+def learning_prefixes(traces, metrics, *, cap, decision_ticks, model):
+    """Censor at a root chosen before its action, never by its later outcome.
+
+    A decision can enter PPO only when every candidate in its recorded catalog
+    could complete before the collection deadline. Once a root fails this
+    check, discard its entire suffix even if that suffix later terminates or
+    interrupts naturally. Raw engine interactions still count toward budget.
+    """
+    if len(traces) != len(metrics):
+        raise ValueError("provide one metric per collected trace")
+    retained, results, rows = [], [], []
+    for trace, metric in zip(traces, metrics):
+        prefix, result, cut_tick = trace, metric, None
+        start = int(trace[0]["observation"]["tick"]) if trace else 0
+        for index, item in enumerate(trace):
+            root, training = item["observation"], item["decision"].training
+            durations = [action.get("duration", 1) for action in training["catalog"]]
+            if not durations or any(type(value) is not int or value < 1 for value in durations):
+                raise ValueError("recorded catalogs require positive integer durations")
+            remaining = cap - (int(root["tick"]) - start)
+            if remaining < decision_ticks * max(durations):
+                # training.value is frozen SHAPED V at this decision root.
+                # fit_batch subtracts Phi from this public raw-return bootstrap.
+                bootstrap = float(training["value"]) + model.potential(root)
+                if not math.isfinite(bootstrap):
+                    raise ValueError("the frozen prefix bootstrap must be finite")
+                prefix, cut_tick = trace[:index], int(root["tick"])
+                result = {**metric, "terminal": False, "truncated": True,
+                          "bootstrap_value": bootstrap, "tick": cut_tick,
+                          "ticks": sum(row["executed_ticks"] for row in prefix),
+                          "score": float(root["score"]),
+                          "elapsed_seconds": float(root.get("elapsed_seconds", 0.0)),
+                          "decisions": len(prefix),
+                          "rejected_decisions": sum(bool(row.get("rejected")) for row in prefix),
+                          "metric_scope": "retained_learning_prefix_at_predictable_option_cutoff"}
+                break
+        used = sum(item["executed_ticks"] for item in prefix)
+        discarded = int(metric["ticks"]) - used
+        if discarded < 0:
+            raise RuntimeError("learning prefix exceeds its collected interaction budget")
+        rows.append({"seed": metric["seed"], "consumed_ticks": metric["ticks"],
+                     "used_learning_ticks": used, "discarded_tail_ticks": discarded,
+                     "raw_decisions": len(trace), "used_learning_decisions": len(prefix),
+                     "cutoff_tick": cut_tick})
+        if prefix:
+            retained.append(prefix)
+            results.append(result)
+    return retained, results, {
+        "used_learning_ticks": sum(row["used_learning_ticks"] for row in rows),
+        "discarded_tail_ticks": sum(row["discarded_tail_ticks"] for row in rows),
+        "used_learning_decisions": sum(row["used_learning_decisions"] for row in rows),
+        "prefixes": rows,
+        "scope": "predictable pre-action cutoff; retained sample counts may differ between arms"}
+
+
 def balanced_order(seeds, seed):
     rng = random.Random(seed)
     seeds = list(seeds)
@@ -142,11 +197,13 @@ def append_jsonl(path, row):
         stream.write(json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n")
 
 
-def checkpoint(path, model, optimizer, config, *, role, ticks, episodes, rng):
+def checkpoint(path, model, optimizer, config, *, role, ticks, used_ticks, episodes, rng):
     payload = {"schema_version": 1, **model_payload(model), "optimizer_state": optimizer.state_dict(),
                "train_config": asdict(config), "checkpoint_role": role,
                "resume_supported": False, "checkpoint_purpose": "evaluation and analysis, not train --resume",
                "completed_episodes": episodes, "training_engine_ticks": ticks,
+               "consumed_ticks": ticks, "used_learning_ticks": used_ticks,
+               "discarded_tail_ticks": ticks - used_ticks,
                "value_calibration": {"validated": False, "reason": "pilot_has_no_value_calibration"},
                "torch_rng": torch.get_rng_state(), "python_rng": random.getstate(),
                "numpy_rng": rng.bit_generator.state}
@@ -168,10 +225,11 @@ def train_arm(directory, config, *, tick_budget, excluded_seeds, source):
     replay = DiverseReplay(directory / "replay", capacity=config.replay_capacity, seed=config.seed)
     initial_hash = state_hash(model)
     phase = time.perf_counter()
-    checkpoint(directory / "initial.pt", model, optimizer, config, role="initial", ticks=0, episodes=0, rng=rng)
+    checkpoint(directory / "initial.pt", model, optimizer, config, role="initial", ticks=0, used_ticks=0, episodes=0, rng=rng)
     checkpoint_seconds = time.perf_counter() - phase
     engine, engine_size, ticks, episodes, batches, decisions = None, 0, 0, 0, 0, 0
-    collection_total = learner_total = replay_total = provenance_total = 0.0
+    used_ticks = discarded_ticks = used_decisions = skipped_learning_batches = 0
+    collection_total = learner_total = replay_total = provenance_total = prefix_total = 0.0
     try:
         while ticks < tick_budget:
             phase = time.perf_counter()
@@ -205,54 +263,81 @@ def train_arm(directory, config, *, tick_budget, excluded_seeds, source):
             if sum(row.get("planning_ticks", 0) for row in metrics):
                 raise RuntimeError("search is disabled; unexpected extra simulated ticks")
             phase = time.perf_counter()
-            for trace, metric in zip(traces, metrics):
+            learning_traces, learning_metrics, usage = learning_prefixes(
+                traces, metrics, cap=cap, decision_ticks=config.decision_ticks, model=model)
+            prefix_seconds = time.perf_counter() - phase
+            phase = time.perf_counter()
+            for trace, metric in zip(learning_traces, learning_metrics):
                 replay.add(trace, metric, policy_version=batches)
             replay_seconds = time.perf_counter() - phase
             phase = time.perf_counter()
             # Identical cache/prefix handling in both arms; fit_hybrid invokes
             # the same fit_batch PPO update before its optional auxiliaries.
-            health = fit_hybrid(model, optimizer, traces, metrics, config, replay)
+            if learning_traces:
+                health = fit_hybrid(model, optimizer, learning_traces, learning_metrics, config, replay)
+            else:
+                # Do not allow replay-only auxiliary updates to consume a tiny
+                # budget remainder with no eligible fresh PPO transitions.
+                health = {"optimizer_steps": 0, "value_samples": 0, "auxiliary_steps": 0,
+                          "update_skipped": "no_complete_option_prefix"}
+                skipped_learning_batches += 1
             learner_seconds = time.perf_counter() - phase
             ticks += spent
+            used_ticks += usage["used_learning_ticks"]
+            discarded_ticks += usage["discarded_tail_ticks"]
+            used_decisions += usage["used_learning_decisions"]
+            if used_ticks + discarded_ticks != ticks:
+                raise RuntimeError("consumed and retained learning ticks do not reconcile")
             episodes += size
             batches += 1
             decisions += sum(len(trace) for trace in traces)
             collection_total += collection_seconds
             learner_total += learner_seconds
             replay_total += replay_seconds
+            prefix_total += prefix_seconds
             row = {"batch": batches, "episodes": episodes, "real_training_ticks": ticks,
+                   "consumed_ticks": ticks, "used_learning_ticks": used_ticks,
+                   "discarded_tail_ticks": discarded_ticks,
+                   "raw_decisions": decisions, "used_learning_decisions": used_decisions,
+                   "batch_learning_usage": usage,
                    "batch_real_ticks": spent, "remaining_ticks": tick_budget - ticks,
                    "extra_simulated_ticks": 0, "batch_size": size, "requested_horizon_ticks": cap,
                    "nominal_horizon_ticks": config.max_ticks, "budget_tail_horizon": cap < config.max_ticks,
                    "decisions": decisions, "wall_seconds": time.perf_counter() - started,
                    "collection_seconds": collection_seconds, "replay_write_seconds": replay_seconds,
-                   "provenance_check_seconds": provenance_seconds,
+                   "provenance_check_seconds": provenance_seconds, "prefix_filter_seconds": prefix_seconds,
                    "learner_seconds": learner_seconds, "collection_metrics": metrics, "health": health,
+                   "retained_learning_metrics": learning_metrics,
                    "censored_episodes": sum(not metric["terminal"] for metric in metrics),
                    "collection_scores_scope": "training distribution; variable horizons, not held-out score@H"}
             append_jsonl(directory / "curve.jsonl", row)
-            print(json.dumps({key: row[key] for key in ("batch", "real_training_ticks", "wall_seconds")}), flush=True)
+            print(json.dumps({key: row[key] for key in (
+                "batch", "consumed_ticks", "used_learning_ticks", "discarded_tail_ticks", "wall_seconds")}), flush=True)
         phase = time.perf_counter()
         assert_sources_unchanged(source)
         provenance_total += time.perf_counter() - phase
         phase = time.perf_counter()
         checkpoint(directory / "final.pt", model, optimizer, config, role="final_exact_tick_budget",
-                   ticks=ticks, episodes=episodes, rng=rng)
+                   ticks=ticks, used_ticks=used_ticks, episodes=episodes, rng=rng)
         checkpoint_seconds += time.perf_counter() - phase
     finally:
         if engine is not None:
             engine.close()
     report = {"real_training_ticks": ticks, "requested_training_ticks": tick_budget,
+              "consumed_ticks": ticks, "used_learning_ticks": used_ticks,
+              "discarded_tail_ticks": discarded_ticks,
+              "raw_decisions": decisions, "used_learning_decisions": used_decisions,
+              "skipped_learning_batches": skipped_learning_batches, "prefix_filter_seconds": prefix_total,
               "extra_simulated_ticks": 0, "episodes": episodes, "batches": batches, "decisions": decisions,
               "training_wall_seconds": time.perf_counter() - started,
               "collection_seconds": collection_total, "learner_seconds": learner_total,
               "replay_write_seconds": replay_total, "provenance_check_seconds": provenance_total,
               "checkpoint_seconds": checkpoint_seconds, "initial_state_sha256": initial_hash,
               "final_state_sha256": state_hash(model), "final_state": "exact_tick_budget_reached",
-              "budget_equalization": "actual training ticks only; wall-clock and decisions are measured"}
+              "budget_equalization": "consumed engine ticks only; retained learning ticks/decisions and wall-clock are measured"}
     report["other_setup_and_io_seconds"] = max(0.0, report["training_wall_seconds"] - sum(
         report[name] for name in ("collection_seconds", "learner_seconds", "replay_write_seconds",
-                                 "provenance_check_seconds", "checkpoint_seconds")))
+                                 "provenance_check_seconds", "checkpoint_seconds", "prefix_filter_seconds")))
     atomic_json(directory / "training.json", report)
     return model, report
 
@@ -346,8 +431,10 @@ def make_protocol(args):
             "sanity_evaluations": "initial checkpoint once per training seed and mode; deterministic heuristic/feasible once globally",
             "evaluation_accounting": "all initial/final/reference evaluations are outside the training tick budget; separate ledger",
             "exploration": "max(0.005, 0.05 * 0.999**episode), identical schedule in both arms",
-            "budget_tail": "reduce batch size if needed, cap each game by min(H, remaining//batch_size); frozen bootstrap",
-            "equal_budgets": "actual training ticks; wall-clock, episode count and decisions are NOT equalized",
+            "budget_tail": "consume exact ticks; discard suffix from first root with remaining < decision_ticks * max(catalog duration)",
+            "learning_cutoff": "pre-action and outcome-independent; frozen shaped V(root)+Phi(root); no empty-prefix replay or learner",
+            "used_samples": "retained ticks and decisions can differ between arms; consumed ticks are equalized separately",
+            "equal_budgets": "consumed engine ticks; retained learning ticks, decisions, wall-clock and episode count are NOT equalized",
             "bootstrap_samples": args.bootstrap_samples,
             "uncertainty": "paired two-way training-seed/scenario bootstrap; exploratory with few training seeds",
             "hardware": {"device": "cpu", "platform": platform.platform(), "processor": platform.processor(),
@@ -443,7 +530,7 @@ def main(argv=None):
         assert_sources_unchanged(protocol["source"])
         atomic_json(args.output / "comparisons.json", comparisons)
         atomic_json(args.output / "status.json", {"status": "completed", "arms": len(reports),
-                                                  "budget_equalization": "training ticks only",
+                                                  "budget_equalization": "consumed engine ticks only; retained learning samples reported separately",
                                                   "evaluation_ticks_outside_training_budget": sum(
                                                       row["environment_ticks"] for row in evaluation_ledger)})
     except BaseException as error:

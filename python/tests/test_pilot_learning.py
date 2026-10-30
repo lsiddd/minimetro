@@ -123,6 +123,9 @@ def test_runner_conserves_budget_and_reuses_owners_without_running_learning(tmp_
             super().__init__(1, 1)
             self.config = config
 
+        def potential(self, observation):
+            return 0.0
+
     def collect(policies, *, seeds, episodes, max_ticks, engine=None, **kwargs):
         if engine is None:
             engine = SimpleNamespace(closed=False)
@@ -134,7 +137,10 @@ def test_runner_conserves_budget_and_reuses_owners_without_running_learning(tmp_
                     "ticks": max(1, max_ticks // 2) if index % 2 == 0 else max_ticks,
                     "score": 1.0, "bootstrap_value": 3.0}
                    for index, (seed, episode) in enumerate(zip(seeds, episodes))]
-        return metrics, [[{"executed_ticks": row["ticks"]}] for row in metrics], engine
+        traces = [[{"executed_ticks": row["ticks"], "observation": {"tick": 0, "score": 0},
+                    "decision": SimpleNamespace(training={"catalog": [{"duration": 1}], "value": 0.0})}]
+                  for row in metrics]
+        return metrics, traces, engine
 
     monkeypatch.setattr(pilot, "assert_sources_unchanged", lambda source: None)
     monkeypatch.setattr(pilot, "build_model", FixtureModel)
@@ -142,11 +148,16 @@ def test_runner_conserves_budget_and_reuses_owners_without_running_learning(tmp_
     monkeypatch.setattr(pilot, "DiverseReplay", lambda *args, **kwargs: SimpleNamespace(add=lambda *a, **kw: None))
     monkeypatch.setattr(pilot, "play_batch", collect)
     # No environment stepping, backpropagation or optimizer updates in this test.
-    monkeypatch.setattr(pilot, "fit_hybrid", lambda *args: {"optimizer_steps": 0})
+    def forbidden(*args):
+        raise AssertionError("an empty learning prefix must not run PPO or replay auxiliaries")
+
+    monkeypatch.setattr(pilot, "fit_hybrid", forbidden)
     config = pilot.TrainConfig(workers=4, max_ticks=3)
     directory = tmp_path / "arm"
     _, report = pilot.train_arm(directory, config, tick_budget=11, excluded_seeds=set(), source={})
     assert report["real_training_ticks"] == 11
+    assert report["used_learning_ticks"] == 0 and report["discarded_tail_ticks"] == 11
+    assert report["skipped_learning_batches"] == 3
     assert report["extra_simulated_ticks"] == 0
     assert calls == [(4, 2), (4, 1), (1, 1)]
     assert len(owners) == 2 and all(owner.closed for owner in owners)
@@ -156,6 +167,7 @@ def test_runner_conserves_budget_and_reuses_owners_without_running_learning(tmp_
     for name, ticks in (("initial.pt", 0), ("final.pt", 11)):
         payload = torch.load(directory / name, map_location="cpu", weights_only=True)
         assert payload["training_engine_ticks"] == ticks
+        assert payload["used_learning_ticks"] == 0 and payload["discarded_tail_ticks"] == ticks
         assert payload["resume_supported"] is False
 
 
