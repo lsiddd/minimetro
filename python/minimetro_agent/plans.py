@@ -97,7 +97,14 @@ def plan_catalog(observation, *, limit=192, seed=None):
     native = native_module()
     if hasattr(native, "plan_catalog"):
         rng = random.Random(int(observation.get("tick", 0)) if seed is None else seed)
-        return native.plan_catalog(observation, limit, rng.getstate()[1])
+        if limit <= 255:
+            return native.plan_catalog(observation, limit, rng.getstate()[1])
+        # The native grammar can produce large catalogs, but its inline public
+        # geometry request has a 256-plan cap. Schema metadata does not affect
+        # proposal generation; leave it out of this copy to defer cost queries.
+        source = {name: value for name, value in observation.items() if name != "schema_version"}
+        result = native.plan_catalog(source, limit, rng.getstate()[1])
+        return _attach_public_costs(observation, result, native=native)
     return reference_plan_catalog(observation, limit=limit, seed=seed)
 
 
@@ -224,19 +231,30 @@ def reference_plan_catalog(observation, *, limit=192, seed=None):
                 del by_family[kind]
             if len(result) == limit:
                 break
-    if observation.get("schema_version") and observation.get("map") and result:
+    return _attach_public_costs(observation, result)
+
+
+def _attach_public_costs(observation, candidates, *, native=None):
+    """Keep candidate order while querying bounded public-geometry batches."""
+    if not (observation.get("schema_version") and observation.get("map") and candidates) \
+            or observation.get("terminal") or observation.get("upgrade_offers"):
+        return candidates
+    if native is None:
         from .native import native_module
         native = native_module()
-        if not hasattr(native, "public_plan_costs"):
-            raise RuntimeError("v4 requires the public-geometry binding; rebuild with maturin develop --release")
-        cost_plans = [as_plan(item) for item in result]
-        wait_index = next((index for index, item in enumerate(result) if item["family"] == "wait"), None)
+    if not hasattr(native, "public_plan_costs"):
+        raise RuntimeError("v4 requires the public-geometry binding; rebuild with maturin develop --release")
+    source = json.dumps(observation, allow_nan=False)
+    result = []
+    for start in range(0, len(candidates), 255):
+        chunk = candidates[start:start + 255]
+        cost_plans = [as_plan(item) for item in chunk]
+        wait_index = next((index for index, item in enumerate(chunk) if item["family"] == "wait"), None)
         if wait_index is None:
-            # Tiny catalogs can end before the alphabetically last wait family.
+            # Reserve one slot for the unchanged-network baseline per batch.
             wait_index = len(cost_plans)
             cost_plans.append(plan())
-        costs = json.loads(native.public_plan_costs(json.dumps(observation, allow_nan=False),
-                                                    json.dumps(cost_plans)))
+        costs = json.loads(native.public_plan_costs(source, json.dumps(cost_plans)))
         # The native estimate is the peak cost of the entire network, whereas
         # the visible stock is the number of *unused* tunnels. Compare like
         # quantities in policy features: a route reusing existing crossings
@@ -245,7 +263,7 @@ def reference_plan_catalog(observation, *, limit=192, seed=None):
         current_tunnels = costs[wait_index]["estimated_tunnels"]
         costs = [{**cost, "estimated_additional_tunnels":
                   max(0, cost["estimated_tunnels"] - current_tunnels)} for cost in costs]
-        result = [{**item, "public_cost": cost} for item, cost in zip(result, costs) if cost["structural_valid"]]
+        result.extend({**item, "public_cost": cost} for item, cost in zip(chunk, costs) if cost["structural_valid"])
     return result
 
 
