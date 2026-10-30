@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import OrderedDict, defaultdict
 from contextlib import contextmanager
+import json
 import math
 
 import torch
@@ -61,6 +62,11 @@ class TransportPolicyValue(ObjectPolicyValue):
         self.future_head = nn.Sequential(nn.Linear(2 * width + 1, width), nn.SiLU(), nn.Linear(width, width))
         self.goal_project = nn.Sequential(nn.Linear(SUMMARY_DIM, width), nn.SiLU(), nn.Linear(width, width))
         self.horizon_head = nn.Sequential(nn.Linear(2 * width, width), nn.SiLU(), nn.Linear(width, 6))
+        if config.architecture_version >= 5:
+            # Operand positions have causal roles. Averaging source/target
+            # nodes would make reversed transfers indistinguishable.
+            self.operand_project = nn.Sequential(nn.Linear(4 * width + 4, width), nn.SiLU())
+            self.previous_action_project = nn.Sequential(nn.Linear(width, width), nn.Tanh())
         self.lazy_inference = True
         self._feature_caches = None
         self._collected_features = OrderedDict()
@@ -94,7 +100,8 @@ class TransportPolicyValue(ObjectPolicyValue):
         if self._feature_caches is not None:
             yield
             return
-        self._feature_caches = {name: OrderedDict() for name in ("graphs", "plans", "graph_batches", "hierarchies")}
+        self._feature_caches = {name: OrderedDict() for name in (
+            "graphs", "plans", "graph_batches", "hierarchies", "operands", "history_keys")}
         try:
             yield
         finally:
@@ -112,7 +119,8 @@ class TransportPolicyValue(ObjectPolicyValue):
         # Retain the referenced inputs as well: Python must not recycle their
         # ids while a cached feature is still eligible for reuse.
         cache[key] = (inputs, value)
-        if len(cache) > {"graphs": 2048, "plans": 4096, "graph_batches": 8, "hierarchies": 1024}[kind]:
+        if len(cache) > {"graphs": 2048, "plans": 4096, "graph_batches": 8, "hierarchies": 1024,
+                         "operands": 4096, "history_keys": 2048}[kind]:
             cache.popitem(last=False)
         return value
 
@@ -164,6 +172,18 @@ class TransportPolicyValue(ObjectPolicyValue):
             raise ValueError("model batch must contain observations")
         if contexts is not None and len(contexts) != len(observations):
             raise ValueError("one public history context is required per observation")
+        if self.config.architecture_version >= 5:
+            return self._causal_encode_batch(observations, contexts)
+        nodes, identities, pooled = self._encode_observations(observations)
+        if contexts is not None:
+            context = pooled.new_tensor(contexts)
+            if context.shape != (len(observations), CONTEXT_DIM) or not torch.isfinite(context).all():
+                raise ValueError("history contexts must be finite vectors of length 32")
+            pooled = pooled + self.context_project(context)
+        return nodes, identities, pooled
+
+    def _encode_observations(self, observations):
+        """Weight-dependent graph encoding, without recursive action history."""
         packed = self._prepared("graph_batches", tuple(observations), lambda: self._pack_graphs(observations))
         rows, source, target, edge_values, count, graph_index, counts, global_indices, sizes, identities = packed
         device = self.return_scale.device
@@ -171,12 +191,58 @@ class TransportPolicyValue(ObjectPolicyValue):
             value.to(device) for value in packed[:-1])
         encode = self.__dict__.get("_compiled_graph", self._encode_graph)
         nodes, pooled = encode(rows, source, target, edge_values, count, graph_index, counts, global_indices, sizes)
-        if contexts is not None:
-            context = pooled.new_tensor(contexts)
-            if context.shape != (len(observations), CONTEXT_DIM) or not torch.isfinite(context).all():
-                raise ValueError("history contexts must be finite vectors of length 32")
-            pooled = pooled + self.context_project(context)
         return nodes, identities, pooled
+
+    def _history_key(self, observation):
+        # Only weight-independent public facts may outlive an optimizer step.
+        return self._prepared("history_keys", (observation,), lambda: json.dumps(
+            public_observation(observation, copy=False), sort_keys=True, separators=(",", ":"), allow_nan=False))
+
+    def _causal_encode_batch(self, observations, contexts):
+        """Reuse the shifted previous graphs; encode each public frame once.
+
+        A minibatch/prefix contains most previous frames already. Only missing
+        boundary frames join the bank. Never recursively encode their contexts
+        or cache learned embeddings across changes to the model parameters.
+        """
+        count = len(observations)
+        bank = list(observations)
+        indices = {self._history_key(observation): index for index, observation in enumerate(bank)}
+        transitions, histories, current_rows, previous_rows, candidates = [], [], [], [], []
+        for index, context in enumerate(contexts or [None] * count):
+            if isinstance(context, dict):
+                if context.get("schema_version") != 2:
+                    raise ValueError("architecture v5 requires public history schema 2")
+                transitions.append(context["transition"])
+                before, candidate = context.get("previous_observation"), context.get("previous_candidate")
+                if (before is None) != (candidate is None):
+                    raise ValueError("previous public observation and candidate must be provided together")
+                if before is not None:
+                    key = self._history_key(before)
+                    if key not in indices:
+                        indices[key] = len(bank)
+                        bank.append(before)
+                    histories.append(before)
+                    current_rows.append(index)
+                    previous_rows.append(indices[key])
+                    candidates.append([candidate])
+            else:
+                # Episode boundaries and old public replay have no invented
+                # action memory. Their existing transition vector is retained.
+                transitions.append([0.0] * CONTEXT_DIM if context is None else context)
+        nodes, identities, pooled = self._encode_observations(bank)
+        context_tensor = pooled.new_tensor(transitions)
+        if context_tensor.shape != (count, CONTEXT_DIM) or not torch.isfinite(context_tensor).all():
+            raise ValueError("history contexts must be finite vectors of length 32")
+        current = pooled[:count] + self.context_project(context_tensor)
+        if histories:
+            previous_indices = torch.tensor(previous_rows, device=pooled.device, dtype=torch.long)
+            previous_encoded = (nodes, [identities[index] for index in previous_rows],
+                                pooled.index_select(0, previous_indices))
+            embedded, _, _ = self.plan_embeddings(histories, candidates, previous_encoded)
+            selected_rows = torch.tensor(current_rows, device=pooled.device, dtype=torch.long)
+            current = current.index_add(0, selected_rows, self.previous_action_project(embedded))
+        return nodes, identities[:count], current
 
     def compile_numerics(self):
         """Opt-in compilation of tensor-only work; checkpoint names stay stable."""
@@ -341,8 +407,12 @@ class TransportPolicyValue(ObjectPolicyValue):
             local_identity = {key: value - node_offset for key, value in identity.items()}
             features = self._prepared("plans", (observation, actions),
                                       lambda: self._plan_features(observation, actions, local_identity))
+            if self.config.architecture_version >= 5:
+                operands = self._prepared("operands", (observation, actions),
+                                          lambda: self._operand_features(actions, local_identity))
+                features = {**features, **operands}
             for name, values in features.items():
-                offset = (node_offset if name in {"command_sources", "segment_starts", "segment_ends", "objects"}
+                offset = (node_offset if name in {"command_sources", "segment_starts", "segment_ends", "objects", "operand_nodes"}
                           else command_offset if name in {"source_commands", "segment_commands"}
                           else plan_offset if name == "command_plan" else 0)
                 parts[name].append(values + offset if offset else values)
@@ -362,6 +432,11 @@ class TransportPolicyValue(ObjectPolicyValue):
             sizes = torch.bincount(indices, minlength=command_offset).unsqueeze(1).clamp_min(1)
             local = local + summed / sizes
         embedded = self.command_project(torch.cat((local, data["descriptors"]), 1))
+        if self.config.architecture_version >= 5:
+            masks = data["operand_masks"]
+            typed = nodes.index_select(0, data["operand_nodes"].reshape(-1)).reshape(-1, 4, width)
+            typed = (typed * masks.unsqueeze(-1)).reshape(-1, 4 * width)
+            embedded = embedded + self.operand_project(torch.cat((typed, masks), 1))
         result = nodes.new_zeros((plan_offset, width))
         for position in range(3):
             mask = data["command_position"] == position
@@ -370,6 +445,19 @@ class TransportPolicyValue(ObjectPolicyValue):
                 result = result.index_copy(0, indices, self.plan_memory(embedded[mask], result.index_select(0, indices)))
         result = result + self.duration_embedding(data["durations"]) + self.cost_embedding(data["costs"])
         return result, data["graph_ids"], nodes.index_select(0, data["objects"])
+
+    @staticmethod
+    def _operand_features(candidates, identities):
+        indices, masks = [], []
+        fallback = identities[("global", 0)]
+        for candidate in candidates:
+            for action in commands(candidate):
+                roles = [("train", action.get("train")), ("train", action.get("target")),
+                         ("line", action.get("line")), ("station", action.get("station"))]
+                indices.append([identities.get(role, fallback) for role in roles])
+                masks.append([float(role in identities) for role in roles])
+        return {"operand_nodes": torch.tensor(indices, dtype=torch.long),
+                "operand_masks": torch.tensor(masks, dtype=torch.float32)}
 
     def score_batch(self, observations, action_lists, encoded, hidden):
         embeddings, graph_ids, objects = self.plan_embeddings(observations, action_lists, encoded)

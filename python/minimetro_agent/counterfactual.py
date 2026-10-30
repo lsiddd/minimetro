@@ -83,6 +83,8 @@ class CounterfactualTeacher:
                  particles=4, horizons=(720, 1800, 3600), decision_ticks=60,
                  use_value=False, policy_version=0, exploration=0.0, gamma=1.0, stop_event=None, pool=None,
                  source="collection"):
+        if getattr(getattr(model, "config", None), "architecture_version", 0) >= 5:
+            raise ValueError("architecture v5 counterfactual search is not supported")
         self.model = model
         self.calibration = calibration
         self.budget = budget

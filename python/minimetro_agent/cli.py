@@ -68,6 +68,8 @@ def training_arguments(command):
     command.add_argument("--lazy-inference", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS,
                          help="score only the selected hierarchical plan group during collection")
     command.add_argument("--algorithm", choices=("hybrid", "ppo", "legacy"), default=argparse.SUPPRESS)
+    command.add_argument("--architecture-version", type=int, choices=(2, 3, 4, 5), default=argparse.SUPPRESS,
+                         help="explicit model architecture; v5 requires hybrid, --no-search and --auxiliary-updates 0")
     command.add_argument("--validation-mode", choices=("both", "deterministic", "stochastic"), default=argparse.SUPPRESS)
     command.add_argument("--replay-source", dest="replay_sources", action="append", default=argparse.SUPPRESS,
                          help="import public historical trajectories for auxiliary learning only")

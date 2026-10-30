@@ -198,10 +198,10 @@ def sequence_scores(model, chunks, burn_in, *, diagnostics=None):
         diagnostics.update(representation_health(encoded[2]))
     hidden_states, offsets, offset = [], [], 0
     prefixes = (current_prefix_memories(model, [(chunk["trace"], chunk["start"]) for chunk in chunks])
-                if model.config.architecture_version == 4 else None)
+                if model.config.architecture_version >= 4 else None)
     for chunk_index, chunk in enumerate(chunks):
         trace, start = chunk["trace"], chunk["start"]
-        if model.config.architecture_version == 4:
+        if model.config.architecture_version >= 4:
             hidden = prefixes[chunk_index]
             prefix = start
         else:

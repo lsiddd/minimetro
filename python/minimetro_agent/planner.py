@@ -63,6 +63,8 @@ class SampledPlanner:
 
     def __init__(self, policy, *, config=None, seed=0, factory=None,
                  budget_ms=None, belief=None, value_model=None):
+        if getattr(getattr(getattr(policy, "model", None), "config", None), "architecture_version", 0) >= 5:
+            raise ValueError("architecture v5 online search is not supported; use the policy agent")
         self.policy = policy
         self.config = config or PlannerConfig()
         self.rng = random.Random(seed)

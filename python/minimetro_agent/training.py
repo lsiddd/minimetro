@@ -57,6 +57,7 @@ class TrainConfig:
     checkpoint_retention: int = 5
     episode_retention: int = 100
     algorithm: str = "ppo"
+    architecture_version: int | None = None
     ppo_epochs: int = 4
     sequence_length: int = 32
     minibatch_size: int = 128
@@ -93,6 +94,12 @@ class TrainConfig:
             raise ValueError("invalid learning rate, warmup or validation interval")
         if self.algorithm not in {"ppo", "legacy", "hybrid"}:
             raise ValueError("algorithm must be ppo, legacy or hybrid")
+        supported = {"legacy": {2}, "ppo": {3}, "hybrid": {4, 5}}
+        if self.architecture_version is not None and (
+                type(self.architecture_version) is not int or self.architecture_version not in supported[self.algorithm]):
+            raise ValueError(f"architecture_version={self.architecture_version!r} is not supported by {self.algorithm}")
+        if self.resolved_architecture_version == 5 and (self.auxiliary_updates != 0 or self.search):
+            raise ValueError("architecture_version=5 requires auxiliary_updates=0 and search=False")
         if self.graph_layers < 0 or self.replay_capacity < 4 or self.auxiliary_updates < 0 \
                 or min(self.auxiliary_batch_size, self.teacher_particles, self.validation_episodes,
                        self.teacher_candidates, self.search_every, self.teacher_limit) < 1 \
@@ -114,6 +121,11 @@ class TrainConfig:
                    self.entropy_coefficient, self.teacher_coefficient, self.prediction_coefficient,
                    self.shaping_coefficient)) or self.shaping_coefficient < 0:
             raise ValueError("training coefficients must be finite and shaping_coefficient must be nonnegative")
+
+    @property
+    def resolved_architecture_version(self):
+        return (self.architecture_version if self.architecture_version is not None
+                else {"legacy": 2, "ppo": 3, "hybrid": 4}[self.algorithm])
 
 
 @contextmanager
@@ -409,6 +421,12 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         defaults = {**asdict(TrainConfig()), "algorithm": "legacy", "lazy_inference": False}
         for key, value in asdict(config).items():
             previous = old_config.get(key, defaults[key])
+            if key == "architecture_version":
+                # An explicit declaration of the existing default is compatible
+                # with old checkpoints; changing the effective version is not.
+                previous = (previous if previous is not None else
+                            {"legacy": 2, "ppo": 3, "hybrid": 4}[old_config.get("algorithm", "legacy")])
+                value = config.resolved_architecture_version
             if key in EXECUTION_CONFIG_FIELDS and previous != value:
                 execution_changes[key] = {"before": previous, "after": value}
             elif key not in {"episodes", "forever", "checkpoint_retention", "episode_retention"} and previous != value:
@@ -424,11 +442,14 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         initialization = {"checkpoint": str(source), "sha256": hashlib.sha256(source_bytes).hexdigest(),
                           "completed_episodes": payload.get("completed_episodes"),
                           "optimizer": "fresh", "rng": "fresh_from_training_seed"}
-    architecture = {"legacy": 2, "ppo": 3, "hybrid": 4}[config.algorithm]
+    architecture = config.resolved_architecture_version
     model_config = (ModelConfig.from_checkpoint(payload.get("model_config", {}))
                     if payload else ModelConfig(width=config.width, graph_layers=config.graph_layers,
                                                 architecture_version=architecture,
                                                 shaping_coefficient=config.shaping_coefficient))
+    if model_config.architecture_version != architecture:
+        raise ValueError("checkpoint model architecture_version differs from training config; "
+                         "changing architecture requires a new run with matching initialization")
     if model_config.shaping_coefficient != config.shaping_coefficient:
         raise ValueError("checkpoint model shaping_coefficient differs from training config")
     if initialization and (model_config.width != config.width
@@ -436,10 +457,10 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                            or model_config.graph_layers != config.graph_layers):
         raise ValueError("initial checkpoint must match model width and algorithm architecture")
     model = build_model(model_config)
-    if model_config.architecture_version == 4:
+    if model_config.architecture_version in {4, 5}:
         model.lazy_inference = config.lazy_inference
     if config.compile_model:
-        if model_config.architecture_version != 4:
+        if model_config.architecture_version not in {4, 5}:
             raise ValueError("compiled numerics require the hybrid transport model")
         model.compile_numerics()
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate)

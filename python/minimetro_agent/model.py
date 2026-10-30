@@ -125,7 +125,7 @@ class ModelConfig:
     def __post_init__(self):
         if self.width < 1 or self.graph_layers < 0:
             raise ValueError("model width must be positive and graph layers non-negative")
-        if self.architecture_version not in {1, 2, 3, 4}:
+        if self.architecture_version not in {1, 2, 3, 4, 5}:
             raise ValueError(f"unsupported model architecture: {self.architecture_version}")
         if not math.isfinite(self.shaping_coefficient) or self.shaping_coefficient < 0:
             raise ValueError("shaping coefficient must be finite and non-negative")
@@ -336,6 +336,8 @@ class NeuralPolicy:
         self.hold_until = -1
         self.hold_observation = None
         self.rejected_plans = {}
+        self.last_candidate = None
+        self.confirmed_action = None
 
     def reset(self):
         self.hidden = self.model.initial_state()
@@ -345,6 +347,8 @@ class NeuralPolicy:
         self.hold_until = -1
         self.hold_observation = None
         self.rejected_plans.clear()
+        self.last_candidate = None
+        self.confirmed_action = None
 
     def reseed(self, seed):
         self.rng = np.random.default_rng(seed)
@@ -353,12 +357,14 @@ class NeuralPolicy:
         value = NeuralPolicy(self.model, exploration=self.exploration)
         value.hidden = self.hidden.detach().clone()
         value.rng.bit_generator.state = copy.deepcopy(self.rng.bit_generator.state)
-        value.context = list(self.context)
+        value.context = copy.deepcopy(self.context) if isinstance(self.context, dict) else list(self.context)
         value.last_observation = copy.deepcopy(self.last_observation)
         value.last_proposal = copy.deepcopy(self.last_proposal)
         value.hold_until = self.hold_until
         value.hold_observation = copy.deepcopy(self.hold_observation)
         value.rejected_plans = dict(self.rejected_plans)
+        value.last_candidate = copy.deepcopy(self.last_candidate)
+        value.confirmed_action = self.confirmed_action
         return value
 
     @staticmethod
@@ -412,11 +418,35 @@ class NeuralPolicy:
             if rejected(outcomes):
                 self.remember_rejection(before, decision.plan)
             self.context = transition_context(before, decision.plan, following, outcomes, executed_ticks)
+            if self.model.config.architecture_version >= 5:
+                training = decision.training or {}
+                candidate = (training["catalog"][training["action_index"]] if training.get("catalog")
+                             else {"type": "plan", "actions": decision.plan["actions"],
+                                   "duration": decision.diagnostics.get("duration", 1)})
+                self.confirmed_action = not rejected(outcomes) if outcomes is not None else None
+                self.context = {"schema_version": 2, "transition": self.context,
+                                "previous_observation": public_observation(before),
+                                "previous_candidate": copy.deepcopy(candidate)}
 
     def confirm_previous(self, observation, previous_plan):
         """Deployment feedback contains accepted commands, never assumed proposals."""
         if self.model.config.architecture_version >= 4 and self.last_observation is not None:
             from .transport_features import transition_context
+            if self.model.config.architecture_version >= 5:
+                # The host reports accepted commands, including when a proposal
+                # expired. Keep its result across held sensor frames; an empty
+                # later acknowledgement must not undo a confirmed action.
+                if self.confirmed_action is None:
+                    self.confirmed_action = self.plan_identity(previous_plan) == self.plan_identity(self.last_proposal)
+                if not self.confirmed_action:
+                    self.hold_until = min(self.hold_until, int(observation.get("tick", 0)))
+                outcome = {"accepted": self.confirmed_action}
+                self.context = {"schema_version": 2,
+                                "transition": transition_context(self.last_observation, self.last_proposal,
+                                    observation, outcome, max(0, observation.get("tick", 0) - self.last_observation.get("tick", 0))),
+                                "previous_observation": public_observation(self.last_observation),
+                                "previous_candidate": copy.deepcopy(self.last_candidate)}
+                return
             self.context = transition_context(self.last_observation, previous_plan, observation, None,
                                               max(0, observation.get("tick", 0) - self.last_observation.get("tick", 0)))
 
@@ -461,9 +491,9 @@ class NeuralPolicy:
         choices = candidate_catalogs(policies, observations)
         hidden = torch.cat([policy.hidden.detach() for policy in policies], dim=0)
         from contextlib import nullcontext
-        retain = model.config.architecture_version == 4 and any(policy.retain_inputs for policy in policies)
+        retain = model.config.architecture_version >= 4 and any(policy.retain_inputs for policy in policies)
         scope = model.cached_features() if retain else nullcontext()
-        lazy = model.config.architecture_version == 4 and getattr(model, "lazy_inference", False)
+        lazy = model.config.architecture_version >= 4 and getattr(model, "lazy_inference", False)
         with scope, torch.no_grad():
             if lazy:
                 from .hierarchical import select_hierarchical
@@ -488,7 +518,7 @@ class NeuralPolicy:
                 probabilities = torch.softmax(scores, dim=0).cpu().numpy()
                 prior = model.exploration_prior(actions).cpu().numpy()
                 mixture = (1 - policy.exploration) * probabilities + policy.exploration * prior
-                if deterministic and model.config.architecture_version == 4:
+                if deterministic and model.config.architecture_version >= 4:
                     index = model.select_deterministic(actions, mixture)
                 elif deterministic and model.config.architecture_version == 3:
                     # Choose the modal family, then its modal edit. Comparing single
@@ -514,11 +544,15 @@ class NeuralPolicy:
                 policy.hold_observation = public_observation(observations[offset])
             policy.last_observation = public_observation(observations[offset])
             policy.last_proposal = copy.deepcopy(selected_plan)
+            if model.config.architecture_version >= 5:
+                policy.last_candidate = copy.deepcopy(actions[index])
+                policy.confirmed_action = None
             decisions.append(Decision(selected_plan,
                                       diagnostics,
                                       {"catalog": actions, "action_index": index,
                                        "hidden": hidden[offset:offset + 1].clone(),
-                                       "context": list(policy.context),
+                                       "context": (copy.deepcopy(policy.context) if isinstance(policy.context, dict)
+                                                   else list(policy.context)),
                                        "exploration": policy.exploration,
                                        "log_probability": log_probability,
                                        "value": float(values[offset])}))
@@ -536,7 +570,7 @@ def model_payload(model):
 
 
 def build_model(config):
-    if config.architecture_version == 4:
+    if config.architecture_version >= 4:
         from .transport_model import TransportPolicyValue
         return TransportPolicyValue(config)
     return ObjectPolicyValue(config)
