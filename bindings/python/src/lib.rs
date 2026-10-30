@@ -4,8 +4,10 @@ mod objects;
 mod planning;
 
 use mini_metro::{
-    application::agent::{ExactCheckpoint, PublicObservation, ScenarioFactory, Simulator},
-    game::commands::ActionPlan,
+    application::agent::{
+        ExactCheckpoint, PublicObservation, ScenarioFactory, Simulator, StepResult,
+    },
+    game::commands::{ActionPlan, GameCommand},
 };
 use pyo3::{exceptions::PyRuntimeError, prelude::*};
 use serde_json::{Value, json};
@@ -56,6 +58,7 @@ impl SimBatch {
         let (sender, receiver) = mpsc::channel::<Request>();
         let owner = std::thread::Builder::new().name("minimetro-sim-owner".into()).spawn(move || {
             let mut simulations = Vec::<Simulator>::new();
+            let mut last_observations = Vec::<Option<PublicObservation>>::new();
             let mut checkpoints = HashMap::<u64,ExactCheckpoint>::new();
             while let Ok(request) = receiver.recv() {
                 if matches!(request.operation,Operation::Shutdown) { break; }
@@ -65,9 +68,15 @@ impl SimBatch {
                             if seeds.is_empty() || seeds.len()>256 { return Err("batch needs 1..256 seeds".into()); }
                             simulations = seeds.into_iter().map(Simulator::new).collect();
                             checkpoints.clear();
-                            Ok(json!(simulations.iter_mut().map(Simulator::observe).collect::<Vec<_>>()))
+                            last_observations = simulations.iter_mut().map(|simulator|Some(simulator.observe())).collect();
+                            Ok(json!(last_observations))
                         },
-                        Operation::Observe => Ok(json!(simulations.iter_mut().map(Simulator::observe).collect::<Vec<_>>())),
+                        Operation::Observe => {
+                            for (simulator,observation) in simulations.iter_mut().zip(&mut last_observations) {
+                                if observation.is_none() { *observation=Some(simulator.observe()); }
+                            }
+                            Ok(json!(last_observations))
+                        },
                         Operation::Step(plans,ticks) => {
                             if ticks.iter().any(|n| *n>1_000_000) { return Err("step tick budget exceeds 1000000".into()); }
                             if ticks.len()!=1 && ticks.len()!=simulations.len() { return Err("provide one tick budget or one per simulator".into()); }
@@ -75,7 +84,22 @@ impl SimBatch {
                             let mut outcomes=Vec::new(); let mut results=Vec::new();
                             for (index,(simulator,plan)) in simulations.iter_mut().zip(&plans).enumerate() {
                                 outcomes.push(simulator.apply_plan(plan));
-                                results.push(simulator.advance_ticks(ticks[if ticks.len()==1 {0}else{index}]));
+                                let count=ticks[if ticks.len()==1 {0}else{index}];
+                                // Inactive slots and completed hold chunks only submit Wait.
+                                // The owner is the world's sole mutator, so their last public
+                                // snapshot remains valid; Python still receives fresh objects.
+                                let cached = if count==0 && plan.actions.iter().all(|action|matches!(action,GameCommand::Wait)) {
+                                    last_observations[index].as_ref()
+                                } else { None };
+                                let result=if let Some(observation)=cached {
+                                    StepResult { observation:observation.clone(), reward:0., terminal:observation.terminal,
+                                        truncated:false, executed_ticks:0 }
+                                } else {
+                                    let result=simulator.advance_ticks(count);
+                                    last_observations[index]=Some(result.observation.clone());
+                                    result
+                                };
+                                results.push(result);
                             }
                             Ok(json!({"observations":results.iter().map(|r| &r.observation).collect::<Vec<_>>(),
                                 "rewards":results.iter().map(|r| r.reward).collect::<Vec<_>>(),
@@ -93,9 +117,10 @@ impl SimBatch {
                             for (index,seed) in seeds.into_iter().enumerate() {
                                 next.push(ScenarioFactory::from_public(&observations[if observations.len()==1 {0}else{index}],seed)?);
                             }
-                            simulations=next; checkpoints.clear(); Ok(Value::Null)
+                            simulations=next; last_observations=vec![None;simulations.len()]; checkpoints.clear(); Ok(Value::Null)
                         },
                         Operation::Checkpoint => {
+                            last_observations.fill(None);
                             let mut tokens=Vec::new();
                             for simulator in &mut simulations {
                                 let token=NEXT_CHECKPOINT.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
@@ -108,7 +133,8 @@ impl SimBatch {
                             if tokens.len()!=simulations.len() { return Err("one checkpoint token is required per simulator".into()); }
                             if tokens.iter().any(|token|!checkpoints.contains_key(token)) { return Err("unknown checkpoint token".into()); }
                             for (simulator,token) in simulations.iter_mut().zip(tokens) { simulator.restore(&checkpoints[&token]); }
-                            Ok(json!(simulations.iter_mut().map(Simulator::observe).collect::<Vec<_>>()))
+                            last_observations = simulations.iter_mut().map(|simulator|Some(simulator.observe())).collect();
+                            Ok(json!(last_observations))
                         },
                         Operation::Shutdown => unreachable!(),
                     }
