@@ -112,7 +112,7 @@ class TransportPolicyValue(ObjectPolicyValue):
         # Retain the referenced inputs as well: Python must not recycle their
         # ids while a cached feature is still eligible for reuse.
         cache[key] = (inputs, value)
-        if len(cache) > {"graphs": 2048, "plans": 1024, "graph_batches": 8, "hierarchies": 1024}[kind]:
+        if len(cache) > {"graphs": 2048, "plans": 4096, "graph_batches": 8, "hierarchies": 1024}[kind]:
             cache.popitem(last=False)
         return value
 
