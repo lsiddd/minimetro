@@ -187,12 +187,15 @@ def current_prefix_memories(model, requests):
     return memories
 
 
-def sequence_scores(model, chunks, burn_in):
+def sequence_scores(model, chunks, burn_in, *, diagnostics=None):
     """Batch graphs, unroll each game independently, and refresh prefix memory."""
     observations = [item["observation"] for chunk in chunks for item in chunk["items"]]
     actions = [item["decision"].training["catalog"] for chunk in chunks for item in chunk["items"]]
     encoded = model.encode_batch(observations, contexts=[item["decision"].training.get("context", [0.0] * 32)
                                                          for chunk in chunks for item in chunk["items"]])
+    if diagnostics is not None:
+        from .diagnostics import representation_health
+        diagnostics.update(representation_health(encoded[2]))
     hidden_states, offsets, offset = [], [], 0
     prefixes = (current_prefix_memories(model, [(chunk["trace"], chunk["start"]) for chunk in chunks])
                 if model.config.architecture_version == 4 else None)
@@ -271,13 +274,14 @@ def fit_teacher_only(model, optimizer, items, coefficient):
     return 1, teachers
 
 
-def fit_batch(model, optimizer, traces, metrics, config):
+def fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
     """Optimize all games against their recorded behavior probabilities and values."""
     if len(traces) != len(metrics):
         raise ValueError("provide one result per trajectory")
     chunks, all_advantages, all_targets = [], [], []
     value_samples = teacher_samples = 0
-    raw_targets, teacher_only = [], []
+    raw_targets, teacher_only, frozen_values = [], [], []
+    raw_reward_abs = shaping_reward_abs = 0.0
     for trace, metric in zip(traces, metrics):
         if not trace:
             continue
@@ -303,6 +307,11 @@ def fit_batch(model, optimizer, traces, metrics, config):
                                 gamma=config.gamma, gae_lambda=config.gae_lambda, durations=durations)
         raw_targets.extend(raw[1])
         advantages, returns = targets
+        if diagnostics:
+            frozen_values.extend(values)
+            raw_reward_abs += sum(abs(transition_reward(item, config)) for item in trace)
+            shaping_reward_abs += sum(abs(reward - transition_reward(item, config))
+                                      for reward, item in zip(rewards, trace))
         all_advantages.extend(advantages)
         all_targets.extend(returns)
         value_samples += len(trace)
@@ -325,6 +334,9 @@ def fit_batch(model, optimizer, traces, metrics, config):
         chunk["advantages"] = [(value - mean) / std for value in chunk["advantages"]]
     update_return_scale(model, optimizer, all_targets)
     losses, kls, clips, entropies, exploration_bonuses, steps = [], [], [], [], [], 0
+    health, gradient_norms, policy_losses, value_losses, distillation_losses = {}, [], [], [], []
+    entropy_levels = {name: 0.0 for name in ("family_entropy", "object_conditional_entropy", "plan_conditional_entropy")}
+    entropy_count = 0
     stopped = False
     model.train()
     for epoch in range(config.ppo_epochs):
@@ -333,7 +345,9 @@ def fit_batch(model, optimizer, traces, metrics, config):
         for offset in range(0, len(order), per_minibatch):
             selected = [chunks[index] for index in order[offset:offset + per_minibatch]]
             items = [item for chunk in selected for item in chunk["items"]]
-            logits, values = sequence_scores(model, selected, config.burn_in)
+            record_health = diagnostics and not health
+            logits, values = sequence_scores(model, selected, config.burn_in,
+                                             diagnostics=health if record_health else None)
             log_probabilities, entropy_terms, bonus_terms = [], [], []
             for scores, item in zip(logits, items):
                 training = item["decision"].training
@@ -346,6 +360,11 @@ def fit_batch(model, optimizer, traces, metrics, config):
                                                      balanced=model.config.architecture_version >= 3)
                 entropy_terms.append(entropy)
                 bonus_terms.append(bonus)
+                if record_health:
+                    from .diagnostics import hierarchical_entropy
+                    for name, value in hierarchical_entropy(mixture, training["catalog"]).items():
+                        entropy_levels[name] += value
+                    entropy_count += 1
             old_log = values.new_tensor([item["decision"].training["log_probability"] for item in items])
             advantages = values.new_tensor([value for chunk in selected for value in chunk["advantages"]])
             targets = values.new_tensor([value for chunk in selected for value in chunk["returns"]])
@@ -371,6 +390,11 @@ def fit_batch(model, optimizer, traces, metrics, config):
             if not torch.isfinite(gradient):
                 raise RuntimeError("non-finite PPO gradient; refusing to update the model")
             optimizer.step()
+            if diagnostics:
+                gradient_norms.append(float(gradient))
+                policy_losses.append(float(policy_loss.detach()))
+                value_losses.append(float(value_loss.detach()))
+                distillation_losses.append(float(distillation.detach()) if distillation is not None else 0.0)
             losses.append(float(loss.detach()))
             kls.append(float(kl))
             clips.append(float(clipped))
@@ -383,6 +407,21 @@ def fit_batch(model, optimizer, traces, metrics, config):
     teacher_steps, partial_teachers = fit_teacher_only(model, optimizer, teacher_only, config.teacher_coefficient)
     steps += teacher_steps
     teacher_samples += partial_teachers
+    if diagnostics:
+        from .diagnostics import explained_variance, parameter_norm
+        health.update(value_explained_variance=explained_variance(frozen_values, all_targets),
+                      frozen_value_bias=statistics.fmean(p - y for p, y in zip(frozen_values, all_targets)),
+                      gradient_norm_mean=statistics.fmean(gradient_norms) if gradient_norms else None,
+                      gradient_norm_max=max(gradient_norms, default=None),
+                      parameter_norm=parameter_norm(model),
+                      policy_loss=statistics.fmean(policy_losses) if policy_losses else None,
+                      value_loss=statistics.fmean(value_losses) if value_losses else None,
+                      distillation_loss=statistics.fmean(distillation_losses) if distillation_losses else None,
+                      raw_reward_absolute_sum=raw_reward_abs, shaping_reward_absolute_sum=shaping_reward_abs,
+                      diagnostics_stage="after_fit_batch_before_hybrid_auxiliary_updates",
+                      health_scope="frozen_values_and_first_evaluated_minibatch_policy_and_features")
+        health.update({name: value / entropy_count if entropy_count else None
+                       for name, value in entropy_levels.items()})
     return {"algorithm": "recurrent_ppo", "optimizer_steps": steps,
             "value_samples": value_samples, "teacher_samples": teacher_samples,
             "loss": statistics.fmean(losses) if losses else None,
@@ -394,4 +433,4 @@ def fit_batch(model, optimizer, traces, metrics, config):
             "kl_early_stop": stopped, "advantage_std": std,
             "return_target_mean": statistics.fmean(raw_targets),
             "shaped_value_target_mean": statistics.fmean(all_targets),
-            "return_scale": float(model.return_scale)}
+            "return_scale": float(model.return_scale), **health}

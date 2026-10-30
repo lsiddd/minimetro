@@ -697,7 +697,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                                                             candidates=config.teacher_candidates, particles=config.teacher_particles,
                                                             decision_ticks=config.decision_ticks, policy_version=completed,
                                                             use_value=continuation_value_valid(calibration, allow_discount=True),
-                                                            gamma=config.gamma, stop_event=stop_event, pool=scenario_pool)
+                                                            gamma=config.gamma, stop_event=stop_event, pool=scenario_pool,
+                                                            source="reanalysis")
                             try:
                                 label = teacher.compare(root["observation"], decision)
                                 if label:
@@ -714,6 +715,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                     batch_update = fit_hybrid(model, optimizer, traces, metrics, config, replay,
                                              extra_teachers=extra_teachers)
                     batch_update.update(counterfactual_ticks=teacher_budget.spent,
+                                        teacher_diagnostics=teacher_budget.diagnostics(),
                                         reanalysis_roots=len(extra_teachers),
                                         prediction_calibration=prediction_calibration.state_dict())
                 else:
@@ -771,9 +773,14 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             timing["batch_seconds"] = time.perf_counter() - batch_started
             ticks = sum(metric["ticks"] for metric in metrics)
             decisions = sum(len(trace) for trace in traces)
+            counterfactual_ticks = (teacher_budget.spent if config.algorithm == "hybrid"
+                                    else sum(metric.get("planning_ticks", 0) for metric in metrics))
             performance = {"episode": completed - 1, "batch_start": batch_start,
                            "batch_size": batch_size, "updated_at": utc_now(), **timing,
                            "environment_ticks": ticks, "decisions": decisions,
+                           "counterfactual_ticks": counterfactual_ticks,
+                           "training_and_counterfactual_ticks": ticks + counterfactual_ticks,
+                           "simulation_ledger_scope": "collection_and_teacher_excludes_validation_games",
                            "episodes_per_minute": 60 * batch_size / max(timing["batch_seconds"], 1e-9),
                            "collection_ticks_per_second": ticks / max(timing["collection_seconds"], 1e-9),
                            "collection_timing": metrics[0].get("collection_timing", {})}

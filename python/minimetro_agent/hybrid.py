@@ -213,7 +213,7 @@ def _fit_hybrid(model, optimizer, traces, metrics, config, replay, *, extra_teac
             raise RuntimeError("non-finite hybrid objective")
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), .5, error_if_nonfinite=True)
+        gradient = torch.nn.utils.clip_grad_norm_(model.parameters(), .5, error_if_nonfinite=True)
         optimizer.step()
         model.eval()
         with torch.no_grad():
@@ -227,6 +227,11 @@ def _fit_hybrid(model, optimizer, traces, metrics, config, replay, *, extra_teac
             break
         steps += 1
         logs.append({**diagnostics, "auxiliary_kl": float(kl), "auxiliary_loss": float(loss.detach()),
+                     "auxiliary_gradient_norm": float(gradient),
+                     "distillation_roots_used": sum(item["teacher"].get("weight", 0) > 0
+                                                    for item in teacher_items
+                                                    if item["teacher"].get("kind") == "comparison")
+                     if distillation is not None and config.teacher_coefficient > 0 else 0,
                      "comparison_roots": comparisons})
     update.update(algorithm="hybrid", auxiliary_steps=steps, auxiliary_rejected_updates=rejected_updates,
                   replay_episodes=len(replay.entries), replay_seen=replay.seen,

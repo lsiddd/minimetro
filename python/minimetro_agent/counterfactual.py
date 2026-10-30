@@ -6,10 +6,12 @@ Teacher targets describe their horizon and frozen continuation policy explicitly
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import copy
 import math
 import random
 import statistics
+import time
 
 import torch
 
@@ -54,6 +56,7 @@ class PredictionCalibration:
 class TeacherBudget:
     remaining: int
     spent: int = 0
+    counters: dict = field(default_factory=dict)
 
     def reserve(self, amount):
         if amount > self.remaining:
@@ -62,11 +65,24 @@ class TeacherBudget:
         self.spent += amount
         return True
 
+    def record(self, event, *, source="collection", horizon=None, amount=1):
+        row = self.counters.setdefault(source, {"events": {}, "horizons": {}})
+        events = row["events"]
+        events[event] = events.get(event, 0) + amount
+        if horizon is not None:
+            events = row["horizons"].setdefault(str(horizon), {})
+            events[event] = events.get(event, 0) + amount
+
+    def diagnostics(self):
+        return {"remaining_ticks": self.remaining, "executed_ticks": self.spent,
+                "sources": copy.deepcopy(self.counters)}
+
 
 class CounterfactualTeacher:
     def __init__(self, model, *, calibration, budget, seed, workers=1, candidates=8,
                  particles=4, horizons=(720, 1800, 3600), decision_ticks=60,
-                 use_value=False, policy_version=0, exploration=0.0, gamma=1.0, stop_event=None, pool=None):
+                 use_value=False, policy_version=0, exploration=0.0, gamma=1.0, stop_event=None, pool=None,
+                 source="collection"):
         self.model = model
         self.calibration = calibration
         self.budget = budget
@@ -85,8 +101,21 @@ class CounterfactualTeacher:
         self.gamma = gamma
         self.stop_event = stop_event
         self.pending = []
+        self.source = source
+        self._closed = False
+
+    def _record(self, event, horizon=None, amount=1):
+        self.budget.record(event, source=self.source, horizon=horizon, amount=amount)
+
+    def _skip(self, reason, horizon=None):
+        self._record("skipped_" + reason, horizon)
+        return None
 
     def close(self):
+        if not self._closed:
+            for item in self.pending:
+                self._record("unobserved_at_close", item["horizon"])
+            self._closed = True
         if self._owns_pool:
             self.pool.close()
 
@@ -99,11 +128,25 @@ class CounterfactualTeacher:
                     self.calibration.record(item["horizon"], item["mean"],
                                             float(observation.get("score", 0)) - item["score"], item["std"],
                                             predicted_states=item["states"], observed_state=state_summary(observation))
+                    self._record("calibration_observations", item["horizon"])
+                else:
+                    self._record("missed_calibration_window", item["horizon"])
             else:
                 keep.append(item)
         self.pending = keep
 
     def compare(self, observation, decision):
+        started = time.perf_counter()
+        self._record("attempts")
+        try:
+            return self._compare(observation, decision)
+        except BaseException:
+            self._record("exceptions")
+            raise
+        finally:
+            self._record("wall_seconds", amount=time.perf_counter() - started)
+
+    def _compare(self, observation, decision):
         from .episodes import act_policies, record_feedback
         from .planner import rejected
 
@@ -113,8 +156,10 @@ class CounterfactualTeacher:
         # Collection keeps invoking the callback after a shared budget is spent.
         # Even the smallest useful comparison needs two complete particle sets;
         # avoid another encoder pass when no comparison can possibly be funded.
-        if len(catalog) < 2 or not self.horizons or self.budget.remaining < 2 * self.particles * min(self.horizons):
-            return None
+        if len(catalog) < 2 or not self.horizons:
+            return self._skip("insufficient_support")
+        if self.budget.remaining < 2 * self.particles * min(self.horizons):
+            return self._skip("budget_before_inference")
         with torch.no_grad():
             logits, _, root_hidden = self.model(observation, catalog, training["hidden"],
                                                 contexts=[training.get("context", [0.0] * 32)])
@@ -135,15 +180,17 @@ class CounterfactualTeacher:
             if len(selected) >= self.candidates:
                 break
         if len(selected) < 2:
-            return None
+            return self._skip("insufficient_proposals")
         affordable = [horizon for horizon in self.horizons
                       if len(selected) * self.particles * horizon <= self.budget.remaining]
         if not affordable:
-            return None
+            return self._skip("budget_after_proposals")
         horizon = self.rng.choice(affordable)
         reserved = len(selected) * self.particles * horizon
         if not self.budget.reserve(reserved):
-            return None
+            return self._skip("reservation", horizon)
+        self._record("reserved_comparisons", horizon)
+        self._record("candidate_count", horizon, len(selected))
         seeds = [self.rng.randrange(1, 2**63) for _ in range(self.particles)]
         paired = seeds * len(selected)
         batch = self.pool([observation] * len(paired), paired)
@@ -159,7 +206,7 @@ class CounterfactualTeacher:
         if not valid_candidates[0] or sum(valid_candidates) < 2:
             self.budget.remaining += reserved
             self.budget.spent -= reserved
-            return None
+            return self._skip("invalid_reference" if not valid_candidates[0] else "invalid_alternatives", horizon)
         policies = []
         for index, (seed, chosen) in enumerate(zip(paired, initial_plans)):
             policy = NeuralPolicy(self.model, seed=seed ^ 0x6A09E667, exploration=self.exploration)
@@ -220,9 +267,10 @@ class CounterfactualTeacher:
         # Reserve pessimistically, then account only for actual engine work.
         self.budget.remaining += reserved - actual_ticks
         self.budget.spent -= reserved - actual_ticks
+        self._record("executed_ticks", horizon, actual_ticks)
         decision.diagnostics["simulated_ticks"] = decision.diagnostics.get("simulated_ticks", 0) + actual_ticks
         if not complete:
-            return None
+            return self._skip("incomplete_rollout", horizon)
         returns, short_returns, future_summaries = {}, {}, {}
         for offset, candidate_index in enumerate(selected):
             values, short, summaries = [], [], []
@@ -243,7 +291,7 @@ class CounterfactualTeacher:
                 returns[candidate_index], short_returns[candidate_index] = values, short
                 future_summaries[candidate_index] = summaries
         if reference not in returns or len(returns) < 2:
-            return None
+            return self._skip("incomplete_pairing", horizon)
         reference_short = short_returns[reference]
         self.pending.append({"tick": int(observation.get("tick", 0)), "horizon": horizon,
                              "score": float(observation.get("score", 0)),
@@ -268,6 +316,13 @@ class CounterfactualTeacher:
         # Zero policy weight until predictions have out-of-sample evidence. All
         # comparisons remain useful for the horizon-conditioned critic.
         weight = confidence if positive_margin > 0 else 0.0
+        self._record("labels", horizon)
+        self._record("positive_weight_labels" if weight > 0 else "zero_weight_labels", horizon)
+        self._record("policy_weight_sum", horizon, weight)
+        if confidence <= 0:
+            self._record("uncalibrated_labels", horizon)
+        if positive_margin <= 0:
+            self._record("nonpositive_margin_labels", horizon)
         result = {"kind": "comparison", "catalog": catalog, "probabilities": target,
                   "weight": weight, "reference": reference, "best": best,
                   "horizon_ticks": horizon, "use_value": self.use_value,
