@@ -21,6 +21,7 @@ import numpy as np
 import torch
 
 from .actions import action_key, catalog, preview
+from .budget import collection_limits
 from .episodes import option_safe_prefixes, play_batch
 from .model import ModelConfig, NeuralPolicy, ObjectPolicyValue, build_model, model_payload
 from .native import default_worker_count
@@ -36,6 +37,7 @@ EXECUTION_CONFIG_FIELDS = frozenset({"threads", "simulation_workers", "scenario_
 class TrainConfig:
     episodes: int = 50
     forever: bool = False
+    training_tick_budget: int | None = None
     seed: int = 42
     decision_ticks: int = 60
     max_ticks: int = 36000
@@ -84,7 +86,11 @@ class TrainConfig:
     validation_mode: str = "stochastic"
 
     def __post_init__(self):
-        if not self.forever and self.episodes < 1:
+        if self.training_tick_budget is not None:
+            if type(self.training_tick_budget) is not int or self.training_tick_budget < 1:
+                raise ValueError("training_tick_budget must be a positive integer or None")
+            self.forever = False
+        if self.training_tick_budget is None and not self.forever and self.episodes < 1:
             raise ValueError("episodes must be positive for a finite training run")
         if min(self.workers, self.simulation_workers, self.scenario_workers,
                self.threads, self.catalog_workers, self.decision_ticks, self.max_ticks,
@@ -427,11 +433,25 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                 previous = (previous if previous is not None else
                             {"legacy": 2, "ppo": 3, "hybrid": 4}[old_config.get("algorithm", "legacy")])
                 value = config.resolved_architecture_version
-            if key in EXECUTION_CONFIG_FIELDS and previous != value:
+            if key == "training_tick_budget":
+                if value is not None and previous is not None and value < previous:
+                    raise ValueError("training_tick_budget cannot be reduced when resuming a run")
+                if previous != value:
+                    execution_changes[key] = {"before": previous, "after": value}
+            elif key in EXECUTION_CONFIG_FIELDS and previous != value:
                 execution_changes[key] = {"before": previous, "after": value}
             elif key not in {"episodes", "forever", "checkpoint_retention", "episode_retention"} and previous != value:
                 raise ValueError(f"resume config differs at {key}; preserve it or start a new run")
-        if not config.forever and config.episodes < payload["completed_episodes"]:
+        if config.training_tick_budget is not None:
+            prior_ledger = payload.get("learning_ledger")
+            if not isinstance(prior_ledger, dict) or prior_ledger.get("prior_usage_unknown", True):
+                raise ValueError("training_tick_budget requires a known prior consumed-tick ledger")
+            consumed = prior_ledger.get("consumed_ticks")
+            if type(consumed) is not int or consumed < 0:
+                raise ValueError("training_tick_budget requires a valid consumed-tick ledger")
+            if consumed > config.training_tick_budget:
+                raise ValueError("training_tick_budget cannot be below already consumed ticks")
+        if config.training_tick_budget is None and not config.forever and config.episodes < payload["completed_episodes"]:
             raise ValueError("--episodes cannot be less than the completed episode count")
     elif config.initial_checkpoint:
         source = Path(config.initial_checkpoint).resolve()
@@ -495,7 +515,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
     if replay is not None and not resume:
         for source in config.replay_sources:
             replay.import_run(source)
-    if not config.forever and config.episodes < start:
+    if config.training_tick_budget is None and not config.forever and config.episodes < start:
         raise ValueError("--episodes cannot be less than the completed episode count")
     previous_ledger = payload.get("learning_ledger") if resume else None
     ledger = ({**previous_ledger} if previous_ledger is not None else {
@@ -524,6 +544,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         "lazy_inference": bool(getattr(model, "lazy_inference", False)),
         "updates": "one learner after each frozen-policy collection batch",
         "algorithm": config.algorithm,
+        "training_tick_budget": config.training_tick_budget,
+        "training_tick_budget_scope": "consumed collection ticks; excludes validation and planning",
     }
     store.manifest["retention"] = {
         "enabled": config.forever, "checkpoints": config.checkpoint_retention,
@@ -568,6 +590,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             "phase": phase, "completed_episodes": completed,
             "current_episodes": current_episodes, "updated_at": utc_now(),
             "forever": config.forever, "stop_requested": bool(stop_event.is_set()),
+            "training_tick_budget": config.training_tick_budget,
+            "consumed_training_ticks": ledger["consumed_ticks"],
         })
         last_progress = now
 
@@ -595,6 +619,11 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         if config.algorithm == "legacy":
             return max(0.05, 0.3 * 0.99**episode)
         return max(0.005, 0.05 * 0.999**episode)
+
+    def has_training_work():
+        if config.training_tick_budget is not None:
+            return ledger["consumed_ticks"] < config.training_tick_budget
+        return config.forever or completed < config.episodes
 
     if not resume:
         save_checkpoint(completed)  # Even an interrupted first batch can be restarted.
@@ -675,7 +704,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                                    "completed_episodes": 0}
                 save_checkpoint(0)
                 retain_best(0)
-        while config.forever or completed < config.episodes:
+        while has_training_work():
             if stop_event.is_set():
                 break
             batch_start = completed
@@ -687,7 +716,12 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                 reanalysis_reserve = min(config.teacher_budget_ticks // 2,
                                          config.reanalysis_roots * config.teacher_candidates * config.teacher_particles * 720)
                 teacher_budget = TeacherBudget(config.teacher_budget_ticks - reanalysis_reserve)
-            batch_size = config.workers if config.forever else min(config.workers, config.episodes - completed)
+            remaining_ticks = (config.training_tick_budget - ledger["consumed_ticks"]
+                               if config.training_tick_budget is not None else None)
+            batch_size, collection_cap = collection_limits(
+                workers=config.workers, episode_horizon=config.max_ticks, remaining_ticks=remaining_ticks,
+                remaining_episodes=(config.episodes - completed
+                                    if remaining_ticks is None and not config.forever else None))
             episode_ids = list(range(batch_start, batch_start + batch_size))
             current_episodes = episode_ids
             progress("collecting")
@@ -702,11 +736,13 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                 engine = None
             phase_started = time.perf_counter()
             metrics, traces, engine = play_batch(
-                policies, seeds=seeds, decision_ticks=config.decision_ticks, max_ticks=config.max_ticks,
+                policies, seeds=seeds, decision_ticks=config.decision_ticks, max_ticks=collection_cap,
                 store=store, episodes=episode_ids, callbacks=[teacher_callback(episode) for episode in episode_ids],
                 engine=engine, simulation_workers=config.simulation_workers, catalog_workers=config.catalog_workers)
             timing["collection_seconds"] = time.perf_counter() - phase_started
             engine_size = len(policies)
+            if remaining_ticks is not None and sum(metric["ticks"] for metric in metrics) > remaining_ticks:
+                raise RuntimeError("collection exceeded the remaining training_tick_budget")
             for teacher, trace in zip(active_teachers, traces):
                 if config.algorithm == "hybrid" and trace:
                     teacher.observe(trace[-1]["next_observation"])
@@ -715,7 +751,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             active_teachers.clear()
             phase_started = time.perf_counter()
             learning_traces, learning_metrics, learning_usage = option_safe_prefixes(
-                traces, metrics, cap=config.max_ticks, decision_ticks=config.decision_ticks, model=model)
+                traces, metrics, cap=collection_cap, decision_ticks=config.decision_ticks, model=model)
             timing["prefix_filter_seconds"] = time.perf_counter() - phase_started
             eligible = [(trace, metric) for trace, metric in zip(learning_traces, learning_metrics) if trace]
             eligible_traces = [trace for trace, _ in eligible]
@@ -793,6 +829,10 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                 ledger[name] += learning_usage[name]
             ledger["collection_batches"] += 1
             ledger["skipped_learning_batches"] += int(not eligible)
+            if config.training_tick_budget is not None and ledger["consumed_ticks"] > config.training_tick_budget:
+                raise RuntimeError("collection exceeded the training_tick_budget")
+            if remaining_ticks is not None and learning_usage["consumed_ticks"] <= 0:
+                raise RuntimeError("collection must consume at least one real training tick")
             if ledger["used_learning_ticks"] + ledger["discarded_tail_ticks"] != ledger["consumed_ticks"]:
                 raise RuntimeError("consumed and retained learning tick ledgers do not reconcile")
             if any(update.get("optimizer_steps", 0) for update in updates):
@@ -842,6 +882,9 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                                     else sum(metric.get("planning_ticks", 0) for metric in metrics))
             performance = {"episode": completed - 1, "batch_start": batch_start,
                            "batch_size": batch_size, "updated_at": utc_now(), **timing,
+                           "collection_cap_ticks": collection_cap,
+                           "nominal_episode_horizon_ticks": config.max_ticks,
+                           "training_tick_budget": config.training_tick_budget,
                            "environment_ticks": ticks, "decisions": decisions,
                            **{name: learning_usage[name] for name in (
                                "consumed_ticks", "used_learning_ticks", "discarded_tail_ticks", "raw_decisions",
@@ -860,7 +903,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                   f"validate={timing['validation_seconds']:.1f}s", flush=True)
             atomic_json(store.path / "batch.json", {"start_episode": batch_start,
                         "completed_episodes": completed, "size": batch_size, "updated_at": utc_now()})
-        graceful = bool(stop_event.is_set()) and (config.forever or completed < config.episodes)
+        graceful = bool(stop_event.is_set()) and has_training_work()
         progress("stopped" if graceful else "completed")
         store.finish("interrupted" if graceful else "completed", completed_episodes=completed,
                      graceful_stop=graceful, stop_reason="requested" if graceful else None)

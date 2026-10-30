@@ -46,6 +46,8 @@ def training_arguments(command):
     duration.add_argument("--episodes", type=positive, default=argparse.SUPPRESS)
     duration.add_argument("--forever", action="store_true", default=argparse.SUPPRESS,
                           help="keep learning until Ctrl+C; do not change the game's Normal mode")
+    duration.add_argument("--training-tick-budget", type=positive, default=argparse.SUPPRESS,
+                          help="stop at this exact cumulative consumed collection-tick budget; excludes validation/planning")
     for name, kind in (("seed", int), ("decision-ticks", positive), ("max-ticks", positive),
                        ("learning-rate", float), ("warmup-episodes", int), ("search-every", positive),
                        ("teacher-limit", positive), ("width", positive), ("threads", positive),
@@ -104,9 +106,14 @@ def resolve_training_config(overrides, resume=None, continuous_default=False):
         if "algorithm" not in payload["train_config"]:
             values["algorithm"] = "legacy"
     values.update(overrides)
-    if "episodes" in overrides and "forever" not in overrides:
+    if "training_tick_budget" in overrides:
         values["forever"] = False
-    elif continuous_default and "forever" not in overrides:
+    elif "episodes" in overrides:
+        values["training_tick_budget"] = None
+        values["forever"] = False
+    elif "forever" in overrides:
+        values["training_tick_budget"] = None
+    elif continuous_default and values["training_tick_budget"] is None:
         values["forever"] = True
     if values["learning_rate"] <= 0 or values["warmup_episodes"] < 0 or values["validation_every"] < 0:
         raise ValueError("learning rate must be positive; warmup/validation intervals cannot be negative")
