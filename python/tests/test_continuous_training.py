@@ -71,7 +71,7 @@ def harness(monkeypatch):
                 callbacks[index](observation, decision, {"actions": [{"type": "wait"}]})
                 metrics.append(metric)
                 traces.append([{"observation": observation, "decision": decision,
-                                "reward": reward, "teacher": None}])
+                                "reward": reward, "teacher": None, "executed_ticks": 1}])
                 store.append(filename, {"type": "result", **metric})
                 store.append("metrics.jsonl", metric)
             if self.stop_after is not None and len(self.batches) >= self.stop_after:
@@ -167,6 +167,7 @@ def test_continuous_resume_preserves_model_optimizer_and_rng_across_aligned_batc
     assert [row["seeds"] for row in harness.batches] == uninterrupted_seeds
     assert actual["numpy_rng"] == expected["numpy_rng"]
     assert actual["python_rng"] == expected["python_rng"]
+    assert actual["learning_ledger"] == expected["learning_ledger"]
     assert torch.equal(actual["torch_rng"], expected["torch_rng"])
     assert all(torch.equal(value, expected["model_state"][name])
                for name, value in actual["model_state"].items())

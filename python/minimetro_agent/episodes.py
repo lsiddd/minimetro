@@ -11,6 +11,58 @@ from .native import NativeBatch
 from .planner import rejected
 
 
+def option_safe_prefixes(traces, metrics, *, cap, decision_ticks, model):
+    """Return aligned learning prefixes with a predictable pre-action cutoff.
+
+    Collection/evaluation outputs remain untouched. A root is eligible only if
+    every duration in its recorded catalog fits the remaining collection time.
+    Once this fails, no later action or terminal outcome can rescue the suffix.
+    Empty prefixes remain aligned here and must be excluded from auxiliary work.
+    """
+    if len(traces) != len(metrics):
+        raise ValueError("provide one result per collected trace")
+    prefixes, results, usage = [], [], []
+    for trace, metric in zip(traces, metrics):
+        prefix, result, cutoff = trace, metric, None
+        start = int(trace[0]["observation"]["tick"]) if trace else 0
+        for index, item in enumerate(trace):
+            observation, training = item["observation"], item["decision"].training
+            durations = [action.get("duration", 1) for action in training["catalog"]]
+            if not durations or any(type(value) is not int or value < 1 for value in durations):
+                raise ValueError("recorded action durations must be positive integers")
+            remaining = cap - (int(observation["tick"]) - start)
+            if remaining < decision_ticks * max(durations):
+                tail = float(training["value"]) + model.potential(observation)
+                if not math.isfinite(tail):
+                    raise ValueError("the frozen prefix bootstrap must be finite")
+                prefix, cutoff = trace[:index], int(observation["tick"])
+                result = {**metric, "terminal": False, "truncated": True,
+                          "bootstrap_value": tail, "tick": cutoff,
+                          "ticks": sum(row["executed_ticks"] for row in prefix),
+                          "score": float(observation["score"]),
+                          "elapsed_seconds": float(observation.get("elapsed_seconds", 0.0)),
+                          "decisions": len(prefix),
+                          "rejected_decisions": sum(bool(row.get("rejected")) for row in prefix),
+                          "metric_scope": "retained_learning_prefix_at_predictable_option_cutoff"}
+                break
+        used = sum(item["executed_ticks"] for item in prefix)
+        consumed = int(metric["ticks"])
+        if not 0 <= used <= consumed:
+            raise RuntimeError("retained ticks exceed the collected interaction budget")
+        prefixes.append(prefix)
+        results.append(result)
+        usage.append({"episode": metric.get("episode"), "seed": metric.get("seed"),
+                      "consumed_ticks": consumed, "used_learning_ticks": used,
+                      "discarded_tail_ticks": consumed - used,
+                      "raw_decisions": len(trace), "used_learning_decisions": len(prefix),
+                      "discarded_tail_decisions": len(trace) - len(prefix), "cutoff_tick": cutoff})
+    totals = {name: sum(row[name] for row in usage) for name in (
+        "consumed_ticks", "used_learning_ticks", "discarded_tail_ticks", "raw_decisions",
+        "used_learning_decisions", "discarded_tail_decisions")}
+    return prefixes, results, {**totals, "episodes": usage,
+                              "scope": "training collection only; outcome-independent option-safe prefixes"}
+
+
 def step_decisions(engine, observations, decisions, limits, decision_ticks):
     """Execute plans once, then advance interruptible options in public chunks."""
     from .plans import interrupt_hold

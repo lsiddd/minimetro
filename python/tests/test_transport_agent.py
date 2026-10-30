@@ -328,7 +328,9 @@ def test_teacher_is_paired_budgeted_and_gates_uncalibrated_policy_targets():
 
 def test_v4_training_resume_preserves_replay_and_teacher_state(tmp_path):
     config = TrainConfig(algorithm="hybrid", episodes=2, workers=2, simulation_workers=2,
-                         width=16, graph_layers=1, max_ticks=120, validation_every=0,
+                         # H must admit complete four-interval options; H=120
+                         # now correctly yields no eligible recurrent PPO data.
+                         width=16, graph_layers=1, max_ticks=600, validation_every=0,
                          ppo_epochs=1, auxiliary_updates=1, auxiliary_batch_size=2,
                          sequence_length=4, minibatch_size=8)
     destination = train(config, directory=tmp_path / "run")

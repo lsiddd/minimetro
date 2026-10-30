@@ -21,7 +21,7 @@ import numpy as np
 import torch
 
 from .actions import action_key, catalog, preview
-from .episodes import play_batch
+from .episodes import option_safe_prefixes, play_batch
 from .model import ModelConfig, NeuralPolicy, ObjectPolicyValue, build_model, model_payload
 from .native import default_worker_count
 from .planner import PlannerConfig, SampledPlanner, continuation_value_valid
@@ -476,12 +476,20 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             replay.import_run(source)
     if not config.forever and config.episodes < start:
         raise ValueError("--episodes cannot be less than the completed episode count")
+    previous_ledger = payload.get("learning_ledger") if resume else None
+    ledger = ({**previous_ledger} if previous_ledger is not None else {
+        "schema_version": 1, "prior_completed_episodes": start, "prior_usage_unknown": bool(start),
+        **dict.fromkeys(("consumed_ticks", "used_learning_ticks", "discarded_tail_ticks", "raw_decisions",
+                        "used_learning_decisions", "discarded_tail_decisions", "collection_batches",
+                        "skipped_learning_batches"), 0)})
+    initial_ledger = dict(ledger)
     # Invalid weights/configurations must not turn a completed run into a
     # misleading 'running' entry or append a false resumed_at timestamp.
     store = RunStore(resume or directory, kind="train", config=asdict(config), resume=bool(resume),
                      allow_source_change=allow_source_change, resume_episode=start)
     store.manifest["config"] = asdict(config)
     store.manifest["resume_boundary"] = "completed_collection_batch; incomplete episodes are retained and restarted"
+    store.manifest["learning_targets"] = "predictable option-safe prefixes; raw metrics retained for evaluation"
     store.manifest["trainer_pid"] = os.getpid()
     if execution_changes:
         store.manifest.setdefault("execution_changes", []).append({
@@ -544,10 +552,12 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
 
     def save_checkpoint(count):
         store.manifest["completed_episodes"] = count
+        store.manifest["learning_ledger"] = dict(ledger)
         store.checkpoint({"schema_version": 1, **model_payload(model), "optimizer_state": optimizer.state_dict(),
                           "train_config": asdict(config), "completed_episodes": count,
                           "numpy_rng": rng.bit_generator.state, "python_rng": random.getstate(),
                           "torch_rng": torch.get_rng_state(), "value_calibration": calibration,
+                          "learning_ledger": dict(ledger),
                           "best_validation": best_validation,
                           **({"replay_state": replay.state_dict(),
                               "prediction_calibration": prediction_calibration.state_dict()}
@@ -682,14 +692,32 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             for teacher in active_teachers:
                 teacher.close()
             active_teachers.clear()
+            phase_started = time.perf_counter()
+            learning_traces, learning_metrics, learning_usage = option_safe_prefixes(
+                traces, metrics, cap=config.max_ticks, decision_ticks=config.decision_ticks, model=model)
+            timing["prefix_filter_seconds"] = time.perf_counter() - phase_started
+            eligible = [(trace, metric) for trace, metric in zip(learning_traces, learning_metrics) if trace]
+            eligible_traces = [trace for trace, _ in eligible]
+            eligible_metrics = [metric for _, metric in eligible]
+            if config.algorithm == "hybrid":
+                teacher_budget.remaining += reanalysis_reserve
             progress("stopping" if stop_event.is_set() else "optimizing")
             phase_started = time.perf_counter()
             if config.algorithm in {"ppo", "hybrid"}:
-                if config.algorithm == "hybrid":
+                if not eligible:
+                    # No replay-only auxiliary update at a collection boundary
+                    # with no valid fresh decision. Empty GRU anchors are invalid.
+                    batch_update = {"algorithm": config.algorithm, "optimizer_steps": 0,
+                                    "value_samples": 0, "teacher_samples": 0, "auxiliary_steps": 0,
+                                    "update_skipped": "no_complete_option_prefix"}
+                    if replay is not None:
+                        batch_update.update(counterfactual_ticks=teacher_budget.spent,
+                                            teacher_diagnostics=teacher_budget.diagnostics(), reanalysis_roots=0,
+                                            prediction_calibration=prediction_calibration.state_dict())
+                elif config.algorithm == "hybrid":
                     from .hybrid import fit_hybrid, replay_memory
                     from .counterfactual import CounterfactualTeacher
                     extra_teachers = []
-                    teacher_budget.remaining += reanalysis_reserve
                     if config.search and completed >= config.warmup_episodes and not stop_event.is_set():
                         for archived, index in replay.sample(config.reanalysis_roots):
                             policy = NeuralPolicy(model, seed=int(rng.integers(2**32)))
@@ -713,33 +741,41 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                                 teacher.close()
                     timing["reanalysis_seconds"] = time.perf_counter() - phase_started
                     phase_started = time.perf_counter()
-                    for trace, metric in zip(traces, metrics):
+                    for trace, metric in zip(eligible_traces, eligible_metrics):
                         replay.add(trace, metric, policy_version=completed)
                     timing["replay_write_seconds"] = time.perf_counter() - phase_started
                     phase_started = time.perf_counter()
-                    batch_update = fit_hybrid(model, optimizer, traces, metrics, config, replay,
+                    batch_update = fit_hybrid(model, optimizer, eligible_traces, eligible_metrics, config, replay,
                                              extra_teachers=extra_teachers)
                     batch_update.update(counterfactual_ticks=teacher_budget.spent,
                                         teacher_diagnostics=teacher_budget.diagnostics(),
                                         reanalysis_roots=len(extra_teachers),
                                         prediction_calibration=prediction_calibration.state_dict())
                 else:
-                    batch_update = fit_batch(model, optimizer, traces, metrics, config)
+                    batch_update = fit_batch(model, optimizer, eligible_traces, eligible_metrics, config)
                 updates = [{**batch_update, "update_scope": "collection_batch",
                             "batch_optimizer_steps": batch_update["optimizer_steps"],
                             "optimizer_steps": batch_update["optimizer_steps"] if index == 0 else 0,
                             "value_samples": len(trace) if metric["terminal"] or metric.get("bootstrap_value") is not None else 0,
                             "teacher_samples": sum(teacher_sample_count(item) for item in trace)}
-                           for index, (trace, metric) in enumerate(zip(traces, metrics))]
+                           for index, (trace, metric) in enumerate(zip(learning_traces, learning_metrics))]
                 print(f"batch={batch_start + 1}:{batch_start + len(traces)} "
                       f"mean_score={statistics.fmean(metric['score'] for metric in metrics):.1f} "
                       f"updates={batch_update['optimizer_steps']} kl={batch_update.get('approx_kl')}", flush=True)
             else:
                 updates = [fit_episode(model, optimizer, trace, terminal=metric["terminal"],
                                        bootstrap_value=metric.get("bootstrap_value"))
-                           for trace, metric in zip(traces, metrics)]
+                           for trace, metric in zip(learning_traces, learning_metrics)]
             timing["learner_seconds"] = time.perf_counter() - phase_started
-            calibration = {"validated": False, "reason": "weights_updated_since_validation"}
+            for name in ("consumed_ticks", "used_learning_ticks", "discarded_tail_ticks", "raw_decisions",
+                         "used_learning_decisions", "discarded_tail_decisions"):
+                ledger[name] += learning_usage[name]
+            ledger["collection_batches"] += 1
+            ledger["skipped_learning_batches"] += int(not eligible)
+            if ledger["used_learning_ticks"] + ledger["discarded_tail_ticks"] != ledger["consumed_ticks"]:
+                raise RuntimeError("consumed and retained learning tick ledgers do not reconcile")
+            if any(update.get("optimizer_steps", 0) for update in updates):
+                calibration = {"validated": False, "reason": "weights_updated_since_validation"}
             next_completed = batch_start + len(policies)
             improved = False
             if not stop_event.is_set() and config.validation_every \
@@ -758,11 +794,14 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                 if score is not None:
                     print(f"validation episode={next_completed} mean={calibration['mean_score']:.1f} "
                           f"std={calibration['score_std']:.1f} best={best_validation['mean_score']:.1f}", flush=True)
-            for episode, metric, trace, epsilon, update in zip(episode_ids, metrics, traces, epsilons, updates):
+            for episode, metric, trace, epsilon, update, usage in zip(
+                    episode_ids, metrics, traces, epsilons, updates, learning_usage["episodes"]):
                 store.append("learning.jsonl", {"episode": episode, "score": metric["score"],
                                                 "exploration": epsilon, "wall_seconds": time.perf_counter() - overall,
                                                 "batch_start": batch_start, "batch_size": batch_size,
-                                                "value_calibration": calibration, **update})
+                                                "value_calibration": calibration, "learning_usage": usage,
+                                                "learning_metric_scope": "option-safe prefix; score is raw collected score",
+                                                **update})
                 print(f"episode={episode + 1} score={metric['score']:g} terminal={metric['terminal']} "
                       f"batch_updates={update.get('batch_optimizer_steps', update['optimizer_steps'])} "
                       f"teachers={update['teacher_samples']}", flush=True)
@@ -783,6 +822,11 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             performance = {"episode": completed - 1, "batch_start": batch_start,
                            "batch_size": batch_size, "updated_at": utc_now(), **timing,
                            "environment_ticks": ticks, "decisions": decisions,
+                           **{name: learning_usage[name] for name in (
+                               "consumed_ticks", "used_learning_ticks", "discarded_tail_ticks", "raw_decisions",
+                               "used_learning_decisions", "discarded_tail_decisions")},
+                           "learning_ledger": dict(ledger),
+                           "learning_target_scope": learning_usage["scope"],
                            "counterfactual_ticks": counterfactual_ticks,
                            "training_and_counterfactual_ticks": ticks + counterfactual_ticks,
                            "simulation_ledger_scope": "collection_and_teacher_excludes_validation_games",
@@ -804,6 +848,9 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         # file, rather than an in-memory counter, is the commit authority.
         committed = torch.load(store.path / "checkpoint.pt", map_location="cpu", weights_only=True)
         completed = committed["completed_episodes"]
+        ledger.clear()
+        ledger.update(committed.get("learning_ledger", initial_ledger))
+        store.manifest["learning_ledger"] = dict(ledger)
         progress("interrupted")
         store.finish("interrupted", completed_episodes=completed, graceful_stop=False,
                      stop_reason="forced_interrupt")
