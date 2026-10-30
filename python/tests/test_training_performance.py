@@ -27,6 +27,36 @@ def visible(tick=0):
             "stock": {"locomotives": 2, "unlocked_lines": 2, "interchanges": 1}}
 
 
+def test_plan_row_gathers_preserve_joint_scores_memory_and_parameter_gradients(monkeypatch):
+    optimized = network()
+    reference = deepcopy(optimized)
+    observations = [visible(), visible(60)]
+    observations[1]["trains"] = [{"id": 9, "line": 0, "carriages": 1,
+                                   "x": 50, "y": 0, "passengers": []}]
+    actions = [optimized.candidates(observation) for observation in observations]
+    hidden = torch.randn(2, optimized.config.width)
+    initial_rng = torch.get_rng_state().clone()
+    actual = optimized.forward_batch(observations, actions, hidden)
+    original_select = torch.Tensor.index_select
+    # The previous row gather used advanced indexing. Repeated node/route
+    # indices exercise accumulation into the same graph-node gradients.
+    with monkeypatch.context() as context:
+        context.setattr(torch.Tensor, "index_select",
+                        lambda value, dimension, indices: value[indices] if dimension == 0
+                        else original_select(value, dimension, indices))
+        expected = reference.forward_batch(observations, actions, hidden)
+        (sum(row.square().mean() for row in expected[0])
+         + expected[1].square().sum() + expected[2].square().mean()).backward()
+    (sum(row.square().mean() for row in actual[0])
+     + actual[1].square().sum() + actual[2].square().mean()).backward()
+    torch.testing.assert_close(actual, expected, rtol=1e-6, atol=1e-7)
+    for (name, parameter), (_, previous) in zip(optimized.named_parameters(), reference.named_parameters()):
+        assert (parameter.grad is None) == (previous.grad is None), name
+        if parameter.grad is not None:
+            torch.testing.assert_close(parameter.grad, previous.grad, rtol=3e-4, atol=2e-5, msg=name)
+    assert torch.equal(initial_rng, torch.get_rng_state())
+
+
 def test_grouped_log_softmax_matches_independent_distributions_and_gradients():
     groups = torch.tensor([2, 0, 2, 1, 0, 2])
     values = torch.tensor([1000., -1000., 999., 0., -1001., 1000.], requires_grad=True)

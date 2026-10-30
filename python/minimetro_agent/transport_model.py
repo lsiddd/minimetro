@@ -337,10 +337,12 @@ class TransportPolicyValue(ObjectPolicyValue):
             plan_offset += len(actions)
         data = {name: torch.cat(values).to(nodes.device) for name, values in parts.items()}
         source_index = data["source_commands"]
-        local = nodes.new_zeros((command_offset, width)).index_add(0, source_index, nodes[data["command_sources"]])
+        local = nodes.new_zeros((command_offset, width)).index_add(
+            0, source_index, nodes.index_select(0, data["command_sources"]))
         local = local / torch.bincount(source_index, minlength=command_offset).unsqueeze(1)
         if data["segment_commands"].numel():
-            segments = self.route_segments(torch.cat((nodes[data["segment_starts"]], nodes[data["segment_ends"]],
+            segments = self.route_segments(torch.cat((nodes.index_select(0, data["segment_starts"]),
+                                                       nodes.index_select(0, data["segment_ends"]),
                                                        data["segment_positions"].reshape(-1, 2)), 1))
             indices = data["segment_commands"]
             summed = local.new_zeros(local.shape).index_add(0, indices, segments)
@@ -352,9 +354,9 @@ class TransportPolicyValue(ObjectPolicyValue):
             mask = data["command_position"] == position
             if mask.any():
                 indices = data["command_plan"][mask]
-                result = result.index_copy(0, indices, self.plan_memory(embedded[mask], result[indices]))
+                result = result.index_copy(0, indices, self.plan_memory(embedded[mask], result.index_select(0, indices)))
         result = result + self.duration_embedding(data["durations"]) + self.cost_embedding(data["costs"])
-        return result, data["graph_ids"], nodes[data["objects"]]
+        return result, data["graph_ids"], nodes.index_select(0, data["objects"])
 
     def score_batch(self, observations, action_lists, encoded, hidden):
         embeddings, graph_ids, objects = self.plan_embeddings(observations, action_lists, encoded)
