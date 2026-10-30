@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 from minimetro_agent.episodes import play_batch
-from minimetro_agent.model import NeuralPolicy, load_policy
+from minimetro_agent.model import load_policy
 from minimetro_agent.native import native_module
 from minimetro_agent.runs import atomic_json, source_identity
 
@@ -84,7 +84,7 @@ def evaluate(checkpoint, seeds, *, horizon, workers, deterministic, training_see
             if engine is not None and size != len(selected):
                 engine.close()
                 engine = None
-            policies = [NeuralPolicy(prototype.model, seed=seed ^ 0x5A17) for seed in selected]
+            policies = [type(prototype)(prototype.model, seed=seed ^ 0x5A17) for seed in selected]
             rows, _, engine = play_batch(policies, seeds=selected, max_ticks=horizon,
                                          decision_ticks=config["decision_ticks"], deterministic=deterministic,
                                          simulation_workers=2, catalog_workers=2, engine=engine, retain_inputs=False)
@@ -98,6 +98,8 @@ def evaluate(checkpoint, seeds, *, horizon, workers, deterministic, training_see
             engine.close()
     result = {"checkpoint": str(checkpoint.resolve()), "checkpoint_sha256": hashlib.sha256(frozen_bytes).hexdigest(),
             "completed_training_episodes": payload["completed_episodes"], "learning_ledger": payload.get("learning_ledger"),
+            "training_algorithm": config.get("algorithm"),
+            "model_architecture_version": prototype.model.config.architecture_version,
             "objective": "score_at_horizon", "horizon_ticks": horizon, "deterministic": deterministic,
             "seeds": seeds, "scores": [row["score"] for row in metrics], "metrics": metrics,
             "evaluation_ticks": sum(row["ticks"] for row in metrics),
@@ -113,6 +115,7 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--training-seeds", type=int, nargs="+", default=[42, 137, 271])
+    parser.add_argument("--run-prefix", default="ppo-raw-seed")
     parser.add_argument("--episodes", type=int, nargs="+", default=[0, 256])
     parser.add_argument("--seed-start", type=int, default=980001)
     parser.add_argument("--scenarios", type=int, default=16)
@@ -127,7 +130,7 @@ def main():
     seeds = list(range(args.seed_start, args.seed_start + args.scenarios))
     if any(990001 <= seed < 990065 for seed in seeds):
         parser.error("untouched final seeds are excluded from this development tool")
-    checkpoints = {(seed, episode): args.root / f"ppo-raw-seed{seed}/checkpoints/episode-{episode:06d}.pt"
+    checkpoints = {(seed, episode): args.root / f"{args.run_prefix}{seed}/checkpoints/episode-{episode:06d}.pt"
                    for seed in args.training_seeds for episode in args.episodes}
     for checkpoint in checkpoints.values():
         if not checkpoint.is_file():
