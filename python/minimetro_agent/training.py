@@ -330,9 +330,15 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
     rmse = statistics.fmean(errors) ** 0.5 if errors else None
     zero_rmse = statistics.fmean(zero_errors) ** 0.5 if zero_errors else None
     constant_rmse = statistics.fmean(constant_errors) ** 0.5 if constant_errors else None
-    complete = completed == len(seeds)
-    return {"validated": complete and bool(errors) and rmse < 0.8 * min(zero_rmse, constant_rmse),
+    # A game that reaches the technical horizon completed its score@H
+    # evaluation, but supplies no uncensored return for value calibration.
+    evaluation_complete = bool(seeds) and len(scores) == len(seeds)
+    all_terminal = evaluation_complete and completed == len(seeds)
+    return {"validated": all_terminal and bool(errors) and rmse < 0.8 * min(zero_rmse, constant_rmse),
             "completed_episodes": completed, "seeds": list(seeds), "samples": len(errors),
+            "evaluated_episodes": len(scores), "terminal_episodes": completed,
+            "censored_episodes": len(scores) - completed,
+            "evaluation_complete": evaluation_complete,
             "rmse": rmse, "zero_predictor_rmse": zero_rmse,
             "constant_predictor_rmse": constant_rmse,
             "mean_return": statistics.fmean(targets) if targets else None,
@@ -340,7 +346,9 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
             "median_score": statistics.median(scores) if scores else None,
             "score_std": statistics.pstdev(scores) if scores else None,
             "selection_score": statistics.fmean(scores) - 0.25 * statistics.pstdev(scores)
-            if complete else None,
+            if evaluation_complete else None,
+            "selection_metric": "score_at_horizon", "score_horizon_ticks": config.max_ticks,
+            "selection_statistic": "mean_minus_0.25_std",
             "scores": scores, "rejected_fraction": refused / max(1, decisions),
             "deterministic": deterministic,
             "gamma": config.gamma, "decision_ticks": config.decision_ticks,
@@ -626,7 +634,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             calibration = calibrate_value(model, config, stop_event=stop_event)
             store.append("validation.jsonl", {"episode": -1, **calibration})
             if calibration.get("selection_score") is not None:
-                best_validation = {**calibration, "validation_episodes": calibration.get("completed_episodes"),
+                best_validation = {**calibration, "validation_episodes": calibration.get(
+                    "evaluated_episodes", calibration.get("completed_episodes")),
                                    "completed_episodes": 0}
                 save_checkpoint(0)
                 retain_best(0)
@@ -735,7 +744,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                 store.append("validation.jsonl", {"episode": next_completed - 1, **calibration})
                 score = calibration.get("selection_score")
                 if score is not None and (best_validation is None or score > best_validation["selection_score"]):
-                    best_validation = {**calibration, "validation_episodes": calibration.get("completed_episodes"),
+                    best_validation = {**calibration, "validation_episodes": calibration.get(
+                        "evaluated_episodes", calibration.get("completed_episodes")),
                                        "completed_episodes": next_completed}
                     improved = True
                 if score is not None:

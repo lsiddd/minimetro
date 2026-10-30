@@ -84,7 +84,17 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
     return store.path
 
 
-def paired_comparison(first, second, *, bootstrap_samples=2000, seed=0):
+def paired_comparison(first, second, *, bootstrap_samples=2000, seed=0,
+                      objective="score_until_terminal", horizon_ticks=None):
+    """Compare terminal scores by default, or explicitly compare score@H.
+
+    A fixed-horizon claim requires an explicit common H and evidence that
+    every paired game either reached H or terminated naturally before H.
+    """
+    if objective not in {"score_until_terminal", "score_at_horizon"}:
+        raise ValueError("unknown comparison objective")
+    if objective == "score_at_horizon" and (type(horizon_ticks) is not int or horizon_ticks < 1):
+        raise ValueError("score_at_horizon requires a positive integer horizon_ticks")
     # The unit of resampling is the scenario/seed, not decisions within a game.
     a = {row["seed"]: row for row in first}
     b = {row["seed"]: row for row in second}
@@ -98,11 +108,20 @@ def paired_comparison(first, second, *, bootstrap_samples=2000, seed=0):
     lower = samples[int(0.025 * (len(samples) - 1))]
     upper = samples[int(0.975 * (len(samples) - 1))]
     truncated = any(a[key].get("truncated") or b[key].get("truncated") for key in seeds)
+    def reached_horizon(row):
+        ticks = row.get("ticks")
+        return type(ticks) is int and 0 <= ticks <= horizon_ticks and (
+            ticks == horizon_ticks or row.get("terminal") is True)
+
+    horizon_complete = objective == "score_at_horizon" and all(
+        reached_horizon(row) for key in seeds for row in (a[key], b[key]))
     conclusion = "inconclusive"
     reason = "interval_includes_zero"
     if len(seeds) < 10:
         reason = "fewer_than_10_paired_seeds"
-    elif truncated:
+    elif objective == "score_at_horizon" and not horizon_complete:
+        reason = "incomplete_or_unknown_fixed_horizon"
+    elif objective == "score_until_terminal" and truncated:
         reason = "censored_episodes_compare_only_the_recorded_horizon"
     elif lower > 0:
         conclusion, reason = "improved", "positive_paired_bootstrap_interval"
@@ -111,10 +130,13 @@ def paired_comparison(first, second, *, bootstrap_samples=2000, seed=0):
     return {"conclusion": conclusion, "reason": reason, "paired_seeds": len(seeds),
             "mean_score_difference": statistics.fmean(differences), "ci95": [lower, upper],
             "bootstrap_samples": bootstrap_samples, "seeds": seeds, "differences": differences,
-            "truncated": truncated, "scope": "one_trained_checkpoint_not_training_seed_robustness"}
+            "truncated": truncated, "objective": objective,
+            "horizon_ticks": horizon_ticks if objective == "score_at_horizon" else None,
+            "horizon_complete": horizon_complete,
+            "scope": "one_trained_checkpoint_not_training_seed_robustness"}
 
 
-def compare_runs(first, second, *, output=None):
+def compare_runs(first, second, *, output=None, objective="score_until_terminal"):
     first, second = Path(first), Path(second)
     a_manifest = json.loads((first / "manifest.json").read_text())
     b_manifest = json.loads((second / "manifest.json").read_text())
@@ -130,7 +152,9 @@ def compare_runs(first, second, *, output=None):
         for key in ("candidates", "max_edits", "horizon_ticks", "particles", "chunk_ticks"):
             if a_planner.get(key) != b_planner.get(key):
                 compatibility.append(f"different_planner_{key}")
-    report = paired_comparison(read_jsonl(first / "metrics.jsonl"), read_jsonl(second / "metrics.jsonl"))
+    report = paired_comparison(read_jsonl(first / "metrics.jsonl"), read_jsonl(second / "metrics.jsonl"),
+                               objective=objective,
+                               horizon_ticks=a_config.get("max_ticks") if objective == "score_at_horizon" else None)
     report.update(first=str(first.resolve()), second=str(second.resolve()), compatibility_issues=compatibility)
     if compatibility:
         report.update(conclusion="inconclusive", reason="incompatible_experiment_settings")
