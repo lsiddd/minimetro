@@ -140,7 +140,8 @@ def serve(*, socket_path, checkpoint=None, agent="planner", threads=1, lazy_infe
         from .model import load_policy
         policy, metadata = load_policy(checkpoint)
         validated_value = continuation_value_valid(metadata.get("value_calibration", {}))
-    if hasattr(policy, "model") and hasattr(policy.model, "lazy_inference"):
+    if hasattr(policy, "model") and hasattr(policy.model, "lazy_inference") \
+            and policy.model.config.architecture_version != 6:
         policy.model.lazy_inference = lazy_inference
     planner = SampledPlanner(policy, config=PlannerConfig(use_value=validated_value)) if agent == "planner" else None
     background = None

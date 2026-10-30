@@ -125,10 +125,12 @@ class ModelConfig:
     def __post_init__(self):
         if self.width < 1 or self.graph_layers < 0:
             raise ValueError("model width must be positive and graph layers non-negative")
-        if self.architecture_version not in {1, 2, 3, 4, 5}:
+        if self.architecture_version not in {1, 2, 3, 4, 5, 6}:
             raise ValueError(f"unsupported model architecture: {self.architecture_version}")
         if not math.isfinite(self.shaping_coefficient) or self.shaping_coefficient < 0:
             raise ValueError("shaping coefficient must be finite and non-negative")
+        if self.architecture_version == 6 and self.shaping_coefficient != 0:
+            raise ValueError("architecture 6 Q-learning requires shaping_coefficient=0")
 
     @classmethod
     def from_checkpoint(cls, value):
@@ -324,6 +326,8 @@ class NeuralPolicy:
     name = "policy"
 
     def __init__(self, model, *, seed=0, exploration=0.0, retain_inputs=False):
+        if getattr(getattr(model, "config", None), "architecture_version", None) == 6 and type(self) is NeuralPolicy:
+            raise ValueError("architecture 6 requires QPolicy; use policy_for_model or load_policy")
         self.model = model
         self.retain_inputs = retain_inputs
         self.candidate_executor = None
@@ -354,7 +358,7 @@ class NeuralPolicy:
         self.rng = np.random.default_rng(seed)
 
     def fork(self):
-        value = NeuralPolicy(self.model, exploration=self.exploration)
+        value = type(self)(self.model, exploration=self.exploration)
         value.hidden = self.hidden.detach().clone()
         value.rng.bit_generator.state = copy.deepcopy(self.rng.bit_generator.state)
         value.context = copy.deepcopy(self.context) if isinstance(self.context, dict) else list(self.context)
@@ -570,10 +574,23 @@ def model_payload(model):
 
 
 def build_model(config):
+    if config.architecture_version == 6:
+        from .pqn import RecurrentPlanQ
+        return RecurrentPlanQ(config)
     if config.architecture_version >= 4:
         from .transport_model import TransportPolicyValue
         return TransportPolicyValue(config)
     return ObjectPolicyValue(config)
+
+
+def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False, exploration_clock=None):
+    if getattr(getattr(model, "config", None), "architecture_version", None) == 6:
+        from .pqn import QPolicy
+        return QPolicy(model, seed=seed, exploration=exploration, retain_inputs=retain_inputs,
+                       exploration_clock=exploration_clock)
+    if exploration_clock is not None:
+        raise ValueError("a Q exploration clock cannot be used with an actor policy")
+    return NeuralPolicy(model, seed=seed, exploration=exploration, retain_inputs=retain_inputs)
 
 
 def load_policy(checkpoint, *, seed=0):
@@ -583,4 +600,4 @@ def load_policy(checkpoint, *, seed=0):
     model = build_model(ModelConfig.from_checkpoint(payload.get("model_config", {})))
     model.load_state_dict(payload["model_state"])
     model.eval()
-    return NeuralPolicy(model, seed=seed), payload
+    return policy_for_model(model, seed=seed), payload

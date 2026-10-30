@@ -60,6 +60,13 @@ class TrainConfig:
     episode_retention: int = 100
     algorithm: str = "ppo"
     architecture_version: int | None = None
+    q_lambda: float = 0.95
+    q_trace: str = "peng"
+    q_epochs: int = 4
+    q_epsilon_start: float = 1.0
+    q_epsilon_end: float = 0.05
+    q_epsilon_decay_decisions: int = 100000
+    q_weight_decay: float = 0.01
     ppo_epochs: int = 4
     sequence_length: int = 32
     minibatch_size: int = 128
@@ -98,14 +105,26 @@ class TrainConfig:
             raise ValueError("worker, tick and retention budgets must be positive")
         if self.learning_rate <= 0 or min(self.warmup_episodes, self.validation_every) < 0:
             raise ValueError("invalid learning rate, warmup or validation interval")
-        if self.algorithm not in {"ppo", "legacy", "hybrid"}:
-            raise ValueError("algorithm must be ppo, legacy or hybrid")
-        supported = {"legacy": {2}, "ppo": {3}, "hybrid": {4, 5}}
+        if self.algorithm not in {"ppo", "legacy", "hybrid", "pqn"}:
+            raise ValueError("algorithm must be ppo, legacy, hybrid or pqn")
+        supported = {"legacy": {2}, "ppo": {3}, "hybrid": {4, 5}, "pqn": {6}}
         if self.architecture_version is not None and (
                 type(self.architecture_version) is not int or self.architecture_version not in supported[self.algorithm]):
             raise ValueError(f"architecture_version={self.architecture_version!r} is not supported by {self.algorithm}")
         if self.resolved_architecture_version == 5 and (self.auxiliary_updates != 0 or self.search):
             raise ValueError("architecture_version=5 requires auxiliary_updates=0 and search=False")
+        if self.algorithm == "pqn" and (self.gamma != 1.0 or self.shaping_coefficient != 0.0
+                or self.search or self.auxiliary_updates != 0 or self.teacher_coefficient != 0.0
+                or self.replay_sources):
+            raise ValueError("pqn requires gamma=1, shaping_coefficient=0, search=False, "
+                             "auxiliary_updates=0, teacher_coefficient=0 and empty replay_sources")
+        if not all(math.isfinite(value) for value in (
+                self.q_lambda, self.q_epsilon_start, self.q_epsilon_end, self.q_weight_decay)) \
+                or not 0 <= self.q_lambda <= 1 or not 0 <= self.q_epsilon_end <= self.q_epsilon_start <= 1 \
+                or self.q_weight_decay < 0 or self.q_trace not in {"peng", "watkins"} \
+                or type(self.q_epochs) is not int or self.q_epochs < 1 \
+                or type(self.q_epsilon_decay_decisions) is not int or self.q_epsilon_decay_decisions < 1:
+            raise ValueError("invalid PQN lambda, trace, epochs, epsilon schedule or weight decay")
         if self.graph_layers < 0 or self.replay_capacity < 4 or self.auxiliary_updates < 0 \
                 or min(self.auxiliary_batch_size, self.teacher_particles, self.validation_episodes,
                        self.teacher_candidates, self.search_every, self.teacher_limit) < 1 \
@@ -131,7 +150,13 @@ class TrainConfig:
     @property
     def resolved_architecture_version(self):
         return (self.architecture_version if self.architecture_version is not None
-                else {"legacy": 2, "ppo": 3, "hybrid": 4}[self.algorithm])
+                else {"legacy": 2, "ppo": 3, "hybrid": 4, "pqn": 6}[self.algorithm])
+
+
+def _policy_for_model(model, **kwargs):
+    # Keep policy dispatch beside the model implementation, including Q policies.
+    from .model import policy_for_model
+    return policy_for_model(model, **kwargs)
 
 
 @contextmanager
@@ -315,7 +340,8 @@ def _calibration_episodes(model, config, seeds, stop_event, deterministic):
                 engine.close()
                 engine = None
             metrics, traces, engine = play_batch(
-                [NeuralPolicy(model, seed=seed) for seed in selected], seeds=selected,
+                [_policy_for_model(model, seed=seed, exploration=0.0, retain_inputs=False)
+                 for seed in selected], seeds=selected,
                 decision_ticks=config.decision_ticks, max_ticks=config.max_ticks,
                 deterministic=deterministic, engine=engine, simulation_workers=config.simulation_workers,
                 retain_inputs=False, catalog_workers=config.catalog_workers)
@@ -431,7 +457,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                 # An explicit declaration of the existing default is compatible
                 # with old checkpoints; changing the effective version is not.
                 previous = (previous if previous is not None else
-                            {"legacy": 2, "ppo": 3, "hybrid": 4}[old_config.get("algorithm", "legacy")])
+                            {"legacy": 2, "ppo": 3, "hybrid": 4, "pqn": 6}[old_config.get("algorithm", "legacy")])
                 value = config.resolved_architecture_version
             if key == "training_tick_budget":
                 if value is not None and previous is not None and value < previous:
@@ -483,7 +509,8 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         if model_config.architecture_version not in {4, 5}:
             raise ValueError("compiled numerics require the hybrid transport model")
         model.compile_numerics()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate,
+                                 **({"weight_decay": config.q_weight_decay} if config.algorithm == "pqn" else {}))
     start = 0
     rng = np.random.default_rng(config.seed)
     calibration = {"validated": False, "reason": "no_holdout_validation_yet"}
@@ -544,6 +571,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         "lazy_inference": bool(getattr(model, "lazy_inference", False)),
         "updates": "one learner after each frozen-policy collection batch",
         "algorithm": config.algorithm,
+        "full_catalog_scoring": config.algorithm == "pqn",
         "training_tick_budget": config.training_tick_budget,
         "training_tick_budget_scope": "consumed collection ticks; excludes validation and planning",
     }
@@ -662,7 +690,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                     count += 1
                 return result
             return compare
-        teacher = SampledPlanner(NeuralPolicy(model, seed=episode, exploration=epsilon),
+        teacher = SampledPlanner(_policy_for_model(model, seed=episode, exploration=epsilon),
                                  config=PlannerConfig(decision_ticks=config.decision_ticks,
                                                       workers=config.scenario_workers,
                                                       use_value=continuation_value_valid(calibration)),
@@ -726,11 +754,18 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             current_episodes = episode_ids
             progress("collecting")
             seeds, policies, epsilons = [], [], []
+            epsilon_clock = None
+            if config.algorithm == "pqn":
+                from .pqn import EpsilonClock
+                epsilon_clock = EpsilonClock(config.q_epsilon_start, config.q_epsilon_end,
+                                             config.q_epsilon_decay_decisions,
+                                             decisions=ledger["raw_decisions"])
             for episode in episode_ids:
                 seeds.append(int(rng.integers(1, 2**62)))
-                epsilon = exploration(episode)
+                epsilon = exploration(episode) if epsilon_clock is None else 0.0
                 epsilons.append(epsilon)
-                policies.append(NeuralPolicy(model, seed=int(rng.integers(2**32)), exploration=epsilon))
+                policies.append(_policy_for_model(model, seed=int(rng.integers(2**32)), exploration=epsilon,
+                                                  exploration_clock=epsilon_clock))
             if engine is not None and engine_size != len(policies):
                 engine.close()
                 engine = None
@@ -743,6 +778,12 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             engine_size = len(policies)
             if remaining_ticks is not None and sum(metric["ticks"] for metric in metrics) > remaining_ticks:
                 raise RuntimeError("collection exceeded the remaining training_tick_budget")
+            if epsilon_clock is not None:
+                raw_decisions = sum(len(trace) for trace in traces)
+                if epsilon_clock.decisions - ledger["raw_decisions"] != raw_decisions:
+                    raise RuntimeError("PQN exploration clock and collected decision ledger do not reconcile")
+                epsilons = [statistics.fmean(item["decision"].training["exploration"] for item in trace)
+                            if trace else None for trace in traces]
             for teacher, trace in zip(active_teachers, traces):
                 if config.algorithm == "hybrid" and trace:
                     teacher.observe(trace[-1]["next_observation"])
@@ -760,7 +801,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                 teacher_budget.remaining += reanalysis_reserve
             progress("stopping" if stop_event.is_set() else "optimizing")
             phase_started = time.perf_counter()
-            if config.algorithm in {"ppo", "hybrid"}:
+            if config.algorithm in {"ppo", "hybrid", "pqn"}:
                 if not eligible:
                     # No replay-only auxiliary update at a collection boundary
                     # with no valid fresh decision. Empty GRU anchors are invalid.
@@ -777,7 +818,7 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                     extra_teachers = []
                     if config.search and completed >= config.warmup_episodes and not stop_event.is_set():
                         for archived, index in replay.sample(config.reanalysis_roots):
-                            policy = NeuralPolicy(model, seed=int(rng.integers(2**32)))
+                            policy = _policy_for_model(model, seed=int(rng.integers(2**32)))
                             policy.hidden = replay_memory(model, archived, index)
                             root = archived["rows"][index]
                             policy.context = root["context"]
@@ -808,6 +849,9 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                                         teacher_diagnostics=teacher_budget.diagnostics(),
                                         reanalysis_roots=len(extra_teachers),
                                         prediction_calibration=prediction_calibration.state_dict())
+                elif config.algorithm == "pqn":
+                    from .pqn import fit_q_batch
+                    batch_update = fit_q_batch(model, optimizer, eligible_traces, eligible_metrics, config)
                 else:
                     batch_update = fit_batch(model, optimizer, eligible_traces, eligible_metrics, config)
                 updates = [{**batch_update, "update_scope": "collection_batch",

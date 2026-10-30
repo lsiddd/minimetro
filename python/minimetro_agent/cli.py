@@ -64,14 +64,19 @@ def training_arguments(command):
                        ("teacher-candidates", positive), ("teacher-particles", positive),
                        ("reanalysis-roots", int), ("validation-episodes", positive)):
         command.add_argument(f"--{name}", type=kind, default=argparse.SUPPRESS)
+    for name, kind in (("q-lambda", float), ("q-epochs", positive), ("q-epsilon-start", float),
+                       ("q-epsilon-end", float), ("q-epsilon-decay-decisions", positive),
+                       ("q-weight-decay", float)):
+        command.add_argument(f"--{name}", type=kind, default=argparse.SUPPRESS)
+    command.add_argument("--q-trace", choices=("peng", "watkins"), default=argparse.SUPPRESS)
     command.add_argument("--search", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS)
     command.add_argument("--compile-model", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS,
                          help="compile hybrid tensor kernels; incurs startup cost and uses extra memory")
     command.add_argument("--lazy-inference", action=argparse.BooleanOptionalAction, default=argparse.SUPPRESS,
                          help="score only the selected hierarchical plan group during collection")
-    command.add_argument("--algorithm", choices=("hybrid", "ppo", "legacy"), default=argparse.SUPPRESS)
-    command.add_argument("--architecture-version", type=int, choices=(2, 3, 4, 5), default=argparse.SUPPRESS,
-                         help="explicit model architecture; v5 requires hybrid, --no-search and --auxiliary-updates 0")
+    command.add_argument("--algorithm", choices=("hybrid", "ppo", "legacy", "pqn"), default=argparse.SUPPRESS)
+    command.add_argument("--architecture-version", type=int, choices=(2, 3, 4, 5, 6), default=argparse.SUPPRESS,
+                         help="explicit model architecture; v5 is hybrid without search/auxiliary updates; v6 is PQN only")
     command.add_argument("--validation-mode", choices=("both", "deterministic", "stochastic"), default=argparse.SUPPRESS)
     command.add_argument("--replay-source", dest="replay_sources", action="append", default=argparse.SUPPRESS,
                          help="import public historical trajectories for auxiliary learning only")
@@ -96,6 +101,9 @@ def resolve_training_config(overrides, resume=None, continuous_default=False):
                       # Broad paired evaluation remains available via evaluate.
                       validation_every=128, validation_mode="deterministic",
                       validation_episodes=8)
+    if not resume and overrides.get("algorithm") == "pqn":
+        values.update(algorithm="pqn", gamma=1.0, shaping_coefficient=0.0, search=False,
+                      auxiliary_updates=0, teacher_coefficient=0.0, replay_sources=[])
     if resume:
         import torch
         payload = torch.load(Path(resume) / "checkpoint.pt", map_location="cpu", weights_only=True)

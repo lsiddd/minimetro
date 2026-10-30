@@ -30,8 +30,10 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
         from .model import load_policy
         policy, payload = load_policy(checkpoint)
         value_calibration = payload.get("value_calibration", value_calibration)
-    if hasattr(policy, "model") and hasattr(policy.model, "lazy_inference"):
+    if hasattr(policy, "model") and hasattr(policy.model, "lazy_inference") \
+            and policy.model.config.architecture_version != 6:
         policy.model.lazy_inference = lazy_inference
+    effective_lazy = bool(getattr(getattr(policy, "model", None), "lazy_inference", lazy_inference))
     planner_config = PlannerConfig(decision_ticks=decision_ticks,
                                     use_value=use_value and continuation_value_valid(value_calibration))
     if agent == "planner":
@@ -41,7 +43,7 @@ def evaluate(*, agent, seeds, checkpoint=None, directory=None, decision_ticks=60
               "budget_ms": budget_ms, "planner": asdict(planner_config) if agent == "planner" else None,
               "value_calibration": value_calibration,
               "deterministic": deterministic,
-              "lazy_inference": lazy_inference,
+              "lazy_inference": effective_lazy,
               "evaluation_mode": "realtime" if realtime else "headless_fixed_ticks"}
     if checkpoint:
         config["checkpoint_sha256"] = hashlib.sha256(Path(checkpoint).read_bytes()).hexdigest()

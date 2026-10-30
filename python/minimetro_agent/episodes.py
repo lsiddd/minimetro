@@ -5,8 +5,9 @@ import time
 import math
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from copy import deepcopy
 
-from .contracts import SCHEMA_VERSION, plan
+from .contracts import SCHEMA_VERSION, plan, public_observation
 from .native import NativeBatch
 from .planner import rejected
 
@@ -44,6 +45,12 @@ def option_safe_prefixes(traces, metrics, *, cap, decision_ticks, model):
                           "decisions": len(prefix),
                           "rejected_decisions": sum(bool(row.get("rejected")) for row in prefix),
                           "metric_scope": "retained_learning_prefix_at_predictable_option_cutoff"}
+                if training.get("algorithm") == "pqn":
+                    result["bootstrap_evidence"] = {
+                        "observation": public_observation(observation),
+                        "catalog": deepcopy(training["catalog"]), "q_values": list(training["q_values"]),
+                        "context": deepcopy(training["context"]), "value": tail,
+                        "source": "frozen_available_catalog_at_removed_decision"}
                 break
         used = sum(item["executed_ticks"] for item in prefix)
         consumed = int(metric["ticks"])
@@ -103,11 +110,16 @@ def recorded_behavior(decision):
     if "grammar_version" not in decision.diagnostics or not decision.training:
         return None
     training = decision.training
-    return {"schema_version": 1, "catalog": training["catalog"],
+    result = {"schema_version": 1, "catalog": training["catalog"],
             "catalog_hash": decision.diagnostics["catalog_hash"],
             "action_index": training["action_index"], "log_probability": training["log_probability"],
             "value": training["value"], "exploration": training["exploration"],
             "context": training["context"], "hidden": training["hidden"].detach().cpu().tolist()}
+    if training.get("algorithm") == "pqn":
+        result.update(algorithm="pqn", q_values=training["q_values"],
+                      q_greedy_index=training["q_greedy_index"], epsilon_decision=training["epsilon_decision"],
+                      q_action_is_greedy=training["q_action_is_greedy"])
+    return result
 
 
 def record_feedback(policy, before, decision, following, outcomes, executed):
@@ -226,6 +238,8 @@ def _play_episode(policy, *, seed, decision_ticks=60, max_ticks=36000, store=Non
                "planning_ticks": planning_ticks,
                "bootstrap_value": bootstrap_value(policy, observation),
                "environment_ticks_per_second": (int(observation.get("tick", 0)) - initial_tick) / max(elapsed, 1e-9)}
+    if not terminal and getattr(policy, "last_bootstrap", None) is not None:
+        metrics["bootstrap_evidence"] = deepcopy(policy.last_bootstrap)
     if store:
         store.append(filename, {"type": "result", **metrics})
         store.append("metrics.jsonl", metrics)
@@ -382,6 +396,8 @@ def _play_batch(policies, *, seeds, decision_ticks=60, max_ticks=36000, store=No
                   "collection_timing": {"scope": "whole_collection_batch", **timing},
                   "bootstrap_value": bootstrap_value(policies[index], observation),
                   "environment_ticks_per_second": ticks / max(duration, 1e-9)}
+        if not terminal and getattr(policies[index], "last_bootstrap", None) is not None:
+            metric["bootstrap_evidence"] = deepcopy(policies[index].last_bootstrap)
         metrics.append(metric)
         if store:
             store.append(files[index], {"type": "result", **metric})

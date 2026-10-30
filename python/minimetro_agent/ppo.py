@@ -187,10 +187,12 @@ def current_prefix_memories(model, requests):
     return memories
 
 
-def sequence_scores(model, chunks, burn_in, *, diagnostics=None):
+def sequence_scores(model, chunks, burn_in, *, diagnostics=None, selected_only=False):
     """Batch graphs, unroll each game independently, and refresh prefix memory."""
     observations = [item["observation"] for chunk in chunks for item in chunk["items"]]
-    actions = [item["decision"].training["catalog"] for chunk in chunks for item in chunk["items"]]
+    actions = [([item["decision"].training["catalog"][item["decision"].training["action_index"]]]
+                if selected_only else item["decision"].training["catalog"])
+               for chunk in chunks for item in chunk["items"]]
     encoded = model.encode_batch(observations, contexts=[item["decision"].training.get("context", [0.0] * 32)
                                                          for chunk in chunks for item in chunk["items"]])
     if diagnostics is not None:
