@@ -36,7 +36,10 @@ def main():
     model = prototype.model
     if model.config.architecture_version != 4:
         parser.error("this initial workload gate expects the frozen v4 reference")
-    files = sorted(args.episodes_dir.glob("*.jsonl"))
+    manifest = json.loads((args.episodes_dir.parent / "manifest.json").read_text())
+    completed = manifest["completed_episodes"]
+    files = sorted(path for path in args.episodes_dir.glob("*.jsonl")
+                   if path.stem.isdigit() and int(path.stem) < completed)
     if len(files) < args.roots:
         parser.error("not enough completed training episode files")
     selected = random.Random(90123).sample(files, args.roots)
@@ -93,6 +96,7 @@ def main():
     atomic_json(args.output, {"schema_version": 1, "checkpoint": str(args.checkpoint.resolve()),
                 "checkpoint_sha256": hashlib.sha256(args.checkpoint.read_bytes()).hexdigest(),
                 "checkpoint_training_episodes": payload["completed_episodes"],
+                "training_data_completed_episode_boundary": completed,
                 "source": source_identity(), "inputs": inputs, "results": results,
                 "scope": "CPU workload estimate under shared-host contention; no training, Q accuracy or end-to-end speedup claim",
                 "limitations": ["one frozen initial model and limited public roots", "fixed sampler uniform; selected group costs vary",
