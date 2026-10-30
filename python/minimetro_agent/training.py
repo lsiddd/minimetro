@@ -464,6 +464,11 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                     raise ValueError("training_tick_budget cannot be reduced when resuming a run")
                 if previous != value:
                     execution_changes[key] = {"before": previous, "after": value}
+            elif key == "max_ticks":
+                if value < previous:
+                    raise ValueError("max_ticks cannot be reduced when resuming a run")
+                if previous != value:
+                    execution_changes[key] = {"before": previous, "after": value}
             elif key in EXECUTION_CONFIG_FIELDS and previous != value:
                 execution_changes[key] = {"before": previous, "after": value}
             elif key not in {"episodes", "forever", "checkpoint_retention", "episode_retention"} and previous != value:
@@ -539,6 +544,15 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
             prediction_calibration.load_state_dict(payload.get("prediction_calibration", {}))
     elif initialization:
         model.load_state_dict(payload["model_state"])
+    horizon_change = None
+    if resume and "max_ticks" in execution_changes:
+        horizon_change = {**execution_changes["max_ticks"],
+                          "previous_value_calibration": calibration,
+                          "previous_best_validation": best_validation}
+        calibration = {"validated": False, "reason": "collection_horizon_extended",
+                       "previous_horizon_ticks": horizon_change["before"],
+                       "score_horizon_ticks": config.max_ticks}
+        best_validation = None
     if replay is not None and not resume:
         for source in config.replay_sources:
             replay.import_run(source)
@@ -559,9 +573,56 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
     store.manifest["resume_boundary"] = "completed_collection_batch; incomplete episodes are retained and restarted"
     store.manifest["learning_targets"] = "predictable option-safe prefixes; raw metrics retained for evaluation"
     store.manifest["trainer_pid"] = os.getpid()
+
+    def complete_horizon_change(change):
+        # The latest checkpoint is the commit authority. Only retire the old
+        # literal best alias after the new-H checkpoint has been published.
+        reference = change.get("previous_best_checkpoint")
+        alias = store.path / "best.pt"
+        if reference and alias.exists() and hashlib.sha256(alias.read_bytes()).hexdigest() == reference["sha256"]:
+            alias.unlink()
+        change["checkpoint_committed"] = True
+        atomic_json(store.path / "manifest.json", store.manifest)
+
+    pending_horizon = (store.manifest.get("horizon_changes") or [None])[-1]
+    if resume and pending_horizon and pending_horizon.get("checkpoint_committed") is False:
+        saved_horizon = payload["train_config"].get("max_ticks", defaults["max_ticks"])
+        if pending_horizon["after"] == saved_horizon:
+            complete_horizon_change(pending_horizon)
+        elif horizon_change is None and pending_horizon["before"] == saved_horizon and best_validation is not None:
+            # An interrupted metadata transition did not publish its checkpoint.
+            # Resume the old checkpoint's selection evidence and preserved alias.
+            store.manifest["best_validation"] = best_validation
+            if (store.path / "best.pt").exists():
+                store.manifest["best_checkpoint"] = "best.pt"
     if execution_changes:
         store.manifest.setdefault("execution_changes", []).append({
             "at": utc_now(), "completed_episodes": start, "changes": execution_changes})
+    if horizon_change is not None:
+        # Preserve old evaluation evidence and immutable checkpoint bytes before
+        # changing the technical cutoff. Scores selected under different H are
+        # not comparable, even though gamma/reward and lifetime objective match.
+        archive = store.path / "horizon-history"
+        archive.mkdir(exist_ok=True)
+        suffix = f"horizon-{horizon_change['before']}-at-{start:06d}-{time.time_ns()}.pt"
+        checkpoint_archive = archive / f"checkpoint-before-{suffix}"
+        shutil.copyfile(store.path / "checkpoint.pt", checkpoint_archive)
+        horizon_change["previous_checkpoint"] = {
+            "path": str(checkpoint_archive.relative_to(store.path)),
+            "sha256": hashlib.sha256(checkpoint_archive.read_bytes()).hexdigest()}
+        previous_best = store.manifest.get("best_checkpoint")
+        if previous_best is None and horizon_change["previous_best_validation"] is not None:
+            previous_best = "best.pt"
+        if previous_best is not None and (store.path / previous_best).exists():
+            best_archive = archive / f"best-before-{suffix}"
+            shutil.copyfile(store.path / previous_best, best_archive)
+            horizon_change["previous_best_checkpoint"] = {
+                "path": str(best_archive.relative_to(store.path)),
+                "sha256": hashlib.sha256(best_archive.read_bytes()).hexdigest()}
+        store.manifest.setdefault("horizon_changes", []).append({
+            "at": utc_now(), "completed_episodes": start, "checkpoint_committed": False, **horizon_change})
+        store.manifest.pop("best_checkpoint", None)
+        store.manifest.pop("best_validation", None)
     if initialization:
         store.manifest["initialization"] = initialization
     store.manifest["execution"] = {
@@ -623,10 +684,10 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
         })
         last_progress = now
 
-    def save_checkpoint(count):
+    def save_checkpoint(count, *, horizon_transition=False):
         store.manifest["completed_episodes"] = count
         store.manifest["learning_ledger"] = dict(ledger)
-        store.checkpoint({"schema_version": 1, **model_payload(model), "optimizer_state": optimizer.state_dict(),
+        state = {"schema_version": 1, **model_payload(model), "optimizer_state": optimizer.state_dict(),
                           "train_config": asdict(config), "completed_episodes": count,
                           "numpy_rng": rng.bit_generator.state, "python_rng": random.getstate(),
                           "torch_rng": torch.get_rng_state(), "value_calibration": calibration,
@@ -634,7 +695,24 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
                           "best_validation": best_validation,
                           **({"replay_state": replay.state_dict(),
                               "prediction_calibration": prediction_calibration.state_dict()}
-                             if replay is not None else {})})
+                             if replay is not None else {})}
+        if horizon_transition:
+            # A metadata-only resume at the same episode must not overwrite the
+            # old versioned checkpoint that an existing evaluation may cite.
+            versioned = store.path / "checkpoints" / f"episode-{count:06d}-horizon-{config.max_ticks}.pt"
+            versioned.parent.mkdir(exist_ok=True)
+            temporary = versioned.with_suffix(".pt.tmp")
+            torch.save(state, temporary)
+            os.replace(temporary, versioned)
+            temporary = store.path / "checkpoint.pt.tmp"
+            shutil.copyfile(versioned, temporary)
+            os.replace(temporary, store.path / "checkpoint.pt")
+            store.manifest.update(checkpoint=str(versioned.relative_to(store.path)),
+                                  checkpoint_sha256=hashlib.sha256(versioned.read_bytes()).hexdigest(),
+                                  updated_at=utc_now())
+            atomic_json(store.path / "manifest.json", store.manifest)
+        else:
+            store.checkpoint(state)
 
     def retain_best(count):
         temporary = store.path / "best.pt.tmp"
@@ -655,6 +733,9 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
 
     if not resume:
         save_checkpoint(completed)  # Even an interrupted first batch can be restarted.
+    elif horizon_change is not None:
+        save_checkpoint(completed, horizon_transition=True)
+        complete_horizon_change(store.manifest["horizon_changes"][-1])
     progress("starting")
 
     def teacher_callback(episode):
