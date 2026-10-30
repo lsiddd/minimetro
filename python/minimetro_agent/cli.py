@@ -123,7 +123,7 @@ def parser():
     start.add_argument("--browser", action=argparse.BooleanOptionalAction, default=True,
                        help="open the ready dashboard in the default browser")
     evaluate = sub.add_parser("evaluate", help="evaluate on explicit, held-out game seeds")
-    evaluate.add_argument("--agent", choices=("random", "heuristic", "policy", "planner"), default="policy")
+    evaluate.add_argument("--agent", choices=("random", "heuristic", "feasible_heuristic", "policy", "planner"), default="policy")
     evaluate.add_argument("--checkpoint")
     evaluate.add_argument("--seeds", type=seed_list, default=list(range(10001, 10011)))
     evaluate.add_argument("--run-dir")
@@ -159,7 +159,7 @@ def parser():
     serve = sub.add_parser("serve", help="serve public-observation decisions over a local UNIX socket")
     serve.add_argument("--socket", required=True)
     serve.add_argument("--checkpoint")
-    serve.add_argument("--agent", choices=("random", "heuristic", "policy", "planner"), default="planner")
+    serve.add_argument("--agent", choices=("random", "heuristic", "feasible_heuristic", "policy", "planner"), default="planner")
     serve.add_argument("--threads", type=positive, default=1)
     serve.add_argument("--lazy-inference", action=argparse.BooleanOptionalAction, default=True,
                        help="score only the selected hierarchical group; disable for the original sampling layout")
