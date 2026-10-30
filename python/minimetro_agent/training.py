@@ -62,6 +62,7 @@ class TrainConfig:
     minibatch_size: int = 128
     burn_in: int = 8
     gamma: float = 1.0
+    shaping_coefficient: float = 1.0
     gae_lambda: float = 0.97
     clip_ratio: float = 0.2
     target_kl: float = 0.02
@@ -110,8 +111,9 @@ class TrainConfig:
             raise ValueError("invalid PPO discount, clipping or loss coefficients")
         if not all(math.isfinite(value) for value in (self.learning_rate, self.gamma, self.gae_lambda,
                    self.clip_ratio, self.target_kl, self.value_coefficient,
-                   self.entropy_coefficient, self.teacher_coefficient, self.prediction_coefficient)):
-            raise ValueError("training coefficients must be finite")
+                   self.entropy_coefficient, self.teacher_coefficient, self.prediction_coefficient,
+                   self.shaping_coefficient)) or self.shaping_coefficient < 0:
+            raise ValueError("training coefficients must be finite and shaping_coefficient must be nonnegative")
 
 
 @contextmanager
@@ -425,7 +427,10 @@ def _train_owned(config: TrainConfig, *, directory, resume, stop_event, allow_so
     architecture = {"legacy": 2, "ppo": 3, "hybrid": 4}[config.algorithm]
     model_config = (ModelConfig.from_checkpoint(payload.get("model_config", {}))
                     if payload else ModelConfig(width=config.width, graph_layers=config.graph_layers,
-                                                architecture_version=architecture))
+                                                architecture_version=architecture,
+                                                shaping_coefficient=config.shaping_coefficient))
+    if model_config.shaping_coefficient != config.shaping_coefficient:
+        raise ValueError("checkpoint model shaping_coefficient differs from training config")
     if initialization and (model_config.width != config.width
                            or model_config.architecture_version != architecture
                            or model_config.graph_layers != config.graph_layers):

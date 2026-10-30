@@ -58,7 +58,7 @@ def training_arguments(command):
                        ("entropy-coefficient", float), ("teacher-coefficient", float),
                        ("graph-layers", int), ("replay-capacity", positive),
                        ("auxiliary-updates", int), ("auxiliary-batch-size", positive),
-                       ("prediction-coefficient", float), ("teacher-budget-ticks", int),
+                       ("prediction-coefficient", float), ("shaping-coefficient", float), ("teacher-budget-ticks", int),
                        ("teacher-candidates", positive), ("teacher-particles", positive),
                        ("reanalysis-roots", int), ("validation-episodes", positive)):
         command.add_argument(f"--{name}", type=kind, default=argparse.SUPPRESS)

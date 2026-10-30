@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from collections import Counter
 from dataclasses import asdict, dataclass
 import warnings
@@ -119,12 +120,15 @@ class ModelConfig:
     width: int = 64
     graph_layers: int = 2
     architecture_version: int = 3
+    shaping_coefficient: float = 1.0
 
     def __post_init__(self):
         if self.width < 1 or self.graph_layers < 0:
             raise ValueError("model width must be positive and graph layers non-negative")
         if self.architecture_version not in {1, 2, 3, 4}:
             raise ValueError(f"unsupported model architecture: {self.architecture_version}")
+        if not math.isfinite(self.shaping_coefficient) or self.shaping_coefficient < 0:
+            raise ValueError("shaping coefficient must be finite and non-negative")
 
     @classmethod
     def from_checkpoint(cls, value):
@@ -170,13 +174,13 @@ class ObjectPolicyValue(nn.Module):
         returns still equal delivered passengers minus the initial potential.
         The value head predicts shaped returns; public values add Phi back.
         """
-        if self.config.architecture_version < 3 or observation.get("terminal"):
+        if self.config.shaping_coefficient == 0 or self.config.architecture_version < 3 or observation.get("terminal"):
             return 0.0
         _, _, covered, served = action_context(observation)
         stations = observation.get("stations", [])
         queues = sum(len(station.get("queue", [])) for station in stations)
         pressure = sum(float(station.get("pressure", 0)) ** 2 for station in stations)
-        return 0.5 * len(covered) + 2.0 * len(served) - 0.05 * queues - pressure
+        return self.config.shaping_coefficient * (0.5 * len(covered) + 2.0 * len(served) - 0.05 * queues - pressure)
 
     def exploration_prior(self, actions):
         """Give action families equal proposal mass, independent of catalog size.
