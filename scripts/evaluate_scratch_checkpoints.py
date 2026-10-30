@@ -116,6 +116,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--training-seeds", type=int, nargs="+", default=[42, 137, 271])
     parser.add_argument("--run-prefix", default="ppo-raw-seed")
+    parser.add_argument("--modes", nargs="+", choices=("stochastic", "deterministic"),
+                        default=["stochastic", "deterministic"])
     parser.add_argument("--episodes", type=int, nargs="+", default=[0, 256])
     parser.add_argument("--seed-start", type=int, default=980001)
     parser.add_argument("--scenarios", type=int, default=16)
@@ -124,8 +126,9 @@ def main():
     args = parser.parse_args()
     if min(args.scenarios, args.horizon, args.workers) < 1 or min(args.episodes) < 0:
         parser.error("positive budgets and nonnegative checkpoint episode counts required")
-    if len(set(args.training_seeds)) != len(args.training_seeds) or len(set(args.episodes)) != len(args.episodes):
-        parser.error("training seeds and checkpoints must be unique")
+    if (len(set(args.training_seeds)) != len(args.training_seeds)
+            or len(set(args.episodes)) != len(args.episodes) or len(set(args.modes)) != len(args.modes)):
+        parser.error("training seeds, checkpoints and modes must be unique")
     torch.set_num_threads(1)
     seeds = list(range(args.seed_start, args.seed_start + args.scenarios))
     if any(990001 <= seed < 990065 for seed in seeds):
@@ -145,7 +148,8 @@ def main():
     for episode in sorted(args.episodes):
         for seed in args.training_seeds:
             checkpoint = checkpoints[seed, episode]
-            for mode, deterministic in (("stochastic", False), ("deterministic", True)):
+            for mode in args.modes:
+                deterministic = mode == "deterministic"
                 path = args.output / f"seed-{seed}-episode-{episode:06d}-{mode}.json"
                 if path.exists():
                     result = json.loads(path.read_text())
@@ -175,7 +179,7 @@ def main():
         raise RuntimeError("evaluation source changed during execution")
     comparisons = {str(episode): {mode: compare([records[first, seed, mode]["scores"] for seed in args.training_seeds],
                                                 [records[episode, seed, mode]["scores"] for seed in args.training_seeds])
-                                  for mode in ("stochastic", "deterministic")}
+                                  for mode in args.modes}
                    for episode in sorted(args.episodes) if episode != first}
     atomic_json(args.output / "comparisons.json", {"reference_checkpoint_episodes": first,
                 "training_seed_order": args.training_seeds, "scenario_seed_order": seeds,
