@@ -20,12 +20,15 @@ EXECUTION_FIELDS = frozenset(
         "checkpoint_retention",
         "episode_retention",
         "validation_every",
+        "wall_seconds",
+        "device",
     }
 )
 
 
 @dataclass(frozen=True)
 class TrainConfig:
+    algorithm: str = "recurrent_ppo"
     episodes: int = 50
     forever: bool = False
     training_tick_budget: int | None = None
@@ -58,8 +61,16 @@ class TrainConfig:
     value_coefficient: float = 0.5
     entropy_coefficient: float = 0.005
     initial_checkpoint: str | None = None
+    wall_seconds: float | None = None
 
     def __post_init__(self):
+        expected = "world_model" if self.resolved_architecture_version == 8 else "recurrent_ppo"
+        if self.algorithm != expected:
+            raise ValueError("algorithm and configuration type disagree")
+        if self.wall_seconds is not None and (
+            not math.isfinite(self.wall_seconds) or self.wall_seconds <= 0
+        ):
+            raise ValueError("wall_seconds must be positive and finite")
         positive = (
             "episodes",
             "decision_ticks",
@@ -116,6 +127,7 @@ class TrainConfig:
         return ARCHITECTURE_VERSION
 
     def resume_changes(self, previous):
+        previous = {**asdict(type(self)()), **previous}
         changes = {}
         for key, value in asdict(self).items():
             before = previous[key]

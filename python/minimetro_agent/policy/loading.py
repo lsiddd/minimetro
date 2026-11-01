@@ -16,7 +16,32 @@ def model_payload(model):
 
 
 def build_model(config):
+    if config.architecture_version == 8:
+        from .world_model import GraphWorldModel
+
+        return GraphWorldModel(config)
     return PlanPolicyValue(config)
+
+
+def model_config(value):
+    if value.get("architecture_version") == 8:
+        from .world_model import WorldModelConfig
+
+        return WorldModelConfig(**value)
+    return ModelConfig.from_checkpoint(value)
+
+
+def training_model_config(config):
+    if config.algorithm == "world_model":
+        from .world_model import WorldModelConfig
+
+        return WorldModelConfig(
+            width=config.width,
+            graph_layers=config.graph_layers,
+            memory_width=config.memory_width,
+            ensemble_size=config.ensemble_size,
+        )
+    return ModelConfig(width=config.width, graph_layers=config.graph_layers)
 
 
 def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
@@ -35,7 +60,7 @@ def load_policy(checkpoint, *, seed=0):
     )
     if payload.get("schema_version") != CHECKPOINT_SCHEMA or "model_state" not in payload:
         raise ValueError("unsupported policy checkpoint; use the archived runtime for schema 1")
-    model = build_model(ModelConfig.from_checkpoint(payload["model_config"]))
+    model = build_model(model_config(payload["model_config"]))
     model.load_state_dict(payload["model_state"])
     model.eval()
     return policy_for_model(model, seed=seed), payload

@@ -599,6 +599,10 @@ class PlanPolicyValue(nn.Module):
 
     def score_batch(self, observations, action_lists, encoded, hidden):
         embeddings, graph_ids, objects = self.plan_embeddings(observations, action_lists, encoded)
+        return self.score_embeddings(action_lists, embeddings, graph_ids, objects, hidden)
+
+    def score_embeddings(self, action_lists, embeddings, graph_ids, objects, hidden):
+        """Score prepared plan vectors; v8 can freeze representations in imagination."""
         raw = self.action_head(torch.cat((hidden[graph_ids], embeddings), 1)).squeeze(-1)
         family_scores = self.family_head(hidden)
         hierarchy = self._prepared(

@@ -44,10 +44,15 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
     errors, zero_errors, constant_errors, targets = [], [], [], []
     scores, decisions, refused = [], 0, 0
     completed = 0
+    forecasts = []
     for metrics, trace in _calibration_episodes(model, config, seeds, stop_event, deterministic):
         scores.append(metrics["score"])
         decisions += metrics["decisions"]
         refused += metrics["rejected_decisions"]
+        if getattr(getattr(model, "config", None), "architecture_version", 0) == 8:
+            from minimetro_agent.policy.world_model import forecast_metrics
+
+            forecasts.append(forecast_metrics(model, trace, config.decision_ticks))
         if not metrics["terminal"]:
             continue
         completed += 1
@@ -70,6 +75,7 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
     evaluation_complete = bool(seeds) and len(scores) == len(seeds)
     all_terminal = evaluation_complete and completed == len(seeds)
     return {
+        **({"world_forecast": combine_forecasts(forecasts)} if forecasts else {}),
         "validated": all_terminal and bool(errors) and rmse < 0.8 * min(zero_rmse, constant_rmse),
         "completed_episodes": completed,
         "seeds": list(seeds),
@@ -99,6 +105,23 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
         "exploration": 0.0,
         "purpose": "validation_only_not_final_test",
     }
+
+
+def combine_forecasts(forecasts):
+    counts = {
+        name: sum(row[name] for row in forecasts) for name in ("samples", "acceptance_samples")
+    }
+    metrics = {}
+    for name in forecasts[0]:
+        if name in counts:
+            continue
+        count = (
+            "acceptance_samples"
+            if name in {"acceptance_brier", "always_accept_brier"}
+            else "samples"
+        )
+        metrics[name] = sum(row[name] * row[count] for row in forecasts) / max(1, counts[count])
+    return {**counts, **metrics, "scope": "held_out_real_transitions_before_conditioning"}
 
 
 def calibrate_value(model, config, *, seeds=None, stop_event=None):

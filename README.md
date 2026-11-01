@@ -1,6 +1,7 @@
 # Mini Metro
 
-A Rust/Bevy metro simulation with a desktop application and a local recurrent PPO agent.
+A Rust/Bevy metro simulation with a desktop application, recurrent PPO and a local
+model-based reinforcement learning agent.
 The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lock`.
 
 ## Layout and boundaries
@@ -54,7 +55,7 @@ Install the optional dashboard with `uv sync --frozen --extra dev --extra dashbo
 
 ## Training and public information
 
-The supported model is architecture 7: recurrent PPO with a hierarchical family/object/plan
+The default model is architecture 7: recurrent PPO with a hierarchical family/object/plan
 actor and causal memory of the previous observation and complete action. Rewards are raw
 passenger score, with gamma fixed to 1. The default entropy coefficient remains 0.005.
 The selected-group likelihood optimization runs only when that coefficient is explicitly zero.
@@ -68,6 +69,85 @@ creating fictitious track segments. Public geometry participates in the revision
 stale decisions. Policy inputs contain only public fields, and cached feature inputs are frozen.
 Preparation caches have byte and entry limits; learned recurrent prefixes are invalidated by an
 explicit parameter version after updates.
+
+## World-model agent
+
+Architecture 8 is a new recurrent model-based actor-critic, trained from scratch.
+It shares the public graph features and hierarchical plan grammar with PPO, but
+uses a 128-unit belief GRU, three probabilistic dynamics heads, episode replay,
+real-data V-trace updates and short imagined policy updates. This is a
+game-specific algorithm inspired by Dreamer/MBPO, not a reproduction of either.
+
+The model predicts the next decision's latent belief, raw passenger reward,
+termination, command acceptance, executed duration and public queue/resource
+summaries. Imagination spans one complete interruptible option and bootstraps
+the remaining lifetime score from a target critic. Future legal action catalogs
+are never guessed. Deployment uses the actor directly.
+
+```sh
+uv run --no-sync minimetro-agent train --algorithm world_model --print-config
+uv run --no-sync minimetro-agent train --algorithm world_model \
+  --run-dir artifacts/agents/world --forever --wall-seconds 9000
+uv run --no-sync minimetro-agent train --resume artifacts/agents/world \
+  --wall-seconds 10800
+uv run --no-sync minimetro-agent evaluate --checkpoint artifacts/agents/world/best.pt \
+  --seeds 10001:10065
+```
+
+Defaults are eight environments, four simulation workers (on the M1), sequences of
+32 decisions, eight sampled sequences per update, and one update per 64 new real
+decisions. Replay retains whole episodes up to 50,000 transitions or 1 GiB of
+compressed data. It preserves the actual behavior catalog and likelihood, including
+rejection masks; learned hidden states are reconstructed under current weights.
+Decoded minibatches and feature caches require additional memory, reported as
+peak resident bytes in learning metrics.
+
+Imagined learning begins after 5,000 real decisions and ramps to weight 0.5 over
+500 eligible updates. It samples eight actions at up to 32 real roots per update.
+Dynamics, representation and critic parameters are frozen for that objective;
+the policy's real-data objective remains active. Ensemble disagreement subtracts
+one standard deviation from imagined return estimates. It is an uncertainty
+heuristic, not a calibrated safety bound. Set `--imagination-weight 0` for the
+otherwise identical ablation.
+
+Reward and evaluation remain undiscounted passenger score. Horizon truncation
+bootstraps value and is never relabeled as game over. Public tunnel estimates
+remain approximate features; actual command rejections remain real transitions.
+No simulator checkpoints, private seeds or hidden scheduling state enter the model.
+
+World-model checkpoints atomically include replay bytes, target parameters,
+optimizer state, replay sampler and device RNG. `--wall-seconds` is a cumulative
+training-time budget across resumes; updates stop at its deadline and collection
+finishes its current bounded batch before committing. PPO v7 remains loadable.
+
+### Bounded quality experiment
+
+```sh
+uv run --no-sync minimetro-agent world-experiment \
+  --baseline artifacts/agents/runs/EXISTING_PPO_RUN \
+  --run-dir artifacts/agents/world-pilot --budget-seconds 14400
+```
+
+Use an empty destination. The runner freezes the PPO reference, profiles numerical
+agreement and a complete collection/update cycle on CPU and MPS, and chooses MPS
+only if it is at least 20% faster. It trains the new model for 150 minutes (saving
+a 30-minute reference), trains the imagination-off ablation for 30 minutes, and
+evaluates five frozen agents on 64 common test seeds. The extra time is reserved
+for profiling and evaluation; subprocess deadlines bound the overall pilot.
+
+Validation uses seeds 910001–910016; final testing uses 10001–10064. New-model and
+ablation comparisons at 30 minutes isolate the imagination contribution at equal
+wall-clock budgets. Comparison with the existing PPO is a practical score
+comparison; its historical training cost is reported separately when available.
+One training seed cannot establish robustness across initializations.
+
+`experiment.json` records phases, immutable model hashes, device measurements,
+score comparisons and whether the target was met: at least 50% higher mean score,
+a positive 95% paired-bootstrap interval, and all 64 uncensored pairs. Missing or
+censored evaluation stays inconclusive. Forecast metrics in validation and
+`forecasts.jsonl` evaluate predictions before conditioning on their real outcomes;
+their constant-predictor references are not evidence of policy improvement.
+
 
 ## Durable runs and compatibility
 
@@ -84,7 +164,7 @@ best-model selection while preserving the old winner. Other learning-configurati
 require a new run. Evaluation loads immutable bytes once and rejects duplicate seeds.
 
 Current versions are native API 2, public observation 2, feature schema 2, run/checkpoint 2,
-model architecture 7 and desktop save header `minimetro-session-v2`. The socket envelope and
+model architectures 7 (PPO) and 8 (world model), and desktop save header `minimetro-session-v2`. The socket envelope and
 episode replay envelope remain version 1; they are independent protocols. Legacy checkpoints
 and saves are rejected explicitly; existing artifacts are not migrated or overwritten.
 

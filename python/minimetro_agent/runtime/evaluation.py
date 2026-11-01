@@ -86,6 +86,7 @@ def evaluate(
     if checkpoint:
         (store.path / "model.pt").write_bytes(checkpoint_bytes)
     results = []
+    forecasts = []
     episode_runner = play_episode
     extra = {}
     if realtime:
@@ -98,7 +99,7 @@ def evaluate(
             inner = getattr(policy, "policy", policy)
             if hasattr(inner, "reseed"):
                 inner.reseed(seed ^ 0x5A17)
-            metrics, _ = episode_runner(
+            metrics, trace = episode_runner(
                 policy,
                 seed=seed,
                 decision_ticks=decision_ticks,
@@ -109,6 +110,19 @@ def evaluate(
                 **extra,
             )
             results.append(metrics)
+            if (
+                getattr(
+                    getattr(getattr(policy, "model", None), "config", None),
+                    "architecture_version",
+                    0,
+                )
+                == 8
+            ):
+                from minimetro_agent.policy.world_model import forecast_metrics
+
+                forecast = forecast_metrics(policy.model, trace, decision_ticks)
+                forecasts.append(forecast)
+                store.append("forecasts.jsonl", {"seed": seed, **forecast})
             print(
                 f"seed={seed} score={metrics['score']:g} terminal={metrics['terminal']} "
                 f"p95_ms={metrics['decision_ms_p95']:.1f}",
@@ -121,6 +135,10 @@ def evaluate(
             "truncated_episodes": sum(value["truncated"] for value in results),
             "total_planning_ticks": sum(value["planning_ticks"] for value in results),
         }
+        if forecasts:
+            from minimetro_agent.runtime.validation import combine_forecasts
+
+            summary["world_forecast"] = combine_forecasts(forecasts)
         atomic_json(store.path / "summary.json", summary)
         store.finish(summary=summary)
     except KeyboardInterrupt:

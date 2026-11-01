@@ -44,6 +44,7 @@ def training_arguments(command):
     from dataclasses import asdict
 
     from minimetro_agent.learning.config import TrainConfig
+    from minimetro_agent.learning.world_config import WorldTrainConfig
 
     destination = command.add_mutually_exclusive_group()
     destination.add_argument("--run-dir")
@@ -53,7 +54,7 @@ def training_arguments(command):
         "--print-config", action="store_true", help="print resolved configuration and exit"
     )
     duration = command.add_mutually_exclusive_group()
-    defaults = asdict(TrainConfig())
+    defaults = {**asdict(WorldTrainConfig()), **asdict(TrainConfig())}
     for name, value in defaults.items():
         flag = "--" + name.replace("_", "-")
         group = duration if name in {"episodes", "forever", "training_tick_budget"} else command
@@ -64,10 +65,20 @@ def training_arguments(command):
             options["type"] = worker_count
         else:
             options["type"] = (
-                int if name == "training_tick_budget" else str if value is None else type(value)
+                int
+                if name == "training_tick_budget"
+                else float
+                if name == "wall_seconds"
+                else str
+                if value is None
+                else type(value)
             )
         if name == "validation_mode":
             options["choices"] = ("deterministic", "stochastic", "both")
+        if name == "algorithm":
+            options["choices"] = ("recurrent_ppo", "world_model")
+        if name == "device":
+            options["choices"] = ("cpu", "mps")
         group.add_argument(flag, **options)
 
 
@@ -84,6 +95,12 @@ def parser():
         "train", help="collect real episodes, fit policy/value, save resumable checkpoints"
     )
     training_arguments(train)
+    pilot = sub.add_parser(
+        "world-experiment", help="bounded world-model quality pilot with a frozen PPO reference"
+    )
+    pilot.add_argument("--baseline", required=True)
+    pilot.add_argument("--run-dir", required=True)
+    pilot.add_argument("--budget-seconds", type=positive, default=14400)
     start = sub.add_parser(
         "start", help="continuous training + live dashboard + automatic browser opening"
     )
@@ -185,6 +202,12 @@ def main(argv=None):
     arguments = vars(parser().parse_args(argv))
     command = arguments.pop("command")
     try:
+        if command == "world-experiment":
+            from minimetro_agent.runtime.world_experiment import run_experiment
+
+            arguments["directory"] = arguments.pop("run_dir")
+            print(run_experiment(**arguments))
+            return 0
         if command in {"train", "start"}:
             directory = arguments.pop("run_dir")
             resume = arguments.pop("resume")

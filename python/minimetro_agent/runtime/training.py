@@ -1,4 +1,4 @@
-"""Synchronous PPO coordinator: collect, learn, validate, commit."""
+"""Synchronous training coordinator: collect, learn, validate, commit."""
 
 import hashlib
 import io
@@ -16,8 +16,13 @@ from minimetro_agent.artifacts.checkpoints import CheckpointStore, checkpoint_by
 from minimetro_agent.artifacts.store import RunStore, atomic_json, utc_now
 from minimetro_agent.learning.config import TrainConfig
 from minimetro_agent.learning.ppo import PPOLearner
-from minimetro_agent.policy.config import ModelConfig
-from minimetro_agent.policy.loading import build_model, load_policy, model_payload
+from minimetro_agent.policy.loading import (
+    build_model,
+    load_policy,
+    model_config,
+    model_payload,
+    training_model_config,
+)
 
 from .budget import collection_limits
 from .collection import Collector, option_safe_prefixes
@@ -41,6 +46,8 @@ class RunController:
 
     def __init__(self, config, directory, *, resume, stop_event, allow_source_change):
         self.config, self.stop_event = config, stop_event
+        self.started_monotonic = time.monotonic()
+        self.elapsed_before = 0.0
         self.checkpoints = CheckpointStore(directory)
         payload, record = self.checkpoints.read() if resume else (None, None)
         changes = config.resume_changes(payload["train_config"]) if payload else {}
@@ -48,21 +55,37 @@ class RunController:
         random.seed(config.seed)
         torch.manual_seed(config.seed)
         self.rng = np.random.default_rng(config.seed)
-        self.model = build_model(ModelConfig(width=config.width, graph_layers=config.graph_layers))
-        self.learner = PPOLearner(self.model, config)
+        device = getattr(config, "device", "cpu")
+        if device == "mps" and not torch.backends.mps.is_available():
+            raise ValueError("MPS is unavailable; use --device cpu")
+        if device == "mps":
+            torch.mps.manual_seed(config.seed)
+        self.model = build_model(training_model_config(config)).to(device)
+        if config.algorithm == "world_model":
+            from minimetro_agent.learning.world import WorldLearner
+
+            self.learner = WorldLearner(self.model, config)
+            self.learner.stop_event = stop_event
+        else:
+            self.learner = PPOLearner(self.model, config)
         self.completed = 0
         self.ledger = dict.fromkeys(LEDGER_FIELDS, 0)
         self.calibration = {"validated": False, "reason": "not_evaluated"}
         self.best = None
         self.protected = []
         if payload:
-            if ModelConfig.from_checkpoint(payload["model_config"]) != self.model.config:
+            if model_config(payload["model_config"]) != self.model.config:
                 raise ValueError("checkpoint model and run configuration disagree")
             self.model.load_state_dict(payload["model_state"])
             self.learner.optimizer.load_state_dict(payload["optimizer_state"])
+            if config.algorithm == "world_model":
+                self.learner.load_state_dict(payload["world_learner"])
             self.rng.bit_generator.state = payload["numpy_rng"]
             random.setstate(payload["python_rng"])
             torch.set_rng_state(payload["torch_rng"])
+            if device == "mps" and "mps_rng" in payload:
+                torch.mps.set_rng_state(payload["mps_rng"])
+            self.elapsed_before = payload.get("elapsed_training_seconds", 0.0)
             self.completed = payload["completed_episodes"]
             self.ledger = payload["learning_ledger"]
             self.calibration = payload["value_calibration"]
@@ -127,8 +150,20 @@ class RunController:
         self.collector = Collector(self.model, config, self.rng)
         self.current_episodes = []
         self.last_progress = 0.0
+        if config.algorithm == "world_model" and config.wall_seconds is not None:
+            self.learner.deadline = self.started_monotonic + max(
+                0, config.wall_seconds - self.elapsed_before
+            )
+
+    def elapsed_seconds(self):
+        return self.elapsed_before + time.monotonic() - self.started_monotonic
 
     def has_work(self):
+        if (
+            self.config.wall_seconds is not None
+            and self.elapsed_seconds() >= self.config.wall_seconds
+        ):
+            return False
         if self.config.training_tick_budget is not None:
             return self.ledger["consumed_ticks"] < self.config.training_tick_budget
         return self.config.forever or self.completed < self.config.episodes
@@ -149,6 +184,7 @@ class RunController:
                 "learning_ledger": self.ledger,
                 "training_tick_budget": self.config.training_tick_budget,
                 "consumed_training_ticks": self.ledger["consumed_ticks"],
+                "elapsed_training_seconds": self.elapsed_seconds(),
             },
         )
         self.last_progress = now
@@ -168,6 +204,12 @@ class RunController:
             "best_validation": self.best,
             "protected_checkpoints": self.protected,
         }
+        if self.config.algorithm == "world_model" or self.config.wall_seconds is not None:
+            state["elapsed_training_seconds"] = self.elapsed_seconds()
+        if self.config.algorithm == "world_model":
+            state["world_learner"] = self.learner.state_dict()
+            if self.config.device == "mps":
+                state["mps_rng"] = torch.mps.get_rng_state()
         record = self.checkpoints.commit(state)
         self.store.manifest.update(
             completed_episodes=self.completed,
