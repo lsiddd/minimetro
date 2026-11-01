@@ -1,9 +1,6 @@
 //! Native verification of full-line stock/moving-train rejection and same-line moves.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -37,7 +34,7 @@ struct Scenario {
     yellow: Option<Entity>,
     captured: bool,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Paused)

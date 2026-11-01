@@ -1,18 +1,17 @@
 //! Native hollow bypass pixels, explicit reconnection and passenger conservation.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use mini_metro::presentation::appearance::AppearancePalette;
+use mini_metro::presentation::palette::LINE_COLORS;
 use mini_metro::{
     application::settings::Appearance,
     game::{
-        network::{LINE_COLORS, Network},
+        network::Network,
         passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
         state::{GameState, SessionStatus},
         stations::{Shape, Station},
@@ -25,7 +24,7 @@ struct Scenario {
     stations: Vec<Entity>,
     captures: usize,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Paused)
@@ -116,7 +115,7 @@ fn capture(world: &mut World, hollow: bool, night: bool) {
             } else {
                 "/tmp/mini-metro-bypass-day.png"
             };
-            let output = if std::env::args().any(|arg| arg == "--curve") {
+            let output = if crate::case_args().any(|arg| arg == "--curve") {
                 base.replace(".png", "-curve.png")
             } else {
                 base.to_owned()
@@ -165,12 +164,12 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             }
             *world.resource_mut::<Terrain>() = Terrain { river: None };
             world.resource_mut::<PassengerDemand>().enabled = false;
-            let curve = std::env::args().any(|arg| arg == "--curve");
+            let curve = crate::case_args().any(|arg| arg == "--curve");
             let a = Vec2::new(-150., if curve { -80. } else { 0. });
             let b = Vec2::new(150., if curve { 80. } else { 0. });
             let path = mini_metro::game::geometry::TrackPath::between(a, b);
             let center = if curve {
-                path.points[path.points.len() / 2]
+                path.points()[path.points().len() / 2]
             } else {
                 Vec2::ZERO
             };

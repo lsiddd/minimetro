@@ -1,0 +1,41 @@
+"""Load exactly one supported model and its frozen metadata."""
+
+from dataclasses import asdict
+
+import torch
+
+from .config import ModelConfig as ModelConfig
+from .network import PlanPolicyValue
+from .session import NeuralPolicy
+
+CHECKPOINT_SCHEMA = 2
+
+
+def model_payload(model):
+    return {"model_config": asdict(model.config), "model_state": model.state_dict()}
+
+
+def build_model(config):
+    return PlanPolicyValue(config)
+
+
+def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
+    return NeuralPolicy(model, seed=seed, exploration=exploration, retain_inputs=retain_inputs)
+
+
+def load_policy(checkpoint, *, seed=0):
+    from pathlib import Path
+
+    from minimetro_agent.artifacts.checkpoints import CheckpointStore
+
+    payload = (
+        CheckpointStore(checkpoint).read()[0]
+        if isinstance(checkpoint, (str, Path)) and Path(checkpoint).is_dir()
+        else torch.load(checkpoint, map_location="cpu", weights_only=True)
+    )
+    if payload.get("schema_version") != CHECKPOINT_SCHEMA or "model_state" not in payload:
+        raise ValueError("unsupported policy checkpoint; use the archived runtime for schema 1")
+    model = build_model(ModelConfig.from_checkpoint(payload["model_config"]))
+    model.load_state_dict(payload["model_state"])
+    model.eval()
+    return policy_for_model(model, seed=seed), payload

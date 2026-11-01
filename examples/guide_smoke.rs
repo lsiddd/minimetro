@@ -1,9 +1,6 @@
 //! Navigate the guide through the rendered buttons and keyboard in a real window.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -19,7 +16,7 @@ use mini_metro::{
 struct Scenario {
     frozen: f64,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_resource(bevy::winit::WinitSettings::continuous())

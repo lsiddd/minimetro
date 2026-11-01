@@ -470,7 +470,7 @@ pub fn generate(
 }
 
 pub fn costs(source: Value, candidates: &mut Vec<Candidate>) -> Result<(), String> {
-    use mini_metro::{
+    use metro_sim::{
         application::agent::{PublicObservation, plan_cost::public_plan_costs},
         game::commands::ActionPlan,
     };
@@ -485,11 +485,17 @@ pub fn costs(source: Value, candidates: &mut Vec<Candidate>) -> Result<(), Strin
         .position(|c| c.family == "wait")
         .unwrap_or_else(|| {
             plans.push(ActionPlan {
-                actions: vec![mini_metro::game::commands::GameCommand::Wait],
+                actions: vec![metro_sim::game::commands::GameCommand::Wait],
             });
             plans.len() - 1
         });
-    let costs = public_plan_costs(&obs, &plans)?;
+    let costs = plans
+        .chunks(256)
+        .map(|chunk| public_plan_costs(&obs, chunk))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     let values: Vec<BTreeMap<String, Value>> = costs
         .into_iter()
         .map(|c| serde_json::from_value(serde_json::to_value(c).unwrap()).unwrap())

@@ -1,9 +1,6 @@
 //! Native UI regression: click Play, inspect HUD/ring, pause, lose and restart.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -65,7 +62,7 @@ struct Scene<'w, 's> {
     keys: ResMut<'w, ButtonInput<KeyCode>>,
     pointer: Res<'w, mini_metro::presentation::input::PointerState>,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
@@ -85,7 +82,7 @@ fn small_viewport(
     window: Single<&Window>,
     mut configured: Local<bool>,
 ) {
-    if !*configured && std::env::args().any(|arg| arg == "--small") {
+    if !*configured && crate::case_args().any(|arg| arg == "--small") {
         let dpi = window.scale_factor();
         camera.viewport = Some(bevy::camera::Viewport {
             physical_size: UVec2::new((640. * dpi) as u32, (480. * dpi) as u32),
@@ -114,7 +111,7 @@ fn click(scene: &mut Scene, action: SessionAction) {
     scene.mouse.press(MouseButton::Left);
 }
 fn capture(commands: &mut Commands, path: &'static str, center: Vec2, ring: Option<Vec2>) {
-    let compact = std::env::args().any(|arg| arg == "--small");
+    let compact = crate::case_args().any(|arg| arg == "--small");
     let output = if compact {
         path.replace(".png", "-small.png")
     } else {
@@ -279,7 +276,7 @@ fn drive(
                     "Missing resource counter {value} at {x}"
                 );
             }
-            if std::env::args().any(|arg| arg == "--small") {
+            if crate::case_args().any(|arg| arg == "--small") {
                 await_equal!(
                     flow,
                     scene.camera.0.logical_viewport_size().unwrap().as_uvec2(),

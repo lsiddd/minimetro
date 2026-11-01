@@ -219,18 +219,23 @@ pub fn prepare(
                 .unwrap()
                 .extend(std::iter::repeat_n(command_count, sources.len()));
             ints.get_mut("command_sources").unwrap().extend(sources);
-            let route = action
-                .stops()
-                .iter()
-                .filter_map(|n| identity.get(&("station".into(), *n)).copied())
-                .collect::<Vec<_>>();
-            let mut pairs = route
+            let stops = action.stops();
+            let mut raw_pairs = stops
                 .windows(2)
                 .map(|pair| (pair[0], pair[1]))
                 .collect::<Vec<_>>();
-            if action.closed.unwrap_or(false) && route.len() >= 3 {
-                pairs.push((*route.last().unwrap(), route[0]));
+            if action.closed.unwrap_or(false) && stops.len() >= 3 {
+                raw_pairs.push((*stops.last().unwrap(), stops[0]));
             }
+            let pairs = raw_pairs
+                .into_iter()
+                .filter_map(|(a, b)| {
+                    Some((
+                        *identity.get(&("station".into(), a))?,
+                        *identity.get(&("station".into(), b))?,
+                    ))
+                })
+                .collect::<Vec<_>>();
             for (i, (from, to)) in pairs.iter().enumerate() {
                 ints.get_mut("segment_starts").unwrap().push(*from);
                 ints.get_mut("segment_ends").unwrap().push(*to);

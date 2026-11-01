@@ -1,3 +1,4 @@
+from minimetro_agent.runtime import collection
 """Exact consumed budgets, safe final prefixes and full-state continuation.
 
 The tiny collector is a control-loop fixture, not a Mini Metro performance
@@ -12,9 +13,11 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from minimetro_agent import cli, runs, training
-from minimetro_agent.episodes import record_feedback
-from minimetro_agent.training import TrainConfig
+from minimetro_agent import cli
+from minimetro_agent.artifacts import store as runs
+from minimetro_agent.runtime import training as training
+from minimetro_agent.runtime.collection import record_feedback
+from minimetro_agent.runtime.training import TrainConfig
 
 
 def observation():
@@ -62,16 +65,16 @@ def collector(monkeypatch):
             state.stop_event.set()
         return metrics, traces, engine
 
-    monkeypatch.setattr(training, "play_batch", play)
+    monkeypatch.setattr(collection, "play_batch", play)
     monkeypatch.setattr(runs, "source_identity", lambda: {"source_sha256": "tick-budget-fixture"})
     return state
 
 
 def config(budget=19):
-    return TrainConfig(algorithm="hybrid", episodes=1, training_tick_budget=budget,
+    return TrainConfig( episodes=1, training_tick_budget=budget,
                        workers=2, width=8, graph_layers=0, decision_ticks=1, max_ticks=10,
-                       ppo_epochs=1, search=False, auxiliary_updates=0, teacher_coefficient=0.,
-                       shaping_coefficient=0., validation_every=0)
+                       ppo_epochs=1,
+                        validation_every=0)
 
 
 def checkpoint(directory):
@@ -152,7 +155,7 @@ def test_unknown_prior_ticks_and_budget_reduction_fail_before_mutating_manifest(
     payload = checkpoint(tmp_path)
     payload["learning_ledger"]["prior_usage_unknown"] = True
     torch.save(payload, tmp_path / "checkpoint.pt")
-    with pytest.raises(ValueError, match="ledger|usage|unknown"):
+    with pytest.raises(ValueError, match="digest mismatch"):
         training.train(replace(config(), training_tick_budget=31), resume=tmp_path)
     assert (tmp_path / "manifest.json").read_bytes() == before
 
@@ -160,7 +163,8 @@ def test_unknown_prior_ticks_and_budget_reduction_fail_before_mutating_manifest(
 def test_explicit_duration_switch_does_not_keep_a_hidden_resume_tick_budget(tmp_path):
     cfg = config()
     from dataclasses import asdict
-    torch.save({"schema_version": 1, "train_config": asdict(cfg)}, tmp_path / "checkpoint.pt")
+    from minimetro_agent.artifacts.checkpoints import CheckpointStore
+    CheckpointStore(tmp_path).commit({"schema_version": 2, "completed_episodes": 0, "train_config": asdict(cfg)})
     assert cli.resolve_training_config({"episodes": 12}, resume=tmp_path).training_tick_budget is None
     assert cli.resolve_training_config({"forever": True}, resume=tmp_path).training_tick_budget is None
     limited = cli.resolve_training_config({"training_tick_budget": 31}, resume=tmp_path)

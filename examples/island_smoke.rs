@@ -1,9 +1,6 @@
 //! Native island land/water pixels, shores, tunnel reservations and passenger delivery.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -26,7 +23,7 @@ use mini_metro::{
 struct Scenario {
     captured: bool,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)

@@ -1,9 +1,6 @@
 //! Runs the actual fixed-step simulation and validates a rendered train.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -33,7 +30,7 @@ struct View<'w, 's> {
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<MapCamera>>,
 }
 
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(mini_metro::game::state::GameState::Playing)
@@ -83,7 +80,7 @@ fn check_simulation(
                     && train.distance
                         + TRAIN_SPEED * 0.4
                         + mini_metro::game::motion::braking_distance(TRAIN_SPEED)
-                        < leg.path.length
+                        < leg.path.length()
             );
             check.previous_distance = train.distance;
             check.started = clock.elapsed;

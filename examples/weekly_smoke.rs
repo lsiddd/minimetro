@@ -1,9 +1,6 @@
 //! Native weekly choices, carriage attachment, extra train and fourth-line unlock.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -60,7 +57,7 @@ struct Scene<'w, 's> {
     mouse: ResMut<'w, ButtonInput<MouseButton>>,
     keys: ResMut<'w, ButtonInput<KeyCode>>,
 }
-fn main() {
+pub fn scenario_main() {
     let mut demand = PassengerDemand::seeded(1);
     demand.enabled = false;
     mini_metro::build_app()

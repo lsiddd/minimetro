@@ -1,9 +1,6 @@
 //! Render a 4096-rider queue, verify destination counters on the GPU, then exit.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -24,7 +21,7 @@ struct QueueStation(Option<Entity>);
 #[derive(Resource, Default)]
 struct Captured(bool);
 
-fn main() {
+pub fn scenario_main() {
     let mut demand = PassengerDemand::seeded(42);
     demand.enabled = false;
     mini_metro::build_app()

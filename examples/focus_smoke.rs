@@ -1,9 +1,5 @@
 //! Exercise desktop focus policy with synthetic focus flags in a real window.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::scenario;
 use bevy::{app::AppExit, prelude::*};
 use mini_metro::{
     application::session::SessionAction,
@@ -14,7 +10,7 @@ struct Scenario {
     frozen: Option<f64>,
     lost_focus: bool,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .add_plugins(mini_metro::platform::focus::FocusPausePlugin)

@@ -725,20 +725,20 @@ mod tests {
     }
 
     #[test]
-    fn camera_expansion_alone_does_not_invalidate_a_pending_decision() {
+    fn changed_public_geometry_invalidates_a_pending_decision() {
         let (mut app, _requests, responses) = fixture();
         app.world_mut().resource_mut::<GameClock>().elapsed = 180.;
         let response = arm(&mut app, Instant::now());
         let before = observe_world(app.world_mut(), 80);
         app.world_mut().resource_mut::<GameClock>().elapsed += 0.1;
         let after = observe_world(app.world_mut(), 86);
-        assert_eq!(
+        assert_ne!(
             before.revision, after.revision,
-            "camera zoom may change public pixel coordinates without editing the city"
+            "public pixel geometry is an input to route costs and policy features"
         );
         deliver(&responses, response);
         receive(app.world_mut());
-        assert_eq!(app.world().resource::<AgentStatus>().decisions, 1);
+        assert_eq!(app.world().resource::<AgentStatus>().decisions, 0);
     }
 
     #[test]

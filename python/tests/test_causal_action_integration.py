@@ -11,19 +11,17 @@ import pytest
 import torch
 
 from minimetro_agent.contracts import plan
-from minimetro_agent.counterfactual import CounterfactualTeacher, PredictionCalibration, TeacherBudget
-from minimetro_agent.episodes import play_episode, record_feedback
-from minimetro_agent.hierarchical import select_hierarchical
-from minimetro_agent.model import ModelConfig, NeuralPolicy, build_model, model_payload
-from minimetro_agent.native import NativeBatch
-from minimetro_agent.planner import SampledPlanner
-from minimetro_agent.ppo import current_prefix_memories
-from minimetro_agent.replay import DiverseReplay
-from minimetro_agent.service import receive_frame, send_frame
-from minimetro_agent.training import TrainConfig, train
+from minimetro_agent.runtime.collection import play_episode, record_feedback
+from minimetro_agent.policy.distribution import select_hierarchical
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model, model_payload
+from minimetro_agent.engine.native import NativeBatch
+from minimetro_agent.runtime.planner import SampledPlanner
+from minimetro_agent.learning.recurrent import current_prefix_memories
+from minimetro_agent.runtime.service import receive_frame, send_frame
+from minimetro_agent.runtime.training import TrainConfig, train
 
 
-def network(version=5):
+def network(version=7):
     torch.set_num_threads(1)
     torch.manual_seed(19)
     return build_model(ModelConfig(width=8, graph_layers=1, architecture_version=version)).eval()
@@ -89,30 +87,13 @@ def test_unapplied_live_proposal_is_recorded_and_releases_its_hold(monkeypatch):
     assert not policy.act(observation(30)).diagnostics.get("holding")
 
 
-def test_v5_replay_retains_public_facts_and_reconstructs_frozen_prefix(tmp_path):
-    model = network()
-    metric, trace = play_episode(NeuralPolicy(model, seed=7), seed=42, max_ticks=600)
-    replay = DiverseReplay(tmp_path, capacity=4, seed=19)
-    replay.add(trace, metric, policy_version=0)
-    archived = replay._read(replay.entries[0])
-    index = min(3, len(trace) - 1)
-    expected = trace[index]["decision"].training["hidden"]
-    actual = current_prefix_memories(model, [(archived["rows"], index)])[0]
-    torch.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-6)
-    assert archived["rows"][index]["context"] == trace[index]["decision"].training["context"]
 
 
-def test_v5_unsupported_search_fails_before_constructing_scenarios():
-    model = network()
-    with pytest.raises(ValueError, match="v5.*search"):
-        SampledPlanner(NeuralPolicy(model))
-    with pytest.raises(ValueError, match="v5.*search"):
-        CounterfactualTeacher(model, calibration=PredictionCalibration(), budget=TeacherBudget(1000), seed=1)
 
 
 def test_v5_full_checkpoint_resume_matches_uninterrupted_updates(tmp_path):
-    config = TrainConfig(algorithm="hybrid", architecture_version=5, auxiliary_updates=0,
-                         search=False, teacher_coefficient=0., shaping_coefficient=0.,
+    config = TrainConfig(
+
                          episodes=4, workers=2, simulation_workers=1, catalog_workers=1, threads=1,
                          width=8, graph_layers=0, max_ticks=600, validation_every=0,
                          ppo_epochs=1, sequence_length=4, minibatch_size=8, seed=37)
@@ -123,7 +104,6 @@ def test_v5_full_checkpoint_resume_matches_uninterrupted_updates(tmp_path):
     second = torch.load(interrupted / "checkpoint.pt", weights_only=True)
     assert first["learning_ledger"] == second["learning_ledger"]
     assert first["numpy_rng"] == second["numpy_rng"] and first["python_rng"] == second["python_rng"]
-    assert first["replay_state"] == second["replay_state"]
     assert torch.equal(first["torch_rng"], second["torch_rng"])
     for name in first["model_state"]:
         torch.testing.assert_close(first["model_state"][name], second["model_state"][name], rtol=0, atol=0)
@@ -184,7 +164,7 @@ def test_v5_history_reuses_shifted_graphs_in_a_sequence(monkeypatch):
 def test_v5_socket_service_handles_confirmed_public_history(tmp_path):
     model = network()
     checkpoint = tmp_path / "initial.pt"
-    torch.save({"schema_version": 1, **model_payload(model)}, checkpoint)
+    torch.save({"schema_version": 2, **model_payload(model)}, checkpoint)
     path = tmp_path / "agent.sock"
     process = subprocess.Popen([sys.executable, "-m", "minimetro_agent", "serve", "--agent", "policy",
                                 "--checkpoint", str(checkpoint), "--socket", str(path)],

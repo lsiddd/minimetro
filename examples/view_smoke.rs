@@ -1,9 +1,6 @@
 //! Native camera expansion, fixed-size HUD, pointer projection and restart regression.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -11,11 +8,12 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
+use mini_metro::presentation::palette::LINE_COLORS;
 use mini_metro::{
     application::{session::SessionAction, settings::AudioSettings},
     game::{
         modes::{GameMode, ModeSelection},
-        network::{LINE_COLORS, Network},
+        network::Network,
         passengers::PassengerDemand,
         state::{DAY_SECONDS, GameClock, GameState, SessionStatus},
         stations::{Shape, Station},
@@ -36,7 +34,7 @@ struct Scenario {
     palette: Option<Vec2>,
     frozen: f64,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)

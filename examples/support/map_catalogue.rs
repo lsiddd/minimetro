@@ -5,6 +5,7 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use mini_metro::presentation::appearance::AppearancePalette;
 use mini_metro::{
     application::{session::SessionAction, settings::Appearance},
     game::{

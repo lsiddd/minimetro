@@ -1,9 +1,6 @@
 //! Exercises the actual window-to-world input path and captures the resulting map.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -26,7 +23,7 @@ struct View<'w, 's> {
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<MapCamera>>,
 }
 
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(mini_metro::game::state::GameState::Playing)

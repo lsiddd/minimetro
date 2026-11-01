@@ -1,14 +1,12 @@
 //! Native pixels for clockwise overload sectors and unobscured station interiors.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use mini_metro::presentation::appearance::AppearancePalette;
 use mini_metro::{
     application::settings::Appearance,
     game::{
@@ -21,7 +19,7 @@ use mini_metro::{
 struct Scenario {
     captures: usize,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Paused)

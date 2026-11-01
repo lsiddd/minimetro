@@ -21,7 +21,7 @@ fn measure(name: &str, iterations: usize, mut workload: impl FnMut()) {
     );
 }
 
-fn main() {
+pub fn scenario_main() {
     let stations = (0..36)
         .map(|index| {
             (

@@ -1,7 +1,7 @@
 from concurrent.futures import Future
 
 from minimetro_agent.contracts import Decision, plan
-from minimetro_agent import realtime
+from minimetro_agent.runtime import realtime as realtime
 
 
 class Clock:

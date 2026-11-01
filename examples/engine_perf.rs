@@ -26,7 +26,7 @@ fn measure(name: &str, iterations: usize, mut work: impl FnMut()) {
     println!("{name}: {:.2} us/iteration (median of 7)", samples[3]);
 }
 
-fn main() {
+pub fn scenario_main() {
     for count in [36, 1024] {
         let mut world = World::new();
         for index in 0..count {

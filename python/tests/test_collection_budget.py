@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from minimetro_agent.budget import collection_limits
+from minimetro_agent.runtime.budget import collection_limits
 
 
 def test_nominal_collection_and_episode_limit_are_preserved():

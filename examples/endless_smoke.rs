@@ -1,10 +1,7 @@
 //! Clicks mode selection, earns an efficiency reward with actual deliveries,
 //! then continues a defeated Normal city without losing its queue.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -33,7 +30,7 @@ struct Scenario {
     captures: usize,
     station: Option<Entity>,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(

@@ -1,9 +1,6 @@
 //! Native demonstration of waiting for an imminent express instead of boarding a detour.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -32,12 +29,12 @@ struct Scenario {
     expected_distance: f64,
 }
 fn overflow() -> bool {
-    std::env::args().any(|arg| arg == "--overflow")
+    crate::case_args().any(|arg| arg == "--overflow")
 }
 fn total() -> u64 {
     if overflow() { 8 } else { 6 }
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
@@ -147,7 +144,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     world.get::<Station>(entity).map(|s| s.position)
                 })
                 .unwrap()
-                .length as f64
+                .length() as f64
             };
             let expected = 6. * path_length(1, ids[0], ids[2])
                 + if overflow() {
@@ -170,7 +167,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 let distance = if line == 0 || overflow() {
                     0.
                 } else {
-                    path.length - TRAIN_SPEED * 1.0
+                    path.length() - TRAIN_SPEED * 1.0
                 };
                 let (point, angle) = path.sample(distance);
                 trains.push(

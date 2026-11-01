@@ -1,3 +1,4 @@
+from minimetro_agent.runtime import collection
 """Score@H selection never treats a technical limit as an observed defeat."""
 from types import SimpleNamespace
 import json
@@ -6,8 +7,11 @@ import threading
 import pytest
 import torch
 
-from minimetro_agent import evaluation, runs, training
-from minimetro_agent.training import TrainConfig
+from minimetro_agent.runtime import evaluation as evaluation
+from minimetro_agent.artifacts import store as runs
+from minimetro_agent.runtime import training as training
+from minimetro_agent.runtime import validation as validation_module
+from minimetro_agent.runtime.training import TrainConfig
 
 
 def result(score, terminal, *, seed=1, horizon=600):
@@ -21,8 +25,8 @@ def result(score, terminal, *, seed=1, horizon=600):
 
 
 def validation(monkeypatch, rows, *, seeds=(1, 2)):
-    monkeypatch.setattr(training, "_calibration_episodes", lambda *args: iter(rows))
-    return training._calibrate_value(SimpleNamespace(return_scale=10.0),
+    monkeypatch.setattr(validation_module, "_calibration_episodes", lambda *args: iter(rows))
+    return validation_module._calibrate_value(SimpleNamespace(return_scale=10.0),
                                      TrainConfig(max_ticks=600), seeds=seeds)
 
 
@@ -63,9 +67,9 @@ def test_stopped_validation_cannot_select_from_partial_seed_list(monkeypatch):
         metric, trace = result(100, False)
         return [metric], [trace], engine
 
-    monkeypatch.setattr(training, "play_batch", collect)
+    monkeypatch.setattr(validation_module, "play_batch", collect)
     model = SimpleNamespace(return_scale=10.0, initial_state=lambda: torch.zeros(1, 8))
-    report = training._calibrate_value(model, TrainConfig(workers=1, max_ticks=600),
+    report = validation_module._calibrate_value(model, TrainConfig(workers=1, max_ticks=600),
                                        seeds=(1, 2), stop_event=stop)
     assert report["evaluated_episodes"] == 1
     assert not report["evaluation_complete"]
@@ -74,7 +78,7 @@ def test_stopped_validation_cannot_select_from_partial_seed_list(monkeypatch):
 
 def test_best_checkpoint_can_promote_survivor_and_survive_later_regression(tmp_path, monkeypatch):
     validation_rows = iter(([result(10, True)], [result(100, False)], [result(50, False)]))
-    monkeypatch.setattr(training, "_calibration_episodes", lambda *args: iter(next(validation_rows)))
+    monkeypatch.setattr(validation_module, "_calibration_episodes", lambda *args: iter(next(validation_rows)))
     monkeypatch.setattr(runs, "source_identity", lambda: {"source_sha256": "horizon-fixture"})
     engine = SimpleNamespace(close=lambda: None)
 
@@ -83,9 +87,9 @@ def test_best_checkpoint_can_promote_survivor_and_survive_later_regression(tmp_p
         metric.update(episode=episodes[0], bootstrap_value=0.0)
         return [metric], [[]], engine
 
-    monkeypatch.setattr(training, "play_batch", collect)
+    monkeypatch.setattr(collection, "play_batch", collect)
     training.train(TrainConfig(episodes=2, workers=1, width=8, graph_layers=0,
-                               search=False, validation_every=1, validation_episodes=1,
+                                validation_every=1, validation_episodes=1,
                                max_ticks=600), directory=tmp_path)
     best = torch.load(tmp_path / "best.pt", map_location="cpu", weights_only=True)
     latest = torch.load(tmp_path / "checkpoint.pt", map_location="cpu", weights_only=True)

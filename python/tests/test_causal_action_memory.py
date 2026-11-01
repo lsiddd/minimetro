@@ -5,9 +5,9 @@ import pytest
 import torch
 
 from minimetro_agent.contracts import Decision, plan, public_observation
-from minimetro_agent.episodes import record_feedback
-from minimetro_agent.model import ModelConfig, NeuralPolicy, build_model
-from minimetro_agent.ppo import current_prefix_memories, recurrent_workspace, sequence_scores
+from minimetro_agent.runtime.collection import record_feedback
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
+from minimetro_agent.learning.recurrent import current_prefix_memories, recurrent_workspace, sequence_scores
 
 from test_public_information_gaps import pending_transfer_witness  # noqa: F401
 
@@ -16,8 +16,7 @@ from test_public_information_gaps import pending_transfer_witness  # noqa: F401
 def network():
     torch.set_num_threads(1)
     torch.manual_seed(71)
-    return build_model(ModelConfig(width=16, graph_layers=1, architecture_version=5,
-                                   shaping_coefficient=0.0)).eval()
+    return build_model(ModelConfig(width=16, graph_layers=1)).eval()
 
 
 def scene(tick=0):
@@ -133,12 +132,6 @@ def test_reversed_train_roles_have_distinct_v5_embeddings_while_v4_stays_unchang
         encoded = network.encode_batch([observation])
         embeddings = network.plan_embeddings([observation], [[forward, backward]], encoded)[0]
     assert not torch.allclose(embeddings[0], embeddings[1], atol=1e-7, rtol=1e-7)
-    torch.manual_seed(71)
-    v4 = build_model(ModelConfig(width=16, graph_layers=1, architecture_version=4)).eval()
-    assert not any("operand_project" in name or "previous_action_project" in name for name in v4.state_dict())
-    with torch.no_grad():
-        old = v4.plan_embeddings([observation], [[forward, backward]], v4.encode_batch([observation]))[0]
-    torch.testing.assert_close(old[0], old[1], atol=1e-7, rtol=1e-7)
 
 
 def test_train_and_station_relabeling_preserves_history_and_current_action_scores(network):
@@ -225,6 +218,7 @@ def test_prefix_memory_rebuilds_after_weight_mutation_inside_the_same_cache_scop
         torch.testing.assert_close(before, unroll_prefix(network, trace, end), atol=2e-6, rtol=2e-6)
         with torch.no_grad():
             network.previous_action_project[0].weight.add_(.15)
+            network.parameter_version += 1
         after = current_prefix_memories(network, [(trace, end)])[0]
         assert not torch.allclose(before, after, atol=1e-6, rtol=1e-6)
         torch.testing.assert_close(after, unroll_prefix(network, trace, end), atol=2e-6, rtol=2e-6)

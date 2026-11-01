@@ -4,6 +4,7 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
+use mini_metro::presentation::appearance::AppearancePalette;
 use mini_metro::{application::settings::Appearance, presentation::scene::MapCamera};
 use std::time::{Duration, Instant};
 

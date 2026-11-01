@@ -193,7 +193,7 @@ fn draw_portals(
                 key.line,
                 key.a.to_bits(),
                 key.b.to_bits(),
-                path.points
+                path.points()
                     .iter()
                     .map(|point| (point.x.to_bits(), point.y.to_bits()))
                     .collect(),
@@ -214,7 +214,7 @@ fn draw_portals(
     for (_, path) in &allocated {
         let mut cuts = vec![0.];
         cuts.extend(river.shore_crossings(path));
-        cuts.push(path.length);
+        cuts.push(path.length());
         for interval in cuts.windows(2) {
             if !river.contains(path.sample((interval[0] + interval[1]) * 0.5).0) {
                 continue;

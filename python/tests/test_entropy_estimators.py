@@ -4,7 +4,7 @@ import math
 import pytest
 import torch
 
-from minimetro_agent.entropy_estimators import conditional_importance_kl, naive_importance_kl
+from minimetro_agent.learning.entropy import conditional_importance_kl, naive_importance_kl
 
 
 @pytest.fixture(autouse=True)

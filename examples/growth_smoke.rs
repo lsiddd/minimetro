@@ -1,9 +1,6 @@
 //! Native regression for live growth beyond the former 24-station limit.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -30,9 +27,9 @@ struct Scenario {
     replacement: Option<(Entity, Shape)>,
 }
 fn replacement_mode() -> bool {
-    std::env::args().any(|arg| arg == "--replacement")
+    crate::case_args().any(|arg| arg == "--replacement")
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)

@@ -1,9 +1,6 @@
 //! Native day/night pixels, keyboard/button interaction, new scene assets and preference persistence.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -11,6 +8,7 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
+use mini_metro::presentation::appearance::AppearancePalette;
 use mini_metro::{
     application::{
         session::SessionAction,
@@ -31,7 +29,7 @@ struct Scenario {
     captures: usize,
     audit_initial_session: bool,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)

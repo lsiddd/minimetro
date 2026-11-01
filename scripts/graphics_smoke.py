@@ -109,9 +109,9 @@ def main():
         env["MINIMETRO_PHOTO_DIR"] = str(blocked)
     arguments = args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments
     metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"], cwd=project))
-    binary = Path(metadata["target_directory"]) / "debug" / "examples" / args.example
+    binary = Path(metadata["target_directory"]) / "debug" / "examples" / "runner"
     if not args.no_build:
-        subprocess.run(["cargo", "build", "--locked", "--example", args.example], cwd=project, check=True)
+        subprocess.run(["cargo", "build", "--locked", "--example", "runner"], cwd=project, check=True)
     manifest = {"example": args.example, "arguments": arguments, "seed": args.seed,
                 "timeout": args.timeout, "driver": str(drivers[0]),
                 "driver_sha256": hashlib.sha256(drivers[0].read_bytes()).hexdigest(),
@@ -150,7 +150,7 @@ def main():
             if not display.isdigit():
                 raise RuntimeError(f"Xvfb did not start; see {logs / 'xvfb.log'}")
             env["DISPLAY"] = ":" + display
-            game = subprocess.Popen([str(binary), *arguments], cwd=project, env=env,
+            game = subprocess.Popen([str(binary), args.example, *arguments], cwd=project, env=env,
                                     stdout=game_log, stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 result = game.wait(timeout=args.timeout)

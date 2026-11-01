@@ -1,6 +1,5 @@
 //! Condition-driven real mouse/UI regression and stable-load rendering soak.
-#[path = "support/artifacts.rs"]
-mod artifacts;
+use crate::artifacts;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -83,8 +82,8 @@ fn metrics(world: &World) -> Metrics {
         rss_kib,
     }
 }
-fn main() {
-    let soak = std::env::args()
+pub fn scenario_main() {
+    let soak = crate::case_args()
         .nth(1)
         .map(|s| s.parse::<u64>().expect("Positive soak frame count"))
         .unwrap_or(1800);
@@ -407,7 +406,7 @@ fn advance(world: &mut World, s: &mut Scenario) {
                 .query::<(&Train, &RailLeg)>()
                 .iter(world)
                 .any(|(t, leg)| {
-                    t.distance > leg.path.length * 0.4 && t.distance < leg.path.length * 0.8
+                    t.distance > leg.path.length() * 0.4 && t.distance < leg.path.length() * 0.8
                 })
                 && click(world, SessionAction::Pause)
             {
@@ -465,7 +464,7 @@ fn advance(world: &mut World, s: &mut Scenario) {
             assert_eq!(world.query::<&Station>().iter(world).count(), 3);
             assert_eq!(world.query::<&Train>().iter(world).count(), 1);
             for (t, leg) in world.query::<(&Train, &RailLeg)>().iter(world) {
-                assert!(t.distance.is_finite() && leg.path.length.is_finite());
+                assert!(t.distance.is_finite() && leg.path.length().is_finite());
             }
             if age.is_multiple_of(120) {
                 sample(world, s);

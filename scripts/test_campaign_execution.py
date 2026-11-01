@@ -41,11 +41,11 @@ class CampaignExecutionTests(unittest.TestCase):
         for profile in ("short", "nightly"):
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as temporary:
                 commands, report = self.execute(Path(temporary), profile, True)
-                self.assertIn(["cargo", "test", "--locked", "--tests", "--", "--test-threads=2"], commands)
+                self.assertIn(["cargo", "test", "--workspace", "--exclude", "minimetro-native", "--locked", "--tests", "--", "--test-threads=2"], commands)
                 self.assertIn(["cargo", "test", "--locked", "--doc"], commands)
                 builds = [command for command in commands if command[:2] == ["cargo", "build"]]
                 self.assertTrue(all(command.count("--example") == 1 for command in builds))
-                expected = {case.example for case in cases(profile)} | {"simulation_campaign", "render_campaign"}
+                expected = {"runner"}
                 self.assertEqual({command[-1] for command in builds}, expected)
                 self.assertEqual(len(builds), len(expected))
                 # Every graphical process must use the currently retained binary;
@@ -59,7 +59,7 @@ class CampaignExecutionTests(unittest.TestCase):
                         self.assertIsNone(retained)
                         retained = command[-1]
                     elif command[:2] == ["python3", "scripts/graphics_smoke.py"]:
-                        self.assertEqual(command[command.index("--") - 1], retained)
+                        self.assertEqual(retained, "runner")
                         graphical.append(command)
                 self.assertEqual(len(graphical), len(cases(profile)) + 1)
                 self.assertTrue(report["bounded_builds"])
@@ -75,13 +75,13 @@ class CampaignExecutionTests(unittest.TestCase):
     def test_failed_build_preserves_failure_resources_and_stops_the_plan(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            commands, report = self.execute(root, "short", False, fail_example="vehicle_drag_smoke")
+            commands, report = self.execute(root, "short", False, fail_example="runner")
             self.assertFalse(report["bounded_builds"])
             self.assertFalse(any(command[:2] == ["cargo", "clean"] for command in commands))
             failed = report["results"][-1]
-            self.assertEqual(failed["name"], "build-vehicle_drag_smoke")
+            self.assertEqual(failed["name"], "build-runner")
             self.assertFalse(failed["success"])
             self.assertIn("101", failed["error"])
             self.assertGreater(failed["disk_after"]["free"], 0)
-            self.assertTrue((root / "build-vehicle_drag_smoke.log").is_file())
+            self.assertTrue((root / "build-runner.log").is_file())
             self.assertNotIn("render_campaign", [result["name"] for result in report["results"]])

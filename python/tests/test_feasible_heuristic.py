@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from minimetro_agent.contracts import plan
-from minimetro_agent.policies import FeasibleHeuristicPolicy, HeuristicPolicy, make_policy
+from minimetro_agent.policy.baselines import FeasibleHeuristicPolicy, HeuristicPolicy, make_policy
 
 
 @pytest.fixture
@@ -34,7 +34,7 @@ def geometry(monkeypatch):
                             "complete_geometry": True, "exact": False}
                            for _ in proposals])
 
-    monkeypatch.setattr("minimetro_agent.native.native_module", lambda: SimpleNamespace(public_plan_costs=costs))
+    monkeypatch.setattr("minimetro_agent.engine.native.native_module", lambda: SimpleNamespace(public_plan_costs=costs))
     return calls
 
 
@@ -88,7 +88,7 @@ def test_approximate_tunnel_shortage_does_not_erase_the_only_proposal(observatio
                             4 if candidate != plan() else 3,
                             "complete_geometry": False, "exact": False}
                            for candidate in json.loads(proposals)])
-    monkeypatch.setattr("minimetro_agent.native.native_module", lambda: SimpleNamespace(
+    monkeypatch.setattr("minimetro_agent.engine.native.native_module", lambda: SimpleNamespace(
         public_plan_costs=uncertain_costs))
     decision = FeasibleHeuristicPolicy(candidate_limit=1).act(observation)
     assert decision.plan == HeuristicPolicy().act(observation).plan
@@ -122,7 +122,7 @@ def test_only_structural_invalidity_is_filtered_and_public_projection_is_used(ob
         return json.dumps([{"structural_valid": candidate != original,
                             "estimated_tunnels": 0, "exact": False}
                            for candidate in json.loads(proposals)])
-    monkeypatch.setattr("minimetro_agent.native.native_module", lambda: SimpleNamespace(public_plan_costs=costs))
+    monkeypatch.setattr("minimetro_agent.engine.native.native_module", lambda: SimpleNamespace(public_plan_costs=costs))
     decision = FeasibleHeuristicPolicy().act(observation)
     assert decision.plan not in (original, plan())
 
@@ -130,7 +130,7 @@ def test_only_structural_invalidity_is_filtered_and_public_projection_is_used(ob
 def test_terminal_and_upgrade_do_not_request_geometry(observation, monkeypatch):
     def unavailable():
         raise AssertionError("terminal and modal states need no geometry")
-    monkeypatch.setattr("minimetro_agent.native.native_module", unavailable)
+    monkeypatch.setattr("minimetro_agent.engine.native.native_module", unavailable)
     policy = make_policy("feasible_heuristic", seed=42)
     observation["upgrade_offers"] = ["Carriage", "Line"]
     assert policy.act(observation).plan == plan([{"type": "choose_upgrade", "index": 1}])

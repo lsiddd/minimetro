@@ -5,13 +5,13 @@ build-backend = "maturin"
 [project]
 name = "minimetro-agent"
 version = "0.1.0"
-description = "Local learning and counterfactual planning for the Mini Metro simulator"
+description = "Recurrent PPO and deterministic simulation for Mini Metro"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26,<3", "torch>=2.6"]
 
 [project.optional-dependencies]
 dashboard = ["streamlit>=1.59,<2", "plotly>=5.24"]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.14", "mypy>=1.18"]
 
 [project.scripts]
 minimetro-agent = "minimetro_agent.cli:main"
@@ -33,3 +33,18 @@ torch = {index = "pytorch-cpu"}
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["python/minimetro_agent/contracts.py", "python/minimetro_agent/policy/config.py", "python/minimetro_agent/learning/config.py", "python/minimetro_agent/features/prepared.py"]
+follow_imports = "silent"
+check_untyped_defs = true
+warn_unused_ignores = true
+ignore_missing_imports = true

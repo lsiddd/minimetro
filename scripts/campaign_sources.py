@@ -9,6 +9,8 @@ def simulation_sources(project):
     paths = [Path(name) for name in ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml",
              "tests/support/campaign.rs", "examples/simulation_campaign.rs")]
     paths += sorted(path.relative_to(project) for path in (project / "src").rglob("*.rs"))
+    paths += sorted(path.relative_to(project) for path in (project / "crates").rglob("*.rs"))
+    paths += sorted(path.relative_to(project) for path in (project / "crates").rglob("Cargo.toml"))
     return {str(path): hashlib.sha256((project / path).read_bytes()).hexdigest() for path in paths}
 
 

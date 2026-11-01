@@ -1,4 +1,5 @@
 """Small, versioned contracts shared by the CLI, planners and realtime service."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -18,8 +19,10 @@ def normalize_plan(value: Any) -> dict[str, Any]:
         value = {"actions": value}
     if not isinstance(value, dict) or not isinstance(value.get("actions"), list):
         raise ValueError("a plan must contain an actions array")
-    if not all(isinstance(action, dict) and isinstance(action.get("type"), str)
-               for action in value["actions"]):
+    if not all(
+        isinstance(action, dict) and isinstance(action.get("type"), str)
+        for action in value["actions"]
+    ):
         raise ValueError("every action must have a type")
     return {"actions": value["actions"] or [{"type": "wait"}]}
 
@@ -67,11 +70,23 @@ class Planner(Protocol):
 
 # This allowlist is intentional: a future native checkpoint field must never become
 # an accidental policy feature. Collector seeds only belong in run manifests.
-PUBLIC_FIELDS = frozenset({
-    "schema_version", "tick", "elapsed_seconds", "score", "terminal",
-    "upgrade_offers", "stations", "lines", "trains", "stock", "revision",
-    "map", "mode",
-})
+PUBLIC_FIELDS = frozenset(
+    {
+        "schema_version",
+        "tick",
+        "elapsed_seconds",
+        "score",
+        "terminal",
+        "upgrade_offers",
+        "stations",
+        "lines",
+        "trains",
+        "stock",
+        "revision",
+        "map",
+        "mode",
+    }
+)
 
 
 def public_observation(value: Observation, *, copy=True) -> Observation:
@@ -79,16 +94,42 @@ def public_observation(value: Observation, *, copy=True) -> Observation:
 
     result = {key: item for key, item in value.items() if key in PUBLIC_FIELDS}
     nested = {
-        "stations": {"id", "x", "y", "shape", "queue", "pressure", "interchange"},
+        "stations": {
+            "id",
+            "x",
+            "y",
+            "shape",
+            "queue",
+            "queue_visible_count",
+            "pressure",
+            "interchange",
+        },
         "lines": {"index", "stops", "closed"},
-        "trains": {"id", "line", "x", "y", "angle", "carriages", "passengers"},
+        "trains": {"id", "line", "x", "y", "angle", "carriages", "passengers", "shinkansen"},
     }
     for name, allowed in nested.items():
-        result[name] = [{key: item for key, item in row.items() if key in allowed}
-                        for row in result.get(name, [])]
+        result[name] = [
+            {key: item for key, item in row.items() if key in allowed}
+            for row in result.get(name, [])
+        ]
     if "stock" in result:
-        allowed = {"locomotives", "carriages", "tunnels", "interchanges", "unlocked_lines"}
+        allowed = {
+            "locomotives",
+            "carriages",
+            "tunnels",
+            "interchanges",
+            "unlocked_lines",
+            "shinkansens",
+        }
         result["stock"] = {key: item for key, item in result["stock"].items() if key in allowed}
     # Internal readers can share immutable leaf arrays. External snapshots retain
     # the historical ownership guarantee, after stripping every private field.
     return deepcopy(result) if copy else result
+
+
+def rejected(outcomes):
+    if isinstance(outcomes, dict):
+        return outcomes.get("accepted") is False
+    if isinstance(outcomes, list):
+        return any(rejected(value) for value in outcomes)
+    return False

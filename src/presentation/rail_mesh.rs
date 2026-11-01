@@ -38,15 +38,15 @@ pub fn stroke(path: &TrackPath, dashed: bool) -> Mesh {
     };
     if dashed {
         let mut distance = 0.;
-        while distance < path.length {
+        while distance < path.length() {
             piece(&[
                 path.sample(distance).0,
-                path.sample((distance + 7.).min(path.length)).0,
+                path.sample((distance + 7.).min(path.length())).0,
             ]);
             distance += 13.;
         }
     } else {
-        piece(&path.points);
+        piece(path.points());
     }
     let count = vertices.len();
     Mesh::new(

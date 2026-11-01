@@ -1,9 +1,6 @@
 //! Native drags exercise stock placement, cancellation and occupied vehicle transfers.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -62,7 +59,7 @@ struct Scene<'w, 's> {
     keys: ResMut<'w, ButtonInput<KeyCode>>,
     mouse: ResMut<'w, ButtonInput<MouseButton>>,
 }
-fn main() {
+pub fn scenario_main() {
     let mut demand = PassengerDemand::seeded(1);
     demand.enabled = false;
     mini_metro::build_app()

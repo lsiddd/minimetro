@@ -9,8 +9,8 @@ import json
 import pytest
 
 from minimetro_agent.contracts import plan
-from minimetro_agent.native import native_module
-from minimetro_agent.plans import _attach_public_costs, plan_catalog, reference_plan_catalog
+from minimetro_agent.engine.native import native_module
+from minimetro_agent.features.plans import _attach_public_costs, plan_catalog, reference_plan_catalog
 
 
 def public_observation(routes):

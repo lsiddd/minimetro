@@ -12,8 +12,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
 from minimetro_agent.contracts import plan
-from minimetro_agent.native import NativeBatch, native_module
-from minimetro_agent.policies import HeuristicPolicy
+from minimetro_agent.engine.native import NativeBatch, native_module
+from minimetro_agent.policy.baselines import HeuristicPolicy
 
 
 def capture(seed, steps):

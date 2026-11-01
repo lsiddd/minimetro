@@ -1,9 +1,6 @@
 //! Run twice with an isolated MINIMETRO_CONFIG_DIR: first `write`, then `read`.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{app::AppExit, prelude::*};
 use mini_metro::application::{
     session::SessionAction,
@@ -11,7 +8,7 @@ use mini_metro::application::{
 };
 #[derive(Resource, Default)]
 struct CaptureDone(bool);
-fn main() {
+pub fn scenario_main() {
     assert!(
         std::env::var_os("MINIMETRO_CONFIG_DIR").is_some(),
         "Use an isolated configuration directory"
@@ -34,7 +31,7 @@ fn drive(world: &mut World) {
 
 fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     scenario::focus(world);
-    let writing = std::env::args().any(|argument| argument == "write");
+    let writing = crate::case_args().any(|argument| argument == "write");
     match flow.step(&[
         "apply or inspect preferences",
         "capture restored record menu",

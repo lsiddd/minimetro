@@ -1,16 +1,13 @@
 //! Exercises map selection, resume, restart, and terrain rendering in a real window.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
-#[path = "support/map_catalogue.rs"]
-mod map_catalogue;
+use crate::artifacts;
+use crate::map_catalogue;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use mini_metro::presentation::appearance::AppearancePalette;
 use mini_metro::{
     application::session::SessionAction,
     game::{
@@ -22,7 +19,7 @@ use mini_metro::{
         terrain::{Terrain, TunnelBudget},
     },
 };
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -42,7 +39,7 @@ fn scenario(world: &mut World) {
 
 fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     scenario::focus(world);
-    if std::env::args().any(|arg| arg == "--catalogue") {
+    if crate::case_args().any(|arg| arg == "--catalogue") {
         map_catalogue::advance(world, flow);
         return;
     }
@@ -76,12 +73,12 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "finish",
     ]);
 
-    if stage == "resize viewport if requested" && !std::env::args().any(|a| a == "--compact") {
+    if stage == "resize viewport if requested" && !crate::case_args().any(|a| a == "--compact") {
         flow.advance();
         return;
     }
     match stage {
-        "resize viewport if requested" if std::env::args().any(|arg| arg == "--compact") => {
+        "resize viewport if requested" if crate::case_args().any(|arg| arg == "--compact") => {
             let dpi = world
                 .query::<&Window>()
                 .single(world)
@@ -399,7 +396,7 @@ fn capture(world: &mut World, path: &'static str) {
     } else {
         Vec::new()
     };
-    let output = if std::env::args().any(|arg| arg == "--compact") {
+    let output = if crate::case_args().any(|arg| arg == "--compact") {
         path.replace(".png", "-compact.png")
     } else {
         path.to_owned()

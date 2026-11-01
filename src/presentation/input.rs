@@ -38,7 +38,7 @@ pub fn rail_segment_at(
                 continue;
             };
             let (distance, error) = path.project(position);
-            if error > 11. || distance < 24. || path.length - distance < 24. {
+            if error > 11. || distance < 24. || path.length() - distance < 24. {
                 continue;
             }
             let replace = best.is_none_or(|(old, _, previous)| {
@@ -357,7 +357,7 @@ mod tests {
             }
         };
         let path = crate::game::geometry::TrackPath::between(from, to);
-        let midpoint = path.sample(path.length * 0.5).0;
+        let midpoint = path.sample(path.length() * 0.5).0;
         assert_eq!(rail_segment_at(&network, midpoint, positions), Some((1, 0)));
         network.selected = 0;
         assert_eq!(rail_segment_at(&network, midpoint, positions), Some((0, 0)));

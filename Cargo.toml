@@ -1,4 +1,9 @@
+[workspace]
+members = [".", "crates/metro-core", "crates/metro-sim", "bindings/python"]
+resolver = "3"
+
 [package]
+autoexamples = false
 name = "mini-metro"
 version = "0.1.0"
 edition = "2024"
@@ -7,6 +12,8 @@ description = "A minimalist metro simulation built with Rust and Bevy"
 license = "MIT"
 
 [dependencies]
+metro-core = { path = "crates/metro-core" }
+metro-sim = { path = "crates/metro-sim" }
 bevy = { version = "0.20.0", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_log", "bevy_state", "bevy_window", "bevy_winit", "bevy_camera", "bevy_render", "bevy_core_pipeline", "bevy_sprite", "bevy_sprite_render", "x11", "wayland", "png", "bevy_text", "default_font"] }
 gif = "0.14.2"
 
@@ -18,8 +25,18 @@ serde_json = "1"
 [profile.dev]
 debug = 0
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = "warn"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+metro-core = { path = "crates/metro-core", features = ["test-support"] }
+
+[[example]]
+name = "runner"
+path = "examples/runner.rs"

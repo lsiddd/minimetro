@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from minimetro_agent.contracts import plan
-from minimetro_agent.native import NativeBatch, native_module
-from minimetro_agent.plans import as_plan, plan_catalog, reference_plan_catalog
+from minimetro_agent.engine.native import NativeBatch, native_module
+from minimetro_agent.features.plans import as_plan, plan_catalog, reference_plan_catalog
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def test_default_catalog_still_uses_unchanged_native_path(public_city, monkeypat
     def forbidden(*args):
         raise AssertionError("the default native path must retain its inline cost calculation")
 
-    monkeypatch.setattr("minimetro_agent.native.native_module", lambda: SimpleNamespace(
+    monkeypatch.setattr("minimetro_agent.engine.native.native_module", lambda: SimpleNamespace(
         plan_catalog=generate, public_plan_costs=forbidden))
     actual = plan_catalog(public_city, seed=71)
     expected = native.plan_catalog(public_city, 192, random.Random(71).getstate()[1])
@@ -62,16 +62,14 @@ def test_default_catalog_still_uses_unchanged_native_path(public_city, monkeypat
 
 def test_expanded_cost_chunks_match_individual_public_costs(public_city, monkeypatch):
     native = native_module()
-    requests = []
+    # Costs are chunked inside Rust; Python receives one typed catalog result.
+    def forbidden(*args):
+        raise AssertionError("expanded catalog must not dispatch JSON cost requests from Python")
 
-    def costs(observation_json, plans_json):
-        requests.append(len(json.loads(plans_json)))
-        return native.public_plan_costs(observation_json, plans_json)
-
-    monkeypatch.setattr("minimetro_agent.native.native_module", lambda: SimpleNamespace(
-        plan_catalog=native.plan_catalog, public_plan_costs=costs))
+    monkeypatch.setattr("minimetro_agent.engine.native.native_module", lambda: SimpleNamespace(
+        plan_catalog=native.plan_catalog, public_plan_costs=forbidden))
     expanded = plan_catalog(public_city, limit=768, seed=71)
-    assert len(requests) == 4 and max(requests) <= 256
+    assert len(expanded) == 768
     encoded = json.dumps(public_city, allow_nan=False)
     for candidate in expanded:
         cost, baseline = json.loads(native.public_plan_costs(encoded, json.dumps([as_plan(candidate), plan()])))

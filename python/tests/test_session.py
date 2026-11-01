@@ -19,12 +19,12 @@ class FakeDashboard:
 
 
 def config():
-    from minimetro_agent.training import TrainConfig
-    return TrainConfig(episodes=1, search=False, workers=1, validation_every=0)
+    from minimetro_agent.runtime.training import TrainConfig
+    return TrainConfig(episodes=1,  workers=1, validation_every=0)
 
 
 def test_stop_signals_first_requests_stop_second_interrupts_and_restores_handlers():
-    from minimetro_agent.session import StopSignals
+    from minimetro_agent.runtime.session import StopSignals
     previous = {kind: signal.getsignal(kind) for kind in (signal.SIGINT, signal.SIGTERM)}
     with StopSignals() as stop:
         assert not stop.event.is_set()
@@ -37,7 +37,7 @@ def test_stop_signals_first_requests_stop_second_interrupts_and_restores_handler
 
 
 def test_launch_prints_ready_url_before_browser_and_always_closes_owned_dashboard(tmp_path, capsys):
-    from minimetro_agent.session import launch
+    from minimetro_agent.runtime.session import launch
     dashboard = FakeDashboard()
     sequence = []
     run = tmp_path / "run"
@@ -71,7 +71,7 @@ def test_launch_prints_ready_url_before_browser_and_always_closes_owned_dashboar
 
 @pytest.mark.parametrize("failure", [RuntimeError("training failed"), KeyboardInterrupt()])
 def test_launch_closes_its_dashboard_after_training_failure(tmp_path, failure):
-    from minimetro_agent.session import launch
+    from minimetro_agent.runtime.session import launch
     dashboard = FakeDashboard()
 
     def trainer(*args, **kwargs):
@@ -84,7 +84,7 @@ def test_launch_closes_its_dashboard_after_training_failure(tmp_path, failure):
 
 
 def test_failed_dashboard_start_does_not_open_browser_or_start_training(tmp_path):
-    from minimetro_agent.session import launch
+    from minimetro_agent.runtime.session import launch
     called = []
 
     def factory(*args, **kwargs):
@@ -98,7 +98,7 @@ def test_failed_dashboard_start_does_not_open_browser_or_start_training(tmp_path
 
 
 def test_no_browser_option_still_runs_training_and_closes_dashboard(tmp_path):
-    from minimetro_agent.session import launch
+    from minimetro_agent.runtime.session import launch
     dashboard = FakeDashboard()
     result = launch(config(), directory=tmp_path / "run", open_browser=False,
                     dashboard_factory=lambda *args, **kwargs: dashboard,
@@ -111,15 +111,15 @@ def test_no_browser_option_still_runs_training_and_closes_dashboard(tmp_path):
 def test_resume_resolves_checkpoint_settings_before_cli_defaults(tmp_path):
     import torch
     from minimetro_agent.cli import resolve_training_config
-    from minimetro_agent.training import TrainConfig
+    from minimetro_agent.runtime.training import TrainConfig
     run = tmp_path / "run"
     run.mkdir()
-    original = TrainConfig(seed=517, workers=3, width=32, search=False,
+    original = TrainConfig(seed=517, workers=3, width=32,
                            decision_ticks=90, episodes=12, validation_every=0)
-    torch.save({"schema_version": 1, "train_config": asdict(original), "completed_episodes": 6},
-               run / "checkpoint.pt")
+    from minimetro_agent.artifacts.checkpoints import CheckpointStore
+    CheckpointStore(run).commit({"schema_version": 2, "train_config": asdict(original), "completed_episodes": 6})
     resolved = resolve_training_config({}, resume=run, continuous_default=True)
-    for field in ("seed", "workers", "width", "search", "decision_ticks", "validation_every",
+    for field in ("seed", "workers", "width", "decision_ticks", "validation_every",
                   "lazy_inference"):
         assert getattr(resolved, field) == getattr(original, field)
 
@@ -127,12 +127,12 @@ def test_resume_resolves_checkpoint_settings_before_cli_defaults(tmp_path):
 def test_old_checkpoints_keep_their_sampling_layout_unless_explicitly_overridden(tmp_path):
     import torch
     from minimetro_agent.cli import resolve_training_config
-    from minimetro_agent.training import TrainConfig
+    from minimetro_agent.runtime.training import TrainConfig
     values = asdict(TrainConfig())
     values.pop("lazy_inference")
     torch.save({"schema_version": 1, "train_config": values}, tmp_path / "checkpoint.pt")
-    assert resolve_training_config({}, resume=tmp_path).lazy_inference is False
-    assert resolve_training_config({"lazy_inference": True}, resume=tmp_path).lazy_inference is True
+    with pytest.raises(FileNotFoundError, match="commit.json"):
+        resolve_training_config({}, resume=tmp_path)
 
 
 def test_continuous_start_and_explicit_finite_episode_count_are_distinct():
@@ -150,7 +150,6 @@ def test_hybrid_monitoring_budget_and_explicit_validation_overrides():
     assert default.validation_every == 128
     assert default.validation_episodes == 8
     assert default.validation_mode == "deterministic"
-    assert default.teacher_budget_ticks == 45000
     explicit = resolve_training_config({"validation_every": 32,
                                         "validation_episodes": 32,
                                         "validation_mode": "both"})
@@ -160,7 +159,7 @@ def test_hybrid_monitoring_budget_and_explicit_validation_overrides():
 
 
 def test_dashboard_health_readiness_and_close_own_only_the_started_process(tmp_path, monkeypatch):
-    from minimetro_agent import session
+    from minimetro_agent.runtime import session
     processes = []
 
     class Process:
@@ -208,7 +207,7 @@ def test_dashboard_health_readiness_and_close_own_only_the_started_process(tmp_p
 
 
 def test_dashboard_health_timeout_reaps_child_and_closes_log(tmp_path, monkeypatch):
-    from minimetro_agent import session
+    from minimetro_agent.runtime import session
     processes = []
 
     class Process:
@@ -238,7 +237,7 @@ def test_dashboard_health_timeout_reaps_child_and_closes_log(tmp_path, monkeypat
 
 
 def test_launcher_rejects_existing_run_before_starting_any_process(tmp_path):
-    from minimetro_agent.session import launch
+    from minimetro_agent.runtime.session import launch
     run = tmp_path / "run"
     run.mkdir()
     manifest = run / "manifest.json"
@@ -252,7 +251,7 @@ def test_launcher_rejects_existing_run_before_starting_any_process(tmp_path):
 
 
 def test_browser_unavailable_leaves_url_and_continues_training(tmp_path, capsys):
-    from minimetro_agent.session import launch
+    from minimetro_agent.runtime.session import launch
     dashboard = FakeDashboard()
     result = launch(config(), directory=tmp_path / "run",
                     dashboard_factory=lambda *args, **kwargs: dashboard,

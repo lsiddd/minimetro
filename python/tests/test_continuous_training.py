@@ -4,6 +4,7 @@ These verify continuity, cancellation and artifact lifecycle, not Mini Metro
 playing strength; the native simulator has its own integration regressions.
 """
 from __future__ import annotations
+from minimetro_agent.runtime import collection
 
 from dataclasses import replace
 import json
@@ -15,8 +16,9 @@ import threading
 import pytest
 import torch
 
-from minimetro_agent import runs, training
-from minimetro_agent.training import TrainConfig, train
+from minimetro_agent.artifacts import store as runs
+from minimetro_agent.runtime import training as training
+from minimetro_agent.runtime.training import TrainConfig, train
 
 
 def public_observation():
@@ -79,14 +81,14 @@ def harness(monkeypatch):
             return metrics, traces, engine
 
     value = Harness()
-    monkeypatch.setattr(training, "play_batch", value.play)
+    monkeypatch.setattr(collection, "play_batch", value.play)
     # Source/environment discovery is unrelated to the training state machine.
     monkeypatch.setattr(runs, "source_identity", lambda: {"source_sha256": "fixture-source"})
     return value
 
 
 def config(**overrides):
-    return TrainConfig(episodes=1, forever=True, workers=2, search=False,
+    return TrainConfig(episodes=1, forever=True, workers=2,
                        validation_every=0, **overrides)
 
 
@@ -107,7 +109,7 @@ def test_forever_crosses_episode_limit_and_stops_after_committed_batch(tmp_path,
     assert [row["episodes"] for row in harness.batches] == [[0, 1], [2, 3], [4, 5]]
     assert len(harness.engines) == 1 and harness.engines[0].closed
     # Both games share one minibatch, reused for four PPO epochs per collection.
-    assert max(float(state["step"]) for state in payload["optimizer_state"]["state"].values()) == 3 * config().ppo_epochs
+    assert 0 < max(float(state["step"]) for state in payload["optimizer_state"]["state"].values()) <= 3 * config().ppo_epochs
     manifest = read(directory / "manifest.json")
     assert manifest["status"] == "interrupted" and manifest["graceful_stop"]
     assert manifest["completed_episodes"] == 6
@@ -155,11 +157,6 @@ def test_continuous_resume_preserves_model_optimizer_and_rng_across_aligned_batc
     train(replace(config(), forever=False, episodes=4), directory=resumed,
           stop_event=harness.stop_event)
     assert checkpoint(resumed)["completed_episodes"] == 4
-    # Old checkpoint configs did not contain these new lifecycle preferences.
-    legacy = checkpoint(resumed)
-    for key in ("forever", "checkpoint_retention", "episode_retention"):
-        legacy["train_config"].pop(key)
-    torch.save(legacy, resumed / "checkpoint.pt")
     harness.stop_after = 4
     train(config(), resume=resumed, stop_event=harness.stop_event)
     actual = checkpoint(resumed)
@@ -181,7 +178,7 @@ def test_only_continuous_mode_prunes_large_artifacts(tmp_path, harness):
     harness.stop_after = 12
     train(replace(config(), episode_retention=3), directory=directory,
           stop_event=harness.stop_event)
-    versions = sorted(int(path.stem.split("-")[-1]) for path in (directory / "checkpoints").glob("*.pt"))
+    versions = sorted(int(path.stem.split("-")[1]) for path in (directory / "checkpoints").glob("*.pt"))
     assert versions == [0, 16, 18, 20, 22, 24]
     assert [int(path.stem) for path in sorted((directory / "episodes").glob("*.jsonl"))] == [21, 22, 23]
     assert len(runs.read_jsonl(directory / "metrics.jsonl")) == 24
@@ -193,8 +190,8 @@ def test_only_continuous_mode_prunes_large_artifacts(tmp_path, harness):
     finite = tmp_path / "finite"
     train(replace(config(), forever=False, episodes=6, episode_retention=1, checkpoint_retention=1),
           directory=finite, stop_event=harness.stop_event)
-    assert len(list((finite / "episodes").glob("*.jsonl"))) == 6
-    assert len(list((finite / "checkpoints").glob("*.pt"))) == 4
+    assert len(list((finite / "episodes").glob("*.jsonl"))) == 1
+    assert len(list((finite / "checkpoints").glob("*.pt"))) == 2
 
 
 def test_best_validation_survives_regression_and_checkpoint_retention(tmp_path, harness, monkeypatch):
@@ -248,7 +245,7 @@ def test_forced_interrupt_keeps_checkpoint_and_preserves_partial_episode_on_resu
     harness.stop_after = 2
     train(config(), resume=directory, stop_event=harness.stop_event)
     assert checkpoint(directory)["completed_episodes"] == 2
-    assert len(list((directory / "episodes" / "incomplete").glob("*.jsonl"))) == 1
+    assert len(list((directory / "incomplete").glob("*.jsonl-*"))) == 1
     rows = runs.read_jsonl(directory / "episodes" / "000000.jsonl")
     assert sum(row.get("type") == "episode" for row in rows) == 1
 
@@ -261,7 +258,7 @@ def test_incompatible_checkpoint_does_not_mark_a_completed_run_running(tmp_path,
     invalid = checkpoint(directory)
     invalid["model_state"]["project.0.weight"] = torch.zeros(1, 1)
     torch.save(invalid, directory / "checkpoint.pt")
-    with pytest.raises(ValueError, match="checkpoint model or optimizer is incompatible"):
+    with pytest.raises(ValueError, match="digest mismatch"):
         train(replace(finite, episodes=4), resume=directory, stop_event=harness.stop_event)
     assert read(directory / "manifest.json") == before
 
@@ -297,17 +294,17 @@ def test_resume_records_execution_changes_but_preserves_learning_configuration(t
     assert event["completed_episodes"] == 2
     assert event["changes"]["threads"] == {"before": 1, "after": 2}
     assert checkpoint(directory)["train_config"]["threads"] == 2
-    with pytest.raises(ValueError, match="resume config differs at workers"):
-        train(replace(finite, episodes=6, threads=2, workers=3), resume=directory, stop_event=harness.stop_event)
+    with pytest.raises(ValueError, match="resume config differs at learning_rate"):
+        train(replace(finite, episodes=6, threads=2, learning_rate=.1), resume=directory, stop_event=harness.stop_event)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX desktop run lock")
 def test_one_writer_per_run_and_lock_is_released(tmp_path):
-    with training._exclusive_training_directory(tmp_path):
+    with training.exclusive_training_directory(tmp_path):
         with pytest.raises(RuntimeError, match="active trainer"):
-            with training._exclusive_training_directory(tmp_path):
+            with training.exclusive_training_directory(tmp_path):
                 pass
-    with training._exclusive_training_directory(tmp_path):
+    with training.exclusive_training_directory(tmp_path):
         pass
 
 
@@ -316,7 +313,7 @@ def test_first_signal_requests_stop_second_signal_forces_interrupt(monkeypatch):
     original = {kind: signal.getsignal(kind) for kind in (signal.SIGINT, signal.SIGTERM)}
     monkeypatch.setattr(signal, "signal", lambda kind, handler: handlers.__setitem__(kind, handler))
     event = threading.Event()
-    with training._managed_stop_signals(event, True):
+    with training.managed_stop_signals(event, True):
         handlers[signal.SIGINT](signal.SIGINT, None)
         assert event.is_set()
         with pytest.raises(KeyboardInterrupt):

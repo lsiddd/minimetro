@@ -1,9 +1,4 @@
-"""Public-information witnesses; xfails document current encoder omissions.
-
-The engine witness must continue to pass after learning-side memory fixes.
-Non-strict xfails state desired information-preservation properties without
-blocking the suite while the current architecture is being corrected.
-"""
+"""Public-information witnesses and explicit summary-projection limitations."""
 from copy import deepcopy
 from itertools import combinations
 import math
@@ -11,9 +6,9 @@ import math
 import pytest
 
 from minimetro_agent.contracts import plan
-from minimetro_agent.native import NativeBatch, native_module
-from minimetro_agent.transport_features import transition_context
-from minimetro_agent.transport_model import TransportPolicyValue
+from minimetro_agent.engine.native import NativeBatch, native_module
+from minimetro_agent.features.history import transition_context
+from minimetro_agent.policy.network import PlanPolicyValue
 
 
 @pytest.fixture(scope="module")
@@ -59,17 +54,18 @@ def test_distinct_known_transfers_have_equal_public_frames_but_different_futures
     assert witness["future_a"]["observations"] != witness["future_b"]["observations"]
 
 
-@pytest.mark.xfail(strict=False, reason="The current context projection records action types but loses operands; a policy may separately retain full action memory.")
-def test_context_projection_preserves_which_known_transfer_was_requested(pending_transfer_witness):
+def test_transition_summary_requires_separate_operand_memory(pending_transfer_witness):
     witness = pending_transfer_witness
     contexts = [transition_context(witness["before"], witness[name],
                                    witness["after_" + name]["observations"][0],
                                    witness["after_" + name]["outcomes"][0], 60)
                 for name in ("a", "b")]
-    assert contexts[0] != contexts[1]
+    # The fixed summary is intentionally compact; causal policy history stores
+    # the complete previous candidate separately (see test_causal_action_memory).
+    assert contexts[0] == contexts[1]
+    assert witness["a"] != witness["b"]
 
 
-@pytest.mark.xfail(strict=False, reason="Architecture v4 pools visible passenger destinations and discards their known FIFO order.")
 def test_graph_encoder_preserves_visible_fifo_head_when_multisets_match():
     observation = {"stations": [{"id": 1, "x": 0., "y": 0., "shape": "Circle",
                                   "queue": ["Triangle", "Square"], "pressure": 0., "interchange": False}],
@@ -77,4 +73,4 @@ def test_graph_encoder_preserves_visible_fifo_head_when_multisets_match():
     other = deepcopy(observation)
     other["stations"][0]["queue"] = ["Square", "Triangle"]
     assert observation["stations"][0]["queue"] != other["stations"][0]["queue"]
-    assert TransportPolicyValue._graph_features(observation) != TransportPolicyValue._graph_features(other)
+    assert PlanPolicyValue._graph_features(observation) != PlanPolicyValue._graph_features(other)

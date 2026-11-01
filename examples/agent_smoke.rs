@@ -1,9 +1,6 @@
 //! An unavailable agent must leave the real graphical game responsive.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -20,7 +17,7 @@ use mini_metro::{
     platform::agent::{AgentConfig, AgentPlugin},
 };
 
-fn main() {
+pub fn scenario_main() {
     let socket = std::env::temp_dir().join(format!(
         "minimetro-absent-agent-{}.sock",
         std::process::id()

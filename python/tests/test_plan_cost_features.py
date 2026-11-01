@@ -2,7 +2,7 @@
 import json
 from types import SimpleNamespace
 
-from minimetro_agent.plans import plan_catalog
+from minimetro_agent.features.plans import plan_catalog, reference_plan_catalog
 
 
 def test_plan_cost_reports_additional_demand_without_masking_uncertain_geometry(monkeypatch):
@@ -23,9 +23,9 @@ def test_plan_cost_reports_additional_demand_without_masking_uncertain_geometry(
             for plan in json.loads(plans)
         ])
 
-    monkeypatch.setattr("minimetro_agent.native.native_module", lambda: SimpleNamespace(
+    monkeypatch.setattr("minimetro_agent.engine.native.native_module", lambda: SimpleNamespace(
         public_plan_costs=public_plan_costs))
-    candidates = plan_catalog(observation)
+    candidates = reference_plan_catalog(observation)
     waits = [item for item in candidates if item["family"] == "wait"]
     assert len(waits) == 3
     assert all(item["public_cost"]["estimated_additional_tunnels"] == 0 for item in waits)
@@ -39,7 +39,7 @@ def test_plan_cost_reports_additional_demand_without_masking_uncertain_geometry(
 
 
 def test_tiny_native_catalog_has_a_baseline_even_when_wait_is_not_selected():
-    from minimetro_agent.native import NativeBatch
+    from minimetro_agent.engine.native import NativeBatch
     with NativeBatch([42]) as engine:
         visible = engine.observe()[0]
         visible["lines"][0]["stops"] = [station["id"] for station in visible["stations"]]

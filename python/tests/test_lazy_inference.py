@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 import torch
 
-from minimetro_agent.hierarchical import choose_interval, select_hierarchical
-from minimetro_agent.model import ModelConfig, NeuralPolicy, build_model, load_policy, model_payload
-from minimetro_agent.plans import family, object_key
+from minimetro_agent.policy.distribution import choose_interval, select_hierarchical
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model, load_policy, model_payload
+from minimetro_agent.features.plans import family, object_key
 
 
 def inputs():
@@ -52,7 +52,7 @@ def inputs():
 def model():
     torch.set_num_threads(1)
     torch.manual_seed(7)
-    return build_model(ModelConfig(width=16, graph_layers=2, architecture_version=4)).eval()
+    return build_model(ModelConfig(width=16, graph_layers=2, architecture_version=7)).eval()
 
 
 def grouped_indices(actions):
@@ -138,7 +138,7 @@ def test_lazy_policy_keeps_complete_ppo_catalog_and_consumes_one_rng_draw(monkey
     random_reference.random()
     decision = policy.act(observation)
     assert policy.rng.bit_generator.state == random_reference.bit_generator.state
-    assert decision.training["catalog"] is actions
+    assert decision.training["catalog"] == actions
     assert decision.plan == network.candidate_plan(actions[decision.training["action_index"]])
     assert decision.training["hidden"].shape == (1, network.config.width)
     with torch.no_grad():
@@ -193,9 +193,9 @@ def test_uniform_prior_ties_follow_first_hierarchy_entry_without_changing_joint_
 def test_checkpoint_roundtrip_width128_preserves_lazy_joint_likelihood(tmp_path):
     torch.set_num_threads(1)
     torch.manual_seed(71)
-    original = build_model(ModelConfig(width=128, graph_layers=4, architecture_version=4)).eval()
+    original = build_model(ModelConfig(width=128, graph_layers=4, architecture_version=7)).eval()
     path = tmp_path / "policy.pt"
-    torch.save({"schema_version": 1, **model_payload(original)}, path)
+    torch.save({"schema_version": 2, **model_payload(original)}, path)
     policy, _ = load_policy(path)
     network = policy.model
     assert network.lazy_inference and network.config.width == 128
@@ -229,7 +229,7 @@ def test_lazy_opt_out_preserves_the_original_flat_seed_mapping(monkeypatch):
     def reject_lazy(*_args, **_kwargs):
         raise AssertionError("lazy scorer used despite opt-out")
 
-    monkeypatch.setattr("minimetro_agent.hierarchical.select_hierarchical", reject_lazy)
+    monkeypatch.setattr("minimetro_agent.policy.distribution.select_hierarchical", reject_lazy)
     decision = policy.act(observation)
     assert decision.training["action_index"] == expected
     assert policy.rng.bit_generator.state == reference_rng.bit_generator.state

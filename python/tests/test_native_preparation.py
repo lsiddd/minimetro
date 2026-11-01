@@ -7,9 +7,9 @@ import pytest
 import torch
 
 from minimetro_agent.contracts import public_observation
-from minimetro_agent.model import ModelConfig, build_model
-from minimetro_agent.native import NativeBatch, native_module
-from minimetro_agent.plans import plan_catalog, reference_plan_catalog
+from minimetro_agent.policy.loading import ModelConfig, build_model
+from minimetro_agent.engine.native import NativeBatch, native_module
+from minimetro_agent.features.plans import plan_catalog, reference_plan_catalog
 
 
 def observation(count, seed):
@@ -34,7 +34,7 @@ def test_native_catalog_matches_reference_sampling_and_features(count, seed):
     for limit in (3, 17, 192):
         actual = plan_catalog(raw, limit=limit, seed=seed)
         assert actual == reference_plan_catalog(raw, limit=limit, seed=seed)
-    model = build_model(ModelConfig(width=8, graph_layers=0, architecture_version=4))
+    model = build_model(ModelConfig(width=8, graph_layers=0, architecture_version=7))
     _, identity, _ = model._graph_features(raw)
     actual_features = model._plan_features(raw, actual, identity)
     reference = model._reference_plan_features(raw, actual, identity)
@@ -45,7 +45,7 @@ def test_native_catalog_matches_reference_sampling_and_features(count, seed):
 
 
 def test_special_catalogs_and_multi_command_previews():
-    model = build_model(ModelConfig(width=8, graph_layers=0, architecture_version=4))
+    model = build_model(ModelConfig(width=8, graph_layers=0, architecture_version=7))
     raw = observation(5, 2)
     for extra in ({"terminal": True}, {"upgrade_offers": ["Carriage", "Interchange"]}):
         current = {**raw, **extra}
@@ -60,32 +60,36 @@ def test_special_catalogs_and_multi_command_previews():
         torch.testing.assert_close(actual[name], expected[name])
 
 
-def test_object_bridge_matches_json_and_keeps_public_projection():
+def test_typed_object_bridge_keeps_active_slots_and_public_projection():
     native = native_module()
-    left, right = native.SimBatch([71, 72]), native.SimBatch([71, 72])
-    try:
-        assert left.observe_objects() == json.loads(right.observe())
-        for ticks in ([0, 60], [120, 300], [600, 500]):
-            actions = [{"actions": [{"type": "wait"}]}] * 2
-            assert left.step_objects(actions, ticks) == json.loads(right.step_each(json.dumps(actions), ticks))
-        assert left.reset_objects([3, 4]) == json.loads(right.reset([3, 4]))
-    finally:
-        left.close()
-        right.close()
+    left = native.SimBatch([71, 72], workers=2)
+    with NativeBatch([71, 72]) as right:
+        try:
+            assert left.observe_objects() == right.observe()
+            for ticks in ([0, 60], [120, 300], [600, 500]):
+                actions = [{"actions": [{"type": "wait"}]}] * 2
+                indices = [index for index, value in enumerate(ticks) if value]
+                result = left.step_active(indices, [actions[i] for i in indices], [ticks[i] for i in indices])
+                expected = right.step(actions, ticks)
+                assert result.pop("indices") == indices
+                for name, values in result.items():
+                    assert values == [expected[name][i] for i in indices]
+            assert left.reset_objects([3, 4]) == right.reset([3, 4])
+        finally:
+            left.close()
     with NativeBatch([71]) as engine:
         raw = engine.observe()[0]
         assert plan_catalog(raw) == reference_plan_catalog(raw)
-        assert "shinkansens" not in raw["stock"]
-    left = native.SimBatch.scenario_from_objects([raw], [81, 82])
-    right = native.SimBatch.scenario_from_observations(json.dumps([raw]), [81, 82])
-    try:
-        assert left.observe_objects() == json.loads(right.observe())
-        left.replace_scenario_objects([raw], [91, 92])
-        right.replace_scenarios(json.dumps([raw]), [91, 92])
-        assert left.step_objects(actions, [120]) == json.loads(right.step(json.dumps(actions), 120))
-    finally:
-        left.close()
-        right.close()
+        assert "shinkansens" in raw["stock"]
+    left = native.SimBatch.scenario_from_objects([raw], [81, 82], workers=2)
+    with NativeBatch.scenarios(raw, [81, 82]) as right:
+        try:
+            assert left.observe_objects() == right.observe()
+            left.replace_scenario_objects([raw], [91, 92])
+            right.replace_scenarios(raw, [91, 92])
+            assert left.observe_objects() == right.observe()
+        finally:
+            left.close()
     contaminated = {**raw, "private": ["secret"]}
     contaminated["stations"][0]["latent"] = "secret"
     shared = public_observation(contaminated, copy=False)

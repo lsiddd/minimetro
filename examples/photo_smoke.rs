@@ -1,9 +1,5 @@
 //! Export real clean PNGs from playing and paused sessions without advancing them.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     asset::RenderAssetUsages,
@@ -22,7 +18,7 @@ struct Scenario {
     frozen_load: Option<(usize, usize)>,
     frozen_scales: Option<Vec<(Entity, Vec3)>>,
 }
-fn main() {
+pub fn scenario_main() {
     assert!(
         std::env::var_os("MINIMETRO_PHOTO_DIR").is_some(),
         "Use an isolated photo directory"
@@ -174,7 +170,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "inspect live export" => {
             await_equal!(flow, state, GameState::Playing);
-            if std::env::args().any(|a| a == "--expect-failure") {
+            if crate::case_args().any(|a| a == "--expect-failure") {
                 await_condition!(
                     flow,
                     world

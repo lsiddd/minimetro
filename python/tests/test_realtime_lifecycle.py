@@ -3,7 +3,7 @@ import threading
 import time
 
 from minimetro_agent.contracts import Decision, plan
-from minimetro_agent.realtime import play_realtime_episode
+from minimetro_agent.runtime.realtime import play_realtime_episode
 
 
 class TickEngine:

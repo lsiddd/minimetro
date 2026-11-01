@@ -1,9 +1,6 @@
 //! End-to-end capacity, rendered queue and two-line transfer scenario.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -37,7 +34,7 @@ struct Scene<'w, 's> {
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<MapCamera>>,
     window: Single<'w, 's, &'static Window>,
 }
-fn main() {
+pub fn scenario_main() {
     let mut demand = PassengerDemand::seeded(42);
     demand.enabled = false;
     mini_metro::build_app()

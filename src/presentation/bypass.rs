@@ -18,13 +18,13 @@ pub fn stroke(path: &TrackPath, stations: &[Vec2]) -> Mesh {
     let radius = STATION_RADIUS + 18.;
     // Miter offsets meet at the same point on both neighbouring segments.
     let offsets = path
-        .points
+        .points()
         .iter()
         .enumerate()
         .map(|(index, point)| {
-            let before = (*point - path.points[index.saturating_sub(1)]).normalize_or_zero();
-            let after =
-                (path.points[(index + 1).min(path.points.len() - 1)] - *point).normalize_or_zero();
+            let before = (*point - path.points()[index.saturating_sub(1)]).normalize_or_zero();
+            let after = (path.points()[(index + 1).min(path.points().len() - 1)] - *point)
+                .normalize_or_zero();
             let reference = if after == Vec2::ZERO {
                 before.perp()
             } else {
@@ -40,7 +40,7 @@ pub fn stroke(path: &TrackPath, stations: &[Vec2]) -> Mesh {
         .collect::<Vec<_>>();
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
-    for (index, pair) in path.points.windows(2).enumerate() {
+    for (index, pair) in path.points().windows(2).enumerate() {
         let delta = pair[1] - pair[0];
         let length_squared = delta.length_squared();
         if length_squared < 0.000001 {

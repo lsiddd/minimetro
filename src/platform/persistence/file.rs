@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-const HEADER: &str = "minimetro-session-v1\n";
+const HEADER: &str = "minimetro-session-v2\n";
 const LIMIT: u64 = 128 * 1024 * 1024;
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 

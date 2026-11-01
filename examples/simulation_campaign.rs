@@ -2,11 +2,11 @@
 #[path = "../tests/support/campaign.rs"]
 mod campaign;
 
-fn main() {
+pub fn scenario_main() {
     let mut seed = 42;
     let mut steps = 20_000;
     let mut artifacts = None;
-    let mut args = std::env::args().skip(1);
+    let mut args = crate::case_args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--seed" => {

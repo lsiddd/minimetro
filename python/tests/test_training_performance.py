@@ -4,18 +4,18 @@ from copy import deepcopy
 import pytest
 import torch
 
-from minimetro_agent.actions import action_aggregates, action_context, action_features, preview
+from minimetro_agent.features.actions import action_aggregates, action_context, action_features, preview
 from minimetro_agent.contracts import Decision
-from minimetro_agent.episodes import play_batch, play_episode
-from minimetro_agent.model import ModelConfig, NeuralPolicy, build_model
-from minimetro_agent.ppo import current_prefix_memories
-from minimetro_agent.transport_model import grouped_log_softmax
+from minimetro_agent.runtime.collection import play_batch, play_episode
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
+from minimetro_agent.learning.recurrent import current_prefix_memories
+from minimetro_agent.policy.network import grouped_log_softmax
 
 
 def network():
     torch.set_num_threads(1)
     torch.manual_seed(71)
-    return build_model(ModelConfig(width=16, graph_layers=2, architecture_version=4)).eval()
+    return build_model(ModelConfig(width=16, graph_layers=2, architecture_version=7)).eval()
 
 
 def visible(tick=0):
@@ -119,30 +119,10 @@ def test_aggregated_action_features_preserve_shared_station_coverage():
         action = {"type": "set_line", "line": line, "stops": [1, 3]}
         if line is None:
             action = {"type": "wait"}
-        assert action_features(observation, action, architecture_version=3, context=context) == action_features(
-            observation, action, architecture_version=3, context=context, aggregates=aggregates)
+        assert action_features(observation, action, architecture_version=7, context=context) == action_features(
+            observation, action, architecture_version=7, context=context, aggregates=aggregates)
 
 
-def test_shared_scenario_pool_keeps_teachers_independent_and_preserves_ownership():
-    from minimetro_agent.counterfactual import CounterfactualTeacher, PredictionCalibration, TeacherBudget
-    from minimetro_agent.native import NativeBatch, ScenarioPool
-    model = network()
-    with NativeBatch([42]) as engine:
-        observation = engine.observe()[0]
-        decision = NeuralPolicy(model, seed=12).act(observation)
-    pool = ScenarioPool(workers=2)
-    results = []
-    try:
-        for _ in range(2):
-            teacher = CounterfactualTeacher(model, calibration=PredictionCalibration(), budget=TeacherBudget(4000),
-                                            seed=7, candidates=4, particles=2, horizons=(60,), pool=pool)
-            results.append(teacher.compare(observation, deepcopy(decision)))
-            teacher.close()
-            assert pool.batch is not None
-        assert results[0] == results[1]
-    finally:
-        pool.close()
-    assert pool.batch is None
 
 
 def test_feature_cache_preserves_outputs_gradients_and_refreshes_after_weight_updates():
@@ -208,7 +188,7 @@ def test_prefix_rebuild_shares_work_only_within_current_weight_version(monkeypat
 
 
 def test_sequence_gru_preserves_parameters_rng_outputs_and_gradients():
-    from minimetro_agent.ppo import recurrent_sequences
+    from minimetro_agent.learning.recurrent import recurrent_sequences
     torch.manual_seed(19)
     cell = torch.nn.GRUCell(7, 7)
     reference = deepcopy(cell)
@@ -237,7 +217,7 @@ def test_sequence_gru_preserves_parameters_rng_outputs_and_gradients():
 
 
 def test_prefix_workspace_reuses_intermediate_states_and_invalidates_weights(monkeypatch):
-    from minimetro_agent.ppo import recurrent_workspace
+    from minimetro_agent.learning.recurrent import recurrent_workspace
     model = network()
     trace = [{"observation": visible(index * 60), "context": [0.] * 32} for index in range(12)]
     calls = []
@@ -252,6 +232,7 @@ def test_prefix_workspace_reuses_intermediate_states_and_invalidates_weights(mon
         assert calls == [10]
         with torch.no_grad():
             model.memory.bias_ih.add_(.3)
+            model.parameter_version += 1
         changed = current_prefix_memories(model, [(trace, 10)])[0]
         assert calls == [10, 10]
         assert not torch.allclose(first, changed)
@@ -264,6 +245,7 @@ def test_collected_features_are_reused_without_retaining_weight_dependent_tensor
     model.lazy_inference = lazy_inference
     observation = visible()
     decision = NeuralPolicy(model, retain_inputs=True).act(observation)
+    observation = decision.training["observation"]
     prepare = model._plan_features
     prepare_graph = model._graph_tensors
     calls = []
@@ -287,12 +269,12 @@ def test_collected_features_are_reused_without_retaining_weight_dependent_tensor
             model.command_project[0].weight.add_(.01)
         model(observation, decision.training["catalog"])
         assert calls == expected and graph_calls == []
-    assert not model._collected_features
+    assert not model._collected_features.entries
 
 
 def test_plan_keys_preserve_historical_json_and_catalog_sampling():
     import json
-    from minimetro_agent import plans
+    from minimetro_agent.features import plans
     observation = visible(120)
     observation["stations"] += [{"id": value, "shape": "Circle", "x": value, "y": 0, "queue": []}
                                 for value in (9, 10, 11, 100)]

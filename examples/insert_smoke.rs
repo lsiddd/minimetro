@@ -1,9 +1,6 @@
 //! Rail-drag insertion, occupied paths, tunnel rejection, cancellation and loops.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -31,7 +28,7 @@ struct Scenario {
     train: Option<Entity>,
     captures: usize,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
@@ -76,7 +73,7 @@ fn rail(world: &mut World, from: usize, to: usize) -> Vec2 {
         world.get::<Station>(ids[from]).unwrap().position,
         world.get::<Station>(ids[to]).unwrap().position,
     );
-    path.sample(path.length * 0.45).0
+    path.sample(path.length() * 0.45).0
 }
 fn conserved(world: &mut World) {
     let queued: usize = world
@@ -244,7 +241,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             let train = world.resource::<Scenario>().train.unwrap();
             let leg = world.get::<RailLeg>(train).unwrap();
             await_equal!(flow, (leg.from, leg.to), (ids[0], ids[2]));
-            await_equal!(flow, leg.path.length, 440.);
+            await_equal!(flow, leg.path.length(), 440.);
             await_equal!(
                 flow,
                 world.get::<Onboard>(train).unwrap().passengers.len(),

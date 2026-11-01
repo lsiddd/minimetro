@@ -1,14 +1,12 @@
 //! Pixel-check all seven alternative rail colours in an actual game window.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use mini_metro::presentation::appearance::AppearancePalette;
 use mini_metro::{
     application::{session::SessionAction, settings::Appearance},
     game::{network::Network, state::GameState, stations::Station},
@@ -18,7 +16,7 @@ use mini_metro::{
 struct Scenario {
     captures: usize,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
@@ -61,7 +59,7 @@ fn capture(world: &mut World, alternative: bool) {
                     |e| world_ref.get::<Station>(e).map(|s| s.position),
                 )
                 .unwrap();
-                path.sample(path.length * 0.5).0
+                path.sample(path.length() * 0.5).0
             })
             .collect::<Vec<_>>()
     };
@@ -162,14 +160,14 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
 
     match stage {
         "apply fixture change" => {
-            if std::env::args().any(|argument| argument == "--paris") {
+            if crate::case_args().any(|argument| argument == "--paris") {
                 world
                     .resource_mut::<mini_metro::game::maps::MapSelection>()
                     .active = mini_metro::game::maps::CityMap::Paris;
                 *world.resource_mut::<mini_metro::game::terrain::Terrain>() =
                     mini_metro::game::maps::CityMap::Paris.terrain();
             }
-            if std::env::args().any(|argument| argument == "--london") {
+            if crate::case_args().any(|argument| argument == "--london") {
                 world
                     .resource_mut::<mini_metro::game::maps::MapSelection>()
                     .active = mini_metro::game::maps::CityMap::London;

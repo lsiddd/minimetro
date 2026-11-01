@@ -78,7 +78,7 @@ pub fn standard(city: crate::game::maps::CityMap) -> [Color; 7] {
     if city == crate::game::maps::CityMap::Paris {
         // Only these three unlocked colours are visible in the identified Paris
         // screenshot. Keep the remaining project colours until verified.
-        let mut colors = crate::game::network::LINE_COLORS;
+        let mut colors = crate::presentation::palette::LINE_COLORS;
         for (index, (r, g, b)) in [(243, 202, 48), (39, 112, 173), (157, 155, 65)]
             .into_iter()
             .enumerate()
@@ -88,7 +88,7 @@ pub fn standard(city: crate::game::maps::CityMap) -> [Color; 7] {
         return colors;
     }
     if city != crate::game::maps::CityMap::London {
-        return crate::game::network::LINE_COLORS;
+        return crate::presentation::palette::LINE_COLORS;
     }
     [
         (250, 204, 6),
@@ -121,7 +121,7 @@ pub fn materials(
     alpha: f32,
 ) -> [Handle<ColorMaterial>; 7] {
     std::array::from_fn(|index| {
-        let handle = assets.add(crate::game::network::LINE_COLORS[index].with_alpha(alpha));
+        let handle = assets.add(crate::presentation::palette::LINE_COLORS[index].with_alpha(alpha));
         registry.0.push((handle.clone(), index, alpha, None));
         handle
     })
@@ -164,6 +164,16 @@ pub(crate) fn apply(
         }
     }
 }
+pub const LINE_COLORS: [Color; 7] = [
+    Color::srgb(0.88, 0.24, 0.22),
+    Color::srgb(0.93, 0.69, 0.12),
+    Color::srgb(0.13, 0.48, 0.70),
+    Color::srgb(0.20, 0.60, 0.43),
+    Color::srgb(0.57, 0.36, 0.66),
+    Color::srgb(0.91, 0.47, 0.20),
+    Color::srgb(0.32, 0.35, 0.39),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,7 +211,7 @@ mod tests {
         let mut registry = LineMaterials::default();
         let solid = materials(&mut assets, &mut registry, 1.);
         let previews = materials(&mut assets, &mut registry, 0.6);
-        let warning = assets.add(crate::game::network::LINE_COLORS[0]);
+        let warning = assets.add(crate::presentation::palette::LINE_COLORS[0]);
         for alternative in [true, false, true] {
             apply(
                 alternative,
@@ -212,7 +222,7 @@ mod tests {
             let colors = if alternative {
                 ALTERNATIVE
             } else {
-                crate::game::network::LINE_COLORS
+                crate::presentation::palette::LINE_COLORS
             };
             for index in 0..7 {
                 assert_eq!(assets.get(&solid[index]).unwrap().color, colors[index]);
@@ -223,7 +233,7 @@ mod tests {
             }
             assert_eq!(
                 assets.get(&warning).unwrap().color,
-                crate::game::network::LINE_COLORS[0]
+                crate::presentation::palette::LINE_COLORS[0]
             );
         }
     }

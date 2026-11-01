@@ -1,9 +1,6 @@
 //! Drag both coloured terminal handles and inspect their transverse bars by pixels.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -22,7 +19,7 @@ struct Scenario {
     stations: Vec<Entity>,
     captures: usize,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)

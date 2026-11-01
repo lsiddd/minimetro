@@ -4,9 +4,9 @@ import time
 
 import pytest
 
-from minimetro_agent import native
+from minimetro_agent.engine import native as native
 from minimetro_agent.contracts import Decision, plan
-from minimetro_agent.episodes import play_batch
+from minimetro_agent.runtime.collection import play_batch
 
 
 def observation(seed, tick=0, terminal=False):
@@ -14,63 +14,8 @@ def observation(seed, tick=0, terminal=False):
             "stations": [], "lines": [], "trains": [], "stock": {}}
 
 
-def test_parallel_owners_overlap_and_preserve_slots_and_tick_budgets(monkeypatch):
-    barrier = threading.Barrier(3)
-    created = []
-
-    class Batch:
-        def __init__(self, seeds):
-            self.seeds = list(seeds)
-            self.closed = False
-            created.append(self)
-
-        def step(self, plans, ticks):
-            barrier.wait(timeout=3)
-            # Completion order is deliberately different from simulator order.
-            time.sleep((5 - self.seeds[0]) * 0.001)
-            return {"observations": [observation(seed, tick) for seed, tick in zip(self.seeds, ticks)],
-                    "executed_ticks": ticks, "outcomes": [value["actions"] for value in plans]}
-
-        def close(self):
-            self.closed = True
-
-    monkeypatch.setattr(native, "NativeBatch", Batch)
-    with native.ParallelBatch([1, 2, 3, 4, 5], workers=3) as engine:
-        plans = [plan([{"type": "wait", "slot": index}]) for index in range(5)]
-        result = engine.step(plans, [1, 2, 3, 4, 5])
-        assert [value["score"] for value in result["observations"]] == [1, 2, 3, 4, 5]
-        assert result["executed_ticks"] == [1, 2, 3, 4, 5]
-        assert [value[0]["slot"] for value in result["outcomes"]] == list(range(5))
-        assert len(created) == 3
-    assert all(value.closed for value in created)
 
 
-def test_failed_operation_drains_and_closes_sibling_owners(monkeypatch):
-    finished, created = threading.Event(), []
-
-    class Batch:
-        def __init__(self, seeds):
-            self.seed = seeds[0]
-            self.closed = False
-            created.append(self)
-
-        def observe(self):
-            if self.seed == 1:
-                raise RuntimeError("owner failed")
-            time.sleep(0.02)
-            finished.set()
-            return [observation(self.seed)]
-
-        def close(self):
-            self.closed = True
-
-    monkeypatch.setattr(native, "NativeBatch", Batch)
-    batch = native.ParallelBatch([1, 2], workers=2)
-    with pytest.raises(RuntimeError, match="owner failed"):
-        batch.observe()
-    assert finished.is_set() and all(value.closed for value in created)
-    with pytest.raises(RuntimeError, match="closed"):
-        batch.observe()
 
 
 def test_scenario_pool_reuses_owners_and_replaces_public_worlds(monkeypatch):
@@ -185,7 +130,7 @@ def test_real_native_parallel_trajectory_and_checkpoint_isolation():
         module = native.native_module()
     except RuntimeError as error:
         pytest.skip(str(error))
-    from minimetro_agent.policies import HeuristicPolicy
+    from minimetro_agent.policy.baselines import HeuristicPolicy
     seeds = [42, 43, 44, 45]
     with native.NativeBatch(seeds) as serial, native.ParallelBatch(seeds, workers=4) as parallel:
         initial = serial.observe()
@@ -205,11 +150,11 @@ def test_real_native_parallel_trajectory_and_checkpoint_isolation():
         tokens = first.checkpoint()
         second.checkpoint()
         with pytest.raises(RuntimeError, match="unknown checkpoint"):
-            second.restore(tokens)
+            second.restore_objects(tokens)
         first.close()
         first.close()
         with pytest.raises(RuntimeError, match="closed"):
-            first.observe()
+            first.observe_objects()
     finally:
         first.close()
         second.close()

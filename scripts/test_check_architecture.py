@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from check_architecture import violations
+from check_architecture import violations, python_violations
 
 
 class ArchitectureTests(unittest.TestCase):
@@ -82,3 +82,21 @@ class ArchitectureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PythonArchitectureTests(unittest.TestCase):
+    def test_all_static_import_forms_enforce_the_same_boundary(self):
+        for source in (
+            "from minimetro_agent.runtime import training",
+            "import minimetro_agent.runtime.training as training",
+            "from ..runtime import training",
+            "from .. import runtime",
+        ):
+            with self.subTest(source=source), TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / "python/minimetro_agent/policy/network.py"
+                path.parent.mkdir(parents=True)
+                path.write_text(source)
+                self.assertEqual(len(list(python_violations(root))), 1)
+                path.write_text("from ..features import graph\nfrom . import config")
+                self.assertEqual(list(python_violations(root)), [])

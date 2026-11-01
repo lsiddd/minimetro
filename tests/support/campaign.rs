@@ -128,7 +128,7 @@ pub fn signature(world: &mut World) -> String {
                 onboard.capacity,
                 passengers(onboard.passengers.iter().collect()),
                 leg.path
-                    .points
+                    .points()
                     .iter()
                     .map(|p| p.to_array())
                     .collect::<Vec<_>>(),
@@ -202,14 +202,14 @@ pub fn assert_invariants(world: &mut World) {
         assert!(
             train.distance.is_finite()
                 && train.distance >= 0.
-                && train.distance <= leg.path.length + 0.01
+                && train.distance <= leg.path.length() + 0.01
         );
         assert!(train.dwell.is_finite() && train.dwell >= 0.);
         assert!(motion.speed.is_finite() && (0. ..=motion.max_speed()).contains(&motion.speed));
         assert!(matches!(train.direction, -1 | 1));
         assert!(stations.contains_key(&leg.from) && stations.contains_key(&leg.to));
-        assert!(leg.path.length.is_finite() && leg.path.length >= 0.);
-        assert!(leg.path.points.iter().all(|p| p.is_finite()));
+        assert!(leg.path.length().is_finite() && leg.path.length() >= 0.);
+        assert!(leg.path.points().iter().all(|p| p.is_finite()));
         assert!(stock.carriages <= world.resource::<Fleet>().carriages);
         assert_eq!(onboard.capacity, TRAIN_CAPACITY * (1 + stock.carriages));
         assert!(onboard.passengers.len() <= onboard.capacity);

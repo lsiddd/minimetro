@@ -5,9 +5,9 @@ import threading
 import pytest
 import torch
 
-from minimetro_agent.episodes import play_batch
-from minimetro_agent.model import ModelConfig, NeuralPolicy, build_model
-from minimetro_agent.training import TrainConfig
+from minimetro_agent.runtime.collection import play_batch
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
+from minimetro_agent.runtime.training import TrainConfig
 
 
 def visible(seed, tick=0):
@@ -39,7 +39,7 @@ class Engine:
 def policies():
     torch.set_num_threads(1)
     torch.manual_seed(71)
-    model = build_model(ModelConfig(width=16, graph_layers=1, architecture_version=4)).eval()
+    model = build_model(ModelConfig(width=16, graph_layers=1, architecture_version=7)).eval()
     return [NeuralPolicy(model, seed=seed, exploration=.2) for seed in (71, 72, 73, 74)]
 
 
@@ -96,7 +96,7 @@ def test_catalog_failure_drains_siblings_before_closing_and_restores_execution_c
 
 
 def test_catalog_worker_budget_must_be_positive():
-    with pytest.raises(ValueError, match="budgets must be positive"):
+    with pytest.raises(ValueError, match="invalid integer"):
         TrainConfig(catalog_workers=0)
     with pytest.raises(ValueError, match="catalog worker"):
         play_batch([object()], seeds=[1], engine=Engine(), catalog_workers=0)

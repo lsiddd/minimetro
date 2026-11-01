@@ -1,9 +1,6 @@
 //! Verifies lane pixels, reverse running, input projection, legacy rails and tunnel accounting.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -11,12 +8,13 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
+use mini_metro::presentation::palette::LINE_COLORS;
 use mini_metro::{
     application::{session::SessionAction, settings::AudioSettings},
     game::{
         fleet::Fleet,
         geometry::TrackPath,
-        network::{LINE_COLORS, Network},
+        network::Network,
         passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
         simulation::{RailLeg, Train, TrainMotion},
         state::{GameState, SessionStatus},
@@ -39,7 +37,7 @@ struct Scenario {
     old_blue: Option<TrackPath>,
     last_red: Option<(Entity, Entity, f32, f32, f64, f32)>,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
@@ -286,7 +284,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             let probes = (0..3)
                 .map(|line| {
                     let lane = path(world, line, 0, 1);
-                    (lane.sample(lane.length * 0.4).0, Some(LINE_COLORS[line]))
+                    (lane.sample(lane.length() * 0.4).0, Some(LINE_COLORS[line]))
                 })
                 .collect();
             capture(world, "/tmp/mini-metro-parallel.png", probes);
@@ -359,7 +357,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "apply DeployTrain" => press_button(world, SessionAction::DeployTrain),
         "apply fixture change (4)" => {
             let lane = path(world, 2, 1, 0);
-            point(world, lane.sample(lane.length * 0.65).0);
+            point(world, lane.sample(lane.length() * 0.65).0);
         }
         "verify state (4)" => {
             await_condition!(
@@ -376,7 +374,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 trains
                     .iter(world)
                     .filter(|(train, _)| train.line == 2)
-                    .all(|(_, leg)| leg.path.points == expected.points)
+                    .all(|(_, leg)| leg.path.points() == expected.points())
             );
         }
         "apply fixture change (5)" => {
@@ -391,7 +389,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .map(|t| t.translation.truncate())
                 .collect::<Vec<_>>();
             let point = (2..=8)
-                .map(|n| lane.sample(lane.length * n as f32 / 10.0).0)
+                .map(|n| lane.sample(lane.length() * n as f32 / 10.0).0)
                 .find(|p| occupied.iter().all(|q| p.distance(*q) > 65.0));
             let Some(point) = point else {
                 return;
@@ -436,7 +434,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .as_ref()
                 .unwrap()
                 .clone();
-            let candidates = [0.35, 0.4, 0.45].map(|fraction| old.sample(old.length * fraction).0);
+            let candidates =
+                [0.35, 0.4, 0.45].map(|fraction| old.sample(old.length() * fraction).0);
             let mut stations = world.query::<&Station>();
             let route = &world.resource::<Network>().lines[2];
             let current = route

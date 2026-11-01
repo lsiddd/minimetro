@@ -1,0 +1,135 @@
+"""Weight-independent public graph representation."""
+
+from minimetro_agent.features.actions import UPGRADE_TYPES
+
+SHAPES = (
+    "circle",
+    "triangle",
+    "square",
+    "pentagon",
+    "star",
+    "diamond",
+    "cross",
+    "wedge",
+    "egg",
+    "gem",
+)
+FEATURE_SCHEMA = 2
+VISIBLE_QUEUE_LIMIT = 24
+TOKEN_DIM = 40 + VISIBLE_QUEUE_LIMIT * len(SHAPES) + len(SHAPES) + 2
+EDGE_DIM = 8
+
+
+def queue_shapes(values):
+    result = []
+    for value in values or []:
+        if isinstance(value, list):
+            result.extend(queue_shapes(value))
+        elif isinstance(value, dict):
+            result.append(str(value.get("destination", value.get("shape", "circle"))).lower())
+        else:
+            result.append(str(value).lower())
+    return result
+
+
+def encode_objects(observation, *, architecture_version=7):
+    rows, identities, edges = [], {}, []
+
+    def node(identity, kind, x=0.0, y=0.0):
+        row = [0.0] * TOKEN_DIM
+        row[kind] = 1.0
+        row[4:6] = [float(x) / 1000, float(y) / 1000]
+        identities[identity] = len(rows)
+        rows.append(row)
+        return row
+
+    def edge(source, target, kind, order=0.0):
+        features = [0.0] * EDGE_DIM
+        features[kind] = 1.0
+        features[5] = order
+        edges.append((source, target, features))
+
+    for station in sorted(observation.get("stations", []), key=lambda value: value["id"]):
+        row = node(("station", station["id"]), 0, station["x"], station["y"])
+        shape = str(station.get("shape", "circle")).lower()
+        if shape in SHAPES:
+            row[6 + SHAPES.index(shape)] = 1.0
+        shapes = queue_shapes(station.get("queue", []))
+        for index, target in enumerate(SHAPES):
+            row[16 + index] = shapes.count(target) / 24
+        row[26] = len(shapes) / 24
+        row[27] = float(station.get("pressure", 0))
+        row[28] = float(station.get("interchange", False))
+        visible = int(station.get("queue_visible_count", min(len(shapes), VISIBLE_QUEUE_LIMIT)))
+        if not 0 <= visible <= min(len(shapes), VISIBLE_QUEUE_LIMIT):
+            raise ValueError("invalid visible queue count")
+        for position, shape in enumerate(shapes[:visible]):
+            if shape in SHAPES:
+                row[40 + position * len(SHAPES) + SHAPES.index(shape)] = 1.0
+        for index, shape in enumerate(SHAPES):
+            row[40 + VISIBLE_QUEUE_LIMIT * len(SHAPES) + index] = shapes[visible:].count(shape) / 24
+
+    for line in sorted(observation.get("lines", []), key=lambda value: value["index"]):
+        row = node(("line", line["index"]), 1)
+        row[29] = line["index"] / 7
+        row[30] = len(line.get("stops", [])) / 32
+        row[31] = float(line.get("closed", False))
+    for train in sorted(observation.get("trains", []), key=lambda value: value["id"]):
+        row = node(("train", train["id"]), 2, train.get("x", 0), train.get("y", 0))
+        shapes = queue_shapes(train.get("passengers", []))
+        for index, shape in enumerate(SHAPES):
+            row[16 + index] = shapes.count(shape) / 24
+        row[26] = len(shapes) / 24
+        row[29] = train.get("line", 0) / 7
+        row[32] = train.get("carriages", 0) / 4
+        row[33] = float(train.get("angle", 0)) / 6.283185307
+        row[-2] = float(train.get("shinkansen", False))
+    global_row = node(("global", 0), 3)
+    stock = observation.get("stock", {})
+    global_row[26] = float(observation.get("score", 0)) / 1000
+    global_row[27] = float(observation.get("elapsed_seconds", 0)) / 600
+    for offset, name in enumerate(
+        ("locomotives", "carriages", "tunnels", "interchanges", "unlocked_lines")
+    ):
+        global_row[29 + offset] = float(stock.get(name, 0)) / 8
+    global_row[-1] = float(stock.get("shinkansens", 0)) / 8
+    if architecture_version >= 2:
+        offers = [str(value).lower() for value in observation.get("upgrade_offers") or []]
+        for offset, name in enumerate(UPGRADE_TYPES):
+            global_row[34 + offset] = offers.count(name)
+        global_row[38] = float(bool(offers))
+    global_index = identities[("global", 0)]
+    for index in range(len(rows)):
+        edge(index, global_index, 0)
+        edge(global_index, index, 0)
+    for line in observation.get("lines", []):
+        line_index = identities[("line", line["index"])]
+        raw_stops = line.get("stops", [])
+        for offset, station in enumerate(raw_stops):
+            index = identities.get(("station", station))
+            if index is not None:
+                edge(index, line_index, 1, offset / max(1, len(raw_stops) - 1))
+                edge(line_index, index, 1, offset / max(1, len(raw_stops) - 1))
+        pairs = [
+            (identities[("station", a)], identities[("station", b)])
+            for a, b in adjacent_stops(raw_stops, line.get("closed", False))
+            if ("station", a) in identities and ("station", b) in identities
+        ]
+        for first, second in pairs:
+            edge(first, second, 2, 1.0)
+            edge(second, first, 2, -1.0)
+    for train in observation.get("trains", []):
+        line_index = identities.get(("line", train.get("line")))
+        if line_index is not None:
+            train_index = identities[("train", train["id"])]
+            edge(train_index, line_index, 3)
+            edge(line_index, train_index, 3)
+    return rows, identities, edges
+
+
+def adjacent_stops(stops, closed=False):
+    """Form adjacency before resolving visible nodes; unknown stops are gaps."""
+    pairs = list(zip(stops, stops[1:]))
+    if closed and len(stops) > 2:
+        pairs.append((stops[-1], stops[0]))
+    return pairs

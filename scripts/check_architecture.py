@@ -122,7 +122,12 @@ def violations(root):
         "platform": {"presentation"},
     }
     for layer, forbidden in rules.items():
-        for path in sorted((root / "src" / layer).rglob("*.rs")):
+        directories = [root / "src" / layer]
+        if layer == "game":
+            directories.append(root / "crates/metro-core/src/game")
+        elif layer == "application":
+            directories.append(root / "crates/metro-sim/src/application")
+        for path in sorted(path for directory in directories for path in directory.rglob("*.rs")):
             if path.stem.endswith("tests") or path == root / "src/application/composition.rs":
                 continue
             # Test fixtures may intentionally assemble more than one layer.
@@ -137,13 +142,45 @@ def violations(root):
                 yield f"{path.relative_to(root)}: {layer} must not depend on {dependency}"
 
 
+def python_violations(root):
+    import ast
+    package = root / "python/minimetro_agent"
+    allowed = {
+        "contracts": set(), "engine": {"contracts"},
+        "features": {"contracts", "engine"},
+        "artifacts": {"contracts", "engine"},
+        "policy": {"contracts", "features", "engine", "artifacts"},
+        "learning": {"contracts", "features", "engine", "policy"},
+    }
+    for path in package.rglob("*.py"):
+        area = path.relative_to(package).parts[0].removesuffix(".py")
+        if area not in allowed:
+            continue
+        package_parts = ["minimetro_agent", *path.relative_to(package).parts[:-1]]
+        for node in ast.walk(ast.parse(path.read_text())):
+            targets = []
+            if isinstance(node, ast.Import):
+                targets = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = package_parts[:len(package_parts) - node.level + 1] if node.level else []
+                if node.module:
+                    base += node.module.split(".")
+                targets = [".".join([*base, alias.name]) for alias in node.names]
+            for target in targets:
+                if not target.startswith("minimetro_agent."):
+                    continue
+                dependency = target.split(".")[1]
+                if dependency != area and dependency not in allowed[area]:
+                    yield f"{path.relative_to(root)}:{node.lineno}: {area} must not depend on {dependency}"
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
-    errors = list(violations(root))
+    errors = [*violations(root), *python_violations(root)]
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Architecture boundaries OK: game, application, presentation and platform")
+    print("Architecture boundaries OK: Rust layers and Python dependency DAG")
     return 0
 
 

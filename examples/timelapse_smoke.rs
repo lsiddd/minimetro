@@ -1,9 +1,6 @@
 //! Actual offscreen GPU frames, native GIF export, decoding and clean restart.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     asset::RenderAssetUsages,
     input::InputSystems,
@@ -32,7 +29,7 @@ struct Scenario {
     frozen: f64,
     history_count: usize,
 }
-fn main() {
+pub fn scenario_main() {
     assert!(
         std::env::var_os("MINIMETRO_PHOTO_DIR").is_some(),
         "Use an isolated export directory"
@@ -157,7 +154,7 @@ fn drive(world: &mut World) {
 
 fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     scenario::focus(world);
-    let keyboard = std::env::args().any(|arg| arg == "--keyboard");
+    let keyboard = crate::case_args().any(|arg| arg == "--keyboard");
     let state = *world.resource::<State<GameState>>().get();
     match flow.step(&[
         "configure recorded city",
@@ -293,7 +290,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .notice
                 .as_ref()
                 .is_some_and(|n| n.starts_with("Falha ao salvar animação:"));
-            if std::env::args().any(|a| a == "--expect-failure") {
+            if crate::case_args().any(|a| a == "--expect-failure") {
                 await_condition!(flow, failed);
                 assert!(world.resource::<Timelapse>().last_path.is_none());
                 assert!(world.resource::<Timelapse>().frame_count() >= 3);

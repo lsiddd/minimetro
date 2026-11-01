@@ -155,3 +155,40 @@ fn draft_cursor_motion_and_cancellation_refresh_the_preview_without_changing_the
     assert_eq!(visuals(&mut app).len(), rails.len());
     assert_eq!(app.world().resource::<Network>().lines[0], original);
 }
+
+#[test]
+fn moving_a_preview_reuses_unchanged_committed_meshes() {
+    let (mut app, ids) = fixture();
+    let existing = visuals(&mut app);
+    let route = app.world().resource::<Network>().lines[0].clone();
+    let draft = crate::game::network::Draft::begin(0, &route, ids[2]).unwrap();
+    {
+        let mut pointer = app.world_mut().resource_mut::<PointerState>();
+        pointer.draft = Some(draft);
+        pointer.position = Some(Vec2::new(350., 80.));
+    }
+    app.update();
+    let committed = {
+        let world = app.world_mut();
+        world
+            .query_filtered::<(Entity, &Mesh2d, &Transform), With<RouteVisual>>()
+            .iter(world)
+            .filter(|(entity, _, transform)| {
+                existing.contains(entity) && transform.translation.z == 1.
+            })
+            .map(|(entity, mesh, _)| (entity, mesh.0.id()))
+            .collect::<Vec<_>>()
+    };
+    assert!(!committed.is_empty());
+    let before = visuals(&mut app);
+    app.world_mut().resource_mut::<PointerState>().position = Some(Vec2::new(400., 130.));
+    app.update();
+    assert_ne!(visuals(&mut app), before, "preview geometry must change");
+    for (entity, mesh) in committed {
+        assert_eq!(
+            app.world().get::<Mesh2d>(entity).unwrap().0.id(),
+            mesh,
+            "unchanged track geometry keeps its entity and mesh"
+        );
+    }
+}

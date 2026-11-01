@@ -1,7 +1,7 @@
 """Persistent scenario owners must finish before their service is closed."""
 import threading
 
-from minimetro_agent import service
+from minimetro_agent.runtime import service as service
 
 
 def test_background_belief_close_waits_for_update_and_drops_owner(monkeypatch):
@@ -34,8 +34,8 @@ def test_background_belief_close_waits_for_update_and_drops_owner(monkeypatch):
 
 
 def test_public_filter_and_rollouts_do_not_share_a_scenario_pool():
-    from minimetro_agent.planner import SampledPlanner
-    from minimetro_agent.policies import HeuristicPolicy
+    from minimetro_agent.runtime.planner import SampledPlanner
+    from minimetro_agent.policy.baselines import HeuristicPolicy
     planner = SampledPlanner(HeuristicPolicy())
     try:
         assert planner.factory is not planner.belief.factory

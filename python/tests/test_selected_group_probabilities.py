@@ -6,11 +6,12 @@ import math
 import pytest
 import torch
 
-from minimetro_agent import native
-from minimetro_agent.model import ModelConfig, NeuralPolicy, build_model
-from minimetro_agent.plans import FAMILIES, family, object_key
-from minimetro_agent.ppo import clipped_policy_loss
-from minimetro_agent.transport_model import TransportPolicyValue
+from minimetro_agent.engine import native as native
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
+from minimetro_agent.features.plans import FAMILIES, family, object_key
+from minimetro_agent.learning.ppo import clipped_policy_loss
+
+from minimetro_agent.policy.network import PlanPolicyValue
 
 
 @pytest.fixture(autouse=True)
@@ -21,8 +22,8 @@ def reference_features_only(monkeypatch):
         raise AssertionError("this toy test must not access the native module")
 
     monkeypatch.setattr(native, "native_module", forbidden)
-    monkeypatch.setattr(TransportPolicyValue, "_plan_features",
-                        staticmethod(TransportPolicyValue._reference_plan_features))
+    monkeypatch.setattr(PlanPolicyValue, "_plan_features",
+                        staticmethod(PlanPolicyValue._reference_plan_features))
 
 
 def scene(tick=60):
@@ -127,7 +128,7 @@ def full_selected(model, observations, catalogs, selected, encoded, hidden, epsi
                         for score, actions, index, epsilon in zip(scores, catalogs, selected, epsilons)])
 
 
-@pytest.mark.parametrize("version", [4, 5])
+@pytest.mark.parametrize("version", [7])
 @pytest.mark.parametrize("epsilon", [0., .005, .2, 1.])
 @pytest.mark.parametrize("kind", ["full", "masked", "singletons"])
 def test_selected_logprob_ppo_loss_and_every_parameter_gradient_match_full(version, epsilon, kind):
@@ -168,7 +169,7 @@ def test_selected_logprob_ppo_loss_and_every_parameter_gradient_match_full(versi
         assert partial.operand_project[0].weight.grad.abs().sum() > 0
 
 
-@pytest.mark.parametrize("version", [4, 5])
+@pytest.mark.parametrize("version", [7])
 def test_every_action_and_parent_metadata_match_the_full_distribution(version):
     model = network(version)
     actions = catalog()
@@ -205,10 +206,12 @@ def test_every_action_and_parent_metadata_match_the_full_distribution(version):
         torch.testing.assert_close(result["policy_log_probability"][row], total)
 
 
-@pytest.mark.parametrize("version", [4, 5])
+@pytest.mark.parametrize("version", [7])
 def test_only_selected_groups_are_embedded_and_cpu_caches_do_not_cache_learned_tensors(monkeypatch, version):
     model = network(version)
     observations, catalogs, contexts = inputs(version, "full")
+    from minimetro_agent.features.prepared import freeze
+    observations, catalogs, contexts = freeze(observations), freeze(catalogs), freeze(contexts)
     encoded, hidden, _ = encode(model, observations, contexts)
     selected = [5, 2, 2]
     actual_embeddings, captured = model.plan_embeddings, []
@@ -233,13 +236,13 @@ def test_only_selected_groups_are_embedded_and_cpu_caches_do_not_cache_learned_t
         second = model.selected_log_probabilities(observations, catalogs, selected, encoded, hidden)
         assert all(first is second for first, second in zip(first_groups, captured[-1]))
         assert not torch.equal(before, second["log_probability"])
-        grouped = next(iter(model._feature_caches["catalog_groups"].values()))[1]
+        grouped = next(value[1] for key, value in model._feature_caches.entries.items() if key[0] == "catalog_groups")
         assert all(type(index) is int for group in grouped[0] for index in group)
         assert all(isinstance(action, dict) for group in grouped[1] for action in group)
     assert model._feature_caches is None
 
 
-@pytest.mark.parametrize("version", [4, 5])
+@pytest.mark.parametrize("version", [7])
 def test_route_factorization_threshold_differs_but_all_parameter_gradients_agree(monkeypatch, version):
     full, partial = network(version), network(version)
     observations, contexts = [scene()], [[0.] * 32]
@@ -276,7 +279,7 @@ def test_route_factorization_threshold_differs_but_all_parameter_gradients_agree
             torch.testing.assert_close(parameter.grad, other.grad, atol=2e-6, rtol=5e-5, msg=name)
 
 
-@pytest.mark.parametrize("version", [4, 5])
+@pytest.mark.parametrize("version", [7])
 def test_catalog_permutation_preserves_selected_probability_and_gradients(version):
     model, permuted = network(version), network(version)
     observations, catalogs, contexts = inputs(version, "full")
@@ -299,10 +302,11 @@ def test_catalog_permutation_preserves_selected_probability_and_gradients(versio
             torch.testing.assert_close(parameter.grad, other.grad, atol=2e-6, rtol=5e-5, msg=name)
 
 
-@pytest.mark.parametrize("version", [4, 5])
+@pytest.mark.parametrize("version", [7])
 def test_utility_preserves_decoder_model_state_and_all_rng_streams(version):
     model = network(version)
-    visible, actions = scene(), catalog()
+    from minimetro_agent.features.prepared import freeze
+    visible, actions = freeze(scene()), freeze(catalog())
     direct, after = NeuralPolicy(model, seed=13, exploration=.005), NeuralPolicy(model, seed=13, exploration=.005)
     direct.available_candidates = after.available_candidates = lambda observation: actions
     if version == 5:
@@ -323,19 +327,75 @@ def test_utility_preserves_decoder_model_state_and_all_rng_streams(version):
 
 @pytest.mark.parametrize("version,distribution", [(4, "joint"), (5, "joint"), (6, "hierarchical")])
 def test_unsupported_actor_families_fail_before_any_encoding(version, distribution):
-    model = build_model(ModelConfig(width=8, graph_layers=0, architecture_version=version,
-                                    actor_distribution=distribution, shaping_coefficient=0.))
-    with pytest.raises(ValueError, match="hierarchical architecture v4 or v5"):
-        model.selected_log_probabilities([scene()], [[catalog()[0]]], [0], None, None)
+    with pytest.raises(ValueError, match="unsupported architecture"):
+        ModelConfig(width=8, graph_layers=0, architecture_version=version,
+                    actor_distribution=distribution, shaping_coefficient=0.)
+
 
 
 @pytest.mark.parametrize("selected,epsilon", [([100], [0.]), ([-1], [0.]), ([True], [0.]),
                                              ([0], [-.1]), ([0], [1.1]), ([0], [math.nan]),
                                              ([0], []), ([], [0.])])
 def test_malformed_indices_and_exploration_are_rejected(selected, epsilon):
-    model = network(4)
+    model = network(7)
     visible = scene()
     encoded, hidden, _ = encode(model, [visible], [[0.] * 32])
     with pytest.raises(ValueError):
         model.selected_log_probabilities([visible], [catalog()], selected, encoded, hidden,
                                          explorations=epsilon)
+
+
+@pytest.mark.parametrize("target_kl", [0.2, 1e-6])
+def test_complete_selected_group_update_preserves_adam_rng_and_early_stop(target_kl):
+    from dataclasses import replace
+    from minimetro_agent.learning.config import TrainConfig
+    from minimetro_agent.learning.ppo import fit_batch
+
+    full = network(7)
+    full.lazy_inference = False
+    # Select wait while the full support still evaluates route parameters.
+    with torch.no_grad():
+        full.family_head.weight.zero_()
+        full.family_head.bias.fill_(-2)
+        full.family_head.bias[FAMILIES.index("wait")] = 2
+    full_optimizer = torch.optim.AdamW(full.parameters(), lr=1e-3, weight_decay=.01)
+    # Existing momentum is essential: an absent gradient and a zero gradient
+    # produce different Adam updates even when the policy derivative is zero.
+    for parameter in full.parameters():
+        parameter.grad = torch.randn_like(parameter) * .01
+    full_optimizer.step()
+    full_optimizer.zero_grad(set_to_none=True)
+    full.parameter_version += 1
+    policy = NeuralPolicy(full, seed=83)
+    policy.available_candidates = lambda _: catalog()
+    trace = []
+    for index, reward in enumerate((1., 0., 3., 2.)):
+        before, after = scene(60 * index), scene(60 * (index + 1))
+        policy.hold_until = -1
+        decision = policy.act(before, deterministic=True)
+        assert family(decision.training["catalog"][decision.training["action_index"]]) == "wait"
+        if target_kl < .01:
+            decision.training["log_probability"] += .1  # controlled pre-update KL stop
+        trace.append({"observation": before, "next_observation": after,
+                      "decision": decision, "reward": reward, "executed_ticks": 60})
+        policy.observe_transition(before, decision, after, [{"accepted": True}], 60)
+    partial = network(7)
+    partial.load_state_dict(deepcopy(full.state_dict()))
+    partial_optimizer = torch.optim.AdamW(partial.parameters(), lr=1e-3, weight_decay=.01)
+    partial_optimizer.load_state_dict(deepcopy(full_optimizer.state_dict()))
+    config = TrainConfig(ppo_epochs=3, sequence_length=2, minibatch_size=4,
+                         entropy_coefficient=0, target_kl=target_kl,
+                         selected_group_likelihood=False)
+    rng = torch.get_rng_state().clone()
+    expected = fit_batch(full, full_optimizer, [trace], [{"terminal": True}], config)
+    rng_after = torch.get_rng_state().clone()
+    torch.set_rng_state(rng)
+    actual = fit_batch(partial, partial_optimizer, [trace], [{"terminal": True}],
+                       replace(config, selected_group_likelihood=True))
+    assert expected["optimizer_steps"] == actual["optimizer_steps"] == (0 if target_kl < .01 else 3)
+    assert expected["kl_early_stop"] == actual["kl_early_stop"] == (target_kl < .01)
+    assert expected["epochs_completed"] == actual["epochs_completed"]
+    assert torch.equal(torch.get_rng_state(), rng_after)
+    torch.testing.assert_close(partial.state_dict(), full.state_dict(), atol=2e-6, rtol=2e-5)
+    torch.testing.assert_close(partial_optimizer.state_dict(), full_optimizer.state_dict(),
+                               atol=2e-8, rtol=2e-5)

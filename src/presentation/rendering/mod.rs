@@ -55,6 +55,7 @@ struct VectorAssets {
 pub struct RenderingPlugin;
 impl Plugin for RenderingPlugin {
     fn build(&self, app: &mut App) {
+        app.add_systems(PreUpdate, attach_train_visibility);
         route_rendering::register(app);
         app.init_resource::<crate::presentation::palette::LineMaterials>()
             .init_resource::<crate::presentation::view::MapView>()
@@ -363,6 +364,15 @@ fn update_train_units(
         let local = (p - parent.translation.truncate()).rotate(Vec2::from_angle(-angle));
         transform.translation = local.extend(0.0);
         transform.rotation = Quat::from_rotation_z(a - angle);
+    }
+}
+
+fn attach_train_visibility(
+    mut commands: Commands,
+    trains: Query<Entity, (With<crate::game::simulation::Train>, Without<Visibility>)>,
+) {
+    for train in &trains {
+        commands.entity(train).insert(Visibility::default());
     }
 }
 

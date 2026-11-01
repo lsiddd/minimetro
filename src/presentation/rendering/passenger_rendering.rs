@@ -304,16 +304,18 @@ mod tests {
             .add_systems(PostUpdate, draw_passengers);
         let station = app
             .world_mut()
-            .spawn(StationQueue {
-                passengers: vec![Passenger::new(Shape::Square); 4096].into(),
-                ..default()
+            .spawn({
+                let mut value = StationQueue::default();
+                value.passengers = vec![Passenger::new(Shape::Square); 4096].into();
+                value
             })
             .id();
         let other = app
             .world_mut()
-            .spawn(StationQueue {
-                passengers: [Passenger::new(Shape::Circle)].into(),
-                ..default()
+            .spawn({
+                let mut value = StationQueue::default();
+                value.passengers = [Passenger::new(Shape::Circle)].into();
+                value
             })
             .id();
         let decoration = app
@@ -369,11 +371,13 @@ mod tests {
             .add_systems(PostUpdate, draw_passengers);
         let station = app
             .world_mut()
-            .spawn(StationQueue {
-                passengers: std::iter::repeat_n(Passenger::new(Shape::Square), QUEUE_GLYPH_LIMIT)
-                    .chain(Shape::ALL.into_iter().map(Passenger::new))
-                    .collect(),
-                ..default()
+            .spawn({
+                let mut value = StationQueue::default();
+                value.passengers =
+                    std::iter::repeat_n(Passenger::new(Shape::Square), QUEUE_GLYPH_LIMIT)
+                        .chain(Shape::ALL.into_iter().map(Passenger::new))
+                        .collect();
+                value
             })
             .id();
         app.update();
@@ -427,9 +431,10 @@ mod tests {
         let host = app
             .world_mut()
             .spawn((
-                StationQueue {
-                    passengers: vec![Passenger::new(Shape::Square); 7].into(),
-                    ..default()
+                {
+                    let mut value = StationQueue::default();
+                    value.passengers = vec![Passenger::new(Shape::Square); 7].into();
+                    value
                 },
                 crate::game::state::Overcrowding { seconds: 25. },
             ))
@@ -554,13 +559,14 @@ mod tests {
             .add_systems(PostUpdate, draw_passengers);
         let station = app
             .world_mut()
-            .spawn(StationQueue {
-                passengers: [
+            .spawn({
+                let mut value = StationQueue::default();
+                value.passengers = [
                     Passenger::new(Shape::Triangle),
                     Passenger::new(Shape::Circle),
                 ]
-                .into(),
-                ..default()
+                .into();
+                value
             })
             .id();
         let train = app

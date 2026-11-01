@@ -1,9 +1,6 @@
 //! Native gallery, weekly integration choice, drag installation and live shape change.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     ecs::system::SystemParam,
@@ -56,7 +53,7 @@ struct Scene<'w, 's> {
     stats: ResMut<'w, PassengerStats>,
     mouse: ResMut<'w, ButtonInput<MouseButton>>,
 }
-fn main() {
+pub fn scenario_main() {
     let mut demand = PassengerDemand::seeded(6);
     demand.enabled = false;
     mini_metro::build_app()

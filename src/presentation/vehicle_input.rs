@@ -172,7 +172,7 @@ fn rail(scene: &Scene, p: Vec2, reverse: bool) -> Option<RailPlacement> {
                         from: if reverse { pair[1] } else { pair[0] },
                         to: if reverse { pair[0] } else { pair[1] },
                         distance: if reverse {
-                            path.length - distance
+                            path.length() - distance
                         } else {
                             distance
                         },

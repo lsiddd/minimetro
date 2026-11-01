@@ -1,9 +1,6 @@
 //! Native daily-history result rendering, including night palette and session reset.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -23,7 +20,7 @@ struct Scenario {
     captures: usize,
     frozen_clock: f64,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
@@ -41,7 +38,7 @@ fn main() {
         .run();
 }
 fn capture(world: &mut World, night: bool) {
-    if std::env::args().any(|arg| arg == "--small") {
+    if crate::case_args().any(|arg| arg == "--small") {
         let mut cameras =
             world.query_filtered::<&Camera, With<mini_metro::presentation::scene::MapCamera>>();
         let size = cameras
@@ -67,7 +64,7 @@ fn capture(world: &mut World, night: bool) {
                 .try_into_dynamic()
                 .unwrap()
                 .save(artifacts::path(
-                    match (std::env::args().any(|arg| arg == "--small"), night) {
+                    match (crate::case_args().any(|arg| arg == "--small"), night) {
                         (true, true) => "/tmp/mini-metro-statistics-small-night.png",
                         (true, false) => "/tmp/mini-metro-statistics-small-day.png",
                         (false, true) => "/tmp/mini-metro-statistics-night.png",
@@ -125,7 +122,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     match stage {
         "configure statistics view" => {
             world.resource_mut::<PassengerDemand>().enabled = false;
-            if std::env::args().any(|arg| arg == "--small") {
+            if crate::case_args().any(|arg| arg == "--small") {
                 let scale = world
                     .query::<&Window>()
                     .single(world)

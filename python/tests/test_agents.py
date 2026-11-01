@@ -9,12 +9,12 @@ import time
 
 import pytest
 
-from minimetro_agent.actions import catalog, preview
-from minimetro_agent.belief import PublicBelief
+from minimetro_agent.features.actions import catalog, preview
+from minimetro_agent.runtime.belief import PublicBelief
 from minimetro_agent.contracts import Decision, plan, public_observation
-from minimetro_agent.evaluation import paired_comparison
-from minimetro_agent.planner import PlannerConfig, SampledPlanner
-from minimetro_agent.service import MAX_FRAME_BYTES, receive_frame, send_frame
+from minimetro_agent.runtime.evaluation import paired_comparison
+from minimetro_agent.runtime.planner import PlannerConfig, SampledPlanner
+from minimetro_agent.runtime.service import MAX_FRAME_BYTES, receive_frame, send_frame
 
 
 @pytest.fixture
@@ -223,29 +223,10 @@ def test_random_value_head_is_disabled_by_default():
     assert not PlannerConfig().use_value
 
 
-def test_model_recurrence_and_mc_update_use_complete_returns(observation):
-    import torch
-    from minimetro_agent.model import NeuralPolicy, ObjectPolicyValue
-    from minimetro_agent.training import fit_episode
-    torch.set_num_threads(1)
-    torch.manual_seed(5)
-    model = ObjectPolicyValue()
-    policy = NeuralPolicy(model, seed=2)
-    decision = policy.act(observation)
-    assert not torch.equal(policy.hidden, model.initial_state())
-    before = {key: value.detach().clone() for key, value in model.state_dict().items()}
-    optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
-    trace = [{"observation": observation, "decision": decision, "reward": 5.0, "teacher": None}]
-    result = fit_episode(model, optimizer, trace, terminal=False)
-    assert result["optimizer_steps"] == 0
-    assert all(torch.equal(value, before[key]) for key, value in model.state_dict().items())
-    result = fit_episode(model, optimizer, trace, terminal=True)
-    assert result["value_samples"] == 1 and result["optimizer_steps"] == 1
-    assert any(not torch.equal(value, before[key]) for key, value in model.state_dict().items())
 
 
 def test_actual_native_engine_when_binding_is_installed():
-    from minimetro_agent.native import NativeBatch, native_module
+    from minimetro_agent.engine.native import NativeBatch, native_module
     try:
         native_module()
     except RuntimeError:

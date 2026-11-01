@@ -16,12 +16,16 @@ const PALETTE: [([f32; 3], [f32; 3]); 13] = [
     ([210. / 255., 233. / 255., 247. / 255.], [0.13, 0.27, 0.36]),
     ([107. / 255., 192. / 255., 219. / 255.], [0.21, 0.44, 0.56]),
 ];
-impl Appearance {
-    pub fn background(self) -> Color {
+pub trait AppearancePalette {
+    fn background(self) -> Color;
+    fn color(self, color: Color) -> Color;
+}
+impl AppearancePalette for Appearance {
+    fn background(self) -> Color {
         self.color(crate::presentation::config::BACKGROUND)
     }
     /// Only presentation neutrals change; line colours retain their identity.
-    pub fn color(self, color: Color) -> Color {
+    fn color(self, color: Color) -> Color {
         let rgba = color.to_srgba();
         let rgb = [rgba.red, rgba.green, rgba.blue];
         for (day, night) in PALETTE {
@@ -112,7 +116,7 @@ mod tests {
                 assert_eq!(day.color(night.color(original)), original);
             }
         }
-        for line in crate::game::network::LINE_COLORS {
+        for line in crate::presentation::palette::LINE_COLORS {
             assert_eq!(night.color(line), line);
         }
     }

@@ -1,19 +1,17 @@
 //! Pixel verification of pause-only direction markers on curved and reverse occupied legs.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
+use mini_metro::presentation::palette::LINE_COLORS;
 use mini_metro::{
     application::{session::SessionAction, settings::AudioSettings},
     game::{
-        network::{LINE_COLORS, Network},
+        network::Network,
         passengers::PassengerDemand,
         simulation::{RailLeg, Train},
         state::{GameClock, GameState, SessionStatus},
@@ -30,7 +28,7 @@ struct Scenario {
     clock: f64,
     captures: usize,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Paused)

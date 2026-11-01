@@ -5,11 +5,11 @@ from dataclasses import replace
 import pytest
 import torch
 
-from minimetro_agent.actions import action_features, catalog
-from minimetro_agent.model import ModelConfig, NeuralPolicy, ObjectPolicyValue, load_policy, model_payload
-from minimetro_agent.ppo import (advantage_targets, clipped_policy_loss, exploration_entropy,
-                                 fit_batch, sequence_scores, update_return_scale)
-from minimetro_agent.training import TrainConfig
+from minimetro_agent.features.actions import action_features, catalog
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, PlanPolicyValue, load_policy, model_payload
+from minimetro_agent.learning.ppo import advantage_targets, clipped_policy_loss, exploration_entropy, fit_batch, update_return_scale
+from minimetro_agent.learning.recurrent import sequence_scores
+from minimetro_agent.runtime.training import TrainConfig
 
 
 def observation(tick=0):
@@ -25,7 +25,7 @@ def observation(tick=0):
 def trajectory():
     torch.set_num_threads(1)
     torch.manual_seed(31)
-    model = ObjectPolicyValue(ModelConfig(width=16, graph_layers=1))
+    model = PlanPolicyValue(ModelConfig(width=16, graph_layers=1))
     policy = NeuralPolicy(model, seed=42, exploration=0.2)
     trace = [{"observation": observation(tick), "decision": policy.act(observation(tick)),
               "reward": reward, "teacher": None}
@@ -107,18 +107,10 @@ def test_batch_freezes_behavior_data_and_normalizes_across_games():
                       for item in trace + second]
 
 
-def test_catalog_multiplicity_does_not_dominate_family_probability():
-    model = ObjectPolicyValue(ModelConfig(width=8))
-    actions = [{"type": "wait"}] + [{"type": "set_line", "line": 0, "stops": [1, 2]}] * 100
-    prior = model.exploration_prior(actions)
-    assert float(prior[0]) == pytest.approx(.5)
-    assert float(prior[1:].sum()) == pytest.approx(.5)
-    legacy = ObjectPolicyValue(ModelConfig(width=8, architecture_version=2))
-    assert float(legacy.exploration_prior(actions)[0]) == pytest.approx(1 / 101)
 
 
 def test_entropy_bonus_does_not_push_balanced_policy_into_largest_family():
-    model = ObjectPolicyValue(ModelConfig(width=8))
+    model = PlanPolicyValue(ModelConfig(width=8))
     actions = [{"type": "wait"}] + [{"type": "set_line", "line": 0, "stops": [1, 2]}] * 100
     prior = model.exploration_prior(actions)
     scores = prior.log().detach().requires_grad_()
@@ -140,8 +132,8 @@ def test_v3_features_distinguish_connecting_and_removing_service():
     visible = observation()
     extension = {"type": "set_line", "line": 0, "stops": [1, 2, 3], "closed": False}
     deletion = {**extension, "stops": [1]}
-    added = action_features(visible, extension, architecture_version=3)
-    removed = action_features(visible, deletion, architecture_version=3)
+    added = action_features(visible, extension, architecture_version=7)
+    removed = action_features(visible, deletion, architecture_version=7)
     assert len(added) == 36
     assert added[24] > 0 and added[25] == 0
     assert removed[24] == 0 and removed[25] > 0
@@ -150,42 +142,16 @@ def test_v3_features_distinguish_connecting_and_removing_service():
 def test_v3_checkpoint_roundtrip_preserves_probabilities(tmp_path):
     model, _ = trajectory()
     path = tmp_path / "model.pt"
-    torch.save({"schema_version": 1, **model_payload(model)}, path)
+    torch.save({"schema_version": 2, **model_payload(model)}, path)
     restored, _ = load_policy(path)
     a = NeuralPolicy(model, seed=51)
     b = NeuralPolicy(restored.model, seed=51)
     assert a.act(observation()).plan == b.act(observation()).plan
-    assert restored.model.config.architecture_version == 3
+    assert restored.model.config.architecture_version == 7
 
 
-def test_potential_rewards_telescope_and_bootstrap_restores_score_units():
-    model, _ = trajectory()
-    first = observation()
-    second = deepcopy(first)
-    second["trains"] = []
-    final = {**second, "terminal": True}
-    assert model.potential(first) > model.potential(second)
-    shaped = [3 + model.potential(second) - model.potential(first),
-              4 + model.potential(final) - model.potential(second)]
-    assert sum(shaped) == pytest.approx(7 - model.potential(first))
-    assert model.potential(final) == 0
-    # A technical horizon keeps the tail's potential until it is bootstrapped.
-    tail_score = 20.0
-    prefix = 3 + model.potential(second) - model.potential(first)
-    tail = tail_score - model.potential(second)
-    assert prefix + tail + model.potential(first) == pytest.approx(23)
-    policy = NeuralPolicy(model)
-    with torch.no_grad():
-        _, shaped_value, _ = model(first, [{"type": "wait"}], policy.hidden)
-    assert policy.value(first) == pytest.approx(float(shaped_value) + model.potential(first))
 
 
-def test_partial_game_keeps_independent_teacher_labels_without_value_targets():
-    model, trace = trajectory()
-    trace[0]["teacher"] = {"actions": [{"type": "wait"}]}
-    result = fit_batch(model, torch.optim.AdamW(model.parameters()), [trace], [{"terminal": False}], TrainConfig())
-    assert result["value_samples"] == 0 and result["teacher_samples"] == 1
-    assert result["optimizer_steps"] == 1 and result["return_estimator"] == "teacher_only"
 
 
 @pytest.mark.parametrize("overrides", [{"ppo_epochs": 0}, {"gae_lambda": 2}, {"target_kl": 0},

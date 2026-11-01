@@ -1,9 +1,6 @@
 //! Two native processes: create/close a run, then inspect Continue and resume it.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -33,12 +30,12 @@ struct Scenario {
     captures: usize,
     loaded_clock: f64,
 }
-fn main() {
+pub fn scenario_main() {
     let directory = PathBuf::from(
         std::env::var_os("MINIMETRO_CONFIG_DIR").expect("Use an isolated MINIMETRO_CONFIG_DIR"),
     );
     assert!(
-        std::env::args().any(|arg| arg == "write" || arg == "read"),
+        crate::case_args().any(|arg| arg == "write" || arg == "read"),
         "Choose write or read"
     );
     mini_metro::build_app()
@@ -121,7 +118,7 @@ fn fingerprint(world: &mut World) -> String {
             world.get::<RollingStock>(*id).unwrap().carriages,
             station_index(&leg.from),
             station_index(&leg.to),
-            leg.path.points,
+            leg.path.points(),
             trail.pose(31., Vec2::ZERO, 0.),
             world
                 .get::<Onboard>(*id)
@@ -140,7 +137,7 @@ fn drive(world: &mut World) {
 
 fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     scenario::focus(world);
-    let writing = std::env::args().any(|arg| arg == "write");
+    let writing = crate::case_args().any(|arg| arg == "write");
     let directory = PathBuf::from(std::env::var_os("MINIMETRO_CONFIG_DIR").unwrap());
     let state = *world.resource::<State<GameState>>().get();
     let stages: &[&str] = if writing {

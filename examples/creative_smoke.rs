@@ -1,9 +1,6 @@
 //! Exercises every editor tool through the production mouse/keyboard UI.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -29,7 +26,7 @@ struct Scenario {
     origin: Option<Entity>,
     destination: Option<Entity>,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .init_resource::<Scenario>()

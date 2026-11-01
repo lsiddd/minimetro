@@ -11,6 +11,7 @@ use crate::{
     presentation::input::{MapTool, PointerState},
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
@@ -53,10 +54,88 @@ impl From<&PointerState> for RoutePreview {
         }
     }
 }
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct VisualKey {
+    kind: u8,
+    material: AssetId<ColorMaterial>,
+    geometry: Vec<u32>,
+}
+impl VisualKey {
+    fn path(
+        kind: u8,
+        material: &Handle<ColorMaterial>,
+        path: &TrackPath,
+        obstacles: &[Vec2],
+    ) -> Self {
+        Self {
+            kind,
+            material: material.id(),
+            geometry: std::iter::once(path.points().len() as u32)
+                .chain(
+                    path.points()
+                        .iter()
+                        .chain(obstacles)
+                        .flat_map(|p| [p.x.to_bits(), p.y.to_bits()]),
+                )
+                .collect(),
+        }
+    }
+    fn marker(kind: u8, material: &Handle<ColorMaterial>, position: Vec2, scale: Vec2) -> Self {
+        Self {
+            kind,
+            material: material.id(),
+            geometry: vec![
+                position.x.to_bits(),
+                position.y.to_bits(),
+                scale.x.to_bits(),
+                scale.y.to_bits(),
+            ],
+        }
+    }
+}
+#[derive(Default)]
+struct RouteCache {
+    entities: HashMap<VisualKey, Entity>,
+    used: HashSet<VisualKey>,
+}
+impl RouteCache {
+    fn draw(
+        &mut self,
+        commands: &mut Commands,
+        present: &Query<Entity, With<RouteVisual>>,
+        key: VisualKey,
+        spawn: impl FnOnce(&mut Commands) -> Entity,
+    ) {
+        if self.used.contains(&key) {
+            return;
+        }
+        self.used.insert(key.clone());
+        if self
+            .entities
+            .get(&key)
+            .is_some_and(|entity| present.contains(*entity))
+        {
+            return;
+        }
+        self.entities.insert(key, spawn(commands));
+    }
+    fn finish(&mut self, commands: &mut Commands) {
+        self.entities.retain(|key, entity| {
+            if self.used.contains(key) {
+                true
+            } else {
+                commands.entity(*entity).try_despawn();
+                false
+            }
+        });
+    }
+}
+
 #[derive(SystemParam)]
 struct RouteHistory<'w, 's> {
     visuals: Query<'w, 's, Entity, With<RouteVisual>>,
     preview: Local<'s, RoutePreview>,
+    cache: Local<'s, RouteCache>,
     removed_legs: RemovedComponents<'w, 's, RailLeg>,
 }
 
@@ -79,49 +158,82 @@ fn dot(
 
 fn segment(
     commands: &mut Commands,
+    cache: &mut RouteCache,
+    present: &Query<Entity, With<RouteVisual>>,
     meshes: &mut Assets<Mesh>,
     path: &TrackPath,
     material: &Handle<ColorMaterial>,
 ) {
-    commands.spawn((
-        RouteVisual,
-        Mesh2d(meshes.add(crate::presentation::rail_mesh::stroke(path, false))),
-        MeshMaterial2d(material.clone()),
-        Transform::from_xyz(0., 0., 1.),
-    ));
+    cache.draw(
+        commands,
+        present,
+        VisualKey::path(0, material, path, &[]),
+        |commands| {
+            commands
+                .spawn((
+                    RouteVisual,
+                    Mesh2d(meshes.add(crate::presentation::rail_mesh::stroke(path, false))),
+                    MeshMaterial2d(material.clone()),
+                    Transform::from_xyz(0., 0., 1.),
+                ))
+                .id()
+        },
+    );
 }
 fn dashed_segment(
     commands: &mut Commands,
+    cache: &mut RouteCache,
+    present: &Query<Entity, With<RouteVisual>>,
     assets: &VectorAssets,
     meshes: &mut Assets<Mesh>,
     path: &TrackPath,
 ) {
-    if path.length < 0.001 {
+    if path.length() < 0.001 {
         return;
     }
-    commands.spawn((
-        RouteVisual,
-        Mesh2d(meshes.add(crate::presentation::rail_mesh::stroke(path, true))),
-        MeshMaterial2d(assets.invalid.clone()),
-        Transform::from_xyz(0., 0., 2.5),
-    ));
+    cache.draw(
+        commands,
+        present,
+        VisualKey::path(1, &assets.invalid, path, &[]),
+        |commands| {
+            commands
+                .spawn((
+                    RouteVisual,
+                    Mesh2d(meshes.add(crate::presentation::rail_mesh::stroke(path, true))),
+                    MeshMaterial2d(assets.invalid.clone()),
+                    Transform::from_xyz(0., 0., 2.5),
+                ))
+                .id()
+        },
+    );
 }
 
 fn terminal_bar(
     commands: &mut Commands,
+    cache: &mut RouteCache,
+    present: &Query<Entity, With<RouteVisual>>,
     assets: &VectorAssets,
     tip: Vec2,
     across: Vec2,
     material: &Handle<ColorMaterial>,
 ) {
-    commands.spawn((
-        RouteVisual,
-        Mesh2d(assets.square.clone()),
-        MeshMaterial2d(material.clone()),
-        Transform::from_translation(tip.extend(1.))
-            .with_rotation(Quat::from_rotation_z(across.y.atan2(across.x)))
-            .with_scale(Vec3::new(crate::game::terminals::HALF_BAR, 3.5, 1.)),
-    ));
+    cache.draw(
+        commands,
+        present,
+        VisualKey::marker(2, material, tip, across),
+        |commands| {
+            commands
+                .spawn((
+                    RouteVisual,
+                    Mesh2d(assets.square.clone()),
+                    MeshMaterial2d(material.clone()),
+                    Transform::from_translation(tip.extend(1.))
+                        .with_rotation(Quat::from_rotation_z(across.y.atan2(across.x)))
+                        .with_scale(Vec3::new(crate::game::terminals::HALF_BAR, 3.5, 1.)),
+                ))
+                .id()
+        },
+    );
 }
 fn draw_routes(
     mut commands: Commands,
@@ -153,9 +265,7 @@ fn draw_routes(
     {
         return;
     }
-    for e in &history.visuals {
-        commands.entity(e).despawn();
-    }
+    history.cache.used.clear();
     let mut display = (*network).clone();
     if let Some(draft) = pointer.draft.as_ref().filter(|_| pointer.error.is_none()) {
         display.lines[draft.line] = draft.route.clone();
@@ -189,12 +299,24 @@ fn draw_routes(
                     .filter(|(entity, _)| *entity != pair[0] && *entity != pair[1])
                     .map(|(_, station)| station.position)
                     .collect::<Vec<_>>();
-                commands.spawn((
-                    RouteVisual,
-                    Mesh2d(meshes.add(crate::presentation::bypass::stroke(&path, &skipped))),
-                    MeshMaterial2d(assets.lines[index].clone()),
-                    Transform::from_xyz(0., 0., 1.),
-                ));
+                history.cache.draw(
+                    &mut commands,
+                    &history.visuals,
+                    VisualKey::path(3, &assets.lines[index], &path, &skipped),
+                    |commands| {
+                        commands
+                            .spawn((
+                                RouteVisual,
+                                Mesh2d(
+                                    meshes
+                                        .add(crate::presentation::bypass::stroke(&path, &skipped)),
+                                ),
+                                MeshMaterial2d(assets.lines[index].clone()),
+                                Transform::from_xyz(0., 0., 1.),
+                            ))
+                            .id()
+                    },
+                );
             }
         }
     }
@@ -217,12 +339,16 @@ fn draw_routes(
         }
         segment(
             &mut commands,
+            &mut history.cache,
+            &history.visuals,
             &mut meshes,
             &TrackPath::between(terminal.center, terminal.tip),
             &assets.lines[terminal.line],
         );
         terminal_bar(
             &mut commands,
+            &mut history.cache,
+            &history.visuals,
             &assets,
             terminal.tip,
             terminal.across,
@@ -246,10 +372,12 @@ fn draw_routes(
                     .ok()
                     .map(|(_, station)| station.position)
             });
-        let changed = current.is_none_or(|path| path.points != leg.path.points);
+        let changed = current.is_none_or(|path| path.points() != leg.path.points());
         if !crate::game::tracks::connects(line, leg.from, leg.to) || bending_occupied || changed {
             segment(
                 &mut commands,
+                &mut history.cache,
+                &history.visuals,
                 &mut meshes,
                 &leg.path,
                 &assets.lines[train.line],
@@ -276,7 +404,14 @@ fn draw_routes(
                         .map(|(_, station)| station.position)
                 })
             {
-                dashed_segment(&mut commands, &assets, &mut meshes, &path);
+                dashed_segment(
+                    &mut commands,
+                    &mut history.cache,
+                    &history.visuals,
+                    &assets,
+                    &mut meshes,
+                    &path,
+                );
             }
         }
     }
@@ -304,12 +439,34 @@ fn draw_routes(
                 } else {
                     &assets.lines[draft.line]
                 };
-                terminal_bar(&mut commands, &assets, tip, across, material);
+                terminal_bar(
+                    &mut commands,
+                    &mut history.cache,
+                    &history.visuals,
+                    &assets,
+                    tip,
+                    across,
+                    material,
+                );
             }
             if pointer.error.is_some() {
-                dashed_segment(&mut commands, &assets, &mut meshes, &path);
+                dashed_segment(
+                    &mut commands,
+                    &mut history.cache,
+                    &history.visuals,
+                    &assets,
+                    &mut meshes,
+                    &path,
+                );
             } else {
-                segment(&mut commands, &mut meshes, &path, &assets.lines[draft.line]);
+                segment(
+                    &mut commands,
+                    &mut history.cache,
+                    &history.visuals,
+                    &mut meshes,
+                    &path,
+                    &assets.lines[draft.line],
+                );
             }
         }
     }
@@ -321,22 +478,40 @@ fn draw_routes(
     if let Some(index) = highlighted {
         for entity in &display.lines[index].stops {
             if let Ok((_, station)) = stations.get(*entity) {
-                commands.spawn((
-                    RouteVisual,
-                    bevy::camera::visibility::RenderLayers::layer(1),
-                    Mesh2d(assets.connection_ring.clone()),
-                    MeshMaterial2d(assets.lines[index].clone()),
-                    Transform::from_translation(station.position.extend(2.8)).with_scale(
-                        Vec3::splat(if facilities.contains(*entity) {
+                history.cache.draw(
+                    &mut commands,
+                    &history.visuals,
+                    VisualKey::marker(
+                        4,
+                        &assets.lines[index],
+                        station.position,
+                        Vec2::splat(if facilities.contains(*entity) {
                             1.5
                         } else {
                             1.
                         }),
                     ),
-                ));
+                    |commands| {
+                        commands
+                            .spawn((
+                                RouteVisual,
+                                bevy::camera::visibility::RenderLayers::layer(1),
+                                Mesh2d(assets.connection_ring.clone()),
+                                MeshMaterial2d(assets.lines[index].clone()),
+                                Transform::from_translation(station.position.extend(2.8))
+                                    .with_scale(Vec3::splat(if facilities.contains(*entity) {
+                                        1.5
+                                    } else {
+                                        1.
+                                    })),
+                            ))
+                            .id()
+                    },
+                );
             }
         }
     }
+    history.cache.finish(&mut commands);
 }
 
 /// Hover rings use shared assets and never invalidate the track meshes.

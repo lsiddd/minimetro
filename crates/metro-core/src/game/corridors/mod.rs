@@ -1,0 +1,423 @@
+//! Geometric corridor discovery and memoized lane geometry, including partial overlaps.
+use crate::game::{
+    geometry::{TrackPath, route_points},
+    network::Network,
+    tracks::LANE_SPACING,
+};
+use bevy::prelude::*;
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    sync::Arc,
+};
+type EdgeKey = (usize, Entity, Entity);
+const LAYOUT_CACHE_CAPACITY: usize = 8;
+#[derive(Clone, PartialEq, Eq)]
+struct StopSignature {
+    entity: Entity,
+    position: Option<(u32, u32)>,
+}
+#[derive(Clone, PartialEq, Eq)]
+struct LineSignature {
+    closed: bool,
+    stops: Vec<StopSignature>,
+}
+#[derive(Clone, PartialEq, Eq)]
+struct Signature {
+    unlocked: usize,
+    lines: Vec<LineSignature>,
+}
+impl Signature {
+    fn matches(&self, network: &Network, position: &impl Fn(Entity) -> Option<Vec2>) -> bool {
+        self.unlocked == network.unlocked
+            && self.lines.len() == network.lines.len()
+            && self.lines.iter().zip(&network.lines).all(|(stored, line)| {
+                stored.closed == line.closed
+                    && stored.stops.len() == line.stops.len()
+                    && stored.stops.iter().zip(&line.stops).all(|(stop, entity)| {
+                        stop.entity == *entity
+                            && stop.position
+                                == position(*entity)
+                                    .filter(|point| point.is_finite())
+                                    .map(|point| (point.x.to_bits(), point.y.to_bits()))
+                    })
+            })
+    }
+}
+#[derive(Default)]
+pub(crate) struct LayoutMemo {
+    entries: VecDeque<Arc<MemoEntry>>,
+}
+struct MemoEntry {
+    signature: Signature,
+    layout: Layout,
+}
+impl std::fmt::Debug for LayoutMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LayoutMemo")
+            .field("entries", &self.entries.len())
+            .finish()
+    }
+}
+#[derive(Default)]
+struct Layout {
+    paths: HashMap<EdgeKey, CachedPath>,
+}
+struct CachedPath {
+    origin: Entity,
+    path: TrackPath,
+    reverse_length: f32,
+}
+fn key(line: usize, a: Entity, b: Entity) -> EdgeKey {
+    if a.to_bits() <= b.to_bits() {
+        (line, a, b)
+    } else {
+        (line, b, a)
+    }
+}
+pub(crate) fn path_for(
+    network: &Network,
+    line: usize,
+    from: Entity,
+    to: Entity,
+    position: impl Fn(Entity) -> Option<Vec2>,
+) -> Option<TrackPath> {
+    if !position(from)?.is_finite() || !position(to)?.is_finite() {
+        return None;
+    }
+    TrackLayout::new(network, position).path_for(line, from, to)
+}
+
+/// An immutable layout resolved once for a batch of geometry queries. The position
+/// source must describe the same snapshot for the lifetime of this handle.
+pub(crate) struct TrackLayout<P> {
+    cached: Arc<MemoEntry>,
+    position: P,
+}
+impl<P: Fn(Entity) -> Option<Vec2>> TrackLayout<P> {
+    pub fn new(network: &Network, position: P) -> Self {
+        // Copy at most eight shared handles onto the stack. Coordinate lookups
+        // and content validation run outside the lock, as does geometry building.
+        let entries = {
+            let cache = network
+                .track_cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let mut entries: [Option<Arc<MemoEntry>>; LAYOUT_CACHE_CAPACITY] =
+                std::array::from_fn(|_| None);
+            for (slot, entry) in entries.iter_mut().zip(cache.entries.iter().rev()) {
+                *slot = Some(Arc::clone(entry));
+            }
+            entries
+        };
+        let cached = entries
+            .into_iter()
+            .flatten()
+            .find(|entry| entry.signature.matches(network, &position))
+            .unwrap_or_else(|| resolve_layout(network, &position));
+        Self { cached, position }
+    }
+
+    fn endpoints(&self, from: Entity, to: Entity) -> Option<(Vec2, Vec2)> {
+        let (start, end) = ((self.position)(from)?, (self.position)(to)?);
+        (start.is_finite() && end.is_finite()).then_some((start, end))
+    }
+
+    pub fn path_for(&self, line: usize, from: Entity, to: Entity) -> Option<TrackPath> {
+        let (start, end) = self.endpoints(from, to)?;
+        Some(match self.cached.layout.paths.get(&key(line, from, to)) {
+            Some(cached) if cached.origin == from => cached.path.clone(),
+            Some(cached) => cached.path.reversed(),
+            None => TrackPath::between(start, end),
+        })
+    }
+
+    /// Cost-only consumers do not need to allocate or copy a sampled curve.
+    pub fn length_for(&self, line: usize, from: Entity, to: Entity) -> Option<f32> {
+        let (start, end) = self.endpoints(from, to)?;
+        Some(match self.cached.layout.paths.get(&key(line, from, to)) {
+            Some(cached) if cached.origin == from => cached.path.length(),
+            Some(cached) => cached.reverse_length,
+            None => TrackPath::between(start, end).length(),
+        })
+    }
+}
+
+fn resolve_layout(network: &Network, position: &impl Fn(Entity) -> Option<Vec2>) -> Arc<MemoEntry> {
+    let mut positions = HashMap::new();
+    let lines = network
+        .lines
+        .iter()
+        .map(|route| {
+            let stops = route
+                .stops
+                .iter()
+                .map(|entity| {
+                    let point = position(*entity).filter(|point| point.is_finite());
+                    if let Some(point) = point {
+                        positions.insert(*entity, point);
+                    }
+                    StopSignature {
+                        entity: *entity,
+                        position: point.map(|point| (point.x.to_bits(), point.y.to_bits())),
+                    }
+                })
+                .collect();
+            LineSignature {
+                closed: route.closed,
+                stops,
+            }
+        })
+        .collect();
+    let signature = Signature {
+        unlocked: network.unlocked,
+        lines,
+    };
+    // Building corridor geometry is expensive; publish it only after releasing
+    // the memo's lock. Cloned preview networks share this bounded cache.
+    let cached = Arc::new(MemoEntry {
+        signature,
+        layout: build(network, &positions),
+    });
+    let mut cache = network
+        .track_cache
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    cache.entries.push_back(Arc::clone(&cached));
+    while cache.entries.len() > LAYOUT_CACHE_CAPACITY {
+        cache.entries.pop_front();
+    }
+    cached
+}
+struct Edge {
+    line: usize,
+    from: Entity,
+    to: Entity,
+    control: [Vec2; 3],
+    base: TrackPath,
+}
+impl Edge {
+    fn same_connection(&self, other: &Self) -> bool {
+        key(0, self.from, self.to) == key(0, other.from, other.to)
+    }
+}
+fn straight_overlap(a: &[Vec2], b: &[Vec2]) -> bool {
+    let ab = a[1] - a[0];
+    let cd = b[1] - b[0];
+    if ab.length() < 0.001 || cd.length() < 0.001 {
+        return false;
+    }
+    let direction = ab.normalize();
+    if direction.perp_dot(cd.normalize()).abs() > 0.001
+        || direction.perp_dot(b[0] - a[0]).abs() > 1.5
+    {
+        return false;
+    }
+    let x = (b[0] - a[0]).dot(direction);
+    let y = (b[1] - a[0]).dot(direction);
+    (ab.length().min(x.max(y)) - 0.0_f32.max(x.min(y))) >= 24.
+}
+fn potential(a: &Edge, b: &Edge) -> bool {
+    a.same_connection(b)
+        || a.control
+            .windows(2)
+            .any(|x| b.control.windows(2).any(|y| straight_overlap(x, y)))
+        || (a.control[1].distance(b.control[1]) < 1.5
+            && (a.control[1] - a.control[0])
+                .normalize_or_zero()
+                .dot((b.control[1] - b.control[0]).normalize_or_zero())
+                .abs()
+                > 0.999
+            && (a.control[2] - a.control[1])
+                .normalize_or_zero()
+                .dot((b.control[2] - b.control[1]).normalize_or_zero())
+                .abs()
+                > 0.999)
+}
+fn overlap_ranges(a: &TrackPath, b: &TrackPath) -> Vec<(f32, f32)> {
+    let mut ranges = Vec::new();
+    let mut start = None;
+    let mut previous = 0.;
+    for distance in a.sample_distances(6.) {
+        let (other, error) = b.project(a.sample(distance).0);
+        let matches = error <= 1.5 && a.tangent(distance).dot(b.tangent(other)).abs() >= 0.985;
+        if matches {
+            if start.is_none() {
+                start = Some(distance);
+            }
+        } else if let Some(start) = start.take()
+            && previous - start >= 18.
+        {
+            ranges.push((start, previous));
+        }
+        previous = distance;
+    }
+    if let Some(start) = start
+        && previous - start >= 18.
+    {
+        ranges.push((start, previous));
+    }
+    ranges
+}
+struct Neighbour {
+    index: usize,
+    ranges: Vec<(f32, f32)>,
+}
+fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
+    let mut edges = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (line, route) in network.lines.iter().enumerate().take(network.unlocked) {
+        for (a_id, b_id) in route.connections() {
+            if !seen.insert(key(line, a_id, b_id)) {
+                continue;
+            }
+            let (Some(a), Some(b)) = (positions.get(&a_id), positions.get(&b_id)) else {
+                continue;
+            };
+            let reverse =
+                a.x.total_cmp(&b.x)
+                    .then(a.y.total_cmp(&b.y))
+                    .then(a_id.to_bits().cmp(&b_id.to_bits()))
+                    .is_gt();
+            let (from, to, start, end) = if reverse {
+                (b_id, a_id, *b, *a)
+            } else {
+                (a_id, b_id, *a, *b)
+            };
+            edges.push(Edge {
+                line,
+                from,
+                to,
+                control: route_points(start, end),
+                base: TrackPath::between(start, end),
+            });
+        }
+    }
+    let mut candidates = vec![Vec::new(); edges.len()];
+    for a in 0..edges.len() {
+        for b in a + 1..edges.len() {
+            if edges[a].line != edges[b].line && potential(&edges[a], &edges[b]) {
+                candidates[a].push(b);
+                candidates[b].push(a);
+            }
+        }
+    }
+    for (index, neighbours) in candidates.iter().enumerate() {
+        let lines = neighbours
+            .iter()
+            .map(|other| edges[*other].line)
+            .chain([edges[index].line])
+            .collect::<BTreeSet<_>>();
+        edges[index].base = TrackPath::rounded(
+            edges[index].control[0],
+            edges[index].control[2],
+            16. + (lines.len() - 1) as f32 * 0.5 * LANE_SPACING,
+        );
+    }
+    let mut neighbours = (0..edges.len())
+        .map(|_| Vec::new())
+        .collect::<Vec<Vec<Neighbour>>>();
+    for a in 0..edges.len() {
+        for &b in candidates[a].iter().filter(|b| **b > a) {
+            let ab = overlap_ranges(&edges[a].base, &edges[b].base);
+            let ba = overlap_ranges(&edges[b].base, &edges[a].base);
+            if !ab.is_empty() && !ba.is_empty() {
+                neighbours[a].push(Neighbour {
+                    index: b,
+                    ranges: ab,
+                });
+                neighbours[b].push(Neighbour {
+                    index: a,
+                    ranges: ba,
+                });
+            }
+        }
+    }
+    let mut layout = Layout::default();
+    for (index, edge) in edges.iter().enumerate() {
+        let path = if neighbours[index].is_empty() {
+            TrackPath::between(edge.control[0], edge.control[2])
+        } else if neighbours[index]
+            .iter()
+            .all(|other| edge.same_connection(&edges[other.index]))
+        {
+            let peers = neighbours[index]
+                .iter()
+                .map(|other| edges[other.index].line)
+                .chain([edge.line])
+                .collect::<BTreeSet<_>>();
+            let rank = peers.iter().position(|line| *line == edge.line).unwrap();
+            edge.base
+                .parallel((rank as f32 - (peers.len() - 1) as f32 * 0.5) * LANE_SPACING)
+        } else {
+            partial_path(index, &edges, &neighbours[index])
+        };
+        // Sum in reverse order to preserve the exact length produced by
+        // TrackPath::reversed, including floating point accumulation order.
+        let reverse_length = path
+            .points()
+            .windows(2)
+            .rev()
+            .fold(0., |length, pair| length + pair[1].distance(pair[0]));
+        layout.paths.insert(
+            key(edge.line, edge.from, edge.to),
+            CachedPath {
+                origin: edge.from,
+                path,
+                reverse_length,
+            },
+        );
+    }
+    layout
+}
+fn partial_path(index: usize, edges: &[Edge], neighbours: &[Neighbour]) -> TrackPath {
+    let edge = &edges[index];
+    let samples = edge.base.sample_distances(6.);
+    let offsets = samples
+        .iter()
+        .map(|distance| {
+            let point = edge.base.sample(*distance).0;
+            let mut peers = BTreeMap::from([(edge.line, (index, *distance, 0.))]);
+            for neighbour in neighbours {
+                if !neighbour
+                    .ranges
+                    .iter()
+                    .any(|(a, b)| *distance >= *a - 0.001 && *distance <= *b + 0.001)
+                {
+                    continue;
+                }
+                let other = &edges[neighbour.index];
+                let (arc, error) = other.base.project(point);
+                let entry = peers
+                    .entry(other.line)
+                    .or_insert((neighbour.index, arc, error));
+                if error < entry.2 {
+                    *entry = (neighbour.index, arc, error);
+                }
+            }
+            let rank = peers.keys().position(|line| *line == edge.line).unwrap();
+            let (_, (reference, arc, _)) = peers.first_key_value().unwrap();
+            edges[*reference].base.tangent(*arc).perp()
+                * ((rank as f32 - (peers.len() - 1) as f32 * 0.5) * LANE_SPACING)
+        })
+        .collect::<Vec<_>>();
+    let fan = 48.0_f32.min(edge.base.length() * 0.4);
+    TrackPath::from_points(
+        samples
+            .iter()
+            .map(|distance| {
+                let mut total = Vec2::ZERO;
+                let mut weight = 0.;
+                for (other, offset) in samples.iter().zip(&offsets) {
+                    let w = (1. - (other - distance).abs() / 24.).max(0.);
+                    total += *offset * w;
+                    weight += w;
+                }
+                let t = (distance.min(edge.base.length() - distance) / fan).clamp(0., 1.);
+                edge.base.sample(*distance).0 + total / weight.max(0.001) * (t * t * (3. - 2. * t))
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests;

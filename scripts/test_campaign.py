@@ -23,7 +23,7 @@ def main():
     parser.add_argument("--artifacts", type=Path)
     parser.add_argument("--skip-checks", action="store_true", help="Run campaigns with previously verified sources")
     parser.add_argument("--bounded-builds", action="store_true",
-                        help="Discard this package's build artifacts between scenario groups; keep dependencies")
+                        help="Discard desktop build artifacts before and after the campaign; keep dependencies")
     parser.add_argument("--completed-simulations", type=Path,
                         help="Reuse successful simulations with identical source hashes and duration")
     args = parser.parse_args()
@@ -81,11 +81,12 @@ def main():
     if not args.skip_checks:
         run("format", ["cargo", "fmt", "--check"])
         run("architecture", ["python3", "scripts/check_architecture.py"])
+        run("python-agent", [str(PROJECT / ".venv/bin/python"), "-m", "pytest", "-q"])
         run("python", ["python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"])
-        run("clippy", ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"])
+        run("clippy", ["cargo", "clippy", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings"])
         # An unqualified cargo test also links every graphical example. Clippy
         # checks all targets; only actual tests and selected scenarios need binaries.
-        run("rust-tests", ["cargo", "test", "--locked", "--tests", "--", "--test-threads=2"])
+        run("rust-tests", ["cargo", "test", "--workspace", "--exclude", "minimetro-native", "--locked", "--tests", "--", "--test-threads=2"])
         run("rust-docs", ["cargo", "test", "--locked", "--doc"])
     graphical = cases(args.profile)
     def run_simulations():
@@ -102,31 +103,22 @@ def main():
                 (root / f"{seed}.json").write_text(json.dumps(entry, indent=2) + "\n")
                 print(f"Verified completed simulation-{seed}: identical sources and {steps} updates", flush=True)
                 continue
-            run(f"simulation-{seed}", ["cargo", "run", "--locked", "--example", "simulation_campaign", "--",
+            run(f"simulation-{seed}", ["cargo", "run", "--locked", "--example", "runner", "--", "simulation_campaign",
                 "--seed", str(seed), "--steps", steps, "--artifacts", str(root / f"simulation-{seed}")], timeout=5400)
             entry = {**results[-1], "seed": seed, "steps": int(steps)}
             (root / f"{seed}.json").write_text(json.dumps(entry, indent=2) + "\n")
 
+    clean_app("before-campaign")
+    run("build-runner", ["cargo", "build", "--locked", "--example", "runner"])
     if not args.completed_simulations:
-        clean_app("before-simulation")
-        run("build-simulation", ["cargo", "build", "--locked", "--example", "simulation_campaign"])
         run_simulations()
-    clean_app("before-graphics")
-    # Keep all variants of an example together (including write/read pairs),
-    # so a full nightly run needs only one graphical executable at a time.
-    groups = {}
+    # One executable contains every scenario; ordered write/read pairs stay adjacent.
     for case in graphical:
-        groups.setdefault(case.example, []).append(case)
-    for example, group in groups.items():
-        run(f"build-{example}", ["cargo", "build", "--locked", "--example", example])
-        for case in group:
-            command = ["python3", "scripts/graphics_smoke.py", "--no-build", "--timeout", "240",
-                       "--artifacts", str(root / (case.directory or case.name))]
-            if case.fail_exports:
-                command.append("--fail-exports")
-            run(case.name, [*command, case.example, "--", *case.arguments], timeout=270)
-        clean_app(example)
-    run("build-render", ["cargo", "build", "--locked", "--example", "render_campaign"])
+        command = ["python3", "scripts/graphics_smoke.py", "--no-build", "--timeout", "240",
+                   "--artifacts", str(root / (case.directory or case.name))]
+        if case.fail_exports:
+            command.append("--fail-exports")
+        run(case.name, [*command, case.example, "--", *case.arguments], timeout=270)
     timeout = 7200 if args.profile == "nightly" else 240
     run("render_campaign", ["python3", "scripts/graphics_smoke.py", "--no-build", "--timeout", str(timeout),
         "--artifacts", str(root / "render_campaign"), "render_campaign", "--",

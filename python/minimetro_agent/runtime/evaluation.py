@@ -1,0 +1,291 @@
+"""Evaluation and paired comparisons; test seeds never select training weights."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import random
+import statistics
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+from minimetro_agent.artifacts.store import RunStore, atomic_json, read_jsonl
+from minimetro_agent.contracts import plan
+from minimetro_agent.engine.native import NativeBatch, ParallelBatch, default_worker_count
+from minimetro_agent.policy.baselines import make_policy
+from minimetro_agent.runtime.collection import play_episode
+from minimetro_agent.runtime.planner import PlannerConfig, SampledPlanner, continuation_value_valid
+
+
+def evaluate(
+    *,
+    agent,
+    seeds,
+    checkpoint=None,
+    directory=None,
+    decision_ticks=60,
+    max_ticks=36000,
+    budget_ms=None,
+    use_value=True,
+    realtime=False,
+    deterministic=True,
+    lazy_inference=True,
+):
+    if realtime and budget_ms is None:
+        budget_ms = 200
+    from minimetro_agent.artifacts.checkpoints import checkpoint_bytes as read_checkpoint
+
+    seeds = list(seeds)
+    if (
+        not seeds
+        or len(seeds) != len(set(seeds))
+        or any(type(seed) is not int or not 0 <= seed < 2**64 for seed in seeds)
+    ):
+        raise ValueError("evaluation requires distinct unsigned 64-bit seeds")
+    checkpoint_bytes = read_checkpoint(checkpoint) if checkpoint else None
+    policy = None
+    value_calibration = {"validated": False}
+    if checkpoint and agent in {"policy", "planner"}:
+        from minimetro_agent.policy.loading import load_policy
+
+        policy, payload = load_policy(io.BytesIO(checkpoint_bytes))
+        value_calibration = payload.get("value_calibration", value_calibration)
+    else:
+        policy = make_policy(agent, checkpoint=checkpoint)
+    if (
+        hasattr(policy, "model")
+        and hasattr(policy.model, "lazy_inference")
+        and getattr(policy.model.config, "actor_distribution", "hierarchical") == "hierarchical"
+    ):
+        policy.model.lazy_inference = lazy_inference
+    effective_lazy = bool(getattr(getattr(policy, "model", None), "lazy_inference", lazy_inference))
+    planner_config = PlannerConfig(
+        decision_ticks=decision_ticks,
+        use_value=use_value and continuation_value_valid(value_calibration),
+    )
+    if agent == "planner":
+        policy = SampledPlanner(policy, config=planner_config, budget_ms=budget_ms)
+    config = {
+        "agent": agent,
+        "seeds": list(seeds),
+        "checkpoint": str(Path(checkpoint).resolve()) if checkpoint else None,
+        "decision_ticks": decision_ticks,
+        "max_ticks": max_ticks,
+        "budget_ms": budget_ms,
+        "planner": asdict(planner_config) if agent == "planner" else None,
+        "value_calibration": value_calibration,
+        "deterministic": deterministic,
+        "lazy_inference": effective_lazy,
+        "evaluation_mode": "realtime" if realtime else "headless_fixed_ticks",
+    }
+    if checkpoint:
+        config["checkpoint_sha256"] = hashlib.sha256(checkpoint_bytes).hexdigest()
+    store = RunStore(directory, kind="evaluate", config=config)
+    if checkpoint:
+        (store.path / "model.pt").write_bytes(checkpoint_bytes)
+    results = []
+    episode_runner = play_episode
+    extra = {}
+    if realtime:
+        from minimetro_agent.runtime.realtime import play_realtime_episode
+
+        episode_runner = play_realtime_episode
+        extra["budget_ms"] = budget_ms if budget_ms is not None else 200
+    try:
+        for episode, seed in enumerate(seeds):
+            inner = getattr(policy, "policy", policy)
+            if hasattr(inner, "reseed"):
+                inner.reseed(seed ^ 0x5A17)
+            metrics, _ = episode_runner(
+                policy,
+                seed=seed,
+                decision_ticks=decision_ticks,
+                max_ticks=max_ticks,
+                store=store,
+                episode=episode,
+                deterministic=deterministic,
+                **extra,
+            )
+            results.append(metrics)
+            print(
+                f"seed={seed} score={metrics['score']:g} terminal={metrics['terminal']} "
+                f"p95_ms={metrics['decision_ms_p95']:.1f}",
+                flush=True,
+            )
+        summary = {
+            "episodes": len(results),
+            "mean_score": statistics.fmean(value["score"] for value in results),
+            "median_score": statistics.median(value["score"] for value in results),
+            "truncated_episodes": sum(value["truncated"] for value in results),
+            "total_planning_ticks": sum(value["planning_ticks"] for value in results),
+        }
+        atomic_json(store.path / "summary.json", summary)
+        store.finish(summary=summary)
+    except KeyboardInterrupt:
+        store.finish("interrupted", completed_episodes=len(results))
+        raise
+    except Exception as error:
+        store.finish("failed", error=str(error), completed_episodes=len(results))
+        raise
+    finally:
+        if hasattr(policy, "close"):
+            policy.close()
+    return store.path
+
+
+def paired_comparison(
+    first,
+    second,
+    *,
+    bootstrap_samples=2000,
+    seed=0,
+    objective="score_until_terminal",
+    horizon_ticks=None,
+):
+    """Compare terminal scores by default, or explicitly compare score@H.
+
+    A fixed-horizon claim requires an explicit common H and evidence that
+    every paired game either reached H or terminated naturally before H.
+    """
+    if objective not in {"score_until_terminal", "score_at_horizon"}:
+        raise ValueError("unknown comparison objective")
+    if objective == "score_at_horizon" and (type(horizon_ticks) is not int or horizon_ticks < 1):
+        raise ValueError("score_at_horizon requires a positive integer horizon_ticks")
+
+    # The unit of resampling is the scenario/seed, not decisions within a game.
+    def unique(rows):
+        result = {}
+        for row in rows:
+            if row["seed"] in result:
+                raise ValueError(f"duplicate evaluation seed: {row['seed']}")
+            result[row["seed"]] = row
+        return result
+
+    if type(bootstrap_samples) is not int or bootstrap_samples < 1:
+        raise ValueError("bootstrap_samples must be a positive integer")
+    a, b = unique(first), unique(second)
+    seeds = sorted(a.keys() & b.keys())
+    differences = [float(b[key]["score"]) - float(a[key]["score"]) for key in seeds]
+    if not differences:
+        return {"conclusion": "inconclusive", "reason": "no_shared_seeds", "paired_seeds": 0}
+    rng = random.Random(seed)
+    samples = sorted(
+        statistics.fmean(rng.choices(differences, k=len(differences)))
+        for _ in range(bootstrap_samples)
+    )
+    lower = samples[int(0.025 * (len(samples) - 1))]
+    upper = samples[int(0.975 * (len(samples) - 1))]
+    truncated = any(a[key].get("truncated") or b[key].get("truncated") for key in seeds)
+
+    def reached_horizon(row):
+        ticks = row.get("ticks")
+        return (
+            type(ticks) is int
+            and 0 <= ticks <= horizon_ticks
+            and (ticks == horizon_ticks or row.get("terminal") is True)
+        )
+
+    horizon_complete = objective == "score_at_horizon" and all(
+        reached_horizon(row) for key in seeds for row in (a[key], b[key])
+    )
+    conclusion = "inconclusive"
+    reason = "interval_includes_zero"
+    if len(seeds) < 10:
+        reason = "fewer_than_10_paired_seeds"
+    elif objective == "score_at_horizon" and not horizon_complete:
+        reason = "incomplete_or_unknown_fixed_horizon"
+    elif objective == "score_until_terminal" and truncated:
+        reason = "censored_episodes_compare_only_the_recorded_horizon"
+    elif lower > 0:
+        conclusion, reason = "improved", "positive_paired_bootstrap_interval"
+    elif upper < 0:
+        conclusion, reason = "regressed", "negative_paired_bootstrap_interval"
+    return {
+        "conclusion": conclusion,
+        "reason": reason,
+        "paired_seeds": len(seeds),
+        "mean_score_difference": statistics.fmean(differences),
+        "ci95": [lower, upper],
+        "bootstrap_samples": bootstrap_samples,
+        "seeds": seeds,
+        "differences": differences,
+        "truncated": truncated,
+        "objective": objective,
+        "horizon_ticks": horizon_ticks if objective == "score_at_horizon" else None,
+        "horizon_complete": horizon_complete,
+        "scope": "one_trained_checkpoint_not_training_seed_robustness",
+    }
+
+
+def compare_runs(first, second, *, output=None, objective="score_until_terminal"):
+    first, second = Path(first), Path(second)
+    a_manifest = json.loads((first / "manifest.json").read_text())
+    b_manifest = json.loads((second / "manifest.json").read_text())
+    a_config, b_config = a_manifest["config"], b_manifest["config"]
+    compatibility = []
+    for key in ("decision_ticks", "max_ticks", "budget_ms", "evaluation_mode", "deterministic"):
+        if a_config.get(key) != b_config.get(key):
+            compatibility.append(f"different_{key}")
+    for key in ("source_sha256", "native_sha256", "native_api_schema"):
+        if a_manifest["environment"].get(key) != b_manifest["environment"].get(key):
+            compatibility.append(
+                "different_source_revision" if key == "source_sha256" else f"different_{key}"
+            )
+    a_planner, b_planner = a_config.get("planner"), b_config.get("planner")
+    if a_planner and b_planner:
+        for key in ("candidates", "max_edits", "horizon_ticks", "particles", "chunk_ticks"):
+            if a_planner.get(key) != b_planner.get(key):
+                compatibility.append(f"different_planner_{key}")
+    report = paired_comparison(
+        read_jsonl(first / "metrics.jsonl"),
+        read_jsonl(second / "metrics.jsonl"),
+        objective=objective,
+        horizon_ticks=a_config.get("max_ticks") if objective == "score_at_horizon" else None,
+    )
+    report.update(
+        first=str(first.resolve()), second=str(second.resolve()), compatibility_issues=compatibility
+    )
+    if compatibility:
+        report.update(conclusion="inconclusive", reason="incompatible_experiment_settings")
+    if output:
+        atomic_json(output, report)
+    return report
+
+
+def benchmark(*, ticks=1200, environments=2, seed=42, workers=None):
+    started = time.perf_counter()
+    workers = default_worker_count() if workers is None else workers
+    with ParallelBatch([seed + index for index in range(environments)], workers=workers) as batch:
+        construction = time.perf_counter() - started
+        observations = batch.observe()
+        initial = [int(value.get("tick", 0)) for value in observations]
+        started = time.perf_counter()
+        result = batch.step([plan()] * environments, ticks)
+        duration = time.perf_counter() - started
+        advanced = sum(
+            max(0, int(value.get("tick", 0)) - tick)
+            for value, tick in zip(result["observations"], initial)
+        )
+        started = time.perf_counter()
+        with NativeBatch.scenarios(
+            observations[0], list(range(1, 17)), workers=workers
+        ) as scenarios:
+            scenario_duration = time.perf_counter() - started
+            scenario_count = len(scenarios.observe())
+        return {
+            "schema_version": 1,
+            "environments": environments,
+            "workers": batch.workers,
+            "requested_ticks_per_environment": ticks,
+            "actual_ticks": advanced,
+            "construction_seconds": construction,
+            "step_seconds": duration,
+            "ticks_per_second": advanced / max(duration, 1e-9),
+            "scenario_count": scenario_count,
+            "scenario_construction_seconds": scenario_duration,
+            "simulation_seconds_per_wall_second": advanced
+            / (60 * environments * max(duration, 1e-9)),
+            "scope": "local_cpu_headless_batch_not_live_latency",
+        }

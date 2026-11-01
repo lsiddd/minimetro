@@ -1,0 +1,130 @@
+"""One configuration shared by the library, CLI and experiment runner."""
+
+import math
+from dataclasses import asdict, dataclass, field
+
+from minimetro_agent.engine.native import default_worker_count
+from minimetro_agent.policy.config import ARCHITECTURE_VERSION
+
+EXECUTION_FIELDS = frozenset(
+    {
+        "threads",
+        "workers",
+        "simulation_workers",
+        "catalog_workers",
+        "compile_model",
+        "lazy_inference",
+        "selected_group_likelihood",
+        "episodes",
+        "forever",
+        "checkpoint_retention",
+        "episode_retention",
+        "validation_every",
+    }
+)
+
+
+@dataclass(frozen=True)
+class TrainConfig:
+    episodes: int = 50
+    forever: bool = False
+    training_tick_budget: int | None = None
+    seed: int = 42
+    decision_ticks: int = 60
+    max_ticks: int = 36000
+    learning_rate: float = 0.0003
+    width: int = 64
+    graph_layers: int = 2
+    threads: int = 1
+    compile_model: bool = False
+    lazy_inference: bool = True
+    selected_group_likelihood: bool = True
+    workers: int = field(default_factory=lambda: 4 * default_worker_count())
+    simulation_workers: int = field(default_factory=default_worker_count)
+    catalog_workers: int = 1
+    validation_every: int = 128
+    validation_episodes: int = 8
+    validation_mode: str = "deterministic"
+    checkpoint_retention: int = 5
+    episode_retention: int = 100
+    ppo_epochs: int = 4
+    sequence_length: int = 32
+    minibatch_size: int = 128
+    burn_in: int = 8
+    gamma: float = 1.0
+    gae_lambda: float = 0.97
+    clip_ratio: float = 0.2
+    target_kl: float = 0.02
+    value_coefficient: float = 0.5
+    entropy_coefficient: float = 0.005
+    initial_checkpoint: str | None = None
+
+    def __post_init__(self):
+        positive = (
+            "episodes",
+            "decision_ticks",
+            "max_ticks",
+            "width",
+            "threads",
+            "workers",
+            "simulation_workers",
+            "catalog_workers",
+            "validation_episodes",
+            "checkpoint_retention",
+            "episode_retention",
+            "ppo_epochs",
+            "sequence_length",
+            "minibatch_size",
+        )
+        nonnegative = ("seed", "graph_layers", "burn_in", "validation_every")
+        for key in positive + nonnegative:
+            value = getattr(self, key)
+            if type(value) is not int or value < (1 if key in positive else 0):
+                raise ValueError(f"{key} has an invalid integer value")
+        if self.seed >= 2**64 or self.workers > 256:
+            raise ValueError("seed must fit u64 and workers must not exceed 256")
+        if self.training_tick_budget is not None:
+            if type(self.training_tick_budget) is not int or self.training_tick_budget < 1:
+                raise ValueError("training_tick_budget must be positive")
+            if self.forever:
+                raise ValueError("choose forever or a training_tick_budget")
+        for key in (
+            "learning_rate",
+            "gamma",
+            "gae_lambda",
+            "clip_ratio",
+            "target_kl",
+            "value_coefficient",
+            "entropy_coefficient",
+        ):
+            if not math.isfinite(getattr(self, key)):
+                raise ValueError(f"{key} must be finite")
+        if (
+            self.learning_rate <= 0
+            or self.gamma != 1
+            or not 0 <= self.gae_lambda <= 1
+            or not 0 < self.clip_ratio < 1
+            or self.target_kl <= 0
+            or min(self.value_coefficient, self.entropy_coefficient) < 0
+        ):
+            raise ValueError("invalid raw-score PPO coefficients (gamma must equal 1)")
+        if self.validation_mode not in {"stochastic", "deterministic", "both"}:
+            raise ValueError("invalid validation_mode")
+
+    @property
+    def resolved_architecture_version(self):
+        return ARCHITECTURE_VERSION
+
+    def resume_changes(self, previous):
+        changes = {}
+        for key, value in asdict(self).items():
+            before = previous[key]
+            if value == before:
+                continue
+            if key in {"max_ticks", "training_tick_budget"}:
+                if before is not None and value is not None and value < before:
+                    raise ValueError(f"{key} cannot be reduced on resume")
+            elif key not in EXECUTION_FIELDS:
+                raise ValueError(f"resume config differs at {key}; start a new run")
+            changes[key] = {"before": before, "after": value}
+        return changes

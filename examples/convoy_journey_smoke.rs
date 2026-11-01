@@ -1,9 +1,6 @@
 //! Passenger forecasts account for an actual four-carriage consist blocking departure.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -31,7 +28,7 @@ struct Scenario {
     frozen: (f64, f32),
     captures: usize,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
@@ -150,8 +147,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             let past = path(world, 0, ids[0], ids[1]);
             let mut trail = TrainTrail::default();
             for step in 0..=40 {
-                let (p, a) = past.sample(past.length * step as f32 / 40.);
-                trail.record(if step == 0 { 0. } else { past.length / 40. }, p, a);
+                let (p, a) = past.sample(past.length() * step as f32 / 40.);
+                trail.record(if step == 0 { 0. } else { past.length() / 40. }, p, a);
             }
             let next = path(world, 0, ids[1], ids[2]);
             let (p, a) = next.sample(0.);

@@ -1,9 +1,6 @@
 //! Choose reverse circulation with Shift during a real stock drag onto a loop.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
@@ -24,7 +21,7 @@ struct Scenario {
     first: Option<Entity>,
     rail: Vec2,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
@@ -95,7 +92,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 |entity| world.get::<Station>(entity).map(|station| station.position),
             )
             .unwrap();
-            world.resource_mut::<Scenario>().rail = path.sample(path.length * 0.5).0;
+            world.resource_mut::<Scenario>().rail = path.sample(path.length() * 0.5).0;
         }
         "apply fixture change" => {
             let entity = world

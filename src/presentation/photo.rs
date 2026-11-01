@@ -3,11 +3,14 @@ use crate::{
     application::session::{MediaRequest, SessionAction},
     game::state::GameState,
 };
+use bevy::tasks::{IoTaskPool, Task, futures::check_ready};
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use std::path::PathBuf;
+#[derive(Resource, Default)]
+struct PhotoExport(Option<(u64, Task<Result<PathBuf, String>>)>);
 #[derive(Resource)]
 pub struct Photo {
     pub notice: Option<String>,
@@ -46,6 +49,8 @@ impl Plugin for PhotoPlugin {
         app.init_resource::<Photo>()
             .add_observer(notify)
             .init_resource::<PhotoRequests>()
+            .init_resource::<PhotoExport>()
+            .add_systems(Update, poll_export)
             .add_systems(
                 Update,
                 update
@@ -78,6 +83,7 @@ fn update(world: &mut World) {
         }
     }
     if requests
+        && world.resource::<PhotoExport>().0.is_none()
         && matches!(
             requested_state,
             GameState::Playing | GameState::Paused | GameState::GameOver
@@ -143,15 +149,36 @@ fn update(world: &mut World) {
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>,
               state: Res<State<GameState>>,
-              mut photo: ResMut<Photo>,
-              mut next: ResMut<NextState<GameState>>| {
+              photo: Res<Photo>,
+              mut export: ResMut<PhotoExport>| {
             if *state.get() != GameState::Photo || photo.generation != generation {
                 return;
             }
-            let result = crate::platform::exports::save_png(event.image.clone(), &destination);
-            complete(&mut photo, &mut next, result);
+            let image = event.image.clone();
+            let destination = destination.clone();
+            export.0 = Some((
+                generation,
+                IoTaskPool::get()
+                    .spawn(async move { crate::platform::exports::save_png(image, &destination) }),
+            ));
         },
     );
+}
+fn poll_export(
+    mut export: ResMut<PhotoExport>,
+    mut photo: ResMut<Photo>,
+    mut next: ResMut<NextState<GameState>>,
+) {
+    let Some((generation, task)) = export.0.as_mut() else {
+        return;
+    };
+    let Some(result) = check_ready(task) else {
+        return;
+    };
+    if *generation == photo.generation {
+        complete(&mut photo, &mut next, result);
+    }
+    export.0 = None;
 }
 #[derive(Resource, Default)]
 pub struct PhotoRequests(bevy::ecs::message::MessageCursor<MediaRequest>);
@@ -173,6 +200,8 @@ fn complete(photo: &mut Photo, next: &mut NextState<GameState>, result: Result<P
         Err(error) => format!("Falha ao salvar foto: {error}"),
     });
     photo.notice_time = 6.;
+    // A timed-out write may finish later; it must not restore an old state.
+    photo.generation += 1;
     next.set(photo.return_to);
 }
 

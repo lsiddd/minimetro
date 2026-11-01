@@ -1,9 +1,6 @@
 //! Express/local/partial lane sharing with different station IDs, running trains and edits.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -11,11 +8,12 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
+use mini_metro::presentation::palette::LINE_COLORS;
 use mini_metro::{
     application::{session::SessionAction, settings::AudioSettings},
     game::{
         fleet::Fleet,
-        network::{LINE_COLORS, Network},
+        network::Network,
         passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
         simulation::{RailLeg, Train, TrainArrived},
         state::{GameState, SessionStatus},
@@ -37,7 +35,7 @@ struct Scenario {
     captures: usize,
     old_local: Option<Vec<Vec2>>,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
@@ -338,8 +336,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .unwrap()
                 .1
                 .path
-                .points
-                .clone();
+                .points()
+                .to_vec();
             world.resource_mut::<Scenario>().old_local = Some(old);
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
@@ -376,7 +374,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_equal!(flow, old.from, ids[1]);
             await_equal!(
                 flow,
-                old.path.points,
+                old.path.points(),
                 *world.resource::<Scenario>().old_local.as_ref().unwrap()
             );
         }

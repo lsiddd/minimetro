@@ -8,8 +8,8 @@ use mini_metro::game::{
     state::{GameClock, GameState, GameStatePlugin},
     stations::{Shape, Station},
 };
-fn main() {
-    let count = std::env::args()
+pub fn scenario_main() {
+    let count = crate::case_args()
         .nth(1)
         .map(|arg| {
             arg.parse::<usize>()

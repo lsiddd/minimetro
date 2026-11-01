@@ -7,9 +7,9 @@ import time
 import pytest
 
 from minimetro_agent.contracts import plan
-from minimetro_agent.model import ObjectPolicyValue, model_payload
-from minimetro_agent.native import NativeBatch, native_module
-from minimetro_agent.service import receive_frame, send_frame
+from minimetro_agent.policy.loading import PlanPolicyValue, model_payload
+from minimetro_agent.engine.native import NativeBatch, native_module
+from minimetro_agent.runtime.service import receive_frame, send_frame
 
 
 def test_socket_policy_is_public_only_and_its_plan_runs_in_rust(tmp_path):
@@ -21,7 +21,7 @@ def test_socket_policy_is_public_only_and_its_plan_runs_in_rust(tmp_path):
         pytest.skip(str(error))
     torch.manual_seed(4)
     checkpoint = tmp_path / "initial.pt"
-    torch.save({"schema_version": 1, **model_payload(ObjectPolicyValue())}, checkpoint)
+    torch.save({"schema_version": 2, **model_payload(PlanPolicyValue())}, checkpoint)
     path = tmp_path / "agent.sock"
     process = subprocess.Popen([sys.executable, "-m", "minimetro_agent", "serve", "--agent", "policy",
                                 "--checkpoint", str(checkpoint), "--socket", str(path)],

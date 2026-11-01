@@ -1,9 +1,6 @@
 //! Native train queue with coupled cars, station dwell, curves and real passengers.
-#[path = "support/artifacts.rs"]
-mod artifacts;
-#[macro_use]
-#[path = "support/scenario.rs"]
-mod scenario;
+use crate::artifacts;
+use crate::scenario;
 use bevy::{
     app::AppExit,
     input::InputSystems,
@@ -34,7 +31,7 @@ struct Scenario {
     captures: usize,
     paused_clock: f64,
 }
-fn main() {
+pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Playing)
