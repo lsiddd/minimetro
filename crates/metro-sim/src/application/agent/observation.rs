@@ -246,12 +246,15 @@ fn quantize(value: f32, unit: f32) -> f32 {
 }
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct PublicViewport {
+    /// Queue layout follows the logical window, independently of world-space clipping.
+    pub mobile: bool,
     pub width: f32,
     pub height: f32,
 }
 impl Default for PublicViewport {
     fn default() -> Self {
         Self {
+            mobile: false,
             width: 1280.,
             height: 800.,
         }
@@ -287,6 +290,7 @@ pub(super) fn observe_world_cached(
         .unwrap_or_else(|| {
             let size = crate::game::expansion::projection_size(Vec2::new(1280., 800.), map);
             PublicViewport {
+                mobile: false,
                 width: size.x,
                 height: size.y,
             }
@@ -307,59 +311,38 @@ pub(super) fn observe_world_cached(
         )>()
         .iter(world)
         .filter(|(_, station, _, _, _)| in_view(station.position, scale, viewport))
-        .map(
-            |(id, station, queue, pressure, interchange)| PublicStation {
+        .map(|(id, station, queue, pressure, interchange)| {
+            let visible = queue
+                .passengers
+                .iter()
+                .take(queue_visible_limit(
+                    queue.capacity,
+                    map.rules().station_capacity,
+                    viewport.mobile,
+                ))
+                .enumerate()
+                .filter_map(|(index, p)| {
+                    let point = station.position
+                        + queue_glyph_position_for(
+                            index,
+                            interchange,
+                            queue.capacity,
+                            viewport.mobile,
+                        );
+                    in_view(point, scale, viewport).then_some(p.destination)
+                })
+                .collect::<Vec<_>>();
+            PublicStation {
                 id: id.0,
                 x: quantize(station.position.x, scale),
                 y: quantize(station.position.y, scale),
                 shape: station.shape,
-                queue_visible_count: queue
-                    .passengers
-                    .iter()
-                    .take(queue_visible_limit(
-                        queue.capacity,
-                        map.rules().station_capacity,
-                        viewport.width < 720.,
-                    ))
-                    .enumerate()
-                    .filter(|(index, _)| {
-                        in_view(
-                            station.position
-                                + queue_glyph_position_for(
-                                    *index,
-                                    interchange,
-                                    queue.capacity,
-                                    viewport.width < 720.,
-                                ),
-                            scale,
-                            viewport,
-                        )
-                    })
-                    .count(),
-                queue: queue
-                    .passengers
-                    .iter()
-                    .take(queue_visible_limit(
-                        queue.capacity,
-                        map.rules().station_capacity,
-                        viewport.width < 720.,
-                    ))
-                    .enumerate()
-                    .filter_map(|(index, p)| {
-                        let point = station.position
-                            + queue_glyph_position_for(
-                                index,
-                                interchange,
-                                queue.capacity,
-                                viewport.width < 720.,
-                            );
-                        in_view(point, scale, viewport).then_some(p.destination)
-                    })
-                    .collect(),
+                queue_visible_count: visible.len(),
+                queue: visible,
                 pressure: quantize(pressure.fraction(), 1. / 64.).clamp(0., 1.),
                 interchange,
-            },
-        )
+            }
+        })
         .collect::<Vec<_>>();
     stations.sort_by_key(|s| s.id);
     let known = world

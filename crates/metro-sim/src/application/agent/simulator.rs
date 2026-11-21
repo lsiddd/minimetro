@@ -419,6 +419,7 @@ mod tests {
             original
         );
         world.insert_resource(PublicViewport {
+            mobile: true,
             width: 100.,
             height: 100.,
         });
