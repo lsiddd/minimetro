@@ -1,6 +1,6 @@
 //! Keyboard adapter for the same commands used by on-screen controls.
 use crate::{
-    application::session::{SessionAction, SessionActionsSet},
+    application::session::{MenuScreen, SessionAction, SessionActionsSet},
     game::{
         progression::WeeklyProgress,
         state::{GameResult, GameState, SessionStatus},
@@ -57,7 +57,6 @@ fn keyboard_actions(
         && keys.just_pressed(KeyCode::Escape)
         && let Some(flow) = flow
     {
-        use crate::application::session::MenuScreen;
         actions.write(match flow.screen {
             MenuScreen::Options => SessionAction::CloseOptions,
             MenuScreen::Modes => SessionAction::ShowCities,
@@ -170,6 +169,13 @@ fn keyboard_actions(
         Some(SessionAction::RecallTrain)
     } else if keys.just_pressed(KeyCode::Enter) {
         Some(match state.get() {
+            GameState::Menu
+                if flow
+                    .as_ref()
+                    .is_some_and(|menu| menu.screen == MenuScreen::Daily) =>
+            {
+                SessionAction::StartDaily
+            }
             GameState::Menu if status.started && result.station.is_none() => SessionAction::Resume,
             GameState::Menu | GameState::GameOver => SessionAction::NewGame,
             GameState::Paused => SessionAction::Resume,

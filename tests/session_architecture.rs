@@ -342,3 +342,42 @@ fn rejected_media_requests_are_not_replayed_after_a_later_state_change() {
         );
     }
 }
+
+#[test]
+fn enter_on_the_daily_screen_starts_the_displayed_challenge() {
+    use mini_metro::application::session::daily::DailyChallenge;
+    use mini_metro::game::records::ScoreScope;
+    use mini_metro::presentation::keyboard::KeyboardActionsPlugin;
+
+    for has_session in [false, true] {
+        let mut app = fixture();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_plugins((InteractionPlugin, KeyboardActionsPlugin));
+        if has_session {
+            for action in [SessionAction::NewGame, SessionAction::Menu] {
+                app.world_mut().write_message(action);
+                run(&mut app, 2);
+            }
+        }
+        app.world_mut().write_message(SessionAction::ShowDaily);
+        run(&mut app, 2);
+        let date = app.world().resource::<DailyChallenge>().date;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Enter);
+        run(&mut app, 1);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        run(&mut app, 1);
+        assert_eq!(
+            *app.world().resource::<State<GameState>>().get(),
+            GameState::Playing
+        );
+        assert_eq!(app.world().resource::<ScoreScope>().daily, Some(date));
+        assert_eq!(
+            app.world().resource::<MapSelection>().active,
+            CityMap::London
+        );
+    }
+}
