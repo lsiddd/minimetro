@@ -264,6 +264,18 @@ impl Default for PublicViewport {
         }
     }
 }
+pub(super) fn canonical_view_size(map: CityMap) -> Vec2 {
+    crate::game::expansion::projection_size(Vec2::new(1280., 800.), map)
+}
+
+pub(super) fn view_scale(map: CityMap, mode: GameMode, elapsed: f64) -> f32 {
+    if mode == GameMode::Creative {
+        1.
+    } else {
+        crate::game::expansion::city_scale_for(elapsed, map)
+    }
+}
+
 fn in_view(point: Vec2, scale: f32, viewport: PublicViewport) -> bool {
     let screen = point / scale;
     screen.x.abs() <= viewport.width * 0.5 && screen.y.abs() <= viewport.height * 0.5
@@ -292,7 +304,7 @@ pub(super) fn observe_world_cached(
         .get_resource::<PublicViewport>()
         .copied()
         .unwrap_or_else(|| {
-            let size = crate::game::expansion::projection_size(Vec2::new(1280., 800.), map);
+            let size = canonical_view_size(map);
             PublicViewport {
                 mobile: false,
                 width: size.x,
@@ -300,11 +312,7 @@ pub(super) fn observe_world_cached(
             }
         });
     let state = *world.resource::<State<GameState>>().get();
-    let scale = if mode == GameMode::Creative {
-        1.
-    } else {
-        crate::game::expansion::city_scale_for(elapsed, map)
-    };
+    let scale = view_scale(map, mode, elapsed);
     let mut stations = world
         .query::<(
             &ObjectId,

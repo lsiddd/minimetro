@@ -92,7 +92,7 @@ pub(crate) fn find_position(
 ) -> Option<Vec2> {
     find_position_where(random, occupied, terrain, half_size, MIN_SPACING, |_| true)
 }
-pub(crate) fn find_position_where(
+pub fn find_position_where(
     random: &mut Random,
     occupied: &[Vec2],
     terrain: &Terrain,

@@ -382,6 +382,38 @@ mod tests {
         assert_eq!(simulator.advance_ticks(100).executed_ticks, 0);
     }
     #[test]
+    fn public_scenario_preserves_shared_offscreen_stops_and_loop_topology() {
+        use crate::application::agent::ScenarioFactory;
+        use crate::game::{commands::entity_for, network::Network, stations::Station};
+        let mut live = Simulator::with_map_mode(42, CityMap::Lagos, GameMode::Creative);
+        let ids: Vec<_> = live.observe().stations.iter().map(|s| s.id).collect();
+        let world = live.app.world_mut();
+        let stops: Vec<_> = ids
+            .iter()
+            .map(|id| entity_for(world, *id).unwrap())
+            .collect();
+        world.get_mut::<Station>(stops[1]).unwrap().position.x = -800.;
+        let mut network = world.resource_mut::<Network>();
+        network.lines[0].stops = stops.clone();
+        network.lines[0].closed = true;
+        network.lines[1].stops = stops[..2].to_vec();
+
+        let observed = live.observe();
+        assert!(!observed.stations.iter().any(|s| s.id == ids[1]));
+        let mut scenario = ScenarioFactory::from_public(&observed, 7).unwrap();
+        let projected = scenario.observe();
+        assert_eq!(projected.lines, observed.lines);
+        assert_eq!(projected.stations, observed.stations);
+        assert_eq!(projected.stock, observed.stock);
+        let network = scenario.app.world().resource::<Network>();
+        assert_eq!(network.lines[0].stops[1], network.lines[1].stops[1]);
+        let checkpoint = scenario.exact_checkpoint();
+        let next = scenario.advance_ticks(1).observation;
+        scenario.restore(&checkpoint);
+        assert_eq!(scenario.advance_ticks(1).observation, next);
+    }
+
+    #[test]
     fn endless_scenario_counts_only_deliveries_after_reconstruction() {
         use crate::application::agent::ScenarioFactory;
         use crate::game::modes::Efficiency;

@@ -17,7 +17,7 @@ pub mod motion;
 pub mod network;
 pub mod passengers;
 pub mod pathfinding;
-pub(crate) mod placement;
+pub mod placement;
 pub mod progression;
 pub mod random;
 pub mod records;

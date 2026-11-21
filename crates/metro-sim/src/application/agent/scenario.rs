@@ -3,7 +3,10 @@
 //! This bootstrap prior is deliberately not advertised as an exact conditional
 //! posterior. A belief filter can provide multiple public-history hypotheses;
 //! their worlds may be checkpointed internally, never copied from the real game.
-use super::{Simulator, observation::PublicObservation};
+use super::{
+    Simulator,
+    observation::{PublicObservation, canonical_view_size, view_scale},
+};
 use crate::game::{
     commands::{ObjectId, sync_object_ids},
     fleet::{Fleet, RollingStock, TrainTrail},
@@ -22,7 +25,9 @@ use crate::game::{
     terrain::{Terrain, TunnelBudget},
 };
 use bevy::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+const MAX_STATIONS: usize = 10_000;
 
 pub struct ScenarioFactory;
 impl ScenarioFactory {
@@ -83,6 +88,7 @@ impl ScenarioFactory {
             }
             ids.insert(station.id, entity.id());
         }
+        add_offscreen_stops(world, observation, &mut ids, &mut random)?;
         let mut network = Network::default();
         network.unlocked = observation.stock.unlocked_lines;
         for line in &observation.lines {
@@ -297,7 +303,12 @@ impl ScenarioFactory {
                 station: observation
                     .stations
                     .first()
-                    .and_then(|station| ids.get(&station.id).copied()),
+                    .and_then(|station| ids.get(&station.id).copied())
+                    .or_else(|| {
+                        ids.iter()
+                            .min_by_key(|(id, _)| **id)
+                            .map(|(_, entity)| *entity)
+                    }),
                 delivered: observation.score,
                 days: (f64::from(observation.elapsed_seconds) / crate::game::state::DAY_SECONDS)
                     as u32
@@ -308,13 +319,60 @@ impl ScenarioFactory {
         Ok(simulator)
     }
 }
+/// Routes expose stop IDs even where the sensor cannot see position, shape or queue.
+/// Use a seeded prior for those stations, keeping shared stops and loop edges intact.
+fn add_offscreen_stops(
+    world: &mut World,
+    obs: &PublicObservation,
+    ids: &mut HashMap<u64, Entity>,
+    random: &mut Random,
+) -> Result<(), String> {
+    let missing: BTreeSet<_> = obs
+        .lines
+        .iter()
+        .flat_map(|line| line.stops.iter().copied())
+        .filter(|id| !ids.contains_key(id))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    let scale = view_scale(obs.map, obs.mode, f64::from(obs.elapsed_seconds));
+    let mut occupied: Vec<_> = obs.stations.iter().map(|s| Vec2::new(s.x, s.y)).collect();
+    let half = occupied.iter().fold(
+        canonical_view_size(obs.map) * scale * 0.5,
+        |bounds, point| bounds.max(point.abs()),
+    );
+    let rules = obs.map.rules();
+    let padding = rules.station_spacing * (missing.len() as f32).sqrt().max(2.);
+    let bounds = half + Vec2::splat(padding);
+    for id in missing {
+        let position = crate::game::placement::find_position_where(
+            random,
+            &occupied,
+            world.resource::<Terrain>(),
+            bounds,
+            rules.station_spacing,
+            |point| point.abs().cmpgt(half).any(),
+        )
+        .ok_or("could not place offscreen scenario station")?;
+        let shape = [Shape::Circle, Shape::Triangle][random.index(2)];
+        let entity = world
+            .spawn((ObjectId(id), Station { shape, position }, rules.queue()))
+            .id();
+        ids.insert(id, entity);
+        occupied.push(position);
+    }
+    Ok(())
+}
+
 fn validate(obs: &PublicObservation) -> Result<(), String> {
     let fail = || Err("invalid public scenario observation".to_owned());
     if obs.schema_version != 2
         || !obs.elapsed_seconds.is_finite()
         || obs.elapsed_seconds < 0.
         || obs.elapsed_seconds > 1e8
-        || obs.stations.len() > 10_000
+        || obs.stations.len() > MAX_STATIONS
         || obs.trains.len() > 10_000
         || obs.lines.len() > 7
         || !(1..=7).contains(&obs.stock.unlocked_lines)
@@ -323,7 +381,6 @@ fn validate(obs: &PublicObservation) -> Result<(), String> {
         return fail();
     }
     let mut all_ids = HashSet::new();
-    let mut station_ids = HashSet::new();
     for s in &obs.stations {
         if s.id == 0
             || !all_ids.insert(s.id)
@@ -335,16 +392,20 @@ fn validate(obs: &PublicObservation) -> Result<(), String> {
         {
             return fail();
         }
-        station_ids.insert(s.id);
     }
     let mut lines = HashSet::new();
     for line in &obs.lines {
         if line.index >= obs.stock.unlocked_lines
             || !lines.insert(line.index)
-            || line.stops.iter().any(|id| !station_ids.contains(id))
+            || line.stops.len() > MAX_STATIONS
+            || line.stops.contains(&0)
             || line.stops.iter().collect::<HashSet<_>>().len() != line.stops.len()
             || (line.closed && line.stops.len() < 3)
         {
+            return fail();
+        }
+        all_ids.extend(line.stops.iter().copied());
+        if all_ids.len() > MAX_STATIONS {
             return fail();
         }
     }
