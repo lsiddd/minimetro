@@ -18,7 +18,7 @@ pub(super) fn draw(
         if modes.active == crate::game::modes::GameMode::Endless {
             "Eficiência".into()
         } else {
-            format!("Semana {}", weekly.week + 1)
+            format!("Semana {}", weekly.week)
         },
         100.,
         INK,

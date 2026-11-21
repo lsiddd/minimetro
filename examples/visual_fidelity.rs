@@ -203,7 +203,7 @@ fn configure(world: &mut World, stage: usize) {
         }
         7 => {
             let mut weekly = world.resource_mut::<WeeklyProgress>();
-            weekly.week = 1;
+            weekly.week = 2;
             weekly.offers = Some([Upgrade::Carriage, Upgrade::Tunnels]);
             weekly.locomotive_pending = true;
             world

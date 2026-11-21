@@ -96,22 +96,21 @@ fn options_volume_buttons_have_separate_click_targets() {
 #[test]
 fn weekly_receipt_exposes_acknowledgement_before_the_two_equipment_choices() {
     let mut app = fixture();
-    {
-        let mut weekly = app
-            .world_mut()
-            .resource_mut::<crate::game::progression::WeeklyProgress>();
-        weekly.week = 1;
-        weekly.locomotive_pending = true;
-        weekly.offers = Some([
-            crate::game::progression::Upgrade::Carriage,
-            crate::game::progression::Upgrade::Tunnels,
-        ]);
-    }
+    app.world_mut().write_message(SessionAction::NewGame);
+    app.update();
+    app.update();
     app.world_mut()
-        .resource_mut::<NextState<GameState>>()
-        .set(GameState::Upgrade);
+        .resource_mut::<crate::game::state::GameClock>()
+        .elapsed = crate::game::progression::WEEK_SECONDS;
+    app.world_mut().run_schedule(FixedUpdate);
     app.update();
     app.update();
+    assert!(
+        app.world_mut()
+            .query::<&Text2d>()
+            .iter(app.world())
+            .any(|text| text.0 == "Semana 2")
+    );
     let receipt = actions(&mut app);
     assert!(receipt.contains(&SessionAction::AcknowledgeLocomotive));
     assert!(!receipt.contains(&SessionAction::ChooseUpgrade(0)));
