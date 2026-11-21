@@ -143,7 +143,6 @@ impl Plugin for SessionPlugin {
             .add_observer(control::continue_creative)
             .add_observer(navigation::navigate)
             .add_observer(navigation::menu_flow)
-            .add_observer(daily::start)
             .add_systems(PostUpdate, daily::track)
             .add_observer(navigation::select)
             .add_observer(tools::settings)
@@ -180,7 +179,7 @@ fn dispatch(world: &mut World) {
         match action {
             SessionAction::NewGame if !restarted => {
                 restarted = true;
-                world.trigger(reset::ResetSession);
+                world.trigger(reset::ResetSession::NewGame);
             }
             SessionAction::Pause
             | SessionAction::Resume
@@ -196,7 +195,7 @@ fn dispatch(world: &mut World) {
             | SessionAction::CloseOptions => world.trigger(navigation::MenuNavigation(action)),
             SessionAction::StartDaily if !restarted => {
                 restarted = true;
-                world.trigger(daily::Start);
+                world.trigger(reset::ResetSession::StartDaily);
             }
             SessionAction::AcknowledgeLocomotive => {
                 world.resource_mut::<WeeklyProgress>().locomotive_pending = false;

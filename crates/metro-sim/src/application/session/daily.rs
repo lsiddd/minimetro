@@ -2,11 +2,10 @@
 //! The first completed score per UTC date is recorded; later replays do not replace it.
 //! This local London challenge does not connect to the original online leaderboard.
 use crate::game::{
-    maps::{CityMap, MapSelection},
     modes::{GameMode, ModeSelection},
     passengers::PassengerStats,
-    random::SessionSeed,
     records::ScoreScope,
+    state::{CommandState, GameResult, GameState},
 };
 use bevy::prelude::*;
 use std::{
@@ -39,7 +38,10 @@ impl DailyChallenge {
             / 86400) as u32;
     }
     pub fn seed(&self) -> u64 {
-        0x4c4f_4e44_4f4e_0000 ^ (self.date as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        Self::seed_for(self.date)
+    }
+    pub(super) fn seed_for(date: u32) -> u64 {
+        0x4c4f_4e44_4f4e_0000 ^ u64::from(date).wrapping_mul(0x9e37_79b9_7f4a_7c15)
     }
     pub fn submit(&mut self, date: u32, score: u64) {
         // DailyChallenge.SubmitScore ignores an already recorded local result.
@@ -61,38 +63,20 @@ impl DailyChallenge {
         format!("{y:04}-{m:02}-{d:02}")
     }
 }
-#[derive(Event)]
-pub(super) struct Start;
-pub(super) fn start(
-    _: On<Start>,
-    mut maps: ResMut<MapSelection>,
-    mut modes: ResMut<ModeSelection>,
-    mut seed: ResMut<SessionSeed>,
-    daily: Res<DailyChallenge>,
-    mut commands: Commands,
-) {
-    maps.selected = CityMap::London;
-    modes.selected = GameMode::Normal;
-    let previous = seed.0;
-    seed.0 = Some(daily.seed());
-    let date = daily.date;
-    commands.trigger(super::reset::ResetSession);
-    commands.queue(move |world: &mut World| {
-        world.resource_mut::<ScoreScope>().daily = Some(date);
-        world.resource_mut::<SessionSeed>().0 = previous;
-    });
+pub(super) fn finished(mode: GameMode, state: GameState, result: &GameResult) -> bool {
+    mode == GameMode::Normal && (state == GameState::GameOver || result.station.is_some())
 }
 pub(super) fn track(
     scope: Res<ScoreScope>,
     stats: Res<PassengerStats>,
     mode: Res<ModeSelection>,
-    state: Res<State<crate::game::state::GameState>>,
-    result: Res<crate::game::state::GameResult>,
+    state: CommandState,
+    result: Res<GameResult>,
     mut daily: ResMut<DailyChallenge>,
 ) {
-    if mode.active == GameMode::Normal
-        && (*state.get() == crate::game::state::GameState::GameOver || result.station.is_some())
-        && let Some(date) = scope.daily
+    if let Some(date) = scope.daily
+        && finished(mode.active, *state.get(), &result)
+        && !daily.results.contains_key(&date)
     {
         daily.submit(date, stats.delivered);
     }
@@ -100,6 +84,111 @@ pub(super) fn track(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        application::session::SessionAction,
+        game::{
+            maps::{CityMap, MapSelection},
+            passengers::{Passenger, StationQueue},
+            random::SessionSeed,
+            state::{OVERCROWDING_DEFEAT_SECONDS, Overcrowding},
+            stations::{Shape, Station},
+        },
+    };
+
+    fn act(app: &mut App, action: SessionAction) {
+        app.world_mut().write_message(action);
+        app.update();
+        app.update();
+    }
+
+    fn positions(world: &mut World) -> Vec<(f32, f32)> {
+        let mut points = world
+            .query::<&Station>()
+            .iter(world)
+            .map(|s| (s.position.x, s.position.y))
+            .collect::<Vec<_>>();
+        points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        points
+    }
+
+    #[test]
+    fn restarting_an_unfinished_daily_keeps_its_date_and_seed_without_submitting() {
+        let mut app = crate::build_seeded_headless_app(42);
+        app.update();
+        app.world_mut().resource_mut::<DailyChallenge>().date = 20771;
+        act(&mut app, SessionAction::StartDaily);
+        let opening = positions(app.world_mut());
+        act(&mut app, SessionAction::Pause);
+        app.world_mut().resource_mut::<DailyChallenge>().date = 20772;
+        act(&mut app, SessionAction::NewGame);
+        assert!(app.world().resource::<DailyChallenge>().results.is_empty());
+        assert_eq!(app.world().resource::<ScoreScope>().daily, Some(20771));
+        assert_eq!(positions(app.world_mut()), opening);
+        assert_eq!(app.world().resource::<SessionSeed>().0, Some(42));
+
+        app.world_mut().resource_mut::<PassengerStats>().delivered = 37;
+        let world = app.world_mut();
+        let (mut queue, mut pressure) = world
+            .query::<(&mut StationQueue, &mut Overcrowding)>()
+            .iter_mut(world)
+            .next()
+            .unwrap();
+        let waiting = queue.capacity + 1;
+        queue
+            .passengers
+            .extend(std::iter::repeat_n(Passenger::new(Shape::Square), waiting));
+        pressure.seconds = OVERCROWDING_DEFEAT_SECONDS;
+        world.run_schedule(FixedUpdate);
+        assert!(world.resource::<GameResult>().station.is_some());
+        act(&mut app, SessionAction::NewGame);
+        assert_eq!(
+            app.world().resource::<DailyChallenge>().results.get(&20771),
+            Some(&37)
+        );
+        assert_eq!(app.world().resource::<ScoreScope>().daily, Some(20771));
+        assert_eq!(positions(app.world_mut()), opening);
+    }
+
+    #[test]
+    fn starting_tomorrows_daily_from_game_over_only_submits_the_finished_date() {
+        let mut app = crate::build_seeded_headless_app(42);
+        app.update();
+        app.world_mut().resource_mut::<DailyChallenge>().date = 20771;
+        act(&mut app, SessionAction::StartDaily);
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::GameOver);
+        app.world_mut().resource_mut::<DailyChallenge>().date = 20772;
+        act(&mut app, SessionAction::StartDaily);
+        assert_eq!(
+            app.world().resource::<DailyChallenge>().results,
+            BTreeMap::from([(20771, 0)])
+        );
+        assert_eq!(app.world().resource::<ScoreScope>().daily, Some(20772));
+    }
+
+    #[test]
+    fn leaving_an_unfinished_daily_for_a_selected_map_discards_its_score() {
+        let mut app = crate::build_seeded_headless_app(42);
+        app.update();
+        act(&mut app, SessionAction::StartDaily);
+        app.world_mut().resource_mut::<PassengerStats>().delivered = 17;
+        act(&mut app, SessionAction::Menu);
+        act(&mut app, SessionAction::NextMap);
+        act(&mut app, SessionAction::NewGame);
+        assert_eq!(
+            app.world().resource::<MapSelection>().active,
+            CityMap::Paris
+        );
+        assert_eq!(app.world().resource::<ScoreScope>().daily, None);
+        assert!(app.world().resource::<DailyChallenge>().results.is_empty());
+        assert_eq!(
+            app.world()
+                .resource::<crate::game::records::Records>()
+                .best(CityMap::London, GameMode::Normal),
+            Some(0)
+        );
+    }
     #[test]
     fn dates_seeds_and_results_are_independent_of_score_records() {
         let mut d = DailyChallenge {
@@ -123,19 +212,7 @@ mod tests {
         let mut app = crate::build_seeded_headless_app(42);
         app.update();
         app.world_mut().resource_mut::<DailyChallenge>().date = 20771;
-        app.world_mut()
-            .write_message(super::super::SessionAction::StartDaily);
-        app.update();
-        app.update();
-        let positions = |world: &mut World| {
-            let mut points = world
-                .query::<&crate::game::stations::Station>()
-                .iter(world)
-                .map(|s| (s.position.x, s.position.y))
-                .collect::<Vec<_>>();
-            points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-            points
-        };
+        act(&mut app, SessionAction::StartDaily);
         let first = positions(app.world_mut());
         assert_eq!(app.world().resource::<ScoreScope>().daily, Some(20771));
         app.world_mut().resource_mut::<PassengerStats>().delivered = 123;
@@ -160,16 +237,10 @@ mod tests {
             app.world().resource::<DailyChallenge>().results[&20771],
             123
         );
-        app.world_mut()
-            .write_message(super::super::SessionAction::StartDaily);
-        app.update();
-        app.update();
+        act(&mut app, SessionAction::StartDaily);
         assert_eq!(positions(app.world_mut()), first);
         app.world_mut().resource_mut::<PassengerStats>().delivered = 999;
-        app.world_mut()
-            .write_message(super::super::SessionAction::NewGame);
-        app.update();
-        app.update();
+        act(&mut app, SessionAction::NewGame);
         assert_eq!(app.world().resource::<ScoreScope>().daily, None);
         assert_eq!(
             app.world().resource::<DailyChallenge>().results[&20771],

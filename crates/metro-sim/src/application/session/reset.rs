@@ -16,7 +16,10 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use super::{InteractionRequest, SessionReset};
 
 #[derive(Event)]
-pub(super) struct ResetSession;
+pub(super) enum ResetSession {
+    NewGame,
+    StartDaily,
+}
 #[derive(SystemParam)]
 pub(super) struct ResetResources<'w> {
     records: ResMut<'w, crate::game::records::Records>,
@@ -46,17 +49,30 @@ pub(super) struct ResetResources<'w> {
 type SessionEntities = Or<(With<Station>, With<Train>)>;
 
 pub(super) fn reset_session(
-    _event: On<ResetSession>,
+    event: On<ResetSession>,
     mut resources: ResetResources,
+    state: Res<State<GameState>>,
     mut reservations: ResMut<StockReservations>,
     entities: Query<Entity, SessionEntities>,
     mut commands: Commands,
     mut next: ResMut<NextState<GameState>>,
 ) {
+    use crate::game::{maps::CityMap, modes::GameMode, state::command_state};
+    let state = command_state(&state, &next);
+    let date = match event.event() {
+        ResetSession::StartDaily => Some(resources.daily.date),
+        ResetSession::NewGame
+            if matches!(state, GameState::Paused | GameState::GameOver)
+                && resources.modes.active == GameMode::Normal =>
+        {
+            resources.scope.daily
+        }
+        ResetSession::NewGame => None,
+    };
     // FixedUpdate may have delivered passengers earlier in this same
     // frame. Commit that score before resetting or changing its owner.
     if let Some(date) = resources.scope.daily {
-        if resources.modes.active == crate::game::modes::GameMode::Normal {
+        if super::daily::finished(resources.modes.active, state, &resources.result) {
             resources.daily.submit(date, resources.stats.delivered);
         }
     } else {
@@ -67,6 +83,11 @@ pub(super) fn reset_session(
         );
     }
     *resources.scope = default();
+    resources.scope.daily = date;
+    if date.is_some() {
+        resources.maps.selected = CityMap::London;
+        resources.modes.selected = GameMode::Normal;
+    }
     resources.modes.active = resources.modes.selected;
     *resources.efficiency = default();
     resources.maps.active = resources.maps.selected;
@@ -81,7 +102,10 @@ pub(super) fn reset_session(
     *resources.fleet = default();
     resources.fleet.locomotives = rules.initial_lines;
     *resources.interchanges = default();
-    if let Some(seed) = resources.seed.0 {
+    if let Some(seed) = date
+        .map(super::daily::DailyChallenge::seed_for)
+        .or(resources.seed.0)
+    {
         *resources.weekly = WeeklyProgress::seeded(seed);
         *resources.generator = CityGenerator::seeded(seed);
         *resources.demand = PassengerDemand::seeded(seed);
