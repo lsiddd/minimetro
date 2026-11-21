@@ -11,7 +11,7 @@ use crate::game::{
     commands::{ObjectId, sync_object_ids},
     fleet::{Fleet, RollingStock, TrainTrail},
     interchanges::{Interchange, InterchangeStock},
-    modes::Efficiency,
+    modes::{Efficiency, GameMode},
     motion::{MAX_SPEED, TrainMotion},
     network::{Line, Network},
     passengers::{
@@ -191,11 +191,22 @@ impl ScenarioFactory {
             .iter()
             .map(|t| t.carriages)
             .sum::<usize>();
+        // Creative totals are fixed even when offscreen vehicles or sampled
+        // terrain make the scenario's allocated counts differ from the source.
+        let total_stock = |available: usize, allocated: usize| {
+            if observation.mode == GameMode::Creative {
+                Ok(crate::game::creative::UNLIMITED)
+            } else {
+                available
+                    .checked_add(allocated)
+                    .ok_or("scenario stock total overflow")
+            }
+        };
         world.insert_resource(Fleet {
             shinkansens: observation.stock.shinkansens
                 + observation.trains.iter().filter(|t| t.shinkansen).count(),
-            locomotives: observation.stock.locomotives + used_trains,
-            carriages: observation.stock.carriages + carriages,
+            locomotives: total_stock(observation.stock.locomotives, used_trains)?,
+            carriages: total_stock(observation.stock.carriages, carriages)?,
             serviced: observation
                 .lines
                 .iter()
@@ -222,15 +233,17 @@ impl ScenarioFactory {
         )
         .len();
         world.insert_resource(TunnelBudget {
-            total: observation.stock.tunnels + used_tunnels,
+            total: total_stock(observation.stock.tunnels, used_tunnels)?,
         });
         world.insert_resource(InterchangeStock {
-            total: observation.stock.interchanges
-                + observation
+            total: total_stock(
+                observation.stock.interchanges,
+                observation
                     .stations
                     .iter()
                     .filter(|s| s.interchange)
                     .count(),
+            )?,
         });
         let waiting = observation
             .stations

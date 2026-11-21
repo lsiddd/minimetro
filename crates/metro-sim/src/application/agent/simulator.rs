@@ -382,6 +382,30 @@ mod tests {
         assert_eq!(simulator.advance_ticks(100).executed_ticks, 0);
     }
     #[test]
+    fn creative_scenario_retains_unlimited_stock_with_unobserved_allocations() {
+        use crate::application::agent::ScenarioFactory;
+        use crate::game::{creative::UNLIMITED, fleet::Fleet, terrain::TunnelBudget};
+        let mut observation =
+            Simulator::with_map_mode(42, CityMap::Lagos, GameMode::Creative).observe();
+        observation.lines[0].stops = vec![observation.stations[0].id, 99];
+        // One locomotive is out of sight. The real track uses no tunnels, but
+        // an independently sampled offscreen endpoint can lie across the water.
+        observation.stock.locomotives = UNLIMITED - 1;
+        for seed in [7, 42, 73] {
+            let mut scenario = ScenarioFactory::from_public(&observation, seed).unwrap();
+            assert_eq!(
+                scenario.app.world().resource::<Fleet>().locomotives,
+                UNLIMITED
+            );
+            assert_eq!(
+                scenario.app.world().resource::<TunnelBudget>().total,
+                UNLIMITED
+            );
+            assert_eq!(scenario.advance_ticks(1).executed_ticks, 1);
+        }
+    }
+
+    #[test]
     fn public_scenario_preserves_shared_offscreen_stops_and_loop_topology() {
         use crate::application::agent::ScenarioFactory;
         use crate::game::{commands::entity_for, network::Network, stations::Station};
