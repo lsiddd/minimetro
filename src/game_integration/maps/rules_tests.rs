@@ -39,6 +39,9 @@ fn fixture(map: CityMap, mode: GameMode) -> App {
         std::time::Duration::from_millis(50),
     ))
     .insert_resource(crate::game::random::SessionSeed(Some(42)));
+    app.world_mut()
+        .resource_mut::<crate::game::records::AchievementProgress>()
+        .london_one_tunnel = true;
     app.world_mut().resource_mut::<MapSelection>().selected = map;
     app.world_mut().resource_mut::<ModeSelection>().selected = mode;
     app.update();

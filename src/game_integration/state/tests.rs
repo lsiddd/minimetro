@@ -596,6 +596,59 @@ fn map_selection_applies_only_to_a_new_game_and_resume_preserves_the_city() {
 }
 
 #[test]
+fn london_extreme_requires_unlock_on_city_navigation_and_new_game() {
+    use crate::game::{
+        maps::{CityMap, MapSelection},
+        modes::{GameMode, ModeSelection},
+        records::AchievementProgress,
+    };
+    let mut app = fixture();
+    run(&mut app, 2);
+    for (city, direction) in [
+        (CityMap::Paris, SessionAction::PreviousMap),
+        (CityMap::Procedural, SessionAction::NextMap),
+    ] {
+        app.world_mut().resource_mut::<MapSelection>().selected = city;
+        action(&mut app, SessionAction::SelectMode(GameMode::Extreme));
+        assert_eq!(
+            app.world().resource::<ModeSelection>().selected,
+            GameMode::Extreme
+        );
+        action(&mut app, direction);
+        assert_eq!(
+            app.world().resource::<MapSelection>().selected,
+            CityMap::London
+        );
+        assert_eq!(
+            app.world().resource::<ModeSelection>().selected,
+            GameMode::Normal
+        );
+    }
+    // Preferences from an older build can still contain the locked pair.
+    app.world_mut().resource_mut::<ModeSelection>().selected = GameMode::Extreme;
+    action(&mut app, SessionAction::NewGame);
+    assert_eq!(
+        app.world().resource::<ModeSelection>().active,
+        GameMode::Normal
+    );
+    action(&mut app, SessionAction::Menu);
+    app.world_mut()
+        .resource_mut::<AchievementProgress>()
+        .london_one_tunnel = true;
+    action(&mut app, SessionAction::NextMap);
+    action(&mut app, SessionAction::SelectMode(GameMode::Extreme));
+    action(&mut app, SessionAction::PreviousMap);
+    action(&mut app, SessionAction::NewGame);
+    assert_eq!(
+        app.world().resource::<ModeSelection>().active,
+        GameMode::Extreme
+    );
+    let mut simulator =
+        crate::application::agent::Simulator::with_map_mode(42, CityMap::London, GameMode::Extreme);
+    assert_eq!(simulator.observe().mode, GameMode::Extreme);
+}
+
+#[test]
 fn endless_selection_survives_resume_and_prevents_overcrowding_defeat() {
     use crate::game::modes::GameMode;
     use crate::game::modes::ModeSelection;
@@ -942,6 +995,9 @@ fn session_transitions_commit_the_latest_score_before_resetting_or_changing_its_
     let mut app = fixture();
     app.add_plugins(RecordsPlugin);
     action(&mut app, SessionAction::NewGame);
+    app.world_mut()
+        .resource_mut::<crate::game::records::AchievementProgress>()
+        .london_one_tunnel = true;
     // No update between this delivery and the restart request: the normal
     // PostUpdate recorder has not yet had a chance to see the score.
     app.world_mut().resource_mut::<PassengerStats>().delivered = 777;

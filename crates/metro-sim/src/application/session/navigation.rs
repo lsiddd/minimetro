@@ -90,11 +90,15 @@ pub(super) fn select(
     records: Res<crate::game::records::AchievementProgress>,
 ) {
     match event.0 {
-        SessionAction::NextMap if *state.get() == GameState::Menu => {
-            maps.selected = maps.selected.next()
-        }
-        SessionAction::PreviousMap if *state.get() == GameState::Menu => {
-            maps.selected = maps.selected.previous()
+        SessionAction::NextMap | SessionAction::PreviousMap if *state.get() == GameState::Menu => {
+            maps.selected = if matches!(event.0, SessionAction::NextMap) {
+                maps.selected.next()
+            } else {
+                maps.selected.previous()
+            };
+            if !records.mode_unlocked(maps.selected, modes.selected) {
+                modes.selected = Default::default();
+            }
         }
         SessionAction::SelectMode(mode)
             if *state.get() == GameState::Menu && records.mode_unlocked(maps.selected, mode) =>

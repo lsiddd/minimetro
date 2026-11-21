@@ -60,6 +60,12 @@ impl Simulator {
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
             .init_resource::<TickCounter>()
             .add_systems(FixedUpdate, count_tick);
+        // Explicit scenarios may request every supported city and mode.
+        if map == CityMap::London && mode == GameMode::Extreme {
+            app.world_mut()
+                .resource_mut::<crate::game::records::AchievementProgress>()
+                .london_one_tunnel = true;
+        }
         app.world_mut().resource_mut::<MapSelection>().selected = map;
         app.world_mut().resource_mut::<ModeSelection>().selected = mode;
         app.update();

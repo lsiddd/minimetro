@@ -22,6 +22,7 @@ pub(super) enum ResetSession {
 }
 #[derive(SystemParam)]
 pub(super) struct ResetResources<'w> {
+    achievements: Res<'w, crate::game::records::AchievementProgress>,
     records: ResMut<'w, crate::game::records::Records>,
     scope: ResMut<'w, crate::game::records::ScoreScope>,
     daily: ResMut<'w, super::daily::DailyChallenge>,
@@ -86,6 +87,12 @@ pub(super) fn reset_session(
     resources.scope.daily = date;
     if date.is_some() {
         resources.maps.selected = CityMap::London;
+    }
+    if date.is_some()
+        || !resources
+            .achievements
+            .mode_unlocked(resources.maps.selected, resources.modes.selected)
+    {
         resources.modes.selected = GameMode::Normal;
     }
     resources.modes.active = resources.modes.selected;
