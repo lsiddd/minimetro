@@ -163,9 +163,14 @@ impl ScenarioFactory {
                     passengers: train
                         .passengers
                         .iter()
-                        .flatten()
-                        .copied()
-                        .map(Passenger::new)
+                        .enumerate()
+                        .flat_map(|(unit, seats)| {
+                            seats.iter().map(move |&destination| {
+                                let mut passenger = Passenger::new(destination);
+                                passenger.unit = Some(unit);
+                                passenger
+                            })
+                        })
                         .collect(),
                 },
                 trail,

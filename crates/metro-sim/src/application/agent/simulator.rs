@@ -349,6 +349,43 @@ mod tests {
         assert_eq!(simulator.advance_ticks(100).executed_ticks, 0);
     }
     #[test]
+    fn public_scenario_preserves_passengers_in_each_train_unit() {
+        let mut simulator = Simulator::new(42);
+        connect(&mut simulator);
+        simulator.advance_ticks(50);
+        let mut public = simulator.observe();
+        // Keep every seat in view and outside station occlusion.
+        for (station, (x, y)) in
+            public
+                .stations
+                .iter_mut()
+                .zip([(-300., 0.), (300., 0.), (0., 200.)])
+        {
+            station.x = x;
+            station.y = y;
+        }
+        let train = &mut public.trains[0];
+        train.x = 0.;
+        train.y = 0.;
+        train.angle = 0.;
+        train.carriages = 2;
+        let seats = vec![
+            vec![],
+            vec![Shape::Triangle, Shape::Square],
+            vec![Shape::Circle],
+        ];
+        train.passengers = seats.clone();
+        let id = train.id;
+        let mut rebuilt = super::super::ScenarioFactory::from_public(&public, 909).unwrap();
+        let train = rebuilt
+            .observe()
+            .trains
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap();
+        assert_eq!(train.passengers, seats);
+    }
+    #[test]
     fn hidden_counterparts_produce_the_same_public_scenarios() {
         let mut simulator = Simulator::new(42);
         connect(&mut simulator);
