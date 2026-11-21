@@ -1,4 +1,5 @@
 """Actual Python socket service → public policy → actual Rust command host."""
+from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from minimetro_agent.engine.native import NativeBatch, native_module
 from minimetro_agent.runtime.service import receive_frame, send_frame
 
 
-def test_socket_policy_is_public_only_and_its_plan_runs_in_rust(tmp_path):
+def test_socket_policy_is_public_only_and_its_plan_runs_in_rust(tmp_path, monkeypatch):
     import torch
 
     try:
@@ -22,7 +23,10 @@ def test_socket_policy_is_public_only_and_its_plan_runs_in_rust(tmp_path):
     torch.manual_seed(4)
     checkpoint = tmp_path / "initial.pt"
     torch.save({"schema_version": 2, **model_payload(PlanPolicyValue())}, checkpoint)
-    path = tmp_path / "agent.sock"
+    # Both processes inherit this directory. A relative address fits sockaddr_un
+    # even when pytest's temporary directory has a long absolute path.
+    monkeypatch.chdir(tmp_path)
+    path = Path("agent.sock")
     process = subprocess.Popen([sys.executable, "-m", "minimetro_agent", "serve", "--agent", "policy",
                                 "--checkpoint", str(checkpoint), "--socket", str(path)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)

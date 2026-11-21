@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import replace
 import math
+from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -161,11 +162,14 @@ def test_v5_history_reuses_shifted_graphs_in_a_sequence(monkeypatch):
     assert sizes == [4]  # Four current graphs, not seven current+previous copies.
 
 
-def test_v5_socket_service_handles_confirmed_public_history(tmp_path):
+def test_v5_socket_service_handles_confirmed_public_history(tmp_path, monkeypatch):
     model = network()
     checkpoint = tmp_path / "initial.pt"
     torch.save({"schema_version": 2, **model_payload(model)}, checkpoint)
-    path = tmp_path / "agent.sock"
+    # Both processes inherit this directory. A relative address fits sockaddr_un
+    # even when pytest's temporary directory has a long absolute path.
+    monkeypatch.chdir(tmp_path)
+    path = Path("agent.sock")
     process = subprocess.Popen([sys.executable, "-m", "minimetro_agent", "serve", "--agent", "policy",
                                 "--checkpoint", str(checkpoint), "--socket", str(path)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
