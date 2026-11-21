@@ -200,6 +200,7 @@ pub struct PublicTrain {
     pub line: usize,
     pub x: f32,
     pub y: f32,
+    /// Heading in 1/256-turn increments in (-π, π], with west represented by +π.
     pub angle: f32,
     pub carriages: usize,
     /// Visible destination glyphs, six per locomotive/carriage, as in the renderer.
@@ -241,6 +242,11 @@ fn legacy_rules_version() -> u32 {
 }
 fn quantize(value: f32, unit: f32) -> f32 {
     (value / unit).round() * unit
+}
+fn quantize_heading(angle: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let heading = quantize(angle, TAU / 256.);
+    if heading == -PI { PI } else { heading }
 }
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct PublicViewport {
@@ -402,7 +408,7 @@ pub(super) fn observe_world_cached(
                 line: train.line,
                 x: quantize(pose.translation.x, scale),
                 y: quantize(pose.translation.y, scale),
-                angle: quantize(angle, std::f32::consts::TAU / 256.),
+                angle: quantize_heading(angle),
                 carriages: stock.carriages,
                 passengers: (0..=stock.carriages)
                     .map(|unit| {

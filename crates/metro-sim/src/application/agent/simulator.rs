@@ -219,6 +219,39 @@ mod tests {
         assert!(outcome.accepted, "{:?}", outcome.reason);
     }
     #[test]
+    fn public_train_heading_has_one_westward_bin() {
+        use std::f32::consts::{PI, TAU};
+        let mut simulator = Simulator::new(42);
+        connect(&mut simulator);
+        simulator.advance_ticks(1);
+        let world = simulator.app.world_mut();
+        let train = world
+            .query_filtered::<Entity, With<crate::game::simulation::Train>>()
+            .single(world)
+            .unwrap();
+        let bin = TAU / 256.;
+        for (angle, expected) in [
+            (PI, PI),
+            (-PI, PI),
+            (PI - bin / 4., PI),
+            (-PI + bin / 4., PI),
+            (PI - bin, PI - bin),
+            (-PI + bin, -PI + bin),
+        ] {
+            simulator
+                .app
+                .world_mut()
+                .get_mut::<Transform>(train)
+                .unwrap()
+                .rotation = Quat::from_rotation_z(angle);
+            assert_eq!(
+                simulator.observe().trains[0].angle,
+                expected,
+                "heading {angle}"
+            );
+        }
+    }
+    #[test]
     fn applying_a_plan_and_zero_ticks_does_not_advance_the_clock() {
         let mut simulator = Simulator::new(42);
         connect(&mut simulator);
