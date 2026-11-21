@@ -81,7 +81,8 @@ pub(super) fn draw(
                         }),
                         ..default()
                     },
-                    TextColor((if enabled { INK } else { MUTED }).with_alpha(0.)),
+                    TextColor((if enabled { INK } else { MUTED }).day().with_alpha(0.)),
+                    if enabled { INK } else { MUTED },
                     FadeText,
                     Transform::from_xyz(-15., 0., 0.2),
                 ));

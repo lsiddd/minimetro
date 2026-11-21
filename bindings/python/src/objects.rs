@@ -179,6 +179,7 @@ pub fn observation<'py>(py: Python<'py>, row: &PublicObservation) -> PyResult<Bo
         dict,
         row,
         schema_version,
+        rules_version,
         tick,
         elapsed_seconds,
         score,

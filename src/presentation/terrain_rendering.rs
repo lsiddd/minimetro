@@ -3,6 +3,7 @@ use crate::game::{
     network::Network,
     terrain::{RouteEnvironment, Terrain},
 };
+use crate::presentation::appearance::{ThemeMaterials, ThemeRole};
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
@@ -24,6 +25,7 @@ pub struct TerrainRenderingPlugin;
 impl Plugin for TerrainRenderingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::game::maps::MapSelection>()
+            .init_resource::<ThemeMaterials>()
             .add_systems(Startup, setup_terrain)
             .add_systems(
                 PostUpdate,
@@ -37,11 +39,12 @@ fn setup_terrain(
     maps: Res<crate::game::maps::MapSelection>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    mut theme: ResMut<ThemeMaterials>,
 ) {
     commands.insert_resource(TerrainAssets {
         bar: meshes.add(Rectangle::new(2.5, 13.0)),
-        cut: materials.add(crate::presentation::config::BACKGROUND),
-        portal: materials.add(Color::srgb(0.25, 0.34, 0.37)),
+        cut: theme.add(&mut materials, ThemeRole::MapBackground, 1.),
+        portal: theme.add(&mut materials, ThemeRole::Portal, 1.),
     });
     spawn_river(
         &mut commands,
@@ -49,6 +52,7 @@ fn setup_terrain(
         maps.active,
         &mut meshes,
         &mut materials,
+        &mut theme,
     );
 }
 fn refresh_river(
@@ -58,6 +62,7 @@ fn refresh_river(
     old: Query<Entity, With<RiverVisual>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    mut theme: ResMut<ThemeMaterials>,
 ) {
     if !terrain.is_changed() && !maps.is_changed() {
         return;
@@ -71,6 +76,7 @@ fn refresh_river(
         maps.active,
         &mut meshes,
         &mut materials,
+        &mut theme,
     );
 }
 fn spawn_river(
@@ -79,12 +85,13 @@ fn spawn_river(
     city: crate::game::maps::CityMap,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
+    theme: &mut ThemeMaterials,
 ) {
     let Some(river) = &terrain.river else {
         return;
     };
-    let (water, outline) = crate::presentation::palette::water(city);
-    if let Some(outline) = outline {
+    let (_water, outline) = crate::presentation::palette::water(city);
+    if outline.is_some() {
         let mut positions = Vec::new();
         let mut indices = Vec::new();
         for (a, b) in river.banks() {
@@ -93,6 +100,20 @@ fn spawn_river(
             positions
                 .extend([a - normal, a + normal, b - normal, b + normal].map(|p| [p.x, p.y, 0.]));
             indices.extend([start, start + 2, start + 1, start + 1, start + 2, start + 3]);
+            // Round endpoint coverage seals the small wedges between adjacent
+            // bank segments, including the dense sampled corners of the Thames.
+            for point in [a, b] {
+                let center = positions.len() as u32;
+                positions.push([point.x, point.y, 0.]);
+                for step in 0..12 {
+                    let p =
+                        point + Vec2::from_angle(step as f32 * std::f32::consts::TAU / 12.) * 1.5;
+                    positions.push([p.x, p.y, 0.]);
+                }
+                for step in 0..12 {
+                    indices.extend([center, center + step + 1, center + (step + 1) % 12 + 1]);
+                }
+            }
         }
         let count = positions.len();
         let mesh = Mesh::new(
@@ -106,7 +127,7 @@ fn spawn_river(
         commands.spawn((
             RiverVisual,
             Mesh2d(meshes.add(mesh)),
-            MeshMaterial2d(materials.add(outline)),
+            MeshMaterial2d(theme.add_for_city(materials, ThemeRole::Shore, 1., Some(city))),
             Transform::from_xyz(0., 0., -3.9),
         ));
     }
@@ -157,14 +178,14 @@ fn spawn_river(
         commands.spawn((
             RiverVisual,
             Mesh2d(meshes.add(mesh)),
-            MeshMaterial2d(materials.add(crate::presentation::config::BACKGROUND)),
+            MeshMaterial2d(theme.add(materials, ThemeRole::MapBackground, 1.)),
             Transform::from_xyz(0., 0., -4.),
         ));
     }
     commands.spawn((
         RiverVisual,
         Mesh2d(meshes.add(mesh)),
-        MeshMaterial2d(materials.add(water)),
+        MeshMaterial2d(theme.add_for_city(materials, ThemeRole::Water, 1., Some(city))),
         Transform::from_xyz(0.0, 0.0, -5.0),
     ));
 }

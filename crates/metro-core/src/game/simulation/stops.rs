@@ -3,7 +3,6 @@ use super::*;
 use crate::game::{
     interchanges::{INTERCHANGE_DWELL, Interchange},
     journeys::{JourneyCache, Service},
-    motion::braking_distance,
     passengers::StationQueue,
     transfers::PendingTransfer,
 };
@@ -40,7 +39,9 @@ pub(super) fn plan_stops(
         let remaining = (leg.path.length() - train.distance).max(0.);
         let committed = motion.stop_at_next
             && remaining
-                <= braking_distance(motion.speed) + motion.max_speed() * time.delta_secs() + 0.001;
+                <= motion.definition().braking_distance(motion.speed)
+                    + motion.max_speed() * time.delta_secs()
+                    + 0.001;
         if next.is_none()
             || direction != train.direction
             || retiring.is_some()
@@ -68,7 +69,9 @@ pub(super) fn plan_stops(
         }
         // Do not solve future transfers while the train is still far away.
         // At this distance there is time to brake even from maximum speed.
-        if remaining > braking_distance(motion.max_speed()) + motion.max_speed() * time.delta_secs()
+        if remaining
+            > motion.definition().braking_distance(motion.max_speed())
+                + motion.max_speed() * time.delta_secs()
         {
             motion.stop_at_next = false;
             continue;
@@ -96,7 +99,22 @@ pub(super) fn plan_stops(
             .ok()
             .map(|(_, station, _)| station.position)
     });
-    let journeys = cache.refresh(&network, &map, &facilities, &services);
+    let queues = stations
+        .iter()
+        .map(|(id, _, queue)| {
+            (
+                id,
+                crate::game::stations::Shape::ALL.map(|shape| {
+                    queue
+                        .passengers
+                        .iter()
+                        .filter(|p| p.destination == shape)
+                        .count()
+                }),
+            )
+        })
+        .collect::<Vec<_>>();
+    let journeys = cache.refresh_with_queues(&network, &map, &facilities, &services, &queues);
     for (id, next, direction) in candidates {
         let (_, train, leg, onboard, mut motion, _, _) = vehicles.get_mut(id).unwrap();
         let (_, station, queue) = stations.get(leg.to).unwrap();

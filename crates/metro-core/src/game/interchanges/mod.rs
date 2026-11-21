@@ -31,15 +31,17 @@ impl Plugin for InterchangesPlugin {
             .add_systems(PostUpdate, update_usage);
     }
 }
+type InstallContext<'w> = (
+    crate::game::state::CommandState<'w>,
+    Res<'w, WeeklyProgress>,
+    Res<'w, InterchangeStock>,
+    Res<'w, crate::game::state::GameResult>,
+    Option<Res<'w, crate::game::maps::MapSelection>>,
+);
 fn install(
     mut commands: Commands,
     mut requests: MessageReader<InstallInterchange>,
-    context: (
-        crate::game::state::CommandState,
-        Res<WeeklyProgress>,
-        Res<InterchangeStock>,
-        Res<crate::game::state::GameResult>,
-    ),
+    context: InstallContext,
     installed: Query<(), With<Interchange>>,
     mut stations: Query<&mut StationQueue, With<Station>>,
     mut trains: Query<(
@@ -47,7 +49,7 @@ fn install(
         &crate::game::simulation::RailLeg,
     )>,
 ) {
-    let (state, weekly, stock, result) = context;
+    let (state, weekly, stock, result, maps) = context;
     if !matches!(state.get(), GameState::Playing | GameState::Paused)
         || weekly.offers.is_some()
         || result.station.is_some()
@@ -64,7 +66,9 @@ fn install(
             continue;
         }
         if let Ok(mut queue) = stations.get_mut(request.0) {
-            queue.capacity = INTERCHANGE_CAPACITY;
+            queue.capacity = maps.as_ref().map_or(INTERCHANGE_CAPACITY, |m| {
+                m.active.rules().interchange_capacity
+            });
             for (mut train, leg) in &mut trains {
                 if train.dwell > 0.0
                     && ((train.distance < 0.001 && leg.from == request.0)

@@ -13,9 +13,17 @@ struct Flow {
     weight: usize,
 }
 
+struct Origin {
+    station: Entity,
+    shape: Shape,
+    weight: usize,
+}
+
 #[derive(Resource, Default)]
 pub(super) struct DemandTopology {
     flows: Vec<Flow>,
+    origins: Vec<Origin>,
+    available: [bool; 10],
 }
 
 type DemandStations<'w, 's> = Query<
@@ -58,7 +66,14 @@ pub(super) fn refresh_topology(
         let available =
             Shape::ALL.map(|destination| map.iter().any(|(_, shape, _)| *shape == destination));
         topology.flows.clear();
+        topology.origins.clear();
+        topology.available = available;
         for (origin, shape, weight) in map {
+            topology.origins.push(Origin {
+                station: origin,
+                shape,
+                weight,
+            });
             if weight == 0 {
                 continue;
             }
@@ -90,11 +105,26 @@ pub(super) fn spawn_passengers(
         return;
     }
     demand.elapsed += time.delta_secs_f64();
-    let passenger_scale = maps
+    let city = maps
         .as_ref()
-        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active)
-        .rules()
-        .passenger_scale;
+        .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active);
+    let passenger_scale = city.rules().passenger_scale;
+    if city == crate::game::maps::CityMap::London {
+        let PassengerDemand {
+            random,
+            elapsed,
+            calendar,
+            ..
+        } = &mut *demand;
+        for (station, destination) in calendar.advance(*elapsed, random, &topology, passenger_scale)
+        {
+            if let Ok(mut queue) = stations.get_mut(station) {
+                queue.passengers.push_back(Passenger::new(destination));
+                stats.generated += 1;
+            }
+        }
+        return;
+    }
     let interval = (16.2 - demand.elapsed / 25.).max(3.9) as f32 / passenger_scale;
     let delta = time.delta_secs();
     let PassengerDemand { random, clocks, .. } = &mut *demand;
@@ -114,5 +144,263 @@ pub(super) fn spawn_passengers(
             ));
             stats.generated += births as u64;
         }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ScheduledBirth {
+    at: f64,
+    destination: Shape,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct StationAgenda {
+    #[serde(with = "crate::game::serialization::entity")]
+    station: Entity,
+    origin: Shape,
+    day: u32,
+    service: f32,
+    pending: Vec<ScheduledBirth>,
+}
+/// The latent daily calendar and fractional draws travel with the save. Vec order
+/// is retained across entity remapping so a restore consumes RNG in the same order.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DemandCalendar {
+    agendas: Vec<StationAgenda>,
+}
+impl DemandCalendar {
+    pub(crate) fn save_valid(&self) -> bool {
+        let mut ids = std::collections::HashSet::new();
+        self.agendas.len() <= 100_000
+            && self.agendas.iter().all(|agenda| {
+                ids.insert(agenda.station)
+                    && (0.3..=5.).contains(&agenda.service)
+                    && agenda.pending.len() <= 100_000
+                    && agenda
+                        .pending
+                        .iter()
+                        .all(|birth| birth.at.is_finite() && birth.at >= 0.)
+                    && agenda.pending.windows(2).all(|p| p[0].at <= p[1].at)
+            })
+    }
+    fn advance(
+        &mut self,
+        elapsed: f64,
+        random: &mut crate::game::random::Random,
+        topology: &DemandTopology,
+        passenger_scale: f32,
+    ) -> Vec<(Entity, Shape)> {
+        use crate::game::state::DAY_SECONDS;
+        let day = (elapsed / DAY_SECONDS).floor() as u32;
+        self.agendas.retain(|agenda| {
+            topology
+                .origins
+                .iter()
+                .any(|origin| origin.station == agenda.station)
+        });
+        for origin in &topology.origins {
+            if !self
+                .agendas
+                .iter()
+                .any(|agenda| agenda.station == origin.station)
+            {
+                self.agendas.push(StationAgenda {
+                    station: origin.station,
+                    origin: origin.shape,
+                    day,
+                    service: 1.,
+                    pending: Vec::new(),
+                });
+                let agenda = self.agendas.last_mut().unwrap();
+                agenda.schedule(day, elapsed, origin.weight as f32 * passenger_scale, random);
+            }
+        }
+        let mut due = Vec::new();
+        for agenda in &mut self.agendas {
+            let Some(origin) = topology
+                .origins
+                .iter()
+                .find(|origin| origin.station == agenda.station)
+            else {
+                continue;
+            };
+            if agenda.origin != origin.shape {
+                agenda.origin = origin.shape;
+                agenda.pending.clear();
+                agenda.day = day;
+                agenda.schedule(day, elapsed, origin.weight as f32 * passenger_scale, random);
+            }
+            while agenda.day < day {
+                agenda.day += 1;
+                agenda.schedule(
+                    agenda.day,
+                    f64::from(agenda.day) * DAY_SECONDS,
+                    origin.weight as f32 * passenger_scale,
+                    random,
+                );
+            }
+            let count = agenda
+                .pending
+                .partition_point(|birth| birth.at <= elapsed + 1e-9);
+            for birth in agenda.pending.drain(..count) {
+                if origin.weight > 0
+                    && topology.available[Shape::ALL
+                        .iter()
+                        .position(|shape| *shape == birth.destination)
+                        .unwrap()]
+                {
+                    due.push((agenda.station, birth.destination));
+                }
+            }
+        }
+        due
+    }
+}
+impl StationAgenda {
+    fn schedule(
+        &mut self,
+        day: u32,
+        now: f64,
+        scale: f32,
+        random: &mut crate::game::random::Random,
+    ) {
+        use crate::game::state::DAY_SECONDS;
+        let hour = ((now / DAY_SECONDS - f64::from(day)) * 24.).max(0.);
+        // Match the first-week easing in StationSchedule.CreateSpawns.
+        let scale = scale * self.service;
+        let scale = if scale > 1. && day <= 6 {
+            1. + (scale - 1.) * (day as f32 / 7.).sin()
+        } else {
+            scale
+        };
+        for entry in demand_profile::agenda(self.origin) {
+            if entry.days & (1 << (day % 7)) == 0 {
+                continue;
+            }
+            let count = entry.count * scale * demand_profile::tension(day, 0.08);
+            // This draw also occurs for an integer count in the original.
+            let amount = count.floor() as usize + usize::from(random.unit() < count.fract());
+            if f64::from(entry.hour) <= hour {
+                continue;
+            }
+            for index in 0..amount {
+                self.pending.push(ScheduledBirth {
+                    at: (f64::from(day) * 24. + f64::from(entry.hour) + 2. * index as f64) / 24.
+                        * DAY_SECONDS,
+                    destination: entry.destination,
+                });
+            }
+        }
+        self.pending.sort_by(|a, b| a.at.total_cmp(&b.at));
+    }
+}
+impl PassengerDemand {
+    pub(crate) fn remap_calendar_entities(
+        &mut self,
+        mut map: impl FnMut(Entity) -> Option<Entity>,
+    ) {
+        self.calendar.agendas.retain_mut(|agenda| {
+            if let Some(station) = map(agenda.station) {
+                agenda.station = station;
+                true
+            } else {
+                false
+            }
+        });
+    }
+    pub(crate) fn retain_calendar_entities(&mut self, mut live: impl FnMut(Entity) -> bool) {
+        self.calendar.agendas.retain(|agenda| live(agenda.station));
+    }
+    pub(crate) fn migrate_legacy_clock(&mut self, factor: f64) {
+        self.elapsed *= factor;
+        for agenda in &mut self.calendar.agendas {
+            for birth in &mut agenda.pending {
+                birth.at *= factor;
+            }
+        }
+    }
+    /// First pickup in one visit; later pickups in that visit add no service.
+    pub(crate) fn record_first_pickup(&mut self, station: Entity) {
+        if let Some(agenda) = self
+            .calendar
+            .agendas
+            .iter_mut()
+            .find(|agenda| agenda.station == station)
+        {
+            agenda.service = (agenda.service + 0.075).clamp(0.3, 5.);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::{random::Random, state::DAY_SECONDS};
+    #[test]
+    fn monday_london_circle_births_follow_observed_native_hours_not_periodic_flows() {
+        let station = Entity::from_bits(1);
+        let mut agenda = StationAgenda {
+            station,
+            origin: Shape::Circle,
+            day: 0,
+            service: 1.,
+            pending: Vec::new(),
+        };
+        agenda.schedule(0, 0., 1., &mut Random::seeded(42));
+        let square = agenda
+            .pending
+            .iter()
+            .find(|birth| birth.destination == Shape::Square)
+            .unwrap();
+        let triangle = agenda
+            .pending
+            .iter()
+            .find(|birth| birth.destination == Shape::Triangle)
+            .unwrap();
+        assert!((square.at - 7. / 24. * DAY_SECONDS).abs() < 1e-9);
+        assert!((triangle.at - 16. / 24. * DAY_SECONDS).abs() < 1e-9);
+        assert!(
+            agenda
+                .pending
+                .iter()
+                .all(|birth| !matches!(birth.destination, Shape::Star | Shape::Wedge))
+        );
+        assert_eq!(demand_profile::tension(7, 0.08), 1.016);
+        assert_eq!(
+            demand_profile::tension(168, 0.08),
+            demand_profile::tension(700, 0.08)
+        );
+    }
+    #[test]
+    fn fractional_draws_calendar_and_birth_order_survive_a_save_and_entity_remap() {
+        let station = Entity::from_bits(1);
+        let topology = DemandTopology {
+            origins: vec![Origin {
+                station,
+                shape: Shape::Circle,
+                weight: 1,
+            }],
+            available: [true; 10],
+            ..default()
+        };
+        let mut demand = PassengerDemand::seeded(713);
+        demand
+            .calendar
+            .advance(3., &mut demand.random, &topology, 1.);
+        let mut restored: PassengerDemand =
+            ron::from_str(&ron::to_string(&demand).unwrap()).unwrap();
+        assert!(restored.calendar.save_valid());
+        for tick in 1..=4200 {
+            let at = 3. + tick as f64 / 60.;
+            assert_eq!(
+                demand
+                    .calendar
+                    .advance(at, &mut demand.random, &topology, 1.),
+                restored
+                    .calendar
+                    .advance(at, &mut restored.random, &topology, 1.)
+            );
+        }
+        restored.remap_calendar_entities(|entity| Some(Entity::from_bits(entity.to_bits() + 10)));
+        assert_eq!(restored.calendar.agendas[0].station, Entity::from_bits(11));
     }
 }

@@ -68,6 +68,7 @@ def evaluate(
     if agent == "planner":
         policy = SampledPlanner(policy, config=planner_config, budget_ms=budget_ms)
     config = {
+        "rules_version": 2,
         "agent": agent,
         "seeds": list(seeds),
         "checkpoint": str(Path(checkpoint).resolve()) if checkpoint else None,
@@ -246,7 +247,7 @@ def compare_runs(first, second, *, output=None, objective="score_until_terminal"
     for key in ("decision_ticks", "max_ticks", "budget_ms", "evaluation_mode", "deterministic"):
         if a_config.get(key) != b_config.get(key):
             compatibility.append(f"different_{key}")
-    for key in ("source_sha256", "native_sha256", "native_api_schema"):
+    for key in ("source_sha256", "native_sha256", "native_api_schema", "rules_version"):
         if a_manifest["environment"].get(key) != b_manifest["environment"].get(key):
             compatibility.append(
                 "different_source_revision" if key == "source_sha256" else f"different_{key}"

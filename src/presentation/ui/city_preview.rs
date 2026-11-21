@@ -13,12 +13,17 @@ pub(super) fn animate(
     time: Res<Time<Real>>,
     mut commands: Commands,
     mut cards: Query<(Entity, &mut Slide, &mut Transform)>,
+    preferences: Option<Res<crate::application::settings::UserPreferences>>,
 ) {
     for (entity, mut slide, mut transform) in &mut cards {
-        slide.elapsed = (slide.elapsed + time.delta_secs()).min(0.22);
+        if preferences.as_ref().is_some_and(|p| p.reduced_motion) {
+            commands.entity(entity).remove::<Slide>();
+            continue;
+        }
+        slide.elapsed = (slide.elapsed + time.delta_secs()).min(0.25);
         transform.translation.x +=
-            slide.direction * 24. * transform.scale.x * (1. - slide.elapsed / 0.22).powi(3);
-        if slide.elapsed >= 0.22 {
+            slide.direction * 24. * transform.scale.x * (1. - slide.elapsed / 0.25).powi(3);
+        if slide.elapsed >= 0.25 {
             commands.entity(entity).remove::<Slide>();
         }
     }
@@ -26,7 +31,7 @@ pub(super) fn animate(
 pub(super) struct Preview {
     water: Handle<Mesh>,
     land: Option<Handle<Mesh>>,
-    shore: Handle<Mesh>,
+    shore: Option<Handle<Mesh>>,
     water_color: Handle<ColorMaterial>,
     shore_color: Handle<ColorMaterial>,
     pub colors: [Handle<ColorMaterial>; 7],
@@ -83,6 +88,7 @@ pub(super) fn assets(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
     registry: &mut crate::presentation::palette::LineMaterials,
+    theme: &mut ThemeMaterials,
 ) -> [Preview; crate::game::maps::CityMap::COUNT] {
     crate::game::maps::CityMap::ALL.map(|city| {
         let terrain = city.terrain();
@@ -95,7 +101,7 @@ pub(super) fn assets(
             }),
         );
         let land = mesh(river.islands.iter().map(|island| island.outline.clone()));
-        let (fill, outline) = crate::presentation::palette::water(city);
+        let (_fill, outline) = crate::presentation::palette::water(city);
         let shore = mesh(river.banks().filter(|_| outline.is_some()).map(|(a, b)| {
             let n = (b - a).normalize_or_zero().perp() * 3.5;
             vec![a - n, b - n, b + n, a + n]
@@ -103,9 +109,9 @@ pub(super) fn assets(
         Preview {
             water: meshes.add(water),
             land: (!river.islands.is_empty()).then(|| meshes.add(land)),
-            shore: meshes.add(shore),
-            water_color: materials.add(fill),
-            shore_color: materials.add(outline.unwrap_or(fill)),
+            shore: outline.map(|_| meshes.add(shore)),
+            water_color: theme.add_for_city(materials, ThemeRole::Water, 1., Some(city)),
+            shore_color: theme.add_for_city(materials, ThemeRole::Shore, 1., Some(city)),
             colors: crate::presentation::palette::city_materials(materials, registry, city),
         }
     })
@@ -137,14 +143,16 @@ pub(super) fn draw(
                 MeshMaterial2d(assets.background.clone()),
                 Transform::from_xyz(0., 0., 0.1).with_scale(Vec3::new(204., 136., 1.)),
             ));
-            for (mesh, material, z) in [
-                (&preview.water, &preview.water_color, 0.2),
-                (&preview.shore, &preview.shore_color, 0.4),
-            ] {
+            p.spawn((
+                Mesh2d(preview.water.clone()),
+                MeshMaterial2d(preview.water_color.clone()),
+                Transform::from_xyz(0., 0., 0.2),
+            ));
+            if let Some(shore) = &preview.shore {
                 p.spawn((
-                    Mesh2d(mesh.clone()),
-                    MeshMaterial2d(material.clone()),
-                    Transform::from_xyz(0., 0., z),
+                    Mesh2d(shore.clone()),
+                    MeshMaterial2d(preview.shore_color.clone()),
+                    Transform::from_xyz(0., 0., 0.4),
                 ));
             }
             if let Some(land) = &preview.land {

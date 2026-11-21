@@ -2,7 +2,7 @@
 use crate::game::{
     motion::Profile,
     network::{Line, Network},
-    simulation::{RailLeg, STATION_DWELL, Train, TrainMotion, next_stop},
+    simulation::{RailLeg, Train, TrainMotion, next_stop},
     stations::Shape,
 };
 use bevy::prelude::*;
@@ -21,9 +21,11 @@ pub(crate) struct Service {
     pub dwell: f32,
     pub length: f32,
     pub speed: f32,
-    pub max_speed: f32,
+    pub vehicle: crate::game::motion::VehicleDefinition,
     pub full: bool,
     pub unload_destinations: [bool; 10],
+    pub load: [usize; 10],
+    pub capacity: usize,
 }
 impl Service {
     pub fn new(
@@ -43,15 +45,23 @@ impl Service {
             dwell: train.dwell,
             length: leg.path.length(),
             speed: motion.speed,
-            max_speed: motion.max_speed(),
+            vehicle: motion.definition(),
             full: onboard.passengers.len() >= onboard.capacity,
             unload_destinations: Shape::ALL
                 .map(|shape| onboard.passengers.iter().any(|p| p.destination == shape)),
+            load: Shape::ALL.map(|shape| {
+                onboard
+                    .passengers
+                    .iter()
+                    .filter(|p| p.destination == shape)
+                    .count()
+            }),
+            capacity: onboard.capacity,
         }
     }
 
     fn travel_time(self, distance: f32, speed: f32) -> f32 {
-        Profile::with_speed(distance, speed, true, self.max_speed).duration()
+        Profile::with_vehicle(distance, speed, true, self.vehicle).duration()
     }
     pub fn arrival(self) -> f32 {
         self.dwell + self.travel_time((self.length - self.distance).max(0.), self.speed)
@@ -85,6 +95,7 @@ impl Ride {
 pub(crate) struct Journeys {
     rides: HashMap<Entity, Vec<Ride>>,
     shapes: HashMap<Entity, Shape>,
+    platforms: HashMap<Entity, [usize; 10]>,
     // Fixed topology for this service step; capacity changes only refresh rides.
     lines: [Line; 7],
     interchanges: HashSet<Entity>,
@@ -105,12 +116,23 @@ pub(crate) struct JourneyCache {
     journeys: Option<Journeys>,
 }
 impl JourneyCache {
+    #[cfg(test)]
     pub fn refresh(
         &mut self,
         network: &Network,
         stations: &[(Entity, Shape, Vec2)],
         interchanges: &HashSet<Entity>,
         services: &[Service],
+    ) -> &mut Journeys {
+        self.refresh_with_queues(network, stations, interchanges, services, &[])
+    }
+    pub fn refresh_with_queues(
+        &mut self,
+        network: &Network,
+        stations: &[(Entity, Shape, Vec2)],
+        interchanges: &HashSet<Entity>,
+        services: &[Service],
+        queues: &[(Entity, [usize; 10])],
     ) -> &mut Journeys {
         let rebuild = self.unlocked != network.unlocked
             || self.stations != stations
@@ -121,11 +143,13 @@ impl JourneyCache {
             self.stations.clear();
             self.stations.extend_from_slice(stations);
             self.unlocked = network.unlocked;
-            self.journeys = Some(Journeys::build(network, stations, interchanges, services));
-        } else if let Some(journeys) = &mut self.journeys {
-            journeys.refresh_services(services);
+            self.journeys = Some(Journeys::build(network, stations, interchanges, &[]));
         }
-        self.journeys.as_mut().unwrap()
+        let journeys = self.journeys.as_mut().unwrap();
+        journeys.platforms.clear();
+        journeys.platforms.extend(queues.iter().copied());
+        journeys.refresh_services(services);
+        journeys
     }
 }
 
@@ -168,6 +192,7 @@ impl Journeys {
         let mut journeys = Self {
             rides: HashMap::new(),
             shapes,
+            platforms: HashMap::new(),
             lines: network.lines.clone(),
             interchanges: interchanges.clone(),
             lengths,
@@ -213,7 +238,7 @@ impl Journeys {
             let mut full = service.full;
             visits.clear();
             forecast.clear();
-            for _ in 0..=line.stops.len() * 2 + 2 {
+            for depth in 0..=line.stops.len() * 2 + 2 {
                 if let Some((index, previous)) = visits.get(&(from, to, direction)).copied() {
                     let period = departure - previous;
                     if period > 0.001 {
@@ -244,11 +269,15 @@ impl Journeys {
                         no_known_vacancy: false,
                     },
                 ));
-                let dwell = if self.interchanges.contains(&to) {
-                    crate::game::interchanges::INTERCHANGE_DWELL
-                } else {
-                    STATION_DWELL
-                };
+                // Native Train.EstimatedTimeAtStation is intentionally a coarse
+                // forecast. Actual platform work is timed per passenger and its
+                // remaining time is already carried by service.dwell above.
+                let queue = self
+                    .platforms
+                    .get(&to)
+                    .map_or(0, |counts| counts.iter().sum());
+                let dwell =
+                    forecast_loading_delay(depth + 1, queue + service.load.iter().sum::<usize>());
                 departure += service.travel_time(length, 0.) + dwell;
                 from = to;
                 let Some(next) = next_stop(line, from, &mut direction) else {
@@ -348,6 +377,14 @@ impl Journeys {
         decision
     }
 
+    /// A retained boarding commitment only needs a viable route after edits;
+    /// comparing its own growing service delay with alternatives can oscillate.
+    pub fn can_reach(&mut self, service: Service, destination: Shape) -> bool {
+        let arrival = service.dwell + service.travel_time(service.length, service.speed);
+        self.earliest(service.to, Some(service.entity), arrival, destination)
+            .is_finite()
+    }
+
     /// Evaluate a prospective platform visit without polluting present-time caches.
     pub fn would_board(&mut self, service: Service, ready: f32, destination: Shape) -> bool {
         let best = self.earliest(service.from, None, ready, destination);
@@ -355,6 +392,23 @@ impl Journeys {
         let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
         riding.is_finite() && riding <= best + 0.02
     }
+}
+
+/// Train.EstimatedTimeAtStation (0xf10900): the first two stops use
+/// live queue+occupancy buckets; more distant stops use the full loading cost.
+/// This is not the actual .4167-second boarding cadence.
+pub(crate) fn forecast_loading_delay(depth: usize, passengers: usize) -> f32 {
+    let factor = if depth > 2 {
+        1.
+    } else {
+        match passengers {
+            0 => 0.,
+            1 => 0.25,
+            2 | 3 => 0.5,
+            _ => 1.,
+        }
+    };
+    3.5 * factor
 }
 
 #[cfg(test)]

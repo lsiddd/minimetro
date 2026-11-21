@@ -4,6 +4,8 @@ from dataclasses import asdict
 
 import torch
 
+from minimetro_agent.engine.native import RULES_VERSION
+
 from .config import ModelConfig as ModelConfig
 from .network import PlanPolicyValue
 from .session import NeuralPolicy
@@ -12,7 +14,11 @@ CHECKPOINT_SCHEMA = 2
 
 
 def model_payload(model):
-    return {"model_config": asdict(model.config), "model_state": model.state_dict()}
+    return {
+        "rules_version": RULES_VERSION,
+        "model_config": asdict(model.config),
+        "model_state": model.state_dict(),
+    }
 
 
 def build_model(config):
@@ -60,6 +66,12 @@ def load_policy(checkpoint, *, seed=0):
     )
     if payload.get("schema_version") != CHECKPOINT_SCHEMA or "model_state" not in payload:
         raise ValueError("unsupported policy checkpoint; use the archived runtime for schema 1")
+    if payload.get("rules_version", 1) != RULES_VERSION:
+        payload["value_calibration"] = {
+            "validated": False,
+            "reason": "different_simulation_rules",
+            "trained_rules_version": payload.get("rules_version", 1),
+        }
     model = build_model(model_config(payload["model_config"]))
     model.load_state_dict(payload["model_state"])
     model.eval()

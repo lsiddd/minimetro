@@ -378,14 +378,20 @@ impl Plugin for TerrainPlugin {
             .add_systems(PostUpdate, update_usage);
     }
 }
-fn update_usage(
+pub(crate) fn update_usage(
     environment: RouteEnvironment,
     network: Res<Network>,
     mut usage: ResMut<TunnelUsage>,
     mut removed: RemovedComponents<RailLeg>,
+    changed_stations: Query<(), Changed<Station>>,
+    mut removed_stations: RemovedComponents<Station>,
 ) {
     let removed = removed.read().count() > 0;
-    if !removed
+    let stations_removed = removed_stations.read().count() > 0;
+    if !usage.is_added()
+        && !removed
+        && !stations_removed
+        && changed_stations.is_empty()
         && !network.is_changed()
         && !environment.terrain.is_changed()
         && !environment.budget.is_changed()
@@ -414,6 +420,30 @@ mod tests {
                 ..default()
             }),
         }
+    }
+    #[test]
+    fn stock_recomputes_when_station_geometry_changes_without_a_route_edit() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(flat())
+            .init_resource::<Network>()
+            .insert_resource(TunnelBudget { total: 3 })
+            .add_plugins(TerrainPlugin);
+        let [a, b] = [Vec2::new(-80., -80.), Vec2::new(80., 80.)].map(|position| {
+            app.world_mut()
+                .spawn(Station {
+                    shape: crate::game::stations::Shape::Circle,
+                    position,
+                })
+                .id()
+        });
+        app.world_mut().resource_mut::<Network>().lines[0].stops = vec![a, b];
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<TunnelUsage>().available, 2);
+        app.world_mut().get_mut::<Station>(b).unwrap().position.y = -80.;
+        app.update();
+        assert_eq!(app.world().resource::<TunnelUsage>().available, 3);
     }
     #[test]
     fn collision_uses_entire_curve_including_same_bank_water_excursions() {

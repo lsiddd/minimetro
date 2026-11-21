@@ -11,10 +11,16 @@ use bevy::prelude::*;
 mod stops;
 pub use crate::game::motion::TrainMotion;
 pub const TRAIN_SPEED: f32 = crate::game::motion::MAX_SPEED;
-pub const STATION_DWELL: f32 = 0.65;
+pub const STATION_DWELL: f32 = crate::game::passengers::DEPARTURE_DELAY_SECONDS;
 
 #[derive(Component, Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[require(Onboard, RollingStock, TrainTrail, TrainMotion)]
+#[require(
+    Onboard,
+    RollingStock,
+    TrainTrail,
+    TrainMotion,
+    crate::game::passengers::PassengerStop
+)]
 pub struct Train {
     pub line: usize,
     pub distance: f32,
@@ -228,6 +234,7 @@ type MovingVehicles<'w, 's> = Query<
         &'static RollingStock,
         &'static mut Onboard,
         &'static mut TrainMotion,
+        &'static crate::game::passengers::PassengerStop,
     ),
 >;
 
@@ -251,13 +258,22 @@ fn move_trains(
     let traffic = crate::game::traffic::TrafficFrame(
         trains
             .iter()
-            .map(|(entity, train, leg, _, _, stock, _, _)| {
+            .map(|(entity, train, leg, _, _, stock, _, _, _)| {
                 crate::game::traffic::VehiclePosition::new(entity, train, leg, stock)
             })
             .collect(),
     );
-    for (entity, mut train, mut leg, mut transform, mut trail, stock, mut onboard, mut motion) in
-        &mut trains
+    for (
+        entity,
+        mut train,
+        mut leg,
+        mut transform,
+        mut trail,
+        stock,
+        mut onboard,
+        mut motion,
+        stop,
+    ) in &mut trains
     {
         let follower = crate::game::traffic::VehiclePosition::new(entity, &train, &leg, stock);
         let allowance = traffic.allowance(
@@ -265,7 +281,7 @@ fn move_trains(
             &network,
             &mut lengths,
             |entity| stations.get(entity).ok().map(|station| station.position),
-            crate::game::motion::braking_distance(motion.speed)
+            motion.definition().braking_distance(motion.speed)
                 + motion.max_speed() * time.delta_secs(),
         );
         let mut travelled = 0.0;
@@ -273,6 +289,10 @@ fn move_trains(
         let mut transitions = 0;
         // Preserve overshoot and dwell time, independent of frame rate.
         while remaining > 0.000001 {
+            if stop.holds_at(leg.from) && train.distance <= 0.001 {
+                motion.speed = 0.;
+                break;
+            }
             if train.dwell > 0.0 {
                 motion.speed = 0.;
                 let consumed = remaining.min(train.dwell);
@@ -300,7 +320,7 @@ fn move_trains(
             } else {
                 available
             };
-            let profile = crate::game::motion::Profile::with_speed(
+            let profile = crate::game::motion::Profile::with_vehicle(
                 if limit.is_finite() {
                     limit
                 } else {
@@ -308,12 +328,18 @@ fn move_trains(
                 },
                 motion.speed,
                 limit.is_finite(),
-                motion.max_speed(),
+                motion.definition(),
             );
             let boundary = leg_remaining.min(limit);
             let until_boundary = profile.time_to_distance(boundary);
-            let reached_boundary = until_boundary <= remaining;
             let advance = profile.advance(remaining.min(until_boundary));
+            // The last increment can round the f32 coordinate to the endpoint
+            // a few microseconds before the analytic profile ends. Complete the
+            // boundary in this same tick so platform service never sees the old
+            // leg at its terminal. The correction is bounded by coordinate ULP.
+            let reached_boundary = until_boundary <= remaining
+                || (boundary == leg_remaining
+                    && train.distance + advance.distance >= leg.path.length());
             let distance = if reached_boundary {
                 boundary
             } else {
@@ -372,6 +398,9 @@ fn move_trains(
                 STATION_DWELL
             };
             motion.stop_at_next = false;
+            if stopping && stats.is_some() {
+                break;
+            }
             // Even a zero-length creative circuit must yield to the next tick.
             transitions += 1;
             if transitions > network.lines[train.line].stops.len() * 2 {
@@ -450,18 +479,32 @@ mod tests {
         step(&mut app, STATION_DWELL);
         assert!(vehicle(&mut app).0.abs() < 0.001);
         step(&mut app, 1.0);
-        assert!((vehicle(&mut app).0 - 32.5).abs() < 0.001);
-        step(&mut app, 1.5);
+        assert!((vehicle(&mut app).0 - 13.75).abs() < 0.001);
+        for _ in 0..500 {
+            if vehicle(&mut app).1 == ids[1] {
+                break;
+            }
+            step(&mut app, 0.01);
+        }
         assert_eq!(vehicle(&mut app).1, ids[1]);
-        step(&mut app, 2.25);
+        for _ in 0..500 {
+            if vehicle(&mut app).1 == ids[2] {
+                break;
+            }
+            step(&mut app, 0.01);
+        }
         let (_, from, to, direction, _) = vehicle(&mut app);
         assert_eq!((from, to, direction), (ids[2], ids[1], -1));
     }
     #[test]
     fn closed_lines_wrap_without_reversing() {
         let (mut app, ids) = fixture(true);
-        step(&mut app, STATION_DWELL + 2.5);
-        step(&mut app, 2.0);
+        for _ in 0..1000 {
+            step(&mut app, 0.01);
+            if vehicle(&mut app).1 == ids[2] {
+                break;
+            }
+        }
         let (_, from, to, direction, _) = vehicle(&mut app);
         assert_eq!((from, to, direction), (ids[2], ids[0], 1));
     }
@@ -475,7 +518,9 @@ mod tests {
         }
         let va = vehicle(&mut a);
         let vb = vehicle(&mut b);
-        assert!(va.4.distance(vb.4) < 0.01, "{va:?} != {vb:?}");
+        // Repeated f32 integration may differ by less than 0.02 map units
+        // (under 0.07 pixels even at the closest London camera).
+        assert!(va.4.distance(vb.4) < 0.02, "{va:?} != {vb:?}");
         assert_eq!(va.3, vb.3);
     }
     #[test]
@@ -485,7 +530,18 @@ mod tests {
         app.world_mut().resource_mut::<Network>().lines[0] = Line::default();
         step(&mut app, 0.01);
         assert!(vehicle(&mut app).0 > 0.0);
-        step(&mut app, 3.0);
+        for _ in 0..600 {
+            step(&mut app, 0.01);
+            if app
+                .world_mut()
+                .query::<&RetiringTrain>()
+                .iter(app.world())
+                .count()
+                > 0
+            {
+                break;
+            }
+        }
         let world = app.world_mut();
         let mut query = world.query::<(&Train, &RailLeg)>();
         let (train, leg) = query.single(world).unwrap();
@@ -500,9 +556,20 @@ mod tests {
         let before = vehicle(&mut app).4;
         step(&mut app, 0.1);
         let v = vehicle(&mut app);
-        assert!((v.4.distance(before) - 6.5).abs() < 0.001);
+        assert!((v.4.distance(before) - 2.8875).abs() < 0.001);
         assert_eq!(v.2, ids[1]);
-        step(&mut app, 1.65);
+        for _ in 0..600 {
+            step(&mut app, 0.01);
+            if app
+                .world_mut()
+                .query::<&RetiringTrain>()
+                .iter(app.world())
+                .count()
+                > 0
+            {
+                break;
+            }
+        }
         assert!(
             vehicle(&mut app)
                 .4

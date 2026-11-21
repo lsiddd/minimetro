@@ -1,5 +1,8 @@
 //! Original, deterministic stereo timbres; no recorded or licensed game assets.
-use crate::{application::audio::AudioCue, game::stations::Shape};
+use crate::{
+    application::audio::{AudioCue, AudioProfile},
+    game::stations::Shape,
+};
 use std::f32::consts::TAU;
 pub const SAMPLE_RATE: u32 = 48_000;
 const SCALE: [f32; 7] = [0., 2., 4., 7., 9., 12., 14.];
@@ -8,7 +11,12 @@ fn pitch(root: f32, semitones: f32) -> f32 {
 }
 /// Samples are interleaved L/R and peak-limited to leave room for twelve voices.
 pub fn render(cue: AudioCue) -> Vec<f32> {
-    let (frequency, duration, brightness, pan) = match cue {
+    render_for(cue, AudioProfile::Generic)
+}
+/// London uses its declared harmony roles while retaining original synthetic timbres.
+/// The audit videos are silent: this is not a claim of perceptual equivalence.
+pub fn render_for(cue: AudioCue, profile: AudioProfile) -> Vec<f32> {
+    let (mut frequency, duration, brightness, pan) = match cue {
         AudioCue::Station(shape) => {
             let index = Shape::ALL
                 .iter()
@@ -28,10 +36,30 @@ pub fn render(cue: AudioCue) -> Vec<f32> {
             0.4,
             (line as f32 % 7. - 3.) / 6.,
         ),
+        AudioCue::Boarding(line) => (
+            pitch(261.63, SCALE[line % 7]),
+            0.22,
+            0.12,
+            (line as f32 % 7. - 3.) / 6.,
+        ),
+        AudioCue::Draw => (329.63, 0.18, 0.2, 0.),
+        AudioCue::Cancel => (164.815, 0.18, 0.08, 0.),
+        AudioCue::Allocate => (261.63, 0.28, 0.25, 0.),
+        AudioCue::Speed => (392., 0.12, 0.1, 0.),
         AudioCue::Pulse(line) => (pitch(65.4075, SCALE[line % 7]), 0.5, 0.05, 0.),
         AudioCue::Upgrade => (261.63, 1.4, 0.25, 0.),
         AudioCue::Defeat => (196., 1.5, 0.12, 0.),
     };
+    if profile == AudioProfile::London {
+        // London profile assignments: four lines use C/E/G/B, three A/D.
+        const LONDON_NOTES: [f32; 7] = [130.815, 164.815, 97.999, 246.942, 220., 293.665, 440.];
+        match cue {
+            AudioCue::Train(line) | AudioCue::Boarding(line) => frequency = LONDON_NOTES[line % 7],
+            AudioCue::Delivery(line) => frequency = LONDON_NOTES[line % 7] * 2.,
+            AudioCue::Pulse(line) => frequency = LONDON_NOTES[line % 7] * 0.5,
+            _ => {}
+        }
+    }
     let frames = (duration * SAMPLE_RATE as f32) as usize;
     let left = ((1. - pan) * 0.5).sqrt();
     let right = ((1. + pan) * 0.5).sqrt();
@@ -75,10 +103,18 @@ mod tests {
             cues.extend([
                 AudioCue::Train(line),
                 AudioCue::Delivery(line),
+                AudioCue::Boarding(line),
                 AudioCue::Pulse(line),
             ]);
         }
-        cues.extend([AudioCue::Upgrade, AudioCue::Defeat]);
+        cues.extend([
+            AudioCue::Upgrade,
+            AudioCue::Defeat,
+            AudioCue::Draw,
+            AudioCue::Cancel,
+            AudioCue::Allocate,
+            AudioCue::Speed,
+        ]);
         for cue in cues {
             let samples = render(cue);
             assert_eq!(samples.len() % 2, 0);

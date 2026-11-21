@@ -27,39 +27,55 @@ pub(super) fn draw(parent: &mut ChildSpawnerCommands, assets: &UiAssets, action:
         Transform::from_xyz(0., 0., 0.1).with_scale(Vec3::new(19., 19., 1.)),
     ));
     match action {
-        SessionAction::DeployTrain | SessionAction::AttachCarriage => {
-            rect(parent, assets, Vec2::ZERO, Vec2::new(27., 15.), true, 0.2);
-            rect(parent, assets, Vec2::ZERO, Vec2::new(23., 11.), false, 0.3);
-            for x in [-7., 0., 7.] {
+        SessionAction::DeployTrain => {
+            for (point, size) in [
+                (Vec2::new(5., 1.), Vec2::new(9., 12.)),
+                (Vec2::new(-4., -2.), Vec2::new(18., 8.)),
+                (Vec2::new(-9., 3.), Vec2::new(4., 8.)),
+                (Vec2::new(-9., 7.), Vec2::new(3., 5.)),
+            ] {
+                rect(parent, assets, point, size, true, 0.2);
+            }
+            for (point, radius) in [
+                (Vec2::new(-9., 12.), 3.),
+                (Vec2::new(-5., 14.), 2.7),
+                (Vec2::new(-9., -7.), 3.),
+                (Vec2::new(-1., -7.), 3.),
+                (Vec2::new(7., -7.), 3.),
+            ] {
+                parent.spawn((
+                    Mesh2d(assets.circle.clone()),
+                    MeshMaterial2d(assets.background.clone()),
+                    Transform::from_xyz(point.x, point.y, 0.2)
+                        .with_scale(Vec3::new(radius, radius, 1.)),
+                ));
+            }
+        }
+        SessionAction::AttachCarriage => {
+            rect(
+                parent,
+                assets,
+                Vec2::new(0., 1.),
+                Vec2::new(25., 15.),
+                true,
+                0.2,
+            );
+            for x in [-6., 6.] {
                 rect(
                     parent,
                     assets,
-                    Vec2::new(x, 0.),
-                    Vec2::new(3., 6.),
-                    true,
-                    0.4,
+                    Vec2::new(x, 3.),
+                    Vec2::new(8., 6.),
+                    false,
+                    0.3,
                 );
             }
-            if action == SessionAction::DeployTrain {
-                rect(
-                    parent,
-                    assets,
-                    Vec2::new(11., 0.),
-                    Vec2::new(4., 11.),
-                    true,
-                    0.4,
-                );
-            } else {
-                for x in [-15., 15.] {
-                    rect(
-                        parent,
-                        assets,
-                        Vec2::new(x, 0.),
-                        Vec2::new(3., 2.),
-                        true,
-                        0.2,
-                    );
-                }
+            for x in [-8., 8.] {
+                parent.spawn((
+                    Mesh2d(assets.circle.clone()),
+                    MeshMaterial2d(assets.background.clone()),
+                    Transform::from_xyz(x, -7., 0.2).with_scale(Vec3::new(3., 3., 1.)),
+                ));
             }
         }
         SessionAction::RecallTrain => {
@@ -158,7 +174,7 @@ pub(super) fn upgrade(
         Upgrade::Locomotives | Upgrade::Shinkansen => {
             draw(parent, assets, SessionAction::DeployTrain)
         }
-        Upgrade::Line | Upgrade::Tunnels => {
+        Upgrade::Line => {
             parent.spawn((
                 Mesh2d(assets.circle.clone()),
                 MeshMaterial2d(assets.ink.clone()),
@@ -184,8 +200,40 @@ pub(super) fn upgrade(
                     0.2,
                 );
             }
-            if upgrade == Upgrade::Tunnels {
-                rect(parent, assets, Vec2::ZERO, Vec2::new(9., 16.), false, 0.3);
+        }
+        Upgrade::Tunnels => {
+            parent.spawn((
+                Mesh2d(assets.circle.clone()),
+                MeshMaterial2d(assets.ink.clone()),
+                Transform::from_xyz(0., 0., 0.1).with_scale(Vec3::new(19., 19., 1.)),
+            ));
+            for (radius, material, z) in [(14., &assets.background, 0.2), (9., &assets.ink, 0.3)] {
+                parent.spawn((
+                    Mesh2d(assets.semicircle.clone()),
+                    MeshMaterial2d(material.clone()),
+                    Transform::from_xyz(0., 0., z).with_scale(Vec3::new(radius, radius, 1.)),
+                ));
+            }
+            for x in [-11.5, 11.5] {
+                rect(
+                    parent,
+                    assets,
+                    Vec2::new(x, -5.),
+                    Vec2::new(5., 12.),
+                    true,
+                    0.4,
+                );
+            }
+            for index in 0..5 {
+                let angle = index as f32 * std::f32::consts::PI / 4.;
+                let p = Vec2::from_angle(angle) * 11.5;
+                parent.spawn((
+                    Mesh2d(assets.square.clone()),
+                    MeshMaterial2d(assets.ink.clone()),
+                    Transform::from_xyz(p.x, p.y, 0.5)
+                        .with_rotation(Quat::from_rotation_z(angle))
+                        .with_scale(Vec3::new(6., 1., 1.)),
+                ));
             }
         }
     }

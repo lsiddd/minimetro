@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_queue_sensor_preserves_visible_counts_without_leaking_overflow_order() {
+    fn queue_sensor_preserves_visible_fifo_without_leaking_hidden_overflow_counts_or_order() {
         use crate::application::{agent::PublicViewport, passenger_view::QUEUE_GLYPH_LIMIT};
         use crate::game::stations::Station;
         let mut simulator = Simulator::new(42);
@@ -385,16 +385,8 @@ mod tests {
             .find(|station| station.id == id)
             .unwrap()
             .queue;
-        assert_eq!(observed.len(), original.len());
-        for shape in Shape::ALL {
-            assert_eq!(
-                observed.iter().filter(|value| **value == shape).count(),
-                original
-                    .iter()
-                    .filter(|passenger| passenger.destination == shape)
-                    .count()
-            );
-        }
+        assert_eq!(observed.len(), QUEUE_GLYPH_LIMIT);
+        assert!(observed.iter().all(|shape| *shape == Shape::Triangle));
         let queue = &mut simulator
             .app
             .world_mut()
@@ -432,5 +424,25 @@ mod tests {
             .unwrap()
             .queue;
         assert!(clipped.len() <= QUEUE_GLYPH_LIMIT);
+    }
+
+    #[test]
+    fn opening_sensor_uses_the_same_london_projection_as_the_desktop_camera() {
+        for seed in [42, 57001, 713] {
+            let mut simulator = Simulator::new(seed);
+            let positions = simulator
+                .app
+                .world_mut()
+                .query::<&crate::game::stations::Station>()
+                .iter(simulator.app.world())
+                .map(|station| station.position)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                simulator.observe().stations.len(),
+                positions.len(),
+                "seed {seed}: {positions:?}"
+            );
+            assert_eq!(positions.len(), 3);
+        }
     }
 }

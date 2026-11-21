@@ -53,14 +53,16 @@ impl SessionPersistencePlugin {
 }
 impl Plugin for SessionPersistencePlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Store {
-            path: self.path.clone(),
-            ..default()
-        })
-        // Initial station and rendering setup must finish before replacement.
-        .add_systems(PostStartup, load)
-        .add_observer(|_: On<SessionReset>, mut store: ResMut<Store>| store.new_game = true)
-        .add_systems(Last, update);
+        app.init_resource::<crate::application::session::PersistenceRecovery>()
+            .insert_resource(Store {
+                path: self.path.clone(),
+                ..default()
+            })
+            // Initial station and rendering setup must finish before replacement.
+            .add_systems(PostStartup, load)
+            .add_observer(recover)
+            .add_observer(|_: On<SessionReset>, mut store: ResMut<Store>| store.new_game = true)
+            .add_systems(Last, update);
     }
 }
 #[derive(Resource, Default)]
@@ -95,6 +97,9 @@ fn load(world: &mut World) {
             Ok(None) => {}
             Err(error) => {
                 store.blocked = true;
+                world
+                    .resource_mut::<crate::application::session::PersistenceRecovery>()
+                    .session = true;
                 notice(
                     world,
                     format!("Não foi possível carregar a partida; arquivo preservado: {error}"),
@@ -103,6 +108,65 @@ fn load(world: &mut World) {
         }
     });
 }
+/// Move the old bytes to a unique sibling. A collision never overwrites an archive.
+/// Recovery is only called through the explicit RecoverPersistence action.
+pub(crate) fn archive_preserving(path: &std::path::Path) -> Result<PathBuf, String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    for sequence in 0..1000 {
+        let archive = path.with_extension(format!("recovered-{stamp}-{sequence}"));
+        if archive.exists() {
+            continue;
+        }
+        // A hard link atomically refuses an existing destination and preserves
+        // the old contents if removal fails. Both paths are on the same volume.
+        std::fs::hard_link(path, &archive).map_err(|e| e.to_string())?;
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+        return Ok(archive);
+    }
+    Err("Não foi possível escolher um nome de arquivo de recuperação".to_owned())
+}
+fn recover(_: On<crate::application::session::RecoverPersistence>, mut commands: Commands) {
+    commands.queue(recover_world);
+}
+fn recover_world(world: &mut World) {
+    world.resource_scope(|world, mut store: Mut<Store>| {
+        if !store.blocked {
+            return;
+        }
+        let Some(path) = store.path.clone() else {
+            return;
+        };
+        match archive_preserving(&path) {
+            Ok(archive) => {
+                let mut revision = store.revision.lock().unwrap();
+                *revision = revision.wrapping_add(1);
+                drop(revision);
+                store.task = None;
+                store.blocked = false;
+                store.reported = false;
+                store.new_game = world.resource::<SessionStatus>().started;
+                world
+                    .resource_mut::<crate::application::session::PersistenceRecovery>()
+                    .session = false;
+                notice(
+                    world,
+                    format!(
+                        "Partida anterior arquivada em {}. Uma nova partida pode ser salva.",
+                        archive.display()
+                    ),
+                );
+            }
+            Err(error) => notice(
+                world,
+                format!("Não foi possível arquivar a partida: {error}"),
+            ),
+        }
+    });
+}
+
 fn update(world: &mut World) {
     world.resource_scope(|world, mut store: Mut<Store>| {
         let Some(path) = store.path.clone() else {

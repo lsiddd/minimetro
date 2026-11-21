@@ -79,6 +79,14 @@ fn score_responds_to_station_growth_delivery_and_real_train_arrivals() {
         position: Vec2::new(260., 0.),
     });
     app.world_mut().resource_mut::<PassengerStats>().delivered += 1;
+    app.world_mut().write_message(PassengerServiceEvent {
+        train: Entity::PLACEHOLDER,
+        station: Entity::PLACEHOLDER,
+        passenger: crate::game::passengers::Passenger::new(Shape::Circle),
+        kind: PassengerEventKind::Delivered,
+        line: 1,
+        at: 0.,
+    });
     app.update();
     let cues = &app.world().resource::<SoundQueue>().cues;
     assert!(cues.contains(&AudioCue::Station(Shape::Star)));
@@ -183,7 +191,8 @@ fn master_gain_rejects_nonfinite_values_and_stays_in_range() {
         assert_eq!(
             AudioSettings {
                 enabled: true,
-                volume
+                volume,
+                ..default()
             }
             .gain(),
             0.
@@ -192,7 +201,8 @@ fn master_gain_rejects_nonfinite_values_and_stays_in_range() {
     assert_eq!(
         AudioSettings {
             enabled: true,
-            volume: 2.
+            volume: 2.,
+            ..default()
         }
         .gain(),
         1.
@@ -200,7 +210,8 @@ fn master_gain_rejects_nonfinite_values_and_stays_in_range() {
     assert_eq!(
         AudioSettings {
             enabled: true,
-            volume: -1.
+            volume: -1.,
+            ..default()
         }
         .gain(),
         0.
@@ -208,3 +219,37 @@ fn master_gain_rejects_nonfinite_values_and_stays_in_range() {
 }
 
 use std::collections::HashMap;
+
+#[test]
+fn three_individual_delivery_events_remain_three_cues_in_the_same_render_frame() {
+    let (mut app, _, _) = fixture();
+    app.update();
+    for n in 0..3 {
+        app.world_mut().write_message(PassengerServiceEvent {
+            train: Entity::PLACEHOLDER,
+            station: Entity::PLACEHOLDER,
+            passenger: crate::game::passengers::Passenger::new(Shape::Circle),
+            kind: PassengerEventKind::Delivered,
+            line: 0,
+            at: n as f64 * 25. / 60.,
+        });
+    }
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<SoundQueue>()
+            .cues
+            .iter()
+            .filter(|cue| matches!(cue, AudioCue::Delivery(0)))
+            .count(),
+        3
+    );
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<SoundQueue>()
+            .cues
+            .iter()
+            .any(|cue| matches!(cue, AudioCue::Delivery(_)))
+    );
+}

@@ -73,6 +73,7 @@ class Planner(Protocol):
 PUBLIC_FIELDS = frozenset(
     {
         "schema_version",
+        "rules_version",
         "tick",
         "elapsed_seconds",
         "score",

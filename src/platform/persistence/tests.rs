@@ -89,7 +89,7 @@ fn long_train_and_backlog_efficiency_survive_save_and_restore() {
     app.world_mut().resource_mut::<PassengerStats>().generated = 21;
     run(&mut app, 2);
     let before = app.world().resource::<Efficiency>().per_day();
-    assert_eq!(before, 1.);
+    assert_eq!(before, 14.);
     let snapshot = Snapshot::capture(app.world_mut());
     let decoded: Snapshot = ron::from_str(&ron::to_string(&snapshot).unwrap()).unwrap();
     decoded.validate().unwrap();
@@ -658,6 +658,40 @@ fn a_restart_rejected_by_a_modal_never_invalidates_the_saved_session() {
         revision
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
+    drop(app);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn explicit_recovery_preserves_bad_save_and_allows_the_next_new_session_to_persist() {
+    let directory =
+        std::env::temp_dir().join(format!("minimetro-session-recovery-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("session.ron");
+    std::fs::write(&path, "incompatible save bytes").unwrap();
+    let mut app = fixture();
+    app.add_plugins(SessionPersistencePlugin::at(path.clone()));
+    app.update();
+    assert!(app.world().resource::<Store>().blocked);
+    app.world_mut()
+        .write_message(SessionAction::RecoverPersistence);
+    app.update();
+    assert!(!app.world().resource::<Store>().blocked);
+    let archives = std::fs::read_dir(&directory)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect::<Vec<_>>();
+    assert_eq!(archives.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(&archives[0]).unwrap(),
+        "incompatible save bytes"
+    );
+    action(&mut app, SessionAction::NewGame);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    assert!(file::load(&path).unwrap().is_some());
     drop(app);
     std::fs::remove_dir_all(directory).unwrap();
 }

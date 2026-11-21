@@ -7,7 +7,7 @@ use super::{Simulator, observation::PublicObservation};
 use crate::game::{
     commands::{ObjectId, sync_object_ids},
     fleet::{Fleet, RollingStock, TrainTrail},
-    interchanges::{INTERCHANGE_CAPACITY, Interchange, InterchangeStock},
+    interchanges::{Interchange, InterchangeStock},
     motion::{MAX_SPEED, TrainMotion},
     network::{Line, Network},
     passengers::{
@@ -25,12 +25,21 @@ use std::collections::{HashMap, HashSet};
 
 pub struct ScenarioFactory;
 impl ScenarioFactory {
+    /// Validate all public input before a batch sends replacements to owners.
+    pub fn validate_public(observation: &PublicObservation) -> Result<(), String> {
+        if observation.rules_version != crate::game::RULES_VERSION {
+            return Err(
+                "public scenario rules mismatch; reconstruct from a current observation".into(),
+            );
+        }
+        validate(observation)
+    }
     /// Own seed controls all latent assumptions. No live World or checkpoint is accepted.
     pub fn from_public(
         observation: &PublicObservation,
         own_seed: u64,
     ) -> Result<Simulator, String> {
-        validate(observation)?;
+        Self::validate_public(observation)?;
         let mut simulator = Simulator::with_map_mode(own_seed, observation.map, observation.mode);
         simulator.tick = observation.tick;
         let world = simulator.app.world_mut();
@@ -61,7 +70,7 @@ impl ScenarioFactory {
                 StationQueue::from_passengers(
                     station.queue.iter().copied().map(Passenger::new).collect(),
                     if station.interchange {
-                        INTERCHANGE_CAPACITY
+                        observation.map.rules().interchange_capacity
                     } else {
                         observation.map.rules().station_capacity
                     },
@@ -132,10 +141,18 @@ impl ScenarioFactory {
                     speed: if at_station {
                         0.
                     } else {
-                        random.unit() * MAX_SPEED * if train.shinkansen { 2. } else { 1. }
+                        random.unit()
+                            * if train.shinkansen {
+                                metro_core::game::motion::VehicleKind::Shinkansen
+                                    .definition()
+                                    .max_speed
+                            } else {
+                                MAX_SPEED
+                            }
                     },
                     stop_at_next: false,
                     shinkansen: Some(train.shinkansen),
+                    kind: None,
                 },
                 RailLeg { from, to, path },
                 RollingStock {
@@ -276,7 +293,9 @@ impl ScenarioFactory {
                     .first()
                     .and_then(|station| ids.get(&station.id).copied()),
                 delivered: observation.score,
-                days: (observation.elapsed_seconds / 12.) as u32 + 1,
+                days: (f64::from(observation.elapsed_seconds) / crate::game::state::DAY_SECONDS)
+                    as u32
+                    + 1,
             });
         }
         sync_object_ids(world);

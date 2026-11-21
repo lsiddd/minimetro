@@ -252,7 +252,7 @@ fn seven_lines_is_the_limit_and_unavailable_line_is_not_offered() {
 #[test]
 fn normal_clock_reaches_the_first_reward_after_seven_full_days() {
     let (mut app, _) = fixture();
-    run(&mut app, 5039);
+    run(&mut app, 8399);
     assert_eq!(app.world().resource::<WeeklyProgress>().week, 1);
     assert!(app.world().resource::<WeeklyProgress>().offers.is_none());
     run(&mut app, 12);
@@ -318,19 +318,19 @@ fn long_train_retains_the_trail_for_every_carriage_through_a_curve() {
 }
 
 #[test]
-fn endless_backlog_blocks_a_reward_until_the_queue_is_served() {
+fn endless_reward_counts_deliveries_without_a_second_queue_penalty() {
     use crate::game::modes::{Efficiency, GameMode, ModeSelection};
     let (mut app, ids) = fixture();
     app.world_mut().resource_mut::<ModeSelection>().active = GameMode::Endless;
-    app.world_mut().resource_mut::<PassengerStats>().delivered = 28;
-    app.world_mut().resource_mut::<PassengerStats>().generated = 35;
+    app.world_mut().resource_mut::<PassengerStats>().delivered = 4;
+    app.world_mut().resource_mut::<PassengerStats>().generated = 11;
     app.world_mut()
         .get_mut::<StationQueue>(ids[0])
         .unwrap()
         .passengers
         .extend([Passenger::new(Shape::Square); 7]);
     run(&mut app, 3);
-    assert_eq!(app.world().resource::<Efficiency>().per_day(), 3.);
+    assert_eq!(app.world().resource::<Efficiency>().per_day(), 4.);
     assert!(app.world().resource::<WeeklyProgress>().offers.is_none());
     app.world_mut()
         .resource_mut::<NextState<GameState>>()
@@ -392,8 +392,8 @@ fn endless_rewards_require_efficiency_instead_of_elapsed_weeks() {
         *app.world().resource::<State<GameState>>().get(),
         GameState::Upgrade
     );
-    assert_eq!(app.world().resource::<Efficiency>().per_day(), 4.);
-    assert_eq!(app.world().resource::<Efficiency>().next_target(), 8.);
+    assert_eq!(app.world().resource::<Efficiency>().per_day(), 8.);
+    assert_eq!(app.world().resource::<Efficiency>().next_target(), 10.);
     assert_eq!(app.world().resource::<Fleet>().locomotives, 4);
     let frozen = app.world().resource::<GameClock>().elapsed;
     run(&mut app, 120);
@@ -439,6 +439,12 @@ fn extreme_keeps_weekly_budgets_and_can_continue_in_endless_after_defeat() {
         .unwrap()
         .seconds = OVERCROWDING_DEFEAT_SECONDS;
     run(&mut app, 3);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Playing
+    );
+    // The weekly choice guarantees at least five seconds to recover a full station.
+    run(&mut app, 300);
     assert_eq!(
         *app.world().resource::<State<GameState>>().get(),
         GameState::GameOver

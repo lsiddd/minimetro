@@ -1,13 +1,20 @@
 //! Small versioned preference file, independent of the simulation and save games.
-use crate::application::settings::{Appearance, AudioSettings};
+use crate::application::settings::{
+    Appearance, AudioMode, AudioSettings, Language, UserPreferences,
+};
 use bevy::{app::AppExit, ecs::system::SystemParam, prelude::*};
 use std::path::PathBuf;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Values {
     sound: bool,
     night: bool,
     alternative_lines: bool,
     records: crate::game::records::Records,
+    volume: u8,
+    audio_mode: AudioMode,
+    user: UserPreferences,
+    achievement: crate::game::records::AchievementProgress,
+    daily: std::collections::BTreeMap<u32, u64>,
 }
 impl Values {
     fn parse(text: &str) -> Option<Self> {
@@ -16,6 +23,11 @@ impl Values {
         let mut night = None;
         let mut alternative_lines = false;
         let mut records = crate::game::records::Records::default();
+        let mut volume = 55;
+        let mut audio_mode = AudioMode::Music;
+        let mut user = UserPreferences::default();
+        let mut achievement = crate::game::records::AchievementProgress::default();
+        let mut daily = std::collections::BTreeMap::new();
         for line in text.lines() {
             let (key, value) = line.split_once('=')?;
             match key {
@@ -23,6 +35,38 @@ impl Values {
                 "sound" => sound = Some(value.parse::<bool>().ok()?),
                 "night" => night = Some(value.parse::<bool>().ok()?),
                 "alternative_lines" => alternative_lines = value.parse::<bool>().ok()?,
+                "volume" => {
+                    volume = value.parse::<u8>().ok()?;
+                    if volume > 100 {
+                        return None;
+                    }
+                }
+                "audio_mode" => {
+                    audio_mode = match value {
+                        "music" => AudioMode::Music,
+                        "minimal" => AudioMode::Minimal,
+                        "silent" => AudioMode::Silent,
+                        _ => return None,
+                    }
+                }
+                "language" => {
+                    user.language = match value {
+                        "pt" => Language::Portuguese,
+                        "en" => Language::English,
+                        _ => return None,
+                    }
+                }
+                "reduced_motion" => user.reduced_motion = value.parse().ok()?,
+                "vibration" => user.vibration = value.parse().ok()?,
+                "london2" => achievement.london_one_tunnel = value.parse().ok()?,
+                "daily" => {
+                    if !value.is_empty() {
+                        for result in value.split(',') {
+                            let (date, score) = result.split_once(':')?;
+                            daily.insert(date.parse().ok()?, score.parse().ok()?);
+                        }
+                    }
+                }
                 "records" => {
                     let scores = value
                         .split(',')
@@ -38,20 +82,43 @@ impl Values {
                 _ => {}
             }
         }
-        (version == Some(1)).then_some(Self {
+        (matches!(version, Some(1 | 2))).then_some(Self {
             sound: sound?,
             night: night?,
             alternative_lines,
             records,
+            volume,
+            audio_mode,
+            user,
+            achievement,
+            daily,
         })
     }
-    fn encode(self) -> String {
+    fn encode(&self) -> String {
         format!(
-            "version=1\nsound={}\nnight={}\nalternative_lines={}\nrecords={}\n",
+            "version=2\nsound={}\nnight={}\nalternative_lines={}\nrecords={}\nvolume={}\naudio_mode={}\nlanguage={}\nreduced_motion={}\nvibration={}\nlondon2={}\ndaily={}\n",
             self.sound,
             self.night,
             self.alternative_lines,
-            self.records.0.map(|score| score.to_string()).join(",")
+            self.records.0.map(|score| score.to_string()).join(","),
+            self.volume,
+            match self.audio_mode {
+                AudioMode::Music => "music",
+                AudioMode::Minimal => "minimal",
+                AudioMode::Silent => "silent",
+            },
+            match self.user.language {
+                Language::Portuguese => "pt",
+                Language::English => "en",
+            },
+            self.user.reduced_motion,
+            self.user.vibration,
+            self.achievement.london_one_tunnel,
+            self.daily
+                .iter()
+                .map(|(date, score)| format!("{date}:{score}"))
+                .collect::<Vec<_>>()
+                .join(",")
         )
     }
 }
@@ -79,10 +146,15 @@ pub struct PreferencesPlugin;
 impl Plugin for PreferencesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::game::records::Records>()
+            .init_resource::<crate::game::records::AchievementProgress>()
+            .init_resource::<UserPreferences>()
+            .init_resource::<crate::application::session::daily::DailyChallenge>()
+            .init_resource::<crate::application::session::PersistenceRecovery>()
             .insert_resource(Store {
                 path: config_path(),
                 ..default()
             })
+            .add_observer(recover)
             .add_systems(PreStartup, load)
             .add_systems(PostUpdate, save.after(crate::game::records::RecordsUpdate));
     }
@@ -95,6 +167,9 @@ struct Settings<'w> {
     audio: ResMut<'w, AudioSettings>,
     appearance: ResMut<'w, Appearance>,
     records: ResMut<'w, crate::game::records::Records>,
+    user: ResMut<'w, UserPreferences>,
+    achievement: ResMut<'w, crate::game::records::AchievementProgress>,
+    daily: ResMut<'w, crate::application::session::daily::DailyChallenge>,
 }
 impl Settings<'_> {
     fn values(&self) -> Values {
@@ -103,18 +178,51 @@ impl Settings<'_> {
             night: self.appearance.night,
             alternative_lines: self.appearance.alternative_lines,
             records: *self.records,
+            volume: (self.audio.gain() * 100.).round() as u8,
+            audio_mode: self.audio.mode,
+            user: *self.user,
+            achievement: *self.achievement,
+            daily: self.daily.results.clone(),
         }
     }
     fn apply(&mut self, values: Values, baseline: Option<Values>) {
         // A delayed startup read must preserve settings changed while I/O failed.
-        if baseline.is_none_or(|old| self.audio.enabled == old.sound) {
+        if baseline
+            .as_ref()
+            .is_none_or(|old| self.audio.enabled == old.sound)
+        {
             self.audio.enabled = values.sound;
         }
-        if baseline.is_none_or(|old| self.appearance.night == old.night) {
+        if baseline
+            .as_ref()
+            .is_none_or(|old| self.appearance.night == old.night)
+        {
             self.appearance.night = values.night;
         }
-        if baseline.is_none_or(|old| self.appearance.alternative_lines == old.alternative_lines) {
+        if baseline
+            .as_ref()
+            .is_none_or(|old| self.appearance.alternative_lines == old.alternative_lines)
+        {
             self.appearance.alternative_lines = values.alternative_lines;
+        }
+        if baseline
+            .as_ref()
+            .is_none_or(|old| self.audio.gain() == old.volume as f32 / 100.)
+        {
+            self.audio.volume = values.volume as f32 / 100.;
+        }
+        if baseline
+            .as_ref()
+            .is_none_or(|old| self.audio.mode == old.audio_mode)
+        {
+            self.audio.mode = values.audio_mode;
+        }
+        if baseline.as_ref().is_none_or(|old| *self.user == old.user) {
+            *self.user = values.user;
+        }
+        self.achievement.london_one_tunnel |= values.achievement.london_one_tunnel;
+        for (date, score) in values.daily {
+            self.daily.results.insert(date, score);
         }
         for (current, saved) in self.records.0.iter_mut().zip(values.records.0) {
             *current = (*current).max(saved);
@@ -136,13 +244,18 @@ fn read(store: &mut Store, settings: &mut Settings, commands: &mut Commands, now
     match std::fs::read_to_string(path) {
         Ok(text) => {
             if let Some(values) = Values::parse(&text) {
-                settings.apply(values, store.reload.take());
+                settings.apply(values.clone(), store.reload.take());
                 store.saved = Some(values);
                 store.retry_at = 0.;
                 store.reported = false;
             } else {
                 // Preserve unknown future formats and malformed files for recovery.
                 store.protected = true;
+                commands.queue(|world: &mut World| {
+                    world
+                        .resource_mut::<crate::application::session::PersistenceRecovery>()
+                        .preferences = true;
+                });
                 store.reload = None;
                 let message = "Formato de preferências desconhecido; arquivo preservado".to_owned();
                 warn!("{message}");
@@ -178,7 +291,36 @@ fn load(
         time.elapsed_secs_f64(),
     );
 }
-fn write(path: &std::path::Path, values: Values) -> std::io::Result<()> {
+fn recover(
+    _: On<crate::application::session::RecoverPersistence>,
+    mut store: ResMut<Store>,
+    mut recovery: ResMut<crate::application::session::PersistenceRecovery>,
+    mut commands: Commands,
+) {
+    if !store.protected && store.reload.is_none() {
+        return;
+    }
+    let Some(path) = store.path.as_ref() else {
+        return;
+    };
+    match crate::platform::persistence::archive_preserving(path) {
+        Ok(archive) => {
+            store.protected = false;
+            store.reload = None;
+            store.saved = None;
+            store.retry_at = 0.;
+            recovery.preferences = false;
+            commands.trigger(crate::application::Notification(format!(
+                "Preferências anteriores arquivadas em {}",
+                archive.display()
+            )));
+        }
+        Err(error) => commands.trigger(crate::application::Notification(format!(
+            "Não foi possível arquivar preferências: {error}"
+        ))),
+    }
+}
+fn write(path: &std::path::Path, values: &Values) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     let result = std::fs::write(&temporary, values.encode())
@@ -208,13 +350,16 @@ fn save(
         }
     }
     let values = settings.values();
-    if store.saved == Some(values) {
+    if store.saved.as_ref() == Some(&values) {
         return;
     }
-    let settings_unchanged = store.saved.is_some_and(|saved| {
+    let settings_unchanged = store.saved.as_ref().is_some_and(|saved| {
         saved.sound == values.sound
             && saved.night == values.night
             && saved.alternative_lines == values.alternative_lines
+            && saved.volume == values.volume
+            && saved.audio_mode == values.audio_mode
+            && saved.user == values.user
     });
     if !exiting && settings_unchanged && now < store.record_save_at {
         return;
@@ -222,7 +367,7 @@ fn save(
     let Some(path) = store.path.as_ref() else {
         return;
     };
-    match write(path, values) {
+    match write(path, &values) {
         Ok(()) => {
             store.saved = Some(values);
             store.retry_at = 0.;
@@ -268,13 +413,18 @@ mod tests {
             .init_resource::<AudioSettings>()
             .init_resource::<Appearance>()
             .init_resource::<crate::game::records::Records>()
+            .init_resource::<crate::game::records::AchievementProgress>()
+            .init_resource::<UserPreferences>()
+            .init_resource::<crate::application::session::daily::DailyChallenge>()
+            .init_resource::<crate::application::session::PersistenceRecovery>()
             .insert_resource(Store {
                 path: Some(path),
                 ..default()
             })
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)))
             .add_systems(PreStartup, load)
-            .add_systems(PostUpdate, save);
+            .add_systems(PostUpdate, save)
+            .add_observer(recover);
         app
     }
     fn directory(name: &str) -> PathBuf {
@@ -333,6 +483,11 @@ mod tests {
             .0[1] = 456;
         std::fs::remove_dir(&path).unwrap();
         let old = Values {
+            volume: 55,
+            audio_mode: AudioMode::Music,
+            user: default(),
+            achievement: default(),
+            daily: default(),
             sound: true,
             night: true,
             alternative_lines: true,
@@ -355,7 +510,7 @@ mod tests {
     #[test]
     fn a_delayed_read_never_overwrites_an_incompatible_or_malformed_file() {
         for (name, contents) in [
-            ("future-retry", "version=2\nsound=false\nnight=true\n"),
+            ("future-retry", "version=3\nsound=false\nnight=true\n"),
             ("malformed-retry", "version=1\nsound=oops\nnight=true\n"),
         ] {
             let directory = directory(name);
@@ -506,7 +661,7 @@ mod tests {
                 ),
             Some(432)
         );
-        std::fs::write(&path, "version=2\nsound=false\nnight=true\n").unwrap();
+        std::fs::write(&path, "version=3\nsound=false\nnight=true\n").unwrap();
         let mut future = fixture(path.clone());
         future.update();
         future.world_mut().resource_mut::<Appearance>().night = true;
@@ -514,8 +669,94 @@ mod tests {
         assert!(
             std::fs::read_to_string(path)
                 .unwrap()
-                .starts_with("version=2")
+                .starts_with("version=3")
         );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn all_options_achievements_and_daily_results_survive_restart() {
+        let directory = directory("all-options");
+        let path = directory.join("preferences");
+        let mut first = fixture(path.clone());
+        first.update();
+        first.world_mut().resource_mut::<AudioSettings>().volume = 0.2;
+        first.world_mut().resource_mut::<AudioSettings>().mode = AudioMode::Minimal;
+        *first.world_mut().resource_mut::<UserPreferences>() = UserPreferences {
+            language: Language::English,
+            reduced_motion: true,
+            vibration: true,
+        };
+        first
+            .world_mut()
+            .resource_mut::<crate::game::records::AchievementProgress>()
+            .london_one_tunnel = true;
+        first
+            .world_mut()
+            .resource_mut::<crate::application::session::daily::DailyChallenge>()
+            .submit(20771, 123);
+        first.update();
+        let mut second = fixture(path);
+        second.update();
+        assert_eq!(second.world().resource::<AudioSettings>().gain(), 0.2);
+        assert_eq!(
+            second.world().resource::<AudioSettings>().mode,
+            AudioMode::Minimal
+        );
+        assert!(second.world().resource::<UserPreferences>().reduced_motion);
+        assert_eq!(
+            second.world().resource::<UserPreferences>().language,
+            Language::English
+        );
+        assert!(
+            second
+                .world()
+                .resource::<crate::game::records::AchievementProgress>()
+                .london_one_tunnel
+        );
+        assert_eq!(
+            second
+                .world()
+                .resource::<crate::application::session::daily::DailyChallenge>()
+                .results[&20771],
+            123
+        );
+        second
+            .world_mut()
+            .resource_mut::<crate::application::session::daily::DailyChallenge>()
+            .submit(20771, 999);
+        second.update();
+        assert_eq!(
+            second
+                .world()
+                .resource::<crate::application::session::daily::DailyChallenge>()
+                .results[&20771],
+            123
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn explicit_recovery_archives_invalid_preferences_before_new_settings_are_written() {
+        let directory = directory("recover");
+        let path = directory.join("preferences");
+        std::fs::write(&path, "unrecognized bytes").unwrap();
+        let mut app = fixture(path.clone());
+        app.update();
+        assert!(app.world().resource::<Store>().protected);
+        app.world_mut()
+            .trigger(crate::application::session::RecoverPersistence);
+        app.update();
+        assert!(!app.world().resource::<Store>().protected);
+        let archive = std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| p != &path)
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(archive).unwrap(),
+            "unrecognized bytes"
+        );
+        assert!(Values::parse(&std::fs::read_to_string(path).unwrap()).is_some());
         std::fs::remove_dir_all(directory).unwrap();
     }
     #[test]
@@ -525,6 +766,11 @@ mod tests {
         for sound in [true, false] {
             for night in [true, false] {
                 let values = Values {
+                    volume: 55,
+                    audio_mode: AudioMode::Music,
+                    user: default(),
+                    achievement: default(),
+                    daily: default(),
                     sound,
                     night,
                     alternative_lines: false,
@@ -553,7 +799,7 @@ mod tests {
                 1. / 60.,
             )));
             let mut writes = 0;
-            let mut previous = app.world().resource::<Store>().saved;
+            let mut previous = app.world().resource::<Store>().saved.clone();
             let mut times = Vec::new();
             for score in 1..=600 {
                 if increasing_score {
@@ -564,7 +810,7 @@ mod tests {
                 let started = Instant::now();
                 app.update();
                 times.push(started.elapsed().as_nanos());
-                let saved = app.world().resource::<Store>().saved;
+                let saved = app.world().resource::<Store>().saved.clone();
                 if saved != previous {
                     writes += 1;
                     previous = saved;

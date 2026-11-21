@@ -7,7 +7,7 @@ use crate::{
         simulation::Train,
         stations::{STATION_RADIUS, Shape, Station},
     },
-    presentation::{config, layout::palette_position, scene::MapCamera},
+    presentation::{config, scene::MapCamera},
 };
 mod creative_rendering;
 mod direction_rendering;
@@ -15,6 +15,7 @@ mod passenger_rendering;
 mod pressure_rendering;
 mod route_rendering;
 mod vehicle_rendering;
+use crate::presentation::appearance::{ThemeMaterials, ThemeRole};
 use bevy::{camera::ScalingMode, prelude::*};
 use std::collections::HashMap;
 
@@ -50,6 +51,7 @@ struct VectorAssets {
     editor_preview: Handle<ColorMaterial>,
     editor_invalid: Handle<ColorMaterial>,
     lines: [Handle<ColorMaterial>; 7],
+    onboard: [Handle<ColorMaterial>; 7],
 }
 
 pub struct RenderingPlugin;
@@ -59,6 +61,8 @@ impl Plugin for RenderingPlugin {
         route_rendering::register(app);
         app.init_resource::<crate::presentation::palette::LineMaterials>()
             .init_resource::<crate::presentation::view::MapView>()
+            .init_resource::<ThemeMaterials>()
+            .init_resource::<crate::presentation::layout::HudLayout>()
             .insert_resource(ClearColor(config::BACKGROUND))
             .add_systems(Startup, (setup_camera, setup_assets))
             .add_plugins(vehicle_rendering::VehicleRenderingPlugin)
@@ -114,6 +118,7 @@ fn setup_camera(mut commands: Commands) {
 fn setup_assets(
     mut commands: Commands,
     mut line_materials: ResMut<crate::presentation::palette::LineMaterials>,
+    mut theme: ResMut<ThemeMaterials>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut fonts: Option<ResMut<Assets<Font>>>,
@@ -148,20 +153,24 @@ fn setup_assets(
                     s,
                     meshes.add(crate::presentation::shapes::stroked(
                         s,
-                        STATION_RADIUS - 1.5,
-                        3.0,
+                        STATION_RADIUS - 1.575,
+                        3.15,
                     )),
                 )
             })
             .collect(),
         square: meshes.add(Rectangle::new(2.0, 2.0)),
-        stroke: materials.add(Color::srgb(0.19, 0.21, 0.23)),
-        background: materials.add(config::BACKGROUND),
-        pressure: materials.add(Color::srgba(0.19, 0.21, 0.23, 0.7)),
-        invalid: materials.add(Color::srgb(0.65, 0.65, 0.63)),
-        editor_preview: materials.add(Color::srgba(0.19, 0.21, 0.23, 0.3)),
-        editor_invalid: materials.add(Color::srgba(0.88, 0.24, 0.22, 0.3)),
+        stroke: theme.add(&mut materials, ThemeRole::Ink, 1.),
+        background: theme.add(&mut materials, ThemeRole::StationInterior, 1.),
+        pressure: theme.add(&mut materials, ThemeRole::Ink, 0.7),
+        invalid: theme.add(&mut materials, ThemeRole::Muted, 1.),
+        editor_preview: theme.add(&mut materials, ThemeRole::Ink, 0.3),
+        editor_invalid: theme.add(&mut materials, ThemeRole::Warning, 0.3),
         lines: crate::presentation::palette::materials(&mut materials, &mut line_materials, 1.),
+        onboard: crate::presentation::palette::occupancy_materials(
+            &mut materials,
+            &mut line_materials,
+        ),
     });
 }
 
@@ -205,8 +214,8 @@ fn draw_stations(
                 Mesh2d(assets.shapes[&station.shape].clone()),
                 MeshMaterial2d(assets.background.clone()),
                 Transform::from_xyz(0.0, 0.0, 0.1).with_scale(Vec3::new(
-                    (STATION_RADIUS - 1.5) * factor,
-                    (STATION_RADIUS - 1.5) * factor,
+                    (STATION_RADIUS - 1.575) * factor,
+                    (STATION_RADIUS - 1.575) * factor,
                     1.0,
                 )),
             ));
@@ -227,6 +236,7 @@ fn draw_palette(
     view: Res<crate::presentation::view::MapView>,
     state: Res<State<crate::game::state::GameState>>,
     old: Query<Entity, With<PaletteVisual>>,
+    layout: Res<crate::presentation::layout::HudLayout>,
 ) {
     if !network.is_changed() && !view.is_changed() && !state.is_changed() && !old.is_empty() {
         return;
@@ -238,7 +248,8 @@ fn draw_palette(
         return;
     }
     for i in 0..network.unlocked {
-        let p = palette_position(i, network.unlocked) * view.scale;
+        let p =
+            layout.palette(i, network.unlocked) * (view.scale * layout.pixel_scale) + view.center;
         let layers = if i == network.selected {
             vec![
                 (22., &assets.stroke, 6.),
@@ -255,8 +266,8 @@ fn draw_palette(
                 Mesh2d(assets.circle.clone()),
                 MeshMaterial2d(material.clone()),
                 Transform::from_translation(p.extend(depth)).with_scale(Vec3::new(
-                    radius * view.scale,
-                    radius * view.scale,
+                    radius * view.scale * layout.pixel_scale,
+                    radius * view.scale * layout.pixel_scale,
                     1.,
                 )),
             ));
@@ -291,10 +302,13 @@ fn draw_trains(
         {
             continue;
         }
-        commands.entity(entity).insert(TrainPaint {
-            line: train.line,
-            shinkansen: motion.shinkansen == Some(true),
-        });
+        commands.entity(entity).insert((
+            TrainPaint {
+                line: train.line,
+                shinkansen: motion.shinkansen == Some(true),
+            },
+            Visibility::default(),
+        ));
         for (unit_entity, unit) in &old {
             if unit.train == entity {
                 commands.entity(unit_entity).despawn();
@@ -324,24 +338,8 @@ fn draw_trains(
                             Mesh2d(assets.square.clone()),
                             MeshMaterial2d(assets.lines[train.line].clone()),
                             Transform::from_xyz(0.0, 0.0, 0.1)
-                                .with_scale(Vec3::new(13.0, 6.5, 1.0)),
+                                .with_scale(Vec3::new(11.9, 6.65, 1.0)),
                         ));
-                        if index == 0 && motion.shinkansen == Some(true) {
-                            p.spawn((
-                                Mesh2d(assets.square.clone()),
-                                MeshMaterial2d(assets.background.clone()),
-                                Transform::from_xyz(5.5, 0., 0.2)
-                                    .with_scale(Vec3::new(1.2, 3., 1.)),
-                            ));
-                        }
-                        if index == 0 {
-                            p.spawn((
-                                Mesh2d(assets.square.clone()),
-                                MeshMaterial2d(assets.background.clone()),
-                                Transform::from_xyz(9.0, 0.0, 0.2)
-                                    .with_scale(Vec3::new(1.2, 3.0, 1.0)),
-                            ));
-                        }
                     });
             }
         });

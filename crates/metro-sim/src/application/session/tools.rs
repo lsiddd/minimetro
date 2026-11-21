@@ -1,7 +1,7 @@
 //! Small handlers for settings, creative tools, stock commands and upgrades.
 use super::{InteractionRequest, SessionAction};
 use crate::{
-    application::settings::{Appearance, AudioSettings},
+    application::settings::{Appearance, AudioMode, AudioSettings, Language, UserPreferences},
     game::{
         creative::CreativeEditor,
         fleet::{Fleet, FleetCommand},
@@ -30,9 +30,35 @@ pub(super) fn settings(
     event: On<Settings>,
     mut audio: ResMut<AudioSettings>,
     mut appearance: ResMut<Appearance>,
+    mut preferences: ResMut<UserPreferences>,
 ) {
     match event.0 {
-        SessionAction::ToggleAudio => audio.enabled = !audio.enabled,
+        SessionAction::ToggleAudio => {
+            audio.enabled = !audio.enabled;
+            if audio.enabled && audio.mode == AudioMode::Silent {
+                audio.mode = AudioMode::Music;
+            }
+        }
+        SessionAction::CycleAudioMode => {
+            audio.mode = audio.mode.next();
+            audio.enabled = audio.mode != AudioMode::Silent;
+        }
+        SessionAction::PreviousAudioMode => {
+            audio.mode = audio.mode.next().next();
+            audio.enabled = audio.mode != AudioMode::Silent;
+        }
+        SessionAction::VolumeDown => audio.volume = (audio.gain() - 0.1).max(0.),
+        SessionAction::VolumeUp => audio.volume = (audio.gain() + 0.1).min(1.),
+        SessionAction::CycleLanguage => {
+            preferences.language = match preferences.language {
+                Language::Portuguese => Language::English,
+                Language::English => Language::Portuguese,
+            }
+        }
+        SessionAction::ToggleTransitions => {
+            preferences.reduced_motion = !preferences.reduced_motion
+        }
+        SessionAction::ToggleVibration => preferences.vibration = !preferences.vibration,
         SessionAction::ToggleNight => appearance.night = !appearance.night,
         SessionAction::ToggleLineColors => {
             appearance.alternative_lines = !appearance.alternative_lines

@@ -3,7 +3,7 @@ use crate::game::{
     fleet::{Fleet, RollingStock, TrainTrail},
     geometry::TrackPath,
     network::Network,
-    passengers::{Onboard, PassengerService, PassengerStats, StationQueue, TRAIN_CAPACITY},
+    passengers::{Onboard, PassengerService, TRAIN_CAPACITY},
     simulation::{RailLeg, RetiringTrain, SimulationSet, Train, TrainMotion},
     state::GameState,
     stations::Station,
@@ -291,11 +291,14 @@ fn resolve_transfers(world: &mut World) {
     if !allowed(world) {
         return;
     }
-    let pending = world
+    let mut pending = world
         .query::<(Entity, &PendingTransfer)>()
         .iter(world)
         .map(|(e, p)| (e, *p))
         .collect::<Vec<_>>();
+    // Rendering components and save restoration change archetype query order.
+    // Resolve noncommutative stock transfers by the preserved entity order.
+    pending.sort_by_key(|(source, _)| source.to_bits());
     for (source, transfer) in pending {
         let Some(station) = waiting_at(world, source) else {
             continue;
@@ -311,7 +314,14 @@ fn resolve_transfers(world: &mut World) {
                     world.entity_mut(source).remove::<PendingTransfer>();
                     continue;
                 }
-                unload(world, source, station, None);
+                // Passenger service owns the temporal unload. Keep ownership and
+                // the pending request intact while paused or between events.
+                if world
+                    .get::<Onboard>(source)
+                    .is_some_and(|o| !o.passengers.is_empty())
+                {
+                    continue;
+                }
                 let old_line = world.get::<Train>(source).unwrap().line;
                 world.resource_mut::<Fleet>().serviced.insert(old_line);
                 if let (Some(target), Some(path)) = (target, path) {
@@ -332,9 +342,11 @@ fn resolve_transfers(world: &mut World) {
                         0.0
                     };
                     let shinkansen = world.get::<TrainMotion>(source).and_then(|m| m.shinkansen);
+                    let kind = world.get::<TrainMotion>(source).and_then(|m| m.kind);
                     world
                         .entity_mut(source)
                         .remove::<(PendingTransfer, RetiringTrain)>()
+                        .insert(crate::game::passengers::PassengerStop::default())
                         .insert((
                             Train {
                                 line: target.line,
@@ -344,6 +356,7 @@ fn resolve_transfers(world: &mut World) {
                             },
                             TrainMotion {
                                 shinkansen,
+                                kind,
                                 ..default()
                             },
                             RailLeg {
@@ -374,13 +387,34 @@ fn resolve_transfers(world: &mut World) {
                     world.entity_mut(source).remove::<PendingTransfer>();
                     continue;
                 }
-                unload(world, source, station, Some(index));
+                if world
+                    .get::<crate::game::passengers::PassengerStop>(source)
+                    .is_none_or(|s| {
+                        s.station != Some(station)
+                            || s.withdrawal.as_ref().is_none_or(|w| {
+                                w.carriage != Some(index) || !w.passengers.is_empty()
+                            })
+                    })
+                {
+                    continue;
+                }
                 let count = {
                     let mut stock = world.get_mut::<RollingStock>(source).unwrap();
                     stock.carriages -= 1;
                     stock.carriages
                 };
-                world.get_mut::<Onboard>(source).unwrap().capacity = TRAIN_CAPACITY * (1 + count);
+                {
+                    let mut onboard = world.get_mut::<Onboard>(source).unwrap();
+                    onboard.assign_units();
+                    onboard.capacity = TRAIN_CAPACITY * (1 + count);
+                    for passenger in &mut onboard.passengers {
+                        if let Some(unit) = &mut passenger.unit
+                            && *unit > index
+                        {
+                            *unit -= 1;
+                        }
+                    }
+                }
                 if let Some(target) = target {
                     let count = {
                         let mut stock = world.get_mut::<RollingStock>(target).unwrap();
@@ -395,16 +429,22 @@ fn resolve_transfers(world: &mut World) {
         }
     }
 }
+#[cfg(feature = "test-support")]
 pub(crate) fn unload(world: &mut World, source: Entity, station: Entity, carriage: Option<usize>) {
+    use crate::game::passengers::{PassengerStats, StationQueue};
     let shape = world.get::<Station>(station).unwrap().shape;
-    let passengers = std::mem::take(&mut world.get_mut::<Onboard>(source).unwrap().passengers);
+    let passengers = {
+        let mut onboard = world.get_mut::<Onboard>(source).unwrap();
+        onboard.assign_units();
+        std::mem::take(&mut onboard.passengers)
+    };
     let mut remaining = Vec::new();
     let mut waiting = Vec::new();
     let mut completed = Vec::new();
     for (i, p) in passengers.into_iter().enumerate() {
         if p.destination == shape {
             completed.push(p);
-        } else if carriage.is_none_or(|carriage| i / 6 == carriage) {
+        } else if carriage.is_none_or(|carriage| p.unit.unwrap_or(i / TRAIN_CAPACITY) == carriage) {
             waiting.push(p);
         } else {
             remaining.push(p);

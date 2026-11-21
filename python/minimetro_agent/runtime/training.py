@@ -50,6 +50,12 @@ class RunController:
         self.elapsed_before = 0.0
         self.checkpoints = CheckpointStore(directory)
         payload, record = self.checkpoints.read() if resume else (None, None)
+        from minimetro_agent.engine.native import RULES_VERSION
+
+        if payload and payload.get("rules_version", 1) != RULES_VERSION:
+            raise ValueError(
+                "simulation rules changed; start a new run with an identified rules baseline"
+            )
         changes = config.resume_changes(payload["train_config"]) if payload else {}
         torch.set_num_threads(config.threads)
         random.seed(config.seed)

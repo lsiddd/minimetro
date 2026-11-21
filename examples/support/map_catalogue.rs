@@ -5,7 +5,7 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
-use mini_metro::presentation::appearance::AppearancePalette;
+use mini_metro::presentation::appearance::{AppearancePalette, ThemeRole};
 use mini_metro::{
     application::{session::SessionAction, settings::Appearance},
     game::{
@@ -135,7 +135,7 @@ fn capture(world: &mut World, city: CityMap, menu: bool) {
     };
     let appearance = *world.resource::<Appearance>();
     let samples = [
-        (water, appearance.color(palette::water(city).0)),
+        (water, ThemeRole::Water.color(appearance.night, city)),
         (land, appearance.background()),
     ];
     let dpi = world

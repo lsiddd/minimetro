@@ -13,6 +13,11 @@ use std::collections::{HashMap, VecDeque};
 
 mod demand;
 mod demand_profile;
+mod service;
+pub use service::{
+    DEPARTURE_DELAY_SECONDS, PASSENGER_SERVICE_SECONDS, PassengerEventKind, PassengerServiceEvent,
+    PassengerStop, PendingService, ServicePhase,
+};
 
 pub const TRAIN_CAPACITY: usize = 6;
 pub const STATION_CAPACITY: usize = 6;
@@ -28,6 +33,10 @@ pub struct Passenger {
     pub transfers: u32,
     #[serde(with = "crate::game::serialization::option_entity")]
     pub last_train: Option<Entity>,
+    /// Railcar ownership stays stable when other riders leave the train.
+    /// Legacy saves infer the unit from the original vector position.
+    #[serde(default)]
+    pub unit: Option<usize>,
 }
 
 impl Passenger {
@@ -39,6 +48,7 @@ impl Passenger {
             waiting_since: None,
             transfers: 0,
             last_train: None,
+            unit: None,
         }
     }
 
@@ -171,6 +181,47 @@ impl Default for Onboard {
     }
 }
 
+impl Onboard {
+    pub fn unit_count(&self) -> usize {
+        self.capacity / TRAIN_CAPACITY
+    }
+
+    pub fn unit_passengers(&self, unit: usize) -> impl Iterator<Item = &Passenger> {
+        self.passengers
+            .iter()
+            .enumerate()
+            .filter(move |(index, passenger)| {
+                passenger.unit.unwrap_or(index / TRAIN_CAPACITY) == unit
+            })
+            .map(|(_, passenger)| passenger)
+    }
+
+    /// Materialize legacy ownership without moving passengers between valid
+    /// units. Invalid or missing tags take the first available seat; an invalid
+    /// over-capacity manifest remains intact for snapshot validation to reject.
+    pub fn assign_units(&mut self) {
+        let mut loads = vec![0usize; self.unit_count()];
+        for passenger in &mut self.passengers {
+            if let Some(unit) = passenger.unit
+                && let Some(load) = loads.get_mut(unit)
+                && *load < TRAIN_CAPACITY
+            {
+                *load += 1;
+            } else {
+                passenger.unit = None;
+            }
+        }
+        for passenger in &mut self.passengers {
+            if passenger.unit.is_none()
+                && let Some(unit) = loads.iter().position(|load| *load < TRAIN_CAPACITY)
+            {
+                passenger.unit = Some(unit);
+                loads[unit] += 1;
+            }
+        }
+    }
+}
+
 #[derive(Resource, Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PassengerStats {
     pub generated: u64,
@@ -197,11 +248,14 @@ pub struct PassengerDemand {
     #[serde(with = "crate::game::serialization::demand_clocks")]
     pub(crate) clocks: HashMap<(Entity, Shape), f32>,
     elapsed: f64,
+    #[serde(default)]
+    pub(crate) calendar: demand::DemandCalendar,
 }
 impl PassengerDemand {
     pub(crate) fn save_valid(&self) -> bool {
         self.elapsed.is_finite()
             && self.elapsed >= 0.
+            && self.calendar.save_valid()
             && self.clocks.values().all(|phase| (0. ..1.).contains(phase))
     }
     /// Approximate public-only scenario prior; no live latent state is copied.
@@ -216,6 +270,7 @@ impl PassengerDemand {
             random: Random::seeded(seed),
             clocks: HashMap::new(),
             elapsed: 0.0,
+            calendar: Default::default(),
         }
     }
 }
@@ -226,6 +281,7 @@ impl Default for PassengerDemand {
             random: Random::default(),
             clocks: HashMap::new(),
             elapsed: 0.0,
+            calendar: Default::default(),
         }
     }
 }
@@ -250,6 +306,7 @@ impl Plugin for PassengersPlugin {
             .init_resource::<TopologyInvalidation>()
             .init_resource::<PassengerStats>()
             .init_resource::<Routing>()
+            .add_message::<PassengerServiceEvent>()
             .add_observer(
                 |_: On<Remove<Station>>, mut dirty: ResMut<TopologyInvalidation>| {
                     dirty.demand = true;
@@ -287,7 +344,7 @@ impl Plugin for PassengersPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                (service_trains, retire_trains)
+                (service::service_trains, retire_trains)
                     .chain()
                     .in_set(PassengerService)
                     .after(SimulationSet::Move)
@@ -334,289 +391,28 @@ fn wait_on_platforms(time: Res<Time<Fixed>>, mut queues: Query<&mut StationQueue
     }
 }
 
-type ServiceVehicles<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static Train,
-        &'static RailLeg,
-        &'static mut Onboard,
-        &'static TrainMotion,
-    ),
-    (
-        Without<RetiringTrain>,
-        Without<crate::game::transfers::PendingTransfer>,
-    ),
->;
-fn service_trains(
-    network: Res<Network>,
-    facilities: Query<Entity, With<crate::game::interchanges::Interchange>>,
-    mut stats: ResMut<PassengerStats>,
-    traffic: Query<(
-        Entity,
-        &Train,
-        &RailLeg,
-        &crate::game::fleet::RollingStock,
-        &TrainMotion,
-    )>,
-    mut trains: ServiceVehicles,
-    mut stations: Query<(Entity, &Station, &mut StationQueue)>,
-    mut cache: Local<crate::game::journeys::JourneyCache>,
-) {
-    // Complete destination arrivals across the whole platform snapshot before
-    // publishing capacity to the planner. Query order must not hide freed seats
-    // from passengers considering another train at the same station.
-    for (_, train, leg, mut onboard, motion) in &mut trains {
-        if train.distance > 0.001
-            || motion.speed > 0.001
-            || network.lines[train.line].stops.len() < 2
-        {
-            continue;
-        }
-        let Ok((_, station, mut queue)) = stations.get_mut(leg.from) else {
-            continue;
-        };
-        if onboard
-            .passengers
-            .iter()
-            .any(|passenger| passenger.destination == station.shape)
-        {
-            onboard.passengers.retain(|passenger| {
-                if passenger.destination == station.shape {
-                    stats.record_delivery(*passenger);
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-        // Reshaping and creative relocation can leave a rider already at their
-        // destination. Complete that trip when a train services the platform;
-        // the journey planner correctly refuses to board a trip with zero cost.
-        if queue
-            .passengers
-            .iter()
-            .any(|passenger| passenger.destination == station.shape)
-        {
-            let clock = queue.wait_clock;
-            queue.passengers.retain(|passenger| {
-                if passenger.destination == station.shape {
-                    stats.record_delivery(passenger.settle_waiting(clock));
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-    }
-    if !trains.iter().any(|(_, train, leg, onboard, motion)| {
-        train.distance <= 0.001
-            && motion.speed <= 0.001
-            && (!onboard.passengers.is_empty()
-                || stations
-                    .get(leg.from)
-                    .is_ok_and(|(_, _, queue)| !queue.passengers.is_empty()))
-    }) {
-        return;
-    }
-    let map = stations
-        .iter()
-        .map(|(entity, station, _)| (entity, station.shape, station.position))
-        .collect::<Vec<_>>();
-    let positions = map
-        .iter()
-        .map(|(entity, _, point)| (*entity, *point))
-        .collect::<std::collections::HashMap<_, _>>();
-    let frame = crate::game::traffic::TrafficFrame(
-        traffic
-            .iter()
-            .map(|(entity, train, leg, stock, _)| {
-                crate::game::traffic::VehiclePosition::new(entity, train, leg, stock)
-            })
-            .collect(),
-    );
-    let dwells = traffic
-        .iter()
-        .map(|(entity, train, _, _, _)| (entity, train.dwell))
-        .collect::<std::collections::HashMap<_, _>>();
-    let speeds = traffic
-        .iter()
-        .map(|(entity, _, _, _, motion)| (entity, motion.speed))
-        .collect::<std::collections::HashMap<_, _>>();
-    let holds = crate::game::departure::holds_with_limits(
-        &frame,
-        &network,
-        |entity| positions.get(&entity).copied(),
-        |entity| dwells.get(&entity).copied().unwrap_or(0.),
-        |entity| speeds.get(&entity).copied().unwrap_or(0.),
-        |entity| {
-            traffic
-                .get(entity)
-                .map_or(crate::game::motion::MAX_SPEED, |(_, _, _, _, m)| {
-                    m.max_speed()
-                })
-        },
-        |entity| {
-            if facilities.contains(entity) {
-                crate::game::interchanges::INTERCHANGE_DWELL
-            } else {
-                crate::game::simulation::STATION_DWELL
-            }
-        },
-    );
-    let mut services = trains
-        .iter()
-        .map(|(entity, train, leg, onboard, motion)| {
-            let mut service =
-                crate::game::journeys::Service::new(entity, train, leg, motion, onboard);
-            service.dwell = holds.get(&entity).copied().unwrap_or(train.dwell);
-            service
-        })
-        .collect::<Vec<_>>();
-    services.sort_by_key(|service| service.entity.to_bits());
-    let mut platforms: HashMap<Entity, Vec<usize>> = HashMap::new();
-    for (index, service) in services.iter().enumerate() {
-        if service.distance <= 0.001
-            && service.speed <= 0.001
-            && network.lines[service.line].stops.len() >= 2
-        {
-            platforms.entry(service.from).or_default().push(index);
-        }
-    }
-    let interchanges = facilities.iter().collect();
-    let journeys = cache.refresh(&network, &map, &interchanges, &services);
-    // Resolve all transfers before boarding anyone. An available connection
-    // must not depend on which vehicle's ECS row happens to be visited first.
-    for service in &services {
-        if service.distance > 0.001
-            || service.speed > 0.001
-            || network.lines[service.line].stops.len() < 2
-        {
-            continue;
-        }
-        let Ok((_, _, leg, mut onboard, _)) = trains.get_mut(service.entity) else {
-            continue;
-        };
-        let Ok((_, _, mut queue)) = stations.get_mut(leg.from) else {
-            continue;
-        };
-        let mut riding = Vec::new();
-        let mut transfers = Vec::new();
-        for passenger in &onboard.passengers {
-            if journeys.board(*service, passenger.destination) {
-                riding.push(*passenger);
-            } else {
-                transfers.push(*passenger);
-            }
-        }
-        if !transfers.is_empty() {
-            queue.passengers.extend(transfers);
-        }
-        if onboard.passengers != riding {
-            onboard.passengers = riding;
-        }
-    }
-    let mut changed = false;
-    for service in &mut services {
-        let Ok((_, _, _, onboard, _)) = trains.get(service.entity) else {
-            continue;
-        };
-        changed |= refresh_service_load(service, onboard);
-    }
-    if changed {
-        journeys.refresh_services(&services);
-    }
-    // Allocate each station's FIFO queue across all its available vehicles.
-    // Rebuild the forecast only when boarding consumes a train's final seat.
-    for (station, _, mut queue) in &mut stations {
-        if queue.passengers.is_empty() {
-            continue;
-        }
-        let Some(candidates) = platforms.get(&station) else {
-            continue;
-        };
-        if !candidates.iter().any(|index| !services[*index].full) {
-            continue;
-        }
-        let mut boarded = false;
-        let clock = queue.wait_clock;
-        queue
-            .bypass_change_detection()
-            .passengers
-            .retain(|passenger| {
-                let chosen = candidates.iter().copied().find(|index| {
-                    let service = services[*index];
-                    !service.full && journeys.board(service, passenger.destination)
-                });
-                if let Some(index) = chosen {
-                    let (_, _, _, mut onboard, _) = trains.get_mut(services[index].entity).unwrap();
-                    let mut passenger = passenger.settle_waiting(clock);
-                    if passenger
-                        .last_train
-                        .is_some_and(|previous| previous != services[index].entity)
-                    {
-                        passenger.transfers = passenger.transfers.saturating_add(1);
-                    }
-                    passenger.last_train = Some(services[index].entity);
-                    onboard.passengers.push(passenger);
-                    boarded = true;
-                    if onboard.passengers.len() >= onboard.capacity {
-                        refresh_service_load(&mut services[index], &onboard);
-                        journeys.refresh_services(&services);
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
-        if boarded {
-            queue.set_changed();
-        }
-    }
-}
-
-fn refresh_service_load(service: &mut crate::game::journeys::Service, onboard: &Onboard) -> bool {
-    let full = onboard.passengers.len() >= onboard.capacity;
-    let destinations = std::array::from_fn(|index| {
-        onboard
-            .passengers
-            .iter()
-            .any(|passenger| passenger.destination == Shape::ALL[index])
-    });
-    let changed = service.full != full || (full && service.unload_destinations != destinations);
-    service.full = full;
-    service.unload_destinations = destinations;
-    changed
-}
-
 /// A deleted line finishes its occupied leg, then returns every rider to a station.
 fn retire_trains(
     mut commands: Commands,
     network: Res<Network>,
-    mut stats: ResMut<PassengerStats>,
     mut fleet: ResMut<Fleet>,
-    trains: Query<(Entity, &Train, &RailLeg, &Onboard, Option<&RetiringTrain>)>,
-    mut stations: Query<(&Station, &mut StationQueue)>,
+    trains: Query<(
+        Entity,
+        &Train,
+        &Onboard,
+        &PassengerStop,
+        Option<&RetiringTrain>,
+    )>,
 ) {
-    for (entity, train, leg, onboard, retiring) in &trains {
-        if (network.lines[train.line].stops.len() >= 2 && retiring.is_none()) || train.dwell <= 0.0
+    let mut ids = trains.iter().map(|(id, ..)| id).collect::<Vec<_>>();
+    ids.sort_by_key(|id| id.to_bits());
+    for entity in ids {
+        let (_, train, onboard, stop, retiring) = trains.get(entity).unwrap();
+        if (network.lines[train.line].stops.len() >= 2 && retiring.is_none())
+            || !onboard.passengers.is_empty()
+            || stop.phase != ServicePhase::Ready
         {
             continue;
-        }
-        let at = if train.distance < 0.001 {
-            leg.from
-        } else {
-            leg.to
-        };
-        if let Ok((station, mut queue)) = stations.get_mut(at) {
-            for passenger in &onboard.passengers {
-                if passenger.destination == station.shape {
-                    stats.record_delivery(*passenger);
-                } else {
-                    queue.passengers.push_back(*passenger);
-                }
-            }
         }
         if retiring.is_some_and(|r| r.redeploy) || network.lines[train.line].stops.len() < 2 {
             fleet.serviced.remove(&train.line);
@@ -638,5 +434,53 @@ impl StationQueue {
             capacity,
             ..Default::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod onboard_units_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_passengers_keep_order_and_acquire_unit_ownership() {
+        let mut saved = serde_json::to_value(Passenger::new(Shape::Circle)).unwrap();
+        saved.as_object_mut().unwrap().remove("unit");
+        let legacy: Passenger = serde_json::from_value(saved).unwrap();
+        assert_eq!(legacy.unit, None);
+        let mut onboard = Onboard {
+            passengers: vec![legacy; 12],
+            capacity: 12,
+        };
+        assert_eq!(onboard.unit_count(), 2);
+        assert_eq!(onboard.unit_passengers(0).count(), 6);
+        assert_eq!(onboard.unit_passengers(1).count(), 6);
+        onboard.assign_units();
+        assert_eq!(onboard.unit_passengers(0).count(), 6);
+        assert_eq!(onboard.unit_passengers(1).count(), 6);
+        assert!(onboard.passengers[..6].iter().all(|p| p.unit == Some(0)));
+        assert!(onboard.passengers[6..].iter().all(|p| p.unit == Some(1)));
+    }
+
+    #[test]
+    fn ownership_survives_unloading_and_fills_existing_vacancies() {
+        let mut onboard = Onboard {
+            passengers: vec![Passenger::new(Shape::Square); 12],
+            capacity: 12,
+        };
+        onboard.assign_units();
+        onboard.passengers.drain(..4);
+        assert_eq!(onboard.unit_passengers(0).count(), 2);
+        assert_eq!(onboard.unit_passengers(1).count(), 6);
+        let mut unassigned = Passenger::new(Shape::Triangle);
+        unassigned.unit = Some(9);
+        onboard.passengers.push(unassigned);
+        onboard.passengers.push(Passenger::new(Shape::Circle));
+        onboard.assign_units();
+        assert_eq!(onboard.unit_passengers(0).count(), 4);
+        assert_eq!(onboard.unit_passengers(1).count(), 6);
+        assert!(onboard.passengers[2..8].iter().all(|p| p.unit == Some(1)));
+        let saved = serde_json::to_string(&onboard).unwrap();
+        let restored: Onboard = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored, onboard);
     }
 }

@@ -4,8 +4,7 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
-use mini_metro::presentation::appearance::AppearancePalette;
-use mini_metro::{application::settings::Appearance, presentation::scene::MapCamera};
+use mini_metro::presentation::scene::MapCamera;
 use std::time::{Duration, Instant};
 
 pub struct SupportPlugin;
@@ -47,18 +46,28 @@ fn probe_frame(
     probe.pending = true;
     let revision = flow.revision;
     commands.spawn(Screenshot::primary_window()).observe(
-        move |event: On<ScreenshotCaptured>,
-              mut probe: ResMut<RenderReady>,
-              appearance: Res<Appearance>| {
-            let expected = appearance.background().to_srgba();
-            let actual = event
-                .image
-                .get_color_at(0, 0)
-                .expect("Readable frame")
-                .to_srgba();
-            probe.usable = (actual.red - expected.red).abs() < 0.02
-                && (actual.green - expected.green).abs() < 0.02
-                && (actual.blue - expected.blue).abs() < 0.02;
+        move |event: On<ScreenshotCaptured>, mut probe: ResMut<RenderReady>| {
+            // The corner legitimately contains a vignette in menus and modals.
+            // Wait for a rendered scene with contrast instead of requiring one
+            // theme's unprocessed clear color at that unstable pixel.
+            let mut minimum = 1_f32;
+            let mut maximum = 0_f32;
+            for y in 0..20 {
+                for x in 0..32 {
+                    let color = event
+                        .image
+                        .get_color_at(
+                            x * (event.image.width() - 1) / 31,
+                            y * (event.image.height() - 1) / 19,
+                        )
+                        .expect("Readable frame")
+                        .to_srgba();
+                    let luminance = (color.red + color.green + color.blue) / 3.;
+                    minimum = minimum.min(luminance);
+                    maximum = maximum.max(luminance);
+                }
+            }
+            probe.usable = maximum > 0.2 && maximum - minimum > 0.03;
             probe.pending = false;
             if probe.usable {
                 probe.revision = revision;
@@ -109,9 +118,9 @@ pub fn queue_revealed(world: &mut World, station: Entity) -> bool {
         .iter(world)
         .any(|(parent, t)| {
             parent.parent() == station
-                && t.translation.x == 24.0
-                && t.translation.y == 8.0
-                && t.scale.x >= 6.39
+                && t.translation.x == 17.0
+                && t.translation.y == 5.0
+                && t.scale.x >= 3.84
         })
 }
 

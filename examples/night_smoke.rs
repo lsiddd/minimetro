@@ -8,7 +8,7 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
-use mini_metro::presentation::appearance::AppearancePalette;
+use mini_metro::presentation::appearance::{AppearancePalette, ThemeRole};
 use mini_metro::{
     application::{
         session::SessionAction,
@@ -77,7 +77,7 @@ fn capture(world: &mut World, output: &'static str, map: bool, stroke: bool) {
         for (point, color) in [
             (
                 paris_point(680., 300.),
-                appearance.color(mini_metro::presentation::palette::water(CityMap::Paris).0),
+                ThemeRole::Water.color(appearance.night, CityMap::Paris),
             ),
             (paris_point(620., 390.), appearance.background()),
             (
@@ -98,7 +98,7 @@ fn capture(world: &mut World, output: &'static str, map: bool, stroke: bool) {
                         (paris_point(670., 510.) + Vec2::new(12.5, 0.)).extend(3.),
                     )
                     .unwrap(),
-                appearance.color(Color::srgb(0.19, 0.21, 0.23)),
+                ThemeRole::Ink.color(appearance.night, CityMap::Paris),
             ));
         }
     }

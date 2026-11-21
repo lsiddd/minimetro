@@ -60,9 +60,14 @@ def encode_objects(observation, *, architecture_version=7):
         row[26] = len(shapes) / 24
         row[27] = float(station.get("pressure", 0))
         row[28] = float(station.get("interchange", False))
-        visible = int(station.get("queue_visible_count", min(len(shapes), VISIBLE_QUEUE_LIMIT)))
-        if not 0 <= visible <= min(len(shapes), VISIBLE_QUEUE_LIMIT):
+        observed_visible = int(
+            station.get("queue_visible_count", min(len(shapes), VISIBLE_QUEUE_LIMIT))
+        )
+        if not 0 <= observed_visible <= len(shapes):
             raise ValueError("invalid visible queue count")
+        # Keep the established model layout: 24 positional slots, then counts
+        # of additional *visible* glyphs. Native rules may show 31 at an interchange.
+        visible = min(observed_visible, VISIBLE_QUEUE_LIMIT)
         for position, shape in enumerate(shapes[:visible]):
             if shape in SHAPES:
                 row[40 + position * len(SHAPES) + SHAPES.index(shape)] = 1.0

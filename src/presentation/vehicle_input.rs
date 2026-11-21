@@ -6,7 +6,7 @@ use crate::{
         network::Network,
         simulation::{RetiringTrain, Train},
         state::GameState,
-        stations::{STATION_RADIUS, Station},
+        stations::Station,
         transfers::{PendingTransfer, RailPlacement, VehicleCommand},
     },
     presentation::interaction::UiButton,
@@ -58,14 +58,16 @@ pub struct VehicleInputSet;
 pub struct VehicleInputPlugin;
 impl Plugin for VehicleInputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<VehicleDragState>().add_systems(
-            Update,
-            (drag_vehicles, sync_reservations)
-                .chain()
-                .in_set(VehicleInputSet)
-                .after(SessionActionsSet)
-                .before(crate::presentation::input::MapInputSet),
-        );
+        app.add_message::<crate::application::audio::InteractionCue>()
+            .init_resource::<VehicleDragState>()
+            .add_systems(
+                Update,
+                (drag_vehicles, sync_reservations)
+                    .chain()
+                    .in_set(VehicleInputSet)
+                    .after(SessionActionsSet)
+                    .before(crate::presentation::input::MapInputSet),
+            );
     }
 }
 type VehicleViews<'w, 's> = Query<
@@ -127,7 +129,11 @@ fn stock_button(scene: &Scene, p: Vec2) -> Option<SessionAction> {
             matches!(
                 b.action,
                 SessionAction::DeployTrain | SessionAction::AttachCarriage
-            ) && b.contains(t, p)
+            ) && b.contains_minimum(
+                t,
+                p,
+                crate::presentation::input::world_units_per_pixel(scene.camera.0, scene.camera.1),
+            )
         })
         .map(|(b, _)| b.action)
 }
@@ -189,13 +195,29 @@ fn pick_vehicle(scene: &Scene, p: Vec2) -> Option<VehicleSource> {
     if scene.mode.active == crate::game::modes::GameMode::Extreme {
         return None;
     }
+    let (camera, global) = *scene.camera;
+    let units = crate::presentation::input::world_units_per_pixel(camera, global);
     if scene.stations.iter().any(|(_, s, i)| {
-        p.distance(s.position) < STATION_RADIUS * if i.is_some() { 1.5 } else { 1.0 } + 2.0
-    }) {
+        p.distance(s.position) < crate::presentation::input::station_hit_radius(i.is_some(), units)
+    }) || crate::game::terminals::at_with_tolerance(
+        &scene.network,
+        p,
+        |e| {
+            scene
+                .stations
+                .get(e)
+                .ok()
+                .map(|(_, station, _)| station.position)
+        },
+        13_f32.max(22. * units),
+    )
+    .is_some()
+    {
         return None;
     }
     let mut best = None;
     let mut error = f32::INFINITY;
+    let minimum = units * 22.;
     for (entity, _, stock, trail, transform, pending, retiring) in &scene.vehicles {
         if pending.is_some() || retiring.is_some() {
             continue;
@@ -208,7 +230,9 @@ fn pick_vehicle(scene: &Scene, p: Vec2) -> Option<VehicleSource> {
                 angle,
             );
             let local = (p - center).rotate(Vec2::from_angle(-angle));
-            if local.x.abs() <= 16.0 && local.y.abs() <= 10.0 && p.distance_squared(center) < error
+            if local.x.abs() <= 16_f32.max(minimum)
+                && local.y.abs() <= 10_f32.max(minimum)
+                && p.distance_squared(center) < error
             {
                 error = p.distance_squared(center);
                 best = Some(if index == 0 {
@@ -271,6 +295,7 @@ fn drag_vehicles(
     mut state: ResMut<VehicleDragState>,
     mut requests: MessageWriter<VehicleCommand>,
     mut clicks: MessageWriter<FleetCommand>,
+    mut cues: MessageWriter<crate::application::audio::InteractionCue>,
 ) {
     state.consumed = false;
     let allowed = matches!(scene.state.get(), GameState::Playing | GameState::Paused)
@@ -288,10 +313,20 @@ fn drag_vehicles(
         || mouse.just_pressed(MouseButton::Right)
     {
         state.consumed = state.drag.take().is_some();
+        if state.consumed {
+            cues.write(crate::application::audio::InteractionCue(
+                crate::application::audio::AudioCue::Cancel,
+            ));
+        }
         return;
     }
     if position.is_none() {
         state.consumed = state.drag.take().is_some();
+        if state.consumed {
+            cues.write(crate::application::audio::InteractionCue(
+                crate::application::audio::AudioCue::Cancel,
+            ));
+        }
         return;
     }
     if scene.pointer.tool != crate::presentation::input::MapTool::Routes
@@ -305,14 +340,19 @@ fn drag_vehicles(
     {
         let stock = stock_button(&scene, p);
         if stock.is_none()
-            && (scene
-                .buttons
+            && (scene.buttons.iter().any(|(button, transform)| {
+                button.contains_minimum(
+                    transform,
+                    p,
+                    crate::presentation::input::world_units_per_pixel(
+                        scene.camera.0,
+                        scene.camera.1,
+                    ),
+                )
+            }) || scene
+                .tooltips
                 .iter()
-                .any(|(button, transform)| button.contains(transform, p))
-                || scene
-                    .tooltips
-                    .iter()
-                    .any(|(tooltip, transform)| tooltip.contains(transform, p)))
+                .any(|(tooltip, transform)| tooltip.contains(transform, p)))
         {
             state.consumed = true;
             return;
@@ -346,7 +386,11 @@ fn drag_vehicles(
     state.consumed = true;
     if let Some(p) = position {
         drag.position = p;
-        drag.moved |= p.distance(drag.start) > 6.0;
+        drag.moved |= p.distance(drag.start)
+            > 6. * crate::presentation::input::world_units_per_pixel(
+                scene.camera.0,
+                scene.camera.1,
+            );
     }
     drag.target = if stock_button(&scene, drag.position).is_some()
         && matches!(
@@ -389,6 +433,13 @@ fn drag_vehicles(
         }
     };
     if mouse.just_released(MouseButton::Left) {
+        cues.write(crate::application::audio::InteractionCue(
+            if !drag.moved || drag.target.is_some() {
+                crate::application::audio::AudioCue::Allocate
+            } else {
+                crate::application::audio::AudioCue::Cancel
+            },
+        ));
         if !drag.moved {
             match drag.source {
                 VehicleSource::StockLocomotive => {

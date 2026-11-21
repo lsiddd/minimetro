@@ -2,36 +2,82 @@
 use bevy::prelude::*;
 
 pub const MAX_SPEED: f32 = 65.;
-pub const ACCELERATION: f32 = 65.;
-pub const DECELERATION: f32 = 130.;
+pub const ACCELERATION: f32 = 27.5;
+pub const DECELERATION: f32 = 55.;
+
+/// Shipped default profile converted by a single spatial factor (130 → 65).
+/// Times and the ratios between vehicle classes are unchanged by this conversion.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum VehicleKind {
+    #[default]
+    Locomotive,
+    Shinkansen,
+    Tram,
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VehicleDefinition {
+    pub capacity: usize,
+    pub max_speed: f32,
+    pub acceleration: f32,
+    pub deceleration: f32,
+}
+impl VehicleKind {
+    pub const fn definition(self) -> VehicleDefinition {
+        let (max_speed, acceleration, deceleration) = match self {
+            Self::Locomotive => (65., 27.5, 55.),
+            Self::Shinkansen => (275., 55., 150.),
+            Self::Tram => (40., 100., 150.),
+        };
+        VehicleDefinition {
+            capacity: 6,
+            max_speed,
+            acceleration,
+            deceleration,
+        }
+    }
+}
+impl VehicleDefinition {
+    pub fn braking_distance(self, speed: f32) -> f32 {
+        speed * speed / (2. * self.deceleration)
+    }
+}
 
 #[derive(Component, Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct TrainMotion {
     pub speed: f32,
     #[serde(default)]
     pub shinkansen: Option<bool>,
+    /// None decodes the pre-fidelity boolean without discarding its train identity.
+    #[serde(default)]
+    pub kind: Option<VehicleKind>,
     /// A service decision is retained once braking for this station has begun.
     pub stop_at_next: bool,
 }
 
 impl TrainMotion {
-    pub fn max_speed(&self) -> f32 {
-        if self.shinkansen == Some(true) {
-            MAX_SPEED * 2.
+    pub fn kind(&self) -> VehicleKind {
+        self.kind.unwrap_or(if self.shinkansen == Some(true) {
+            VehicleKind::Shinkansen
         } else {
-            MAX_SPEED
-        }
+            VehicleKind::Locomotive
+        })
+    }
+    pub fn definition(&self) -> VehicleDefinition {
+        self.kind().definition()
+    }
+    pub fn max_speed(&self) -> f32 {
+        self.definition().max_speed
     }
 }
 
 pub fn braking_distance(speed: f32) -> f32 {
-    speed * speed / (2. * DECELERATION)
+    VehicleKind::Locomotive.definition().braking_distance(speed)
 }
 
 /// An exact accelerate/cruise/brake profile for a single rail leg.
 /// Distances are in map units and times in simulation seconds.
 pub(crate) struct Profile {
-    max_speed: f32,
+    vehicle: VehicleDefinition,
     initial: f32,
     peak: f32,
     accelerate: f32,
@@ -53,28 +99,42 @@ impl Profile {
         Self::with_speed(distance, speed, stop, MAX_SPEED)
     }
     pub fn with_speed(distance: f32, speed: f32, stop: bool, max_speed: f32) -> Self {
+        Self::with_vehicle(
+            distance,
+            speed,
+            stop,
+            VehicleDefinition {
+                max_speed,
+                ..VehicleKind::Locomotive.definition()
+            },
+        )
+    }
+    pub fn with_vehicle(distance: f32, speed: f32, stop: bool, vehicle: VehicleDefinition) -> Self {
+        let max_speed = vehicle.max_speed;
+        let acceleration = vehicle.acceleration;
+        let deceleration = vehicle.deceleration;
         let distance = distance.max(0.);
         let initial = speed.clamp(0., max_speed);
         // A last-instant edit or withdrawal can request an unavoidable stop
         // inside the braking envelope. Keep the occupied leg and stop at its
         // endpoint; ordinary approaches never need this emergency correction.
         let initial = if stop {
-            initial.min((2. * DECELERATION * distance).sqrt())
+            initial.min((2. * deceleration * distance).sqrt())
         } else {
             initial
         };
         let peak = if stop {
-            ((2. * ACCELERATION * DECELERATION * distance + DECELERATION * initial * initial)
-                / (ACCELERATION + DECELERATION))
+            ((2. * acceleration * deceleration * distance + deceleration * initial * initial)
+                / (acceleration + deceleration))
                 .sqrt()
                 .min(max_speed)
         } else {
-            (initial * initial + 2. * ACCELERATION * distance)
+            (initial * initial + 2. * acceleration * distance)
                 .sqrt()
                 .min(max_speed)
         };
-        let accelerate = ((peak - initial) / ACCELERATION).max(0.);
-        let brake = if stop { peak / DECELERATION } else { 0. };
+        let accelerate = ((peak - initial) / acceleration).max(0.);
+        let brake = if stop { peak / deceleration } else { 0. };
         let accelerated = (initial + peak) * accelerate * 0.5;
         let braked = peak * brake * 0.5;
         let cruise = if peak > 0. {
@@ -83,7 +143,7 @@ impl Profile {
             0.
         };
         Self {
-            max_speed,
+            vehicle,
             initial,
             peak,
             accelerate,
@@ -112,17 +172,17 @@ impl Profile {
         let b = (elapsed - a - c).max(0.);
         Advance {
             distance: (self.initial * a
-                + ACCELERATION * a * a * 0.5
+                + self.vehicle.acceleration * a * a * 0.5
                 + self.peak * c
                 + self.peak * b
-                - DECELERATION * b * b * 0.5)
+                - self.vehicle.deceleration * b * b * 0.5)
                 .min(self.distance),
             speed: if b > 0. {
-                self.peak - DECELERATION * b
+                self.peak - self.vehicle.deceleration * b
             } else {
-                self.initial + ACCELERATION * a
+                self.initial + self.vehicle.acceleration * a
             }
-            .clamp(0., self.max_speed),
+            .clamp(0., self.vehicle.max_speed),
             elapsed,
         }
     }
@@ -131,9 +191,10 @@ impl Profile {
         let distance = distance.clamp(0., self.distance);
         let accelerated = (self.initial + self.peak) * self.accelerate * 0.5;
         if distance <= accelerated {
-            return ((self.initial * self.initial + 2. * ACCELERATION * distance).sqrt()
+            return ((self.initial * self.initial + 2. * self.vehicle.acceleration * distance)
+                .sqrt()
                 - self.initial)
-                / ACCELERATION;
+                / self.vehicle.acceleration;
         }
         let cruised = self.peak * self.cruise;
         if distance <= accelerated + cruised {
@@ -142,10 +203,11 @@ impl Profile {
         self.accelerate
             + self.cruise
             + (self.peak
-                - (self.peak * self.peak - 2. * DECELERATION * (distance - accelerated - cruised))
+                - (self.peak * self.peak
+                    - 2. * self.vehicle.deceleration * (distance - accelerated - cruised))
                     .max(0.)
                     .sqrt())
-                / DECELERATION
+                / self.vehicle.deceleration
     }
 }
 
@@ -158,15 +220,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_vehicle_profiles_preserve_shipped_timing_and_class_ratios() {
+        let normal = VehicleKind::Locomotive.definition();
+        let express = VehicleKind::Shinkansen.definition();
+        assert!((normal.max_speed / normal.acceleration - 130. / 55.).abs() < 1e-6);
+        assert!((express.max_speed / normal.max_speed - 550. / 130.).abs() < 1e-6);
+        assert_eq!(express.acceleration / normal.acceleration, 2.);
+        for kind in [
+            VehicleKind::Locomotive,
+            VehicleKind::Shinkansen,
+            VehicleKind::Tram,
+        ] {
+            let definition = kind.definition();
+            let profile = Profile::with_vehicle(1000., 0., true, definition);
+            let mut distance = 1000.;
+            let mut speed = 0.;
+            let mut elapsed = 0.;
+            while distance > 0.0001 {
+                let step =
+                    Profile::with_vehicle(distance, speed, true, definition).advance(1. / 60.);
+                distance -= step.distance;
+                elapsed += step.elapsed;
+                speed = step.speed;
+                assert!(speed <= definition.max_speed);
+            }
+            assert!((elapsed - profile.duration()).abs() < 0.002);
+        }
+    }
+
+    #[test]
     fn long_legs_accelerate_cruise_and_brake_without_exceeding_limits() {
         let profile = Profile::new(130., 0., true);
         let a = profile.advance(0.5);
-        assert!((a.speed - 32.5).abs() < 0.0001);
-        assert!((a.distance - 8.125).abs() < 0.0001);
-        assert!((profile.duration() - 2.75).abs() < 0.0001);
-        let b = profile.advance(2.5);
-        assert!((b.speed - 32.5).abs() < 0.0001);
-        assert!((b.distance - 125.9375).abs() < 0.0001);
+        assert!((a.speed - ACCELERATION * 0.5).abs() < 0.0001);
+        assert!((a.distance - ACCELERATION * 0.125).abs() < 0.0001);
+        assert!(
+            (profile.duration()
+                - (130. / MAX_SPEED
+                    + MAX_SPEED / (2. * ACCELERATION)
+                    + MAX_SPEED / (2. * DECELERATION)))
+                .abs()
+                < 0.0001
+        );
+        let b = profile.advance(profile.duration() - 0.5);
+        assert!((b.speed - DECELERATION * 0.5).abs() < 0.0001);
+        assert!((b.distance - (130. - DECELERATION * 0.125)).abs() < 0.0001);
         let end = profile.advance(10.);
         assert_eq!(end.elapsed, profile.duration());
         assert_eq!((end.distance, end.speed), (130., 0.));

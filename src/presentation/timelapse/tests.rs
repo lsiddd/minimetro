@@ -60,7 +60,8 @@ fn saved_history_keeps_pixels_elapsed_times_and_future_capture_cadence() {
         assert_eq!(a.frame.palette, b.frame.palette);
     }
     assert_eq!(restored.samples.len(), 3);
-    let broken = text.replace("next_at:36.5", "next_at:NaN");
+    let broken = text.replace(&format!("next_at:{}", history.next_at), "next_at:NaN");
+    assert_ne!(broken, text);
     assert!(ron::from_str::<History>(&broken).is_err());
 }
 fn sample(elapsed: f64, color: u8) -> Sample {

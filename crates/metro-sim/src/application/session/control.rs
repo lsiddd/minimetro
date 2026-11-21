@@ -18,6 +18,7 @@ pub(super) fn control_session(
     state: Res<State<GameState>>,
     session: (Res<SessionStatus>, Res<WeeklyProgress>, Res<GameResult>),
     mut time: ResMut<Time<Virtual>>,
+    mut menu: ResMut<super::MenuFlow>,
     mut next: ResMut<NextState<GameState>>,
     mut commands: Commands,
 ) {
@@ -40,6 +41,7 @@ pub(super) fn control_session(
             });
         }
         SessionAction::Menu => {
+            menu.screen = super::MenuScreen::Home;
             commands.trigger(InteractionRequest::LeaveMap);
             next.set(GameState::Menu);
         }
@@ -58,21 +60,74 @@ pub(super) fn control_session(
 #[derive(Event)]
 pub(super) struct ContinueEndless;
 
+type ContinuationRecord<'w> = (
+    Res<'w, MapSelection>,
+    Res<'w, PassengerStats>,
+    ResMut<'w, Records>,
+    Res<'w, crate::game::records::ScoreScope>,
+    ResMut<'w, super::daily::DailyChallenge>,
+);
+type CreativeStock<'w> = (
+    ResMut<'w, crate::game::network::Network>,
+    ResMut<'w, crate::game::fleet::Fleet>,
+    ResMut<'w, crate::game::terrain::TunnelBudget>,
+    ResMut<'w, crate::game::interchanges::InterchangeStock>,
+);
 pub(super) fn continue_endless(
     _event: On<ContinueEndless>,
     state: Res<State<GameState>>,
     mut modes: ResMut<ModeSelection>,
-    record: (Res<MapSelection>, Res<PassengerStats>, ResMut<Records>),
+    record: ContinuationRecord,
     mut result: ResMut<GameResult>,
     mut next: ResMut<NextState<GameState>>,
 ) {
     if crate::game::state::command_state(&state, &next) != GameState::GameOver {
         return;
     }
-    let (maps, stats, mut records) = record;
-    records.submit(maps.active, modes.active, stats.delivered);
+    let (maps, stats, mut records, scope, mut daily) = record;
+    if let Some(date) = scope.daily {
+        if modes.active == GameMode::Normal {
+            daily.submit(date, stats.delivered);
+        }
+    } else {
+        records.submit(maps.active, modes.active, stats.delivered);
+    }
     modes.active = GameMode::Endless;
     modes.selected = GameMode::Endless;
+    *result = default();
+    next.set(GameState::Playing);
+}
+
+#[derive(Event)]
+pub(super) struct ContinueCreative;
+pub(super) fn continue_creative(
+    _: On<ContinueCreative>,
+    state: Res<State<GameState>>,
+    mut modes: ResMut<ModeSelection>,
+    stock: CreativeStock,
+    record: ContinuationRecord,
+    mut result: ResMut<GameResult>,
+    mut next: ResMut<NextState<GameState>>,
+) {
+    let (mut network, mut fleet, mut tunnels, mut interchanges) = stock;
+    let (maps, stats, mut records, scope, mut daily) = record;
+    if crate::game::state::command_state(&state, &next) != GameState::GameOver {
+        return;
+    }
+    if let Some(date) = scope.daily {
+        if modes.active == GameMode::Normal {
+            daily.submit(date, stats.delivered);
+        }
+    } else {
+        records.submit(maps.active, modes.active, stats.delivered);
+    }
+    modes.active = GameMode::Creative;
+    modes.selected = GameMode::Creative;
+    network.unlocked = maps.active.rules().maximum_lines;
+    fleet.locomotives = crate::game::creative::UNLIMITED;
+    fleet.carriages = crate::game::creative::UNLIMITED;
+    tunnels.total = crate::game::creative::UNLIMITED;
+    interchanges.total = crate::game::creative::UNLIMITED;
     *result = default();
     next.set(GameState::Playing);
 }

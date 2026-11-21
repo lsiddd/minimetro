@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import select
 import shutil
@@ -73,6 +74,13 @@ def isolated_environment(artifacts, driver, seed):
     return env
 
 
+def render_failures(output):
+    """Fail even a clean exit when the map shader/assets did not render."""
+    return [line for line in output.splitlines() if "B0004" in line
+            or ("ERROR" in line and re.search(r"bevy_(asset|render|shader)|wgpu", line))
+            or "panicked at" in line or "Shader processing error" in line]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xvfb", default=os.environ.get("MINIMETRO_XVFB", "Xvfb"))
@@ -122,6 +130,10 @@ def main():
     sources = [project / "Cargo.lock", project / "Cargo.toml", project / "rust-toolchain.toml",
                project / "examples" / (args.example + ".rs")]
     sources += sorted((project / "src").rglob("*.rs"))
+    sources += sorted((project / "src").rglob("*.wesl"))
+    sources += sorted((project / "crates").rglob("*.rs"))
+    sources += sorted((project / "crates").rglob("Cargo.toml"))
+    sources += sorted(path for path in (project / "assets").rglob("*") if path.is_file())
     sources += sorted((project / "examples/support").glob("*.rs"))
     digest = hashlib.sha256()
     for source in sources:
@@ -157,6 +169,11 @@ def main():
                 manifest["exit_code"] = result
                 if result:
                     raise subprocess.CalledProcessError(result, game.args)
+                game_log.flush()
+                diagnostics = render_failures((logs / "game.log").read_text(errors="replace"))
+                manifest["render_failures"] = diagnostics
+                if diagnostics:
+                    raise RuntimeError("Render diagnostics failed: " + "\n".join(diagnostics[:8]))
             finally:
                 stop(game, group=True)
         except BaseException as error:

@@ -98,3 +98,13 @@ def test_typed_object_bridge_keeps_active_slots_and_public_projection():
     assert "private" not in shared and "latent" not in shared["stations"][0]
     isolated["stations"][0]["queue"].append("Square")
     assert isolated != shared
+
+
+def test_old_rules_public_scenario_is_rejected_without_replacing_the_live_session():
+    with NativeBatch([42]) as engine:
+        original = engine.observe()
+        legacy = deepcopy(original[0])
+        legacy["rules_version"] = 1
+        with pytest.raises(RuntimeError, match="rules mismatch"):
+            engine.replace_scenarios(legacy, [71])
+        assert engine.observe() == original

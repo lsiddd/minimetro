@@ -48,6 +48,12 @@ uv run --no-sync minimetro-agent evaluate --checkpoint artifacts/agents/demo --s
 uv run --with maturin maturin develop --release
 ```
 
+Drag from a terminal station or its coloured end handle to extend an existing line.
+Dragging from an unconnected station automatically uses a free colour. To start a separate
+line at a station already served, first select a free colour in the palette or with keys 1–7.
+Crossing water consumes one tunnel per colour and station-to-station connection; the HUD
+shows the remaining stock. Removed crossings remain reserved while a train is using the old track.
+
 Install the optional dashboard with `uv sync --frozen --extra dev --extra dashboard`, then use
 `minimetro-agent start` or `minimetro-agent dashboard`. The CLI and Python API resolve the same
 `TrainConfig`; use `--print-config` to inspect defaults or the configuration of a resumed run.
@@ -163,10 +169,23 @@ protected validation winners. Increasing an episode horizon invalidates prior ca
 best-model selection while preserving the old winner. Other learning-configuration changes
 require a new run. Evaluation loads immutable bytes once and rejects duplicate seeds.
 
-Current versions are native API 2, public observation 2, feature schema 2, run/checkpoint 2,
-model architectures 7 (PPO) and 8 (world model), and desktop save header `minimetro-session-v2`. The socket envelope and
-episode replay envelope remain version 1; they are independent protocols. Legacy checkpoints
-and saves are rejected explicitly; existing artifacts are not migrated or overwritten.
+Current versions are simulation rules 2, native API 2, public observation 2, feature schema 2,
+run/checkpoint 2, model architectures 7 (PPO) and 8 (world model), and desktop save header
+`minimetro-session-v2`. The socket and episode replay envelopes remain version 1.
+
+Rules 2 use 20-second days, individual passenger service and decoded London schedules.
+Existing v2 desktop saves migrate their calendar progress once (20/12), preserving passengers,
+RNG, geometry, accrued waiting, pressure and rolling stock. New stops persist their phase,
+reservation and remaining service time. Existing saved geography remains intact; new London
+sessions use the recovered Thames. Corrupt or incompatible files remain protected until the
+player explicitly archives them through recovery.
+
+Agent observations, native builds, checkpoint metadata and evaluation manifests identify the
+rules version. Resuming training across rule versions requires a new run. Older policy weights
+remain loadable, with value calibration invalidated. Historical regression fixtures remain
+unchanged; the active reference is `native-regression-rules-v2.json.gz`.
+See [the fidelity audit](artifacts/fidelity-audit-2026-11-14/AUDITORIA.md) for evidence and the
+per-item implementation checklist.
 
 The complete earlier implementation is preserved by tag `archive/pre-refactor-20261101`
 (commit `c56a181ed18d3224d562e5df8558a8ffea7ddee6`). See `archive/manifest.json` for retired hybrid,

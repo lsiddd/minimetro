@@ -76,6 +76,7 @@ mod tests {
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<ColorMaterial>>()
         .init_resource::<crate::presentation::palette::LineMaterials>()
+        .init_resource::<crate::presentation::appearance::ThemeMaterials>()
         .init_resource::<Assets<Font>>()
         .add_systems(Startup, super::super::setup_assets)
         .add_systems(PostUpdate, draw_directions);

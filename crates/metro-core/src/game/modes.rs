@@ -60,10 +60,20 @@ pub struct Efficiency {
     #[serde(default)]
     waiting: u64,
     pub rewards: usize,
+    #[serde(default)]
+    pub now: f64,
 }
 impl Efficiency {
+    pub(crate) fn migrate_legacy_clock(&mut self, factor: f64) {
+        self.now *= factor;
+        for (time, _) in &mut self.deliveries {
+            *time *= factor;
+        }
+    }
     pub(crate) fn save_valid(&self) -> bool {
-        self.rewards <= 1_000_000
+        self.now.is_finite()
+            && self.now >= 0.
+            && self.rewards <= 1_000_000
             && self.deliveries.len() <= 1_000_000
             && self
                 .deliveries
@@ -81,24 +91,49 @@ impl Efficiency {
                 == Some(self.recent)
     }
     pub fn per_day(&self) -> f32 {
-        // Wiki specifies a queue penalty, but no exact formula. One waiting
-        // passenger offsets one recent delivery; empty queues retain throughput.
-        self.recent.saturating_sub(self.waiting) as f32 / 7.0
+        // Transcribed from ScoreController.get_RollingScore / DiscreteRollingScore.
+        // Recent deliveries have a linear weight; the busiest 24h bin caps it.
+        // A queue penalty is not present in the recovered function.
+        if self.now < DAY_SECONDS {
+            return self.recent as f32;
+        }
+        let days = (self.now / DAY_SECONDS).min(7.);
+        let start = self.now - days * DAY_SECONDS;
+        let mut weighted = 0.;
+        let mut maximum = 0u64;
+        let bins = days.ceil() as usize;
+        for bin in 0..bins {
+            let end = self.now - bin as f64 * DAY_SECONDS;
+            let begin = end - DAY_SECONDS;
+            let count = self
+                .deliveries
+                .iter()
+                .filter(|(t, _)| *t > begin && *t <= end)
+                .map(|(_, n)| *n)
+                .sum();
+            maximum = maximum.max(count);
+        }
+        for (time, count) in &self.deliveries {
+            weighted += *count as f64 * 2. * (*time - start).max(0.) / (days * DAY_SECONDS);
+        }
+        (weighted / days).min(maximum as f64).ceil() as f32
     }
     pub fn next_target(&self) -> f32 {
-        // Historical developer-published targets; tuning remains independent.
-        const TARGETS: [f32; 17] = [
-            4., 8., 13., 19., 24., 27., 33., 36., 39., 43., 47., 52., 56., 60., 65., 75., 90.,
+        const TARGETS: [f32; 21] = [
+            5., 10., 15., 20., 24., 28., 33., 36., 39., 43., 47., 52., 56., 60., 65., 75., 90.,
+            105., 120., 135., 150.,
         ];
-        TARGETS
-            .get(self.rewards)
-            .copied()
-            .unwrap_or_else(|| 90. + (self.rewards - 16) as f32 * 15.)
+        TARGETS.get(self.rewards).copied().unwrap_or_else(|| {
+            // Constants.ZenMilestone: the increments beyond the table are 15,16,17…
+            let n = (self.rewards - TARGETS.len() + 1) as f32;
+            150. + 15. * n + n * (n - 1.) * 0.5
+        })
     }
     fn record(&mut self, now: f64, delivered: u64, waiting: u64) {
         if delivered < self.last_delivered {
             *self = Self::default();
         }
+        self.now = now;
         self.waiting = waiting;
         let count = delivered - self.last_delivered;
         self.last_delivered = delivered;
@@ -146,36 +181,34 @@ fn track_efficiency(
 mod tests {
     use super::*;
     #[test]
-    fn efficiency_falls_with_backlog_recovers_and_survives_serialization() {
-        let mut efficiency = Efficiency::default();
-        efficiency.record(1., 70, 0);
-        assert_eq!(efficiency.per_day(), 10.);
-        efficiency.record(2., 70, 35);
-        assert_eq!(efficiency.per_day(), 5.);
-        let saved = ron::to_string(&efficiency).unwrap();
-        let mut restored: Efficiency = ron::from_str(&saved).unwrap();
-        assert_eq!(restored.per_day(), 5.);
-        assert!(restored.save_valid());
-        restored.record(3., 70, 100);
-        assert_eq!(restored.per_day(), 0.);
-        restored.record(4., 70, 0);
-        assert_eq!(restored.per_day(), 10.);
-        restored.record(86., 70, 0);
-        assert_eq!(restored.per_day(), 0.);
-        let legacy: Efficiency =
-            ron::from_str("(deliveries:[],last_delivered:0,recent:0,rewards:0)").unwrap();
-        assert_eq!(legacy.per_day(), 0.);
+    fn recovered_milestones_include_the_tail_and_use_zero_based_indexing() {
+        let mut e = Efficiency::default();
+        for (index, expected) in [
+            (0, 5.),
+            (1, 10.),
+            (4, 24.),
+            (20, 150.),
+            (21, 165.),
+            (22, 181.),
+            (23, 198.),
+        ] {
+            e.rewards = index;
+            assert_eq!(e.next_target(), expected);
+        }
     }
     #[test]
-    fn throughput_uses_a_rolling_week_and_expires_old_deliveries() {
-        let mut efficiency = Efficiency::default();
-        efficiency.record(1., 28, 0);
-        assert_eq!(efficiency.per_day(), 4.);
-        efficiency.record(40., 42, 0);
-        assert_eq!(efficiency.per_day(), 6.);
-        efficiency.record(85., 42, 0);
-        assert_eq!(efficiency.per_day(), 2.);
-        efficiency.record(124., 42, 0);
-        assert_eq!(efficiency.per_day(), 0.);
+    fn rolling_score_weights_delivery_age_caps_the_day_and_has_no_queue_penalty() {
+        let mut e = Efficiency::default();
+        e.record(1., 70, 0);
+        assert_eq!(e.per_day(), 70.);
+        e.record(2., 70, 100);
+        assert_eq!(e.per_day(), 70.);
+        e.record(40., 70, 0);
+        assert_eq!(e.per_day(), 2.);
+        e.record(141., 70, 0);
+        assert_eq!(e.per_day(), 0.);
+        let restored: Efficiency = ron::from_str(&ron::to_string(&e).unwrap()).unwrap();
+        assert!(restored.save_valid());
+        assert_eq!(restored.per_day(), e.per_day());
     }
 }

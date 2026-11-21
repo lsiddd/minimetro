@@ -1,6 +1,5 @@
-//! Upgrade screen drawing.
+//! Weekly locomotive receipt precedes the equipment choice.
 use super::*;
-
 pub(super) fn draw(
     p: &mut ChildSpawnerCommands,
     assets: &UiAssets,
@@ -10,83 +9,119 @@ pub(super) fn draw(
     p.spawn((
         Mesh2d(assets.square.clone()),
         MeshMaterial2d(assets.veil.clone()),
-        Transform::from_xyz(0.0, 0.0, 40.0).with_scale(Vec3::new(10000.0, 10000.0, 1.0)),
+        Transform::from_xyz(0., 0., 40.).with_scale(Vec3::new(10000., 10000., 1.)),
     ));
-    label(
+    vignette(p, assets);
+    bold_label(
         p,
+        assets,
         if modes.active == crate::game::modes::GameMode::Endless {
-            "MELHORIA DE EFICIÊNCIA".into()
+            "Eficiência".into()
         } else {
-            format!("SEMANA {}", weekly.week)
+            format!("Semana {}", weekly.week + 1)
         },
-        15.0,
-        MUTED,
-        LayoutAnchor::Fixed(Vec2::new(0.0, 200.0)),
-    );
-    label(
-        p,
-        "Escolha uma melhoria",
-        32.0,
+        100.,
         INK,
-        LayoutAnchor::Fixed(Vec2::new(0.0, 130.0)),
+        LayoutAnchor::Fixed(Vec2::new(-110., 302.)),
     );
+    if weekly.locomotive_pending {
+        label(
+            p,
+            "Você tem uma nova locomotiva\ndisponível.",
+            40.,
+            INK,
+            LayoutAnchor::Fixed(Vec2::new(-80., 180.)),
+        );
+        p.spawn((
+            UiButton {
+                action: SessionAction::AcknowledgeLocomotive,
+                size: Vec2::splat(260.),
+            },
+            LayoutAnchor::Fixed(Vec2::new(0., -59.)),
+            Transform::from_xyz(0., 0., 52.),
+            Visibility::default(),
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Transform::from_scale(Vec3::splat(6.3)),
+                Visibility::default(),
+            ))
+            .with_children(|p| {
+                stock_icons::upgrade(p, assets, crate::game::progression::Upgrade::Locomotives)
+            });
+        });
+        bold_label(
+            p,
+            assets,
+            "Locomotiva",
+            68.,
+            INK,
+            LayoutAnchor::Fixed(Vec2::new(0., -242.)),
+        );
+        label(
+            p,
+            "Clique ou pressione Enter",
+            14.,
+            MUTED,
+            LayoutAnchor::Fixed(Vec2::new(0., -295.)),
+        );
+        return;
+    }
     label(
         p,
-        if weekly.pending_upgrades.is_some() {
-            "Escolha a frota; depois, uma melhoria."
-        } else {
-            "Frota recebida. Escolha uma melhoria."
-        },
-        17.0,
-        MUTED,
-        LayoutAnchor::Fixed(Vec2::new(0.0, 65.0)),
+        "Qual novo equipamento você prefere para\no seu metrô?",
+        40.,
+        INK,
+        LayoutAnchor::Fixed(Vec2::new(-65., 180.)),
     );
     if let Some(offers) = weekly.offers {
-        for (i, upgrade) in offers.into_iter().enumerate() {
-            let x = if i == 0 { -190.0 } else { 190.0 };
+        for (index, upgrade) in offers.into_iter().enumerate() {
+            let x = if index == 0 { -245. } else { 245. };
             p.spawn((
                 UiButton {
-                    action: SessionAction::ChooseUpgrade(i),
-                    size: Vec2::new(130., 130.),
+                    action: SessionAction::ChooseUpgrade(index),
+                    size: Vec2::splat(250.),
                 },
-                LayoutAnchor::Fixed(Vec2::new(x, -10.)),
+                LayoutAnchor::Fixed(Vec2::new(x, -59.)),
                 Transform::from_xyz(0., 0., 52.),
                 Visibility::default(),
             ))
             .with_children(|p| {
                 p.spawn((
-                    ButtonFill,
-                    Mesh2d(assets.circle.clone()),
-                    MeshMaterial2d(assets.background.clone()),
-                    Transform::from_scale(Vec3::new(52., 52., 1.)),
-                ));
-                p.spawn((
-                    Transform::from_scale(Vec3::new(2.4, 2.4, 1.)),
+                    Transform::from_scale(Vec3::splat(6.3)),
                     Visibility::default(),
                 ))
                 .with_children(|p| stock_icons::upgrade(p, assets, upgrade));
             });
-            label(
+            bold_label(
                 p,
-                upgrade.title(),
-                22.,
+                assets,
+                match upgrade {
+                    crate::game::progression::Upgrade::Carriage => "Carro",
+                    crate::game::progression::Upgrade::Tunnels => "Túneis",
+                    _ => upgrade.title(),
+                },
+                68.,
                 INK,
-                LayoutAnchor::Fixed(Vec2::new(x, -80.)),
+                LayoutAnchor::Fixed(Vec2::new(x, -242.)),
             );
-            label(
-                p,
-                upgrade.description(),
-                13.0,
-                MUTED,
-                LayoutAnchor::Fixed(Vec2::new(x, -120.0)),
-            );
+            if upgrade == crate::game::progression::Upgrade::Tunnels {
+                bold_label(
+                    p,
+                    assets,
+                    "2",
+                    86.,
+                    INK,
+                    LayoutAnchor::Fixed(Vec2::new(x + 155., -12.)),
+                );
+            }
         }
     }
     label(
         p,
         "1 ou 2 para escolher",
-        13.0,
+        14.,
         MUTED,
-        LayoutAnchor::Fixed(Vec2::new(0.0, -195.0)),
+        LayoutAnchor::Fixed(Vec2::new(0., -300.)),
     );
 }

@@ -1,54 +1,120 @@
-//! Reversible day/night palette across vector materials, text and the camera clear colour.
-use crate::application::settings::Appearance;
+//! Explicit material/text roles. Theme changes never infer identity from RGB.
+use crate::{
+    application::settings::Appearance,
+    game::{maps::CityMap, state::GameState},
+};
 use bevy::prelude::*;
-const PALETTE: [([f32; 3], [f32; 3]); 13] = [
-    ([0.965, 0.957, 0.937], [0.08, 0.10, 0.12]),
-    ([0.19, 0.21, 0.23], [0.86, 0.88, 0.90]),
-    ([0.49, 0.50, 0.49], [0.60, 0.64, 0.66]),
-    ([0.66, 0.81, 0.85], [0.16, 0.29, 0.35]),
-    ([0.25, 0.34, 0.37], [0.68, 0.74, 0.77]),
-    ([0.91, 0.89, 0.84], [0.18, 0.22, 0.25]),
-    ([0.2, 0.22, 0.23], [0.85, 0.87, 0.89]),
-    ([0.65, 0.65, 0.63], [0.60, 0.62, 0.63]),
-    ([0.48, 0.50, 0.51], [0.60, 0.64, 0.68]),
-    ([198. / 255., 231. / 255., 248. / 255.], [0.12, 0.26, 0.34]),
-    ([106. / 255., 203. / 255., 236. / 255.], [0.20, 0.43, 0.54]),
-    ([210. / 255., 233. / 255., 247. / 255.], [0.13, 0.27, 0.36]),
-    ([107. / 255., 192. / 255., 219. / 255.], [0.21, 0.44, 0.56]),
-];
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ThemeRole {
+    MapBackground,
+    MenuBackground,
+    StationInterior,
+    Ink,
+    MenuInk,
+    Muted,
+    Water,
+    Shore,
+    Portal,
+    Hover,
+    Veil,
+    White,
+    MenuAccent,
+    SelectionAccent,
+    Warning,
+}
+impl ThemeRole {
+    pub fn color(self, night: bool, city: CityMap) -> Color {
+        use ThemeRole::*;
+        let rgb = match (self, night) {
+            (MapBackground, false) => [240, 240, 240],
+            (MapBackground, true) => [48, 48, 48],
+            (MenuBackground, false) => [233, 233, 233],
+            (MenuBackground, true) => [54, 50, 55],
+            (StationInterior, false) => [250, 250, 250],
+            (StationInterior, true) => [46, 46, 46],
+            (Ink | Portal, false) => [68, 51, 51],
+            (Ink | Portal, true) => [220, 220, 220],
+            (MenuInk, false) => [54, 50, 55],
+            (MenuInk, true) => [243, 243, 243],
+            (Muted, false) => [142, 142, 142],
+            (Muted, true) => [158, 158, 158],
+            (Water, true) => [83, 124, 144],
+            (Shore, true) => [76, 111, 127],
+            (Water, false) if city == CityMap::London => [197, 232, 250],
+            (Shore, false) if city == CityMap::London => [100, 204, 245],
+            (Water, false) => return crate::presentation::palette::water(city).0,
+            (Shore, false) => {
+                let (water, bank) = crate::presentation::palette::water(city);
+                return bank.unwrap_or(water);
+            }
+            (Hover, false) => [220, 220, 216],
+            (Hover, true) => [70, 66, 71],
+            (Veil, false) => [250, 250, 250],
+            (Veil, true) => [48, 48, 48],
+            (White, _) => [243, 243, 243],
+            (MenuAccent, _) => [82, 145, 190],
+            (SelectionAccent, _) => [224, 198, 98],
+            (Warning, _) => [225, 61, 48],
+        };
+        Color::srgb(
+            rgb[0] as f32 / 255.,
+            rgb[1] as f32 / 255.,
+            rgb[2] as f32 / 255.,
+        )
+    }
+    pub fn day(self) -> Color {
+        self.color(false, CityMap::London)
+    }
+}
+#[derive(Resource, Default)]
+pub struct ThemeMaterials {
+    entries: Vec<(Handle<ColorMaterial>, ThemeRole, f32, Option<CityMap>)>,
+    cache: std::collections::HashMap<(ThemeRole, u32, Option<u8>), Handle<ColorMaterial>>,
+}
+impl ThemeMaterials {
+    pub fn add(
+        &mut self,
+        assets: &mut Assets<ColorMaterial>,
+        role: ThemeRole,
+        alpha: f32,
+    ) -> Handle<ColorMaterial> {
+        self.add_for_city(assets, role, alpha, None)
+    }
+    pub fn add_for_city(
+        &mut self,
+        assets: &mut Assets<ColorMaterial>,
+        role: ThemeRole,
+        alpha: f32,
+        city: Option<CityMap>,
+    ) -> Handle<ColorMaterial> {
+        let alpha = alpha.clamp(0., 1.);
+        let key = (role, alpha.to_bits(), city.map(|city| city as u8));
+        if let Some(handle) = self.cache.get(&key) {
+            return handle.clone();
+        }
+        let handle = assets.add(
+            role.color(false, city.unwrap_or(CityMap::London))
+                .with_alpha(alpha),
+        );
+        self.entries.push((handle.clone(), role, alpha, city));
+        self.cache.insert(key, handle.clone());
+        handle
+    }
+}
 pub trait AppearancePalette {
     fn background(self) -> Color;
-    fn color(self, color: Color) -> Color;
 }
 impl AppearancePalette for Appearance {
     fn background(self) -> Color {
-        self.color(crate::presentation::config::BACKGROUND)
-    }
-    /// Only presentation neutrals change; line colours retain their identity.
-    fn color(self, color: Color) -> Color {
-        let rgba = color.to_srgba();
-        let rgb = [rgba.red, rgba.green, rgba.blue];
-        for (day, night) in PALETTE {
-            let (source, target) = if self.night {
-                (day, night)
-            } else {
-                (night, day)
-            };
-            if rgb
-                .iter()
-                .zip(source)
-                .all(|(a, b)| (*a - b).abs() < 0.000001)
-            {
-                return Color::srgba(target[0], target[1], target[2], rgba.alpha);
-            }
-        }
-        color
+        ThemeRole::MapBackground.color(self.night, CityMap::London)
     }
 }
 pub struct AppearancePlugin;
 impl Plugin for AppearancePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Appearance>()
+            .init_resource::<ThemeMaterials>()
             .init_resource::<crate::presentation::palette::LineMaterials>()
             .add_systems(
                 PostUpdate,
@@ -58,39 +124,48 @@ impl Plugin for AppearancePlugin {
             );
     }
 }
+type ThemeContext<'w> = (
+    Res<'w, Appearance>,
+    Res<'w, ThemeMaterials>,
+    Res<'w, crate::presentation::palette::LineMaterials>,
+    Option<Res<'w, crate::game::maps::MapSelection>>,
+    Option<Res<'w, State<GameState>>>,
+);
 fn apply(
-    appearance: Res<Appearance>,
-    registry: Res<crate::presentation::palette::LineMaterials>,
-    maps: Option<Res<crate::game::maps::MapSelection>>,
+    context: ThemeContext,
     mut clear: ResMut<ClearColor>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    mut texts: Query<&mut TextColor>,
+    mut texts: Query<(&ThemeRole, &mut TextColor)>,
 ) {
-    if appearance.is_changed() {
-        clear.0 = appearance.background();
-    }
-    // Inspect immutable assets first. Only changed colours produce GPU asset updates.
-    // Newly created islands, menus and previews receive the palette in the same frame.
-    let changes = materials
-        .iter()
-        .filter_map(|(id, material)| {
-            let color = appearance.color(material.color);
-            (color != material.color).then_some((id, color))
-        })
-        .collect::<Vec<_>>();
-    for (id, color) in changes {
-        if let Some(mut material) = materials.get_mut(id) {
-            material.color = color;
+    let (appearance, roles, registry, maps, state) = context;
+    let city = maps.map_or(CityMap::London, |maps| maps.active);
+    let backdrop = if state.is_some_and(|state| *state.get() == GameState::Menu) {
+        ThemeRole::MenuBackground
+    } else {
+        ThemeRole::MapBackground
+    };
+    clear.0 = backdrop.color(appearance.night, city);
+    for (handle, role, alpha, fixed_city) in &roles.entries {
+        let color = role
+            .color(appearance.night, fixed_city.unwrap_or(city))
+            .with_alpha(*alpha);
+        if let Some(material) = materials.get(handle)
+            && material.color != color
+        {
+            materials.get_mut(handle).unwrap().color = color;
         }
     }
-    crate::presentation::palette::apply(
+    crate::presentation::palette::apply_theme(
         appearance.alternative_lines,
-        maps.map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active),
+        appearance.night,
+        city,
         &registry,
         &mut materials,
     );
-    for mut text in &mut texts {
-        let color = appearance.color(text.0);
+    for (role, mut text) in &mut texts {
+        let color = role
+            .color(appearance.night, city)
+            .with_alpha(text.0.alpha());
         if color != text.0 {
             text.0 = color;
         }
@@ -100,74 +175,65 @@ fn apply(
 mod tests {
     use super::*;
     #[test]
-    fn palettes_reverse_without_changing_opacity_or_line_identity() {
-        let night = Appearance {
-            night: true,
-            ..default()
-        };
-        let day = Appearance::default();
-        for (source, target) in PALETTE {
-            for alpha in [0., 0.3, 0.6, 1.] {
-                let original = Color::srgba(source[0], source[1], source[2], alpha);
-                assert_eq!(
-                    night.color(original),
-                    Color::srgba(target[0], target[1], target[2], alpha)
-                );
-                assert_eq!(day.color(night.color(original)), original);
+    fn semantic_roles_restore_exact_tokens_and_water_in_every_city() {
+        for city in CityMap::ALL {
+            for role in [
+                ThemeRole::Water,
+                ThemeRole::MapBackground,
+                ThemeRole::StationInterior,
+                ThemeRole::Ink,
+            ] {
+                assert_ne!(role.color(false, city), role.color(true, city));
             }
         }
-        for line in crate::presentation::palette::LINE_COLORS {
-            assert_eq!(night.color(line), line);
-        }
+        assert_eq!(
+            ThemeRole::MapBackground.day(),
+            Color::srgb_u8(240, 240, 240)
+        );
+        assert_eq!(
+            ThemeRole::StationInterior.day(),
+            Color::srgb_u8(250, 250, 250)
+        );
+        assert_eq!(ThemeRole::Water.day(), Color::srgb_u8(197, 232, 250));
+        assert_eq!(
+            ThemeRole::MenuBackground.day(),
+            Color::srgb_u8(233, 233, 233)
+        );
     }
     #[test]
-    fn new_materials_and_fading_text_receive_the_palette_without_rebuilding_the_scene() {
+    fn changing_theme_does_not_recolor_unregistered_alerts() {
         let mut app = App::new();
         app.init_resource::<Appearance>()
+            .init_resource::<ThemeMaterials>()
             .init_resource::<crate::presentation::palette::LineMaterials>()
             .init_resource::<Assets<ColorMaterial>>()
-            .insert_resource(ClearColor(crate::presentation::config::BACKGROUND))
+            .insert_resource(ClearColor::default())
             .add_systems(Update, apply);
-        let entity = app
+        let mut assets = app
             .world_mut()
-            .spawn(TextColor(Color::srgba(0.19, 0.21, 0.23, 0.3)))
-            .id();
-        app.world_mut().resource_mut::<Appearance>().night = true;
-        app.update();
-        assert_eq!(
-            app.world().get::<TextColor>(entity).unwrap().0,
-            Color::srgba(0.86, 0.88, 0.90, 0.3)
+            .remove_resource::<Assets<ColorMaterial>>()
+            .unwrap();
+        let warning = assets.add(Color::srgb_u8(237, 46, 36));
+        let water = app.world_mut().resource_mut::<ThemeMaterials>().add(
+            &mut assets,
+            ThemeRole::Water,
+            0.3,
         );
-        let handle = app
-            .world_mut()
-            .resource_mut::<Assets<ColorMaterial>>()
-            .add(crate::presentation::config::BACKGROUND);
-        app.update();
-        assert_eq!(
-            app.world()
-                .resource::<Assets<ColorMaterial>>()
-                .get(&handle)
-                .unwrap()
-                .color,
-            Appearance {
-                night: true,
-                ..default()
-            }
-            .background()
-        );
-        app.world_mut().resource_mut::<Appearance>().night = false;
-        app.update();
-        assert_eq!(
-            app.world()
-                .resource::<Assets<ColorMaterial>>()
-                .get(&handle)
-                .unwrap()
-                .color,
-            crate::presentation::config::BACKGROUND
-        );
-        assert_eq!(
-            app.world().get::<TextColor>(entity).unwrap().0,
-            Color::srgba(0.19, 0.21, 0.23, 0.3)
-        );
+        app.insert_resource(assets);
+        for night in [true, false, true, false] {
+            app.world_mut().resource_mut::<Appearance>().night = night;
+            app.update();
+            let assets = app.world().resource::<Assets<ColorMaterial>>();
+            assert_eq!(
+                assets.get(&warning).unwrap().color,
+                Color::srgb_u8(237, 46, 36)
+            );
+            assert_eq!(
+                assets.get(&water).unwrap().color,
+                ThemeRole::Water
+                    .color(night, CityMap::London)
+                    .with_alpha(0.3)
+            );
+        }
     }
 }

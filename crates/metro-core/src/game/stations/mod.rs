@@ -8,7 +8,7 @@ use crate::game::{
 };
 use bevy::prelude::*;
 
-pub const STATION_RADIUS: f32 = 14.0;
+pub const STATION_RADIUS: f32 = 10.150;
 pub const MIN_SPACING: f32 = 100.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -71,6 +71,9 @@ pub struct CityGenerator {
 }
 
 impl CityGenerator {
+    pub(crate) fn migrate_legacy_clock(&mut self, factor: f64) {
+        self.growth.migrate_legacy_clock(factor);
+    }
     pub(crate) fn save_valid(&self) -> bool {
         self.growth.save_valid()
     }
@@ -163,18 +166,55 @@ impl CityGenerator {
         {
             return None;
         }
-        let position = crate::game::placement::find_position_where(
-            &mut self.random,
-            occupied,
-            terrain,
-            half_size,
-            rules.station_spacing,
-            |point| city.allows_station(shape, point, terrain),
-        )?;
+        let position = if city == crate::game::maps::CityMap::London {
+            let typed = occupied
+                .iter()
+                .map(|point| (*point, Shape::Circle))
+                .collect::<Vec<_>>();
+            crate::game::placement::find_london_position(
+                &mut self.random,
+                &typed,
+                terrain,
+                half_size,
+                shape,
+                self.growth.elapsed(),
+            )
+        } else {
+            crate::game::placement::find_position_where(
+                &mut self.random,
+                occupied,
+                terrain,
+                half_size,
+                rules.station_spacing,
+                |point| city.allows_station(shape, point, terrain),
+            )
+        }?;
         if shape == Shape::Square {
             self.square_spawns = self.square_spawns.saturating_add(1);
         }
         Some(Station { shape, position })
+    }
+    fn next_station_for_london(
+        &mut self,
+        occupied: &[(Vec2, Shape)],
+        shape: Shape,
+        terrain: &Terrain,
+        half_size: Vec2,
+    ) -> Option<Station> {
+        crate::game::placement::find_london_position(
+            &mut self.random,
+            occupied,
+            terrain,
+            half_size,
+            shape,
+            self.growth.elapsed(),
+        )
+        .map(|position| Station { shape, position })
+    }
+    fn london_special(&mut self, existing: &[Shape]) -> Option<Shape> {
+        crate::game::maps::london::SPECIAL_ORDER
+            .into_iter()
+            .find(|shape| !existing.contains(shape))
     }
 }
 
@@ -210,9 +250,13 @@ pub fn initial_stations(
     let rules = city.rules();
     let mut occupied = Vec::new();
     for &shape in rules.initial_stations {
-        if let Some(station) =
-            generator.next_station_for_city(&occupied, shape, &terrain, Vec2::new(380., 220.), city)
-        {
+        if let Some(station) = generator.next_station_for_city(
+            &occupied,
+            shape,
+            &terrain,
+            crate::game::expansion::growth_half_size(0., city),
+            city,
+        ) {
             occupied.push(station.position);
             commands.spawn((station, rules.queue()));
         }
@@ -256,7 +300,12 @@ fn grow_city(
         .collect::<Vec<_>>();
     for kind in due {
         let existing = nodes.iter().map(|(_, shape, _)| *shape).collect::<Vec<_>>();
-        let Some(shape) = generator.resolve_shape(kind, &existing) else {
+        let resolved = if city == crate::game::maps::CityMap::London && kind == SpawnKind::Special {
+            generator.london_special(&existing)
+        } else {
+            generator.resolve_shape(kind, &existing)
+        };
+        let Some(shape) = resolved else {
             continue;
         };
         if let Some(target) = generator.replacement_target(
@@ -272,17 +321,21 @@ fn grow_city(
                 shape,
                 position: *position,
             });
-        } else if let Some(station) = generator.next_station_for_city(
-            &occupied,
-            shape,
-            &terrain,
-            Vec2::new(380., 220.)
-                * crate::game::expansion::city_scale_for(
-                    clock.as_ref().map_or(0., |clock| clock.elapsed),
-                    city,
-                ),
-            city,
-        ) {
+        } else if let Some(station) = {
+            let bounds = crate::game::expansion::growth_half_size(
+                clock.as_ref().map_or(0., |clock| clock.elapsed),
+                city,
+            );
+            if city == crate::game::maps::CityMap::London {
+                let typed = nodes
+                    .iter()
+                    .map(|(_, shape, point)| (*point, *shape))
+                    .collect::<Vec<_>>();
+                generator.next_station_for_london(&typed, shape, &terrain, bounds)
+            } else {
+                generator.next_station_for_city(&occupied, shape, &terrain, bounds, city)
+            }
+        } {
             occupied.push(station.position);
             let position = station.position;
             let entity = commands.spawn((station, rules.queue())).id();

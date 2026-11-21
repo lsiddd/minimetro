@@ -1,5 +1,5 @@
 //! Semantic projection of visible glyphs and HUD values, without hidden dynamics.
-use crate::application::passenger_view::{QUEUE_GLYPH_LIMIT, queue_glyph_position, queue_overflow};
+use crate::application::passenger_view::{queue_glyph_position_for, queue_visible_limit};
 use crate::game::{
     commands::{ObjectId, sync_object_ids},
     fleet::{Fleet, RollingStock, TrainTrail},
@@ -220,6 +220,8 @@ pub struct PublicStock {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PublicObservation {
     pub schema_version: u32,
+    #[serde(default = "legacy_rules_version")]
+    pub rules_version: u32,
     pub tick: u64,
     pub elapsed_seconds: f32,
     pub score: u64,
@@ -235,6 +237,9 @@ pub struct PublicObservation {
     #[serde(default)]
     pub mode: GameMode,
     pub revision: u64,
+}
+fn legacy_rules_version() -> u32 {
+    1
 }
 fn quantize(value: f32, unit: f32) -> f32 {
     (value / unit).round() * unit
@@ -256,7 +261,8 @@ fn in_view(point: Vec2, scale: f32, viewport: PublicViewport) -> bool {
     let screen = point / scale;
     screen.x.abs() <= viewport.width * 0.5 && screen.y.abs() <= viewport.height * 0.5
 }
-/// Fixed 1280x800 logical view: positions are rounded to screen pixels and angles
+/// Canonical 1280x800 window with the city's AutoMin projection: positions are
+/// rounded to logical projection pixels and angles
 /// to 1/256 turn. This is a semantic sensor, not pixel recognition. It clips to
 /// the viewport and conservatively censors vehicle glyphs behind stations.
 /// Subpixel reveal animation and arbitrary glyph/glyph overlap are not modeled.
@@ -278,7 +284,13 @@ pub(super) fn observe_world_cached(
     let viewport = world
         .get_resource::<PublicViewport>()
         .copied()
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            let size = crate::game::expansion::projection_size(Vec2::new(1280., 800.), map);
+            PublicViewport {
+                width: size.x,
+                height: size.y,
+            }
+        });
     let state = *world.resource::<State<GameState>>().get();
     let scale = if mode == GameMode::Creative {
         1.
@@ -304,11 +316,21 @@ pub(super) fn observe_world_cached(
                 queue_visible_count: queue
                     .passengers
                     .iter()
-                    .take(QUEUE_GLYPH_LIMIT)
+                    .take(queue_visible_limit(
+                        queue.capacity,
+                        map.rules().station_capacity,
+                        viewport.width < 720.,
+                    ))
                     .enumerate()
                     .filter(|(index, _)| {
                         in_view(
-                            station.position + queue_glyph_position(*index, interchange),
+                            station.position
+                                + queue_glyph_position_for(
+                                    *index,
+                                    interchange,
+                                    queue.capacity,
+                                    viewport.width < 720.,
+                                ),
                             scale,
                             viewport,
                         )
@@ -317,29 +339,22 @@ pub(super) fn observe_world_cached(
                 queue: queue
                     .passengers
                     .iter()
-                    .take(QUEUE_GLYPH_LIMIT)
+                    .take(queue_visible_limit(
+                        queue.capacity,
+                        map.rules().station_capacity,
+                        viewport.width < 720.,
+                    ))
                     .enumerate()
                     .filter_map(|(index, p)| {
-                        let point = station.position + queue_glyph_position(index, interchange);
+                        let point = station.position
+                            + queue_glyph_position_for(
+                                index,
+                                interchange,
+                                queue.capacity,
+                                viewport.width < 720.,
+                            );
                         in_view(point, scale, viewport).then_some(p.destination)
                     })
-                    .chain(
-                        queue_overflow(queue, interchange)
-                            .into_iter()
-                            .filter(|count| {
-                                let glyph = station.position + count.position;
-                                // Only sense a count when both its symbol and its entire
-                                // decimal label fit in the visible viewport.
-                                let label_end = glyph
-                                    + Vec2::new(
-                                        12. + count.count.to_string().len() as f32 * 8.,
-                                        0.,
-                                    );
-                                in_view(glyph, scale, viewport)
-                                    && in_view(label_end, scale, viewport)
-                            })
-                            .flat_map(|count| std::iter::repeat_n(count.destination, count.count)),
-                    )
                     .collect(),
                 pressure: quantize(pressure.fraction(), 1. / 64.).clamp(0., 1.),
                 interchange,
@@ -377,11 +392,11 @@ pub(super) fn observe_world_cached(
             (
                 Vec2::new(station.x, station.y),
                 if station.pressure > 0. {
-                    if station.interchange { 42. } else { 30. }
+                    if station.interchange { 31. } else { 19. }
                 } else if station.interchange {
-                    27.
+                    19.
                 } else {
-                    18.
+                    crate::game::stations::STATION_RADIUS + 1.
                 },
             )
         })
@@ -416,15 +431,13 @@ pub(super) fn observe_world_cached(
                             angle,
                         );
                         onboard
-                            .passengers
-                            .iter()
-                            .skip(unit * 6)
+                            .unit_passengers(unit)
                             .take(6)
                             .enumerate()
                             .filter_map(|(slot, p)| {
                                 let local = Vec2::new(
-                                    -7. + (slot % 3) as f32 * 5.,
-                                    if slot < 3 { 2.3 } else { -2.3 },
+                                    -7. + (slot % 3) as f32 * 7.,
+                                    if slot < 3 { 3.2 } else { -3.2 },
                                 );
                                 let glyph_position =
                                     position + local.rotate(Vec2::from_angle(rotation));
@@ -458,6 +471,7 @@ pub(super) fn observe_world_cached(
     let held = world.resource::<crate::game::fleet::StockReservations>();
     let mut observation = PublicObservation {
         schema_version: 2,
+        rules_version: crate::game::RULES_VERSION,
         tick,
         elapsed_seconds: ((elapsed / 0.1).round() * 0.1) as f32,
         score: world.resource::<PassengerStats>().delivered,

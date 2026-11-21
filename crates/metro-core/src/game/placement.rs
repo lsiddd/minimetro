@@ -5,6 +5,75 @@ use crate::game::{
     terrain::Terrain,
 };
 use bevy::prelude::*;
+/// Native CityArea.CreateStation samples the filtered 50-source-unit grid.
+/// Weighted reservoir sampling gives the same region/type domain a bounded,
+/// deterministic draw without materializing an unbounded candidate list.
+pub(crate) fn find_london_position(
+    random: &mut Random,
+    occupied: &[(Vec2, crate::game::stations::Shape)],
+    terrain: &Terrain,
+    half_size: Vec2,
+    shape: crate::game::stations::Shape,
+    elapsed: f64,
+) -> Option<Vec2> {
+    use crate::game::{
+        maps::london::{OPENING_ORIGIN, REGIONS, WORLD_UNITS_PER_SOURCE, point},
+        state::DAY_SECONDS,
+    };
+    if !half_size.is_finite() || half_size.min_element() <= 0. {
+        return None;
+    }
+    let day = (elapsed / DAY_SECONDS) as u32;
+    let weights = REGIONS
+        .iter()
+        .map(|region| region.weight(shape, day, occupied))
+        .collect::<Vec<_>>();
+    if weights.iter().all(|weight| *weight <= 0.) {
+        return None;
+    }
+    let weight_at = |point| {
+        REGIONS
+            .iter()
+            .zip(&weights)
+            .filter(|(region, _)| region.contains(point))
+            .map(|(_, weight)| *weight)
+            .sum::<f32>()
+    };
+    // The central/suburban bounds are declared native values. Their interpolation
+    // remains local calibration pending a full native FilterPositions trace.
+    let spread = ((elapsed / DAY_SECONDS - 1.) / 69.).clamp(0., 1.) as f32;
+    let spacing = 90. - 40. * spread;
+    let valid = |point: Vec2| {
+        occupied
+            .iter()
+            .all(|(other, _)| other.distance_squared(point) >= spacing * spacing)
+            && terrain.is_land(point, STATION_RADIUS + 8.)
+    };
+    let source_min = OPENING_ORIGIN - half_size / WORLD_UNITS_PER_SOURCE;
+    let source_max = OPENING_ORIGIN + half_size / WORLD_UNITS_PER_SOURCE;
+    let mut chosen = None;
+    let mut total_weight = 0.;
+    for row in (source_min.y / 50.).ceil() as i32..=(source_max.y / 50.).floor() as i32 {
+        for column in (source_min.x / 50.).ceil() as i32..=(source_max.x / 50.).floor() as i32 {
+            let source = Vec2::new(column as f32 * 50., row as f32 * 50.);
+            // The decoded London grid excludes this one interior lattice point.
+            // Rebuilding all eight polygon grids otherwise reproduces every row.
+            if source == Vec2::new(-650., -750.) {
+                continue;
+            }
+            let candidate = point(source.x, source.y);
+            let weight = weight_at(candidate);
+            if weight > 0. && valid(candidate) {
+                total_weight += weight;
+                if random.unit() * total_weight < weight {
+                    chosen = Some(candidate);
+                }
+            }
+        }
+    }
+    chosen
+}
+
 #[cfg(test)]
 fn valid(point: Vec2, occupied: &[Vec2], terrain: &Terrain) -> bool {
     valid_with_spacing(point, occupied, terrain, MIN_SPACING)

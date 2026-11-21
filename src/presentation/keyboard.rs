@@ -24,6 +24,12 @@ impl Plugin for KeyboardActionsPlugin {
     }
 }
 
+type SessionKeys<'w> = (
+    Res<'w, SessionStatus>,
+    Res<'w, GameResult>,
+    Res<'w, WeeklyProgress>,
+    Option<Res<'w, crate::application::session::MenuFlow>>,
+);
 fn keyboard_actions(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<GameState>>,
@@ -33,12 +39,33 @@ fn keyboard_actions(
         Res<crate::game::creative::CreativeEditor>,
         Res<crate::application::statistics::StatisticsView>,
     ),
-    status: Res<SessionStatus>,
-    result: Res<GameResult>,
-    weekly: Res<WeeklyProgress>,
+    context: SessionKeys,
     mut actions: MessageWriter<SessionAction>,
 ) {
+    let (status, result, weekly, flow) = context;
     let (pointer, vehicle_drag, editor, statistics_view) = pointer;
+    if *state.get() == GameState::Upgrade
+        && weekly.locomotive_pending
+        && (keys.just_pressed(KeyCode::Enter)
+            || keys.just_pressed(KeyCode::Digit1)
+            || keys.just_pressed(KeyCode::Digit2))
+    {
+        actions.write(SessionAction::AcknowledgeLocomotive);
+        return;
+    }
+    if *state.get() == GameState::Menu
+        && keys.just_pressed(KeyCode::Escape)
+        && let Some(flow) = flow
+    {
+        use crate::application::session::MenuScreen;
+        actions.write(match flow.screen {
+            MenuScreen::Options => SessionAction::CloseOptions,
+            MenuScreen::Modes => SessionAction::ShowCities,
+            _ => SessionAction::ShowHome,
+        });
+        return;
+    }
+
     if keys.just_pressed(KeyCode::F12) {
         actions.write(SessionAction::TakePhoto);
         return;

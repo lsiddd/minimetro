@@ -242,7 +242,7 @@ fn paris_growth_preserves_small_platforms_and_five_waiters_start_the_real_countd
     run(&mut app, 2);
     assert_eq!(
         app.world().get::<StationQueue>(station).unwrap().capacity,
-        18
+        12
     );
     assert_eq!(
         app.world()
@@ -260,7 +260,7 @@ fn paris_growth_preserves_small_platforms_and_five_waiters_start_the_real_countd
     assert!(
         queues
             .iter(world)
-            .all(|(entity, queue)| queue.capacity == if entity == station { 18 } else { 4 })
+            .all(|(entity, queue)| queue.capacity == if entity == station { 12 } else { 4 })
     );
     assert_eq!(world.get::<Overcrowding>(station).unwrap().seconds, 0.);
 }

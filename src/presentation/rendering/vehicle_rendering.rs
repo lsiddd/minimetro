@@ -36,8 +36,13 @@ fn setup(
     mut line_materials: ResMut<crate::presentation::palette::LineMaterials>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    mut theme: ResMut<crate::presentation::appearance::ThemeMaterials>,
 ) {
-    let invalid = materials.add(Color::srgba(0.48, 0.50, 0.51, 0.6));
+    let invalid = theme.add(
+        &mut materials,
+        crate::presentation::appearance::ThemeRole::Muted,
+        0.6,
+    );
     commands.insert_resource(PreviewAssets {
         colors: crate::presentation::palette::materials(&mut materials, &mut line_materials, 0.6),
         invalid: invalid.clone(),

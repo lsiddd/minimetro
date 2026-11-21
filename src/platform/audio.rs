@@ -1,6 +1,6 @@
 //! Bounded Rodio device playback. The score can run without this plugin.
 use crate::application::{
-    audio::{AudioCue, AudioPlaybackSet, AudioScoreSet, AudioTelemetry, SoundQueue},
+    audio::{AudioCue, AudioPlaybackSet, AudioProfile, AudioScoreSet, AudioTelemetry, SoundQueue},
     settings::AudioSettings,
 };
 use bevy::prelude::*;
@@ -25,7 +25,7 @@ impl Plugin for AudioPlaybackPlugin {
 
 pub(crate) struct Output {
     pub(crate) voices: Vec<Player>,
-    pub(crate) bank: HashMap<AudioCue, SamplesBuffer>,
+    pub(crate) bank: HashMap<(AudioProfile, AudioCue), SamplesBuffer>,
     pub(crate) device: Option<MixerDeviceSink>,
 }
 fn open_device(world: &mut World) {
@@ -64,6 +64,7 @@ pub(crate) fn play(
     }
     output.voices.retain(|voice| !voice.empty());
     if output.device.is_some() && settings.enabled {
+        let profile = queue.profile;
         for cue in queue.cues.drain(..) {
             if output.voices.len() >= MAX_VOICES {
                 output.voices.remove(0).stop();
@@ -71,12 +72,12 @@ pub(crate) fn play(
             }
             let source = output
                 .bank
-                .entry(cue)
+                .entry((profile, cue))
                 .or_insert_with(|| {
                     SamplesBuffer::new(
                         NonZero::new(2).unwrap(),
                         NonZero::new(crate::platform::synth::SAMPLE_RATE).unwrap(),
-                        crate::platform::synth::render(cue),
+                        crate::platform::synth::render_for(cue, profile),
                     )
                 })
                 .clone();

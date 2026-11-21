@@ -75,7 +75,7 @@ fn the_complete_simulation_delivers_passengers_without_presentation_or_devices()
         .passengers
         .extend([Passenger::new(Shape::Square); 3]);
     world.resource_mut::<PassengerStats>().generated = 3;
-    run(&mut app, 240);
+    run(&mut app, 480);
     assert!(app.world().resource::<SessionStatus>().started);
     assert_eq!(app.world().resource::<PassengerStats>().delivered, 3);
     assert_eq!(

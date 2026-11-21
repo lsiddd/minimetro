@@ -8,6 +8,7 @@ use crate::game::{
 };
 use bevy::prelude::*;
 
+pub const WEEKLY_GRACE_SECONDS: f32 = 5.;
 pub const WEEK_SECONDS: f64 = DAY_SECONDS * 7.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Upgrade {
@@ -19,6 +20,16 @@ pub enum Upgrade {
     Shinkansen,
 }
 impl Upgrade {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Line => 0,
+            Self::Carriage => 1,
+            Self::Tunnels => 2,
+            Self::Interchange => 3,
+            Self::Locomotives => 4,
+            Self::Shinkansen => 5,
+        }
+    }
     pub fn title(self) -> &'static str {
         match self {
             Self::Locomotives => "DUAS LOCOMOTIVAS",
@@ -32,7 +43,7 @@ impl Upgrade {
     pub fn description(self) -> &'static str {
         match self {
             Self::Locomotives => "Duas locomotivas convencionais",
-            Self::Shinkansen => "Um trem com velocidade máxima duas vezes maior",
+            Self::Shinkansen => "Um trem de alta velocidade",
             Self::Line => "Mais uma cor para expandir sua rede",
             Self::Carriage => "Seis lugares extras em uma locomotiva",
             Self::Tunnels => "Duas novas travessias sobre a água",
@@ -46,6 +57,13 @@ pub struct WeeklyProgress {
     pub offers: Option<[Upgrade; 2]>,
     #[serde(default)]
     pub pending_upgrades: Option<[Upgrade; 2]>,
+    /// Locomotive receipt is acknowledged before the equipment choice.
+    #[serde(default)]
+    pub locomotive_pending: bool,
+    #[serde(default)]
+    pub grace_remaining: f32,
+    #[serde(default)]
+    pub chosen: [usize; 6],
     random: Random,
 }
 impl Default for WeeklyProgress {
@@ -55,6 +73,9 @@ impl Default for WeeklyProgress {
             offers: None,
             pending_upgrades: None,
             random: Random::default(),
+            locomotive_pending: false,
+            grace_remaining: 0.,
+            chosen: [0; 6],
         }
     }
 }
@@ -113,7 +134,12 @@ impl WeeklyProgress {
             Upgrade::Tunnels => tunnels.total += 2,
             Upgrade::Interchange => interchanges.total += 1,
         }
+        self.chosen[upgrade.index()] += 1;
+        self.locomotive_pending = false;
         self.offers = self.pending_upgrades.take();
+        if self.offers.is_none() {
+            self.grace_remaining = WEEKLY_GRACE_SECONDS;
+        }
         true
     }
 }
@@ -167,7 +193,15 @@ fn weekly_reward(
     if city != crate::game::maps::CityMap::Osaka {
         fleet.locomotives += 1;
     }
-    let mut choices = vec![Upgrade::Carriage, Upgrade::Tunnels, Upgrade::Interchange];
+    weekly.locomotive_pending = city != crate::game::maps::CityMap::Osaka;
+    let mut choices = vec![Upgrade::Carriage, Upgrade::Tunnels];
+    // FromStream and NumLeft confirm London's week and chosen-count fields.
+    // GetAssets tests definition.Week <= Clock.Week + 1 (the upcoming week).
+    if city != crate::game::maps::CityMap::London
+        || (weekly.week >= 3 && weekly.chosen[Upgrade::Interchange.index()] < 2)
+    {
+        choices.push(Upgrade::Interchange);
+    }
     if network.unlocked
         < maps
             .as_ref()
@@ -176,6 +210,26 @@ fn weekly_reward(
         choices.push(Upgrade::Line);
     }
     let draw = |random: &mut Random, choices: &[Upgrade]| {
+        if city == crate::game::maps::CityMap::London {
+            // Confirmed GetAssets f712e0..f713c8: weighted draw without
+            // replacement. London's declared weights are 1, .4, 1, .5.
+            let weights = choices
+                .iter()
+                .map(|u| match u {
+                    Upgrade::Tunnels => 4,
+                    Upgrade::Interchange => 5,
+                    _ => 10,
+                })
+                .collect::<Vec<_>>();
+            let mut pick = random.index(weights.iter().sum());
+            for (index, weight) in weights.iter().enumerate() {
+                if pick < *weight {
+                    return index;
+                }
+                pick -= weight;
+            }
+            return 0;
+        }
         if city != crate::game::maps::CityMap::NewYork {
             return random.index(choices.len());
         }
@@ -217,4 +271,38 @@ fn weekly_reward(
         }
     }
     next.set(GameState::Upgrade);
+}
+
+#[cfg(test)]
+mod fidelity_tests {
+    use super::*;
+    #[test]
+    fn receipt_and_choice_keep_stock_and_start_the_rescue_window_once() {
+        let mut weekly = WeeklyProgress {
+            locomotive_pending: true,
+            offers: Some([Upgrade::Carriage, Upgrade::Tunnels]),
+            ..default()
+        };
+        let mut fleet = Fleet::default();
+        let mut network = Network::default();
+        let mut tunnels = TunnelBudget::default();
+        let mut interchanges = crate::game::interchanges::InterchangeStock::default();
+        assert!(weekly.choose_for_city(
+            0,
+            &mut fleet,
+            &mut network,
+            &mut tunnels,
+            &mut interchanges,
+            crate::game::maps::CityMap::London
+        ));
+        assert_eq!(fleet.carriages, 1);
+        assert_eq!(weekly.chosen[1], 1);
+        assert_eq!(weekly.grace_remaining, 5.);
+        assert!(!weekly.locomotive_pending);
+        assert!(!weekly.choose(0, &mut fleet, &mut network, &mut tunnels, &mut interchanges));
+        let saved = ron::to_string(&weekly).unwrap();
+        let restored: WeeklyProgress = ron::from_str(&saved).unwrap();
+        assert_eq!(restored.chosen, weekly.chosen);
+        assert_eq!(restored.grace_remaining, 5.);
+    }
 }

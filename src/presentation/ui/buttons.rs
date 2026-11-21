@@ -16,9 +16,10 @@ pub(super) fn buttons(
     let pointer = window
         .cursor_position()
         .and_then(|p| camera.viewport_to_world_2d(global, p).ok());
+    let minimum = crate::presentation::input::world_units_per_pixel(camera, global);
     let mut hovered_hint = None;
     for (entity, button, transform) in &buttons {
-        let hovered = pointer.is_some_and(|p| button.contains(transform, p));
+        let hovered = pointer.is_some_and(|p| button.contains_minimum(transform, p, minimum));
         if hovered {
             hovered_hint = stock_icons::hint(button.action);
         }

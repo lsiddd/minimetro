@@ -87,6 +87,7 @@ pub(super) fn select(
     state: crate::game::state::CommandState,
     mut maps: ResMut<MapSelection>,
     mut modes: ResMut<ModeSelection>,
+    records: Res<crate::game::records::AchievementProgress>,
 ) {
     match event.0 {
         SessionAction::NextMap if *state.get() == GameState::Menu => {
@@ -95,9 +96,55 @@ pub(super) fn select(
         SessionAction::PreviousMap if *state.get() == GameState::Menu => {
             maps.selected = maps.selected.previous()
         }
-        SessionAction::NextMode if *state.get() == GameState::Menu => {
-            modes.selected = modes.selected.next()
+        SessionAction::SelectMode(mode)
+            if *state.get() == GameState::Menu && records.mode_unlocked(maps.selected, mode) =>
+        {
+            modes.selected = mode
         }
+        SessionAction::NextMode if *state.get() == GameState::Menu => {
+            let mut candidate = modes.selected.next();
+            for _ in 0..4 {
+                if records.mode_unlocked(maps.selected, candidate) {
+                    break;
+                }
+                candidate = candidate.next();
+            }
+            modes.selected = candidate
+        }
+        _ => {}
+    }
+}
+
+#[derive(Event)]
+pub(super) struct MenuNavigation(pub SessionAction);
+pub(super) fn menu_flow(
+    event: On<MenuNavigation>,
+    state: Res<State<GameState>>,
+    mut flow: ResMut<super::MenuFlow>,
+    mut daily: ResMut<super::daily::DailyChallenge>,
+    mut next: ResMut<NextState<GameState>>,
+    mut commands: Commands,
+) {
+    use super::MenuScreen;
+    let current = crate::game::state::command_state(&state, &next);
+    match event.0 {
+        SessionAction::OpenOptions => {
+            flow.return_to = current;
+            flow.screen = MenuScreen::Options;
+            commands.trigger(InteractionRequest::LeaveMap);
+            next.set(GameState::Menu);
+        }
+        SessionAction::CloseOptions if current == GameState::Menu => {
+            flow.screen = MenuScreen::Home;
+            next.set(flow.return_to);
+        }
+        SessionAction::ShowHome if current == GameState::Menu => flow.screen = MenuScreen::Home,
+        SessionAction::ShowCities if current == GameState::Menu => flow.screen = MenuScreen::Cities,
+        SessionAction::ShowDaily if current == GameState::Menu => {
+            daily.refresh_date();
+            flow.screen = MenuScreen::Daily;
+        }
+        SessionAction::ShowModes if current == GameState::Menu => flow.screen = MenuScreen::Modes,
         _ => {}
     }
 }

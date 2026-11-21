@@ -7,10 +7,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from graphics_smoke import isolated_environment, stop
+from graphics_smoke import isolated_environment, render_failures, stop
 
 
 class GraphicsHostTests(unittest.TestCase):
+    def test_a_successful_process_does_not_hide_missing_map_assets_or_hierarchy(self):
+        output = "INFO Ready\nERROR bevy_asset::server: Path not found: backdrop.wesl\nWARN warning[B0004]: parent lacks Visibility"
+        self.assertEqual(len(render_failures(output)), 2)
+        self.assertEqual(render_failures("INFO Capture saved\nWARN Mesh contains no vertices"), [])
+
     def test_isolation_overrides_host_paths_devices_and_scale(self):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {
             "WAYLAND_DISPLAY": "host", "DISPLAY": ":0", "VK_ICD_FILENAMES": "physical",

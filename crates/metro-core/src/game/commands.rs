@@ -6,7 +6,7 @@ use crate::game::{
     allocation::LineLoad,
     fleet::{Fleet, RollingStock, StockReservations, TrainTrail},
     geometry::TrackPath,
-    interchanges::{INTERCHANGE_CAPACITY, INTERCHANGE_DWELL, Interchange, InterchangeStock},
+    interchanges::{INTERCHANGE_DWELL, Interchange, InterchangeStock},
     maps::{CityMap, MapSelection},
     modes::{GameMode, ModeSelection},
     network::{Line, Network},
@@ -869,7 +869,12 @@ pub fn apply_plan(world: &mut World, plan: &ActionPlan) -> CommandOutcome {
                 world.entity_mut(entity).insert(transfer);
             }
             Prepared::Interchange(entity) => {
-                world.get_mut::<StationQueue>(entity).unwrap().capacity = INTERCHANGE_CAPACITY;
+                let capacity = world
+                    .resource::<MapSelection>()
+                    .active
+                    .rules()
+                    .interchange_capacity;
+                world.get_mut::<StationQueue>(entity).unwrap().capacity = capacity;
                 for (mut train, leg) in world.query::<(&mut Train, &RailLeg)>().iter_mut(world) {
                     if train.dwell > 0.
                         && ((train.distance < 0.001 && leg.from == entity)

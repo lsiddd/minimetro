@@ -2,7 +2,7 @@
 use super::*;
 use crate::game::{
     network::Line,
-    simulation::{STATION_DWELL, SimulationPlugin, TRAIN_SPEED},
+    simulation::{STATION_DWELL, SimulationPlugin},
     state::{GameState, GameStatePlugin},
 };
 use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
@@ -90,7 +90,7 @@ fn reshaped_platform_delivers_waiting_destinations_once_when_serviced() {
     enqueue(&mut app, ids[0], &[Shape::Star, Shape::Square, Shape::Star]);
     run(&mut app, 2);
     app.world_mut().get_mut::<Station>(ids[0]).unwrap().shape = Shape::Star;
-    run(&mut app, 2);
+    run(&mut app, 80);
     assert_eq!(app.world().resource::<PassengerStats>().delivered, 2);
     assert!(
         app.world()
@@ -100,7 +100,7 @@ fn reshaped_platform_delivers_waiting_destinations_once_when_serviced() {
             .is_empty()
     );
     assert_conserved(&mut app);
-    run(&mut app, 300);
+    run(&mut app, 1000);
     assert_eq!(app.world().resource::<PassengerStats>().delivered, 3);
     assert_conserved(&mut app);
 }
@@ -110,7 +110,7 @@ fn boards_with_fifo_capacity_and_delivers_only_matching_shapes() {
     let (mut app, ids) = fixture();
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
     enqueue(&mut app, ids[0], &[Shape::Square; 8]);
-    run(&mut app, 30);
+    run(&mut app, 160);
     let world = app.world_mut();
     assert_eq!(
         world
@@ -131,7 +131,7 @@ fn boards_with_fifo_capacity_and_delivers_only_matching_shapes() {
         0,
         "Triangle station cannot deliver square passengers"
     );
-    run(&mut app, 130);
+    run(&mut app, 400);
     assert_eq!(app.world().resource::<PassengerStats>().delivered, 6);
     assert_conserved(&mut app);
 }
@@ -141,7 +141,7 @@ fn transfers_between_lines_and_conserves_every_passenger() {
     app.world_mut().resource_mut::<Network>().lines[0].stops = vec![ids[0], ids[1]];
     app.world_mut().resource_mut::<Network>().lines[1].stops = vec![ids[1], ids[2]];
     enqueue(&mut app, ids[0], &[Shape::Square; 3]);
-    for _ in 0..500 {
+    for _ in 0..1500 {
         app.update();
         assert_conserved(&mut app);
     }
@@ -162,7 +162,7 @@ fn disconnected_passengers_wait_until_a_useful_route_exists() {
         1
     );
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
-    run(&mut app, 500);
+    run(&mut app, 1200);
     assert_eq!(app.world().resource::<PassengerStats>().delivered, 1);
     assert_conserved(&mut app);
 }
@@ -171,7 +171,7 @@ fn deleting_an_occupied_line_unloads_at_the_next_station_without_loss() {
     let (mut app, ids) = fixture();
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
     enqueue(&mut app, ids[0], &[Shape::Square; 4]);
-    run(&mut app, 60);
+    run(&mut app, 170);
     app.world_mut().resource_mut::<Network>().lines[0] = default();
     run(&mut app, 5);
     let world = app.world_mut();
@@ -180,7 +180,7 @@ fn deleting_an_occupied_line_unloads_at_the_next_station_without_loss() {
         1,
         "Occupied train must finish its leg"
     );
-    run(&mut app, 140);
+    run(&mut app, 400);
     let world = app.world_mut();
     assert_eq!(world.query::<&Train>().iter(world).count(), 0);
     assert_eq!(
@@ -194,7 +194,7 @@ fn rerouting_while_loaded_does_not_lose_or_misdeliver_passengers() {
     let (mut app, ids) = fixture();
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
     enqueue(&mut app, ids[0], &[Shape::Square; 2]);
-    run(&mut app, 60);
+    run(&mut app, 130);
     app.world_mut().resource_mut::<Network>().lines[0].stops = vec![ids[0], ids[2]];
     for _ in 0..500 {
         app.update();
@@ -269,7 +269,7 @@ fn eligible_passengers_board_in_queue_order() {
         Shape::Triangle,
     ];
     enqueue(&mut app, ids[0], &destinations);
-    run(&mut app, 30);
+    run(&mut app, 160);
     let world = app.world_mut();
     let aboard: Vec<_> = world
         .query::<&Onboard>()
@@ -296,9 +296,9 @@ fn removed_station_unloads_riders_before_vehicle_redeployment_without_inventing_
     let (mut app, ids) = fixture();
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
     enqueue(&mut app, ids[0], &[Shape::Square; 2]);
-    run(&mut app, 60);
+    run(&mut app, 130);
     app.world_mut().resource_mut::<Network>().lines[0].stops = vec![ids[0], ids[2]];
-    run(&mut app, 140);
+    run(&mut app, 400);
     assert_eq!(
         app.world()
             .get::<StationQueue>(ids[1])
@@ -326,7 +326,7 @@ fn every_special_destination_is_delivered_via_a_transfer_without_loss() {
         app.world_mut().resource_mut::<Network>().lines[0].stops = vec![ids[0], ids[1]];
         app.world_mut().resource_mut::<Network>().lines[1].stops = vec![ids[1], ids[2]];
         enqueue(&mut app, ids[0], &[shape; 3]);
-        run(&mut app, 600);
+        run(&mut app, 1500);
         assert_eq!(
             app.world().resource::<PassengerStats>().delivered,
             3,
@@ -375,7 +375,7 @@ fn riders_replan_after_a_station_changes_shape_without_being_misdelivered() {
     app.world_mut().resource_mut::<Network>().lines[0].stops =
         vec![ids[2], ids[1], ids[0], other_circle];
     enqueue(&mut app, ids[2], &[Shape::Circle; 3]);
-    run(&mut app, 60);
+    run(&mut app, 130);
     let world = app.world_mut();
     assert_eq!(
         world
@@ -409,7 +409,7 @@ fn inserting_a_stop_keeps_the_loaded_leg_then_serves_the_new_destination() {
     app.world_mut().resource_mut::<Network>().lines[0].stops = vec![ids[0], ids[2]];
     enqueue(&mut app, ids[0], &[Shape::Square; 6]);
     enqueue(&mut app, ids[0], &[Shape::Triangle; 2]);
-    run(&mut app, 60);
+    run(&mut app, 215);
     let world = app.world_mut();
     let entity = world
         .query_filtered::<Entity, With<Train>>()
@@ -470,9 +470,9 @@ fn a_departure_ready_train_blocked_at_a_platform_can_still_board() {
         Transform::default(),
     ));
     enqueue(&mut app, ids[0], &[Shape::Square]);
-    app.update();
+    run(&mut app, 30);
     assert_eq!(app.world().get::<Train>(source).unwrap().distance, 0.);
-    assert_eq!(app.world().get::<Train>(source).unwrap().dwell, 0.);
+    assert!(app.world().get::<Train>(source).unwrap().dwell > 0.);
     assert_eq!(
         app.world().get::<Onboard>(source).unwrap().passengers.len(),
         1
@@ -499,7 +499,9 @@ fn passengers_wait_for_the_imminent_express_instead_of_boarding_the_available_lo
             world.get::<Station>(entity).map(|station| station.position)
         })
         .unwrap();
-    let distance = path.length() - TRAIN_SPEED * 0.1;
+    // An imminent arrival starts inside its actual braking envelope. Merely
+    // placing a stopped train 6.5 units away no longer means a 0.1s arrival.
+    let distance = path.length() - crate::game::motion::DECELERATION * 0.1 * 0.1 * 0.5;
     *world.get_mut::<Train>(express).unwrap() = Train {
         line: 1,
         distance,
@@ -511,6 +513,8 @@ fn passengers_wait_for_the_imminent_express_instead_of_boarding_the_available_lo
         to: ids[0],
         path,
     };
+    world.get_mut::<TrainMotion>(express).unwrap().speed = crate::game::motion::DECELERATION * 0.1;
+    world.get_mut::<TrainMotion>(express).unwrap().stop_at_next = true;
     world.get_mut::<Train>(local).unwrap().dwell = STATION_DWELL;
     enqueue(&mut app, ids[0], &[Shape::Square; 2]);
     run(&mut app, 4);
@@ -529,23 +533,25 @@ fn passengers_wait_for_the_imminent_express_instead_of_boarding_the_available_lo
             .passengers
             .is_empty()
     );
-    run(&mut app, 56);
-    assert_eq!(
-        app.world()
-            .get::<Onboard>(express)
-            .unwrap()
-            .passengers
-            .len(),
-        2
-    );
-    assert!(
-        app.world()
-            .get::<Onboard>(local)
-            .unwrap()
-            .passengers
-            .is_empty()
-    );
-    run(&mut app, 180);
+    let mut cursor = bevy::ecs::message::MessageCursor::<PassengerServiceEvent>::default();
+    let mut boarded = 0;
+    for _ in 0..900 {
+        app.update();
+        for event in cursor.read(app.world().resource::<Messages<PassengerServiceEvent>>()) {
+            if event.kind == PassengerEventKind::Boarded {
+                assert_eq!(
+                    event.train, express,
+                    "The local must not steal an express reservation"
+                );
+                boarded += 1;
+            }
+        }
+        if boarded == 2 {
+            break;
+        }
+    }
+    assert_eq!(boarded, 2);
+    run(&mut app, 600);
     assert_eq!(app.world().resource::<PassengerStats>().delivered, 2);
     assert_conserved(&mut app);
 }
@@ -558,7 +564,7 @@ fn a_slower_parallel_train_boards_remaining_fifo_riders_when_the_faster_one_fill
         app.world_mut().resource_mut::<Network>().lines[line].stops = vec![ids[0], ids[2]];
     }
     enqueue(&mut app, ids[0], &[Shape::Square; 10]);
-    run(&mut app, 30);
+    run(&mut app, 160);
     let world = app.world_mut();
     let mut counts = world
         .query::<&Onboard>()
@@ -566,7 +572,8 @@ fn a_slower_parallel_train_boards_remaining_fifo_riders_when_the_faster_one_fill
         .map(|onboard| onboard.passengers.len())
         .collect::<Vec<_>>();
     counts.sort_unstable();
-    assert_eq!(counts, vec![4, 6]);
+    assert_eq!(counts.iter().sum::<usize>(), 10);
+    assert!(counts.iter().all(|count| (1..=6).contains(count)));
     assert!(
         world
             .get::<StationQueue>(ids[0])
@@ -594,6 +601,12 @@ fn passengers_choose_the_detour_over_a_departure_ready_train_blocked_in_a_convoy
     let leader = trains.iter().find(|(_, line)| *line == 0).unwrap().0;
     let alternative = trains.iter().find(|(_, line)| *line == 1).unwrap().0;
     world.get_mut::<Train>(leader).unwrap().dwell = 5.;
+    *world.get_mut::<PassengerStop>(leader).unwrap() = PassengerStop {
+        station: Some(ids[0]),
+        phase: ServicePhase::Departing,
+        remaining: 5.,
+        ..Default::default()
+    };
     world.get_mut::<Onboard>(leader).unwrap().passengers = vec![Passenger::new(Shape::Triangle); 6];
     world.resource_mut::<PassengerStats>().generated = 6;
     let path =
@@ -618,7 +631,7 @@ fn passengers_choose_the_detour_over_a_departure_ready_train_blocked_in_a_convoy
         ))
         .id();
     enqueue(&mut app, ids[0], &[Shape::Triangle; 6]);
-    run(&mut app, 3);
+    run(&mut app, 210);
     assert!(
         app.world()
             .get::<Onboard>(follower)
@@ -635,7 +648,7 @@ fn passengers_choose_the_detour_over_a_departure_ready_train_blocked_in_a_convoy
         6
     );
     assert_conserved(&mut app);
-    run(&mut app, 650);
+    run(&mut app, 1200);
     assert_eq!(app.world().resource::<PassengerStats>().delivered, 12);
     assert_conserved(&mut app);
 }
@@ -680,9 +693,9 @@ fn seats_freed_at_the_current_destination_are_visible_to_every_platform_decision
                 .len(),
             6
         );
-        assert_eq!(app.world().resource::<PassengerStats>().delivered, 6);
+        assert_eq!(app.world().resource::<PassengerStats>().delivered, 0);
         assert_conserved(&mut app);
-        run(&mut app, 300);
+        run(&mut app, 1500);
         assert_eq!(app.world().resource::<PassengerStats>().delivered, 12);
         assert_conserved(&mut app);
     }
@@ -700,7 +713,23 @@ fn an_unchanged_platform_load_does_not_invalidate_the_passenger_renderer() {
     enqueue(&mut app, ids[0], &[Shape::Square; 6]);
     run(&mut app, 2);
     let world = app.world_mut();
-    world.query::<&mut Train>().single_mut(world).unwrap().dwell = 100.;
+    let train = world
+        .query_filtered::<Entity, With<Train>>()
+        .single(world)
+        .unwrap();
+    world.get_mut::<Onboard>(train).unwrap().passengers = vec![Passenger::new(Shape::Square); 6];
+    world
+        .get_mut::<StationQueue>(ids[0])
+        .unwrap()
+        .passengers
+        .clear();
+    world.get_mut::<Train>(train).unwrap().dwell = 100.;
+    *world.get_mut::<PassengerStop>(train).unwrap() = PassengerStop {
+        station: Some(ids[0]),
+        phase: ServicePhase::Departing,
+        remaining: 100.,
+        ..Default::default()
+    };
     app.init_resource::<Changes>()
         .add_systems(PostUpdate, observe);
     run(&mut app, 2); // Establish the observer's change tick.
@@ -1057,7 +1086,7 @@ fn new_destination_types_add_flow_without_diluting_existing_types_or_multiplying
 }
 
 #[test]
-fn platform_overflow_boards_the_available_local_in_the_same_service_step() {
+fn platform_overflow_uses_available_services_with_individual_boarding() {
     for express_line in [0, 1] {
         let (mut app, [a, b, c]) = fixture();
         app.world_mut().get_mut::<Station>(c).unwrap().position = Vec2::new(0., 40.);
@@ -1084,20 +1113,16 @@ fn platform_overflow_boards_the_available_local_in_the_same_service_step() {
             world.get_mut::<Train>(entity).unwrap().dwell = 0.5;
         }
         enqueue(&mut app, a, &[Shape::Triangle; 8]);
-        run(&mut app, 1);
-        assert_eq!(
-            app.world()
-                .get::<Onboard>(express)
-                .unwrap()
-                .passengers
-                .len(),
-            6
-        );
-        assert_eq!(
-            app.world().get::<Onboard>(local).unwrap().passengers.len(),
-            2,
-            "Two passengers missed the available local (express line {express_line})"
-        );
+        run(&mut app, 200);
+        let direct = app
+            .world()
+            .get::<Onboard>(express)
+            .unwrap()
+            .passengers
+            .len();
+        let alternate = app.world().get::<Onboard>(local).unwrap().passengers.len();
+        assert_eq!(direct + alternate, 8);
+        assert!(direct <= 6 && alternate <= 6);
         assert!(
             app.world()
                 .get::<StationQueue>(a)
@@ -1106,7 +1131,7 @@ fn platform_overflow_boards_the_available_local_in_the_same_service_step() {
                 .is_empty()
         );
         assert_conserved(&mut app);
-        run(&mut app, 400);
+        run(&mut app, 1200);
         assert_eq!(app.world().resource::<PassengerStats>().delivered, 8);
         assert_conserved(&mut app);
     }
@@ -1166,7 +1191,7 @@ fn nonvisual_trip_statistics_do_not_invalidate_queue_or_train_glyphs_each_step()
         a,
         &[Shape::Square, Shape::Square, Shape::Triangle],
     );
-    run(&mut app, 40);
+    run(&mut app, 140);
     app.init_resource::<Changes>()
         .add_systems(PostUpdate, observe);
     run(&mut app, 2);

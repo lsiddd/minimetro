@@ -123,7 +123,18 @@ mod tests {
     fn routes_across_transfers_and_leaves_disconnected_stations_unreachable() {
         let (network, s) = map();
         let routing = Routing::build(&network, &s);
-        assert!((routing.cost(s[0].0, Shape::Square) - 2.0 * (1.75 + STATION_DWELL)).abs() < 0.001);
+        assert!(
+            (routing.cost(s[0].0, Shape::Square)
+                - 2.0
+                    * ((2.
+                        * 65.
+                        * (1. / crate::game::motion::ACCELERATION
+                            + 1. / crate::game::motion::DECELERATION))
+                        .sqrt()
+                        + STATION_DWELL))
+                .abs()
+                < 0.001
+        );
         assert!(routing.progresses(s[0].0, s[1].0, Shape::Square));
         assert!(!routing.progresses(s[1].0, s[0].0, Shape::Square));
         assert!(routing.cost(s[3].0, Shape::Square).is_infinite());

@@ -205,7 +205,9 @@ fn braking_for_traffic_remains_smooth_across_a_station_boundary() {
     let follower = train(&mut app);
     {
         let world = app.world_mut();
-        world.get_mut::<Train>(follower).unwrap().distance = 110.;
+        // Leave the locomotive's full 65²/(2×55) braking distance before
+        // the leader's clearance point, including the station boundary.
+        world.get_mut::<Train>(follower).unwrap().distance = 90.;
         world.get_mut::<Train>(follower).unwrap().dwell = 0.;
         world.get_mut::<TrainMotion>(follower).unwrap().speed = MAX_SPEED;
         world.spawn((

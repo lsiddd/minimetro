@@ -1,6 +1,10 @@
 //! Destination glyphs retain their entities when neighbouring passenger slots change.
 use super::{TrainUnit, VectorAssets};
-use crate::application::passenger_view::{QUEUE_GLYPH_LIMIT, queue_glyph_position, queue_overflow};
+#[cfg(test)]
+use crate::application::passenger_view::QUEUE_GLYPH_LIMIT;
+use crate::application::passenger_view::{
+    queue_alpha, queue_glyph_position_for, queue_visible_limit,
+};
 use crate::game::{
     passengers::{Onboard, StationQueue},
     stations::Shape,
@@ -24,7 +28,12 @@ pub(super) struct PassengerCount {
 type Glyphs<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static PassengerVisual, &'static mut Transform),
+    (
+        Entity,
+        &'static PassengerVisual,
+        &'static mut Transform,
+        &'static mut MeshMaterial2d<ColorMaterial>,
+    ),
     Without<PassengerCount>,
 >;
 type Counts<'w, 's> = Query<
@@ -38,12 +47,13 @@ type Counts<'w, 's> = Query<
     ),
     Without<PassengerVisual>,
 >;
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Slot {
     index: usize,
     destination: Shape,
     position: Vec3,
     count: Option<usize>,
+    material: Option<Handle<ColorMaterial>>,
 }
 struct Style<'a> {
     assets: &'a VectorAssets,
@@ -62,10 +72,11 @@ fn sync(
     // Slots are contiguous. Index the host's own children once instead of
     // scanning every glyph in the city and searching the queue for each one.
     let mut retained = vec![None; slots.len()];
+    let mut occupied = vec![false; slots.len()];
     let mut retained_labels = vec![None; slots.len()];
     if let Ok(children) = children.get(host) {
         for child in children.iter() {
-            let Ok((entity, glyph, _)) = glyphs.get(child) else {
+            let Ok((entity, glyph, _, _)) = glyphs.get(child) else {
                 if let Ok((entity, label, _, _)) = labels.get(child) {
                     if slots
                         .get(label.slot)
@@ -78,6 +89,9 @@ fn sync(
                 }
                 continue;
             };
+            if let Some(occupied) = occupied.get_mut(glyph.slot) {
+                *occupied = true;
+            }
             if slots
                 .get(glyph.slot)
                 .is_some_and(|slot| slot.destination == glyph.destination)
@@ -110,7 +124,8 @@ fn sync(
                         Text2d::new(count.to_string()),
                         TextFont::from_font_size(12.)
                             .with_font(style.assets.queue_count_font.clone()),
-                        TextColor(Color::srgb(0.19, 0.21, 0.23)),
+                        TextColor(crate::presentation::appearance::ThemeRole::Ink.day()),
+                        crate::presentation::appearance::ThemeRole::Ink,
                         bevy::sprite::Anchor::CENTER_LEFT,
                         Transform::from_translation(position),
                     ));
@@ -118,46 +133,73 @@ fn sync(
             }
         }
         if let Some(entity) = retained[slot.index] {
-            let (_, _, mut transform) = glyphs.get_mut(entity).unwrap();
+            let (_, _, mut transform, mut material) = glyphs.get_mut(entity).unwrap();
+            let expected = slot.material.as_ref().unwrap_or(style.material);
+            if material.0 != *expected {
+                material.0 = expected.clone();
+            }
             if transform.translation != slot.position {
                 transform.translation = slot.position;
             }
         } else {
+            let entering = !occupied[slot.index];
             commands.entity(host).with_children(|parent| {
-                parent.spawn((
+                let mut entity = parent.spawn((
                     PassengerVisual {
                         slot: slot.index,
                         destination: slot.destination,
                     },
-                    Reveal {
+                    Mesh2d(style.assets.shapes[&slot.destination].clone()),
+                    MeshMaterial2d(slot.material.as_ref().unwrap_or(style.material).clone()),
+                    Transform::from_translation(slot.position).with_scale(Vec3::new(
+                        if entering { 0.001 } else { style.size },
+                        if entering { 0.001 } else { style.size },
+                        1.,
+                    )),
+                ));
+                if entering {
+                    entity.insert(Reveal {
                         elapsed: 0.,
                         size: style.size,
-                    },
-                    Mesh2d(style.assets.shapes[&slot.destination].clone()),
-                    MeshMaterial2d(style.material.clone()),
-                    Transform::from_translation(slot.position)
-                        .with_scale(Vec3::new(0.001, 0.001, 1.)),
-                ));
+                    });
+                }
             });
         }
     }
 }
+type PassengerPalette<'w> = (
+    Res<'w, VectorAssets>,
+    ResMut<'w, crate::presentation::appearance::ThemeMaterials>,
+    ResMut<'w, Assets<ColorMaterial>>,
+    Option<Res<'w, crate::presentation::layout::HudLayout>>,
+    Option<Res<'w, crate::game::maps::MapSelection>>,
+);
 pub(super) fn draw_passengers(
     mut commands: Commands,
-    assets: Res<VectorAssets>,
+    palette: PassengerPalette,
     queues: Query<(
         Entity,
         Ref<StationQueue>,
         Option<Ref<crate::game::interchanges::Interchange>>,
     )>,
-    trains: Query<(Entity, Ref<Onboard>)>,
+    trains: Query<(
+        Entity,
+        Ref<Onboard>,
+        Option<&crate::game::simulation::Train>,
+    )>,
     visuals: (Glyphs, Counts),
-    units: Query<(Entity, &TrainUnit)>,
+    units: Query<(Entity, Ref<TrainUnit>)>,
     children: Query<&Children>,
 ) {
+    let (assets, mut theme, mut materials, layout, maps) = palette;
     let (mut previous, mut labels) = visuals;
+    let base_capacity = maps
+        .as_ref()
+        .map_or(6, |maps| maps.active.rules().station_capacity);
+    let mobile = layout.as_ref().is_some_and(|layout| layout.mobile);
     for (host, queue, facility) in &queues {
         if !queue.is_changed()
+            && !layout.as_ref().is_some_and(|layout| layout.is_changed())
             && !facility
                 .as_ref()
                 .is_some_and(|facility| facility.is_added())
@@ -167,24 +209,26 @@ pub(super) fn draw_passengers(
         let slots = queue
             .passengers
             .iter()
-            .take(QUEUE_GLYPH_LIMIT)
+            .take(queue_visible_limit(queue.capacity, base_capacity, mobile))
             .enumerate()
             .map(|(index, passenger)| Slot {
                 index,
                 destination: passenger.destination,
-                position: queue_glyph_position(index, facility.is_some()).extend(0.3),
+                position: queue_glyph_position_for(
+                    index,
+                    facility.is_some(),
+                    queue.capacity,
+                    mobile,
+                )
+                .extend(0.3),
                 count: None,
+                material: Some(theme.add(
+                    &mut materials,
+                    crate::presentation::appearance::ThemeRole::Ink,
+                    queue_alpha(index, queue.capacity, base_capacity, mobile),
+                )),
             })
             .collect::<Vec<_>>();
-        let mut slots = slots;
-        for count in queue_overflow(&queue, facility.is_some()) {
-            slots.push(Slot {
-                index: slots.len(),
-                destination: count.destination,
-                position: count.position.extend(0.3),
-                count: Some(count.count),
-            });
-        }
         sync(
             &mut commands,
             &mut previous,
@@ -195,28 +239,31 @@ pub(super) fn draw_passengers(
             Style {
                 assets: &assets,
                 material: &assets.stroke,
-                size: 6.4,
+                size: 3.85,
             },
         );
     }
-    for (host, onboard) in &trains {
-        if !onboard.is_changed() {
+    for (host, onboard, train) in &trains {
+        if !onboard.is_changed()
+            && !units
+                .iter()
+                .any(|(_, unit)| unit.train == host && unit.is_added())
+        {
             continue;
         }
         for (unit_entity, unit) in units.iter().filter(|(_, unit)| unit.train == host) {
             let slots = onboard
-                .passengers
-                .iter()
-                .skip(unit.index * 6)
+                .unit_passengers(unit.index)
                 .take(6)
                 .enumerate()
                 .map(|(index, passenger)| Slot {
                     index,
                     destination: passenger.destination,
                     count: None,
+                    material: None,
                     position: Vec3::new(
-                        -7. + (index % 3) as f32 * 5.,
-                        if index < 3 { 2.3 } else { -2.3 },
+                        -7. + (index % 3) as f32 * 7.,
+                        if index < 3 { 3.2 } else { -3.2 },
                         0.4,
                     ),
                 })
@@ -230,8 +277,8 @@ pub(super) fn draw_passengers(
                 &slots,
                 Style {
                     assets: &assets,
-                    material: &assets.background,
-                    size: 1.6,
+                    material: &assets.onboard[train.map_or(0, |train| train.line)],
+                    size: 3.05,
                 },
             );
         }
@@ -243,17 +290,19 @@ pub(super) fn impatience(
     mut phase: Local<f32>,
     stations: Query<(&StationQueue, &crate::game::state::Overcrowding)>,
     mut glyphs: Query<(&ChildOf, &PassengerVisual, &mut Transform)>,
+    preferences: Option<Res<crate::application::settings::UserPreferences>>,
 ) {
     *phase = (*phase + time.delta_secs() * 18.).rem_euclid(std::f32::consts::TAU);
     for (parent, glyph, mut transform) in &mut glyphs {
         let Ok((queue, pressure)) = stations.get(parent.parent()) else {
             continue;
         };
-        let amplitude = if queue.overcrowded() {
-            pressure.fraction() * 0.18
-        } else {
-            0.
-        };
+        let amplitude =
+            if queue.overcrowded() && !preferences.as_ref().is_some_and(|p| p.reduced_motion) {
+                pressure.fraction() * 0.18
+            } else {
+                0.
+            };
         let angle = amplitude * (*phase + glyph.slot as f32 * 2.4).sin();
         transform.rotation = Quat::from_rotation_z(angle);
     }
@@ -264,16 +313,22 @@ pub(super) fn reveal(
     state: Res<State<crate::game::state::GameState>>,
     mut commands: Commands,
     mut glyphs: Query<(Entity, &mut Reveal, &mut Transform)>,
+    preferences: Option<Res<crate::application::settings::UserPreferences>>,
 ) {
     if *state.get() == crate::game::state::GameState::Photo {
         return;
     }
     for (entity, mut reveal, mut transform) in &mut glyphs {
-        reveal.elapsed = (reveal.elapsed + time.delta_secs()).min(0.18);
-        let progress = reveal.elapsed / 0.18;
+        let duration = 0.65;
+        reveal.elapsed = if preferences.as_ref().is_some_and(|p| p.reduced_motion) {
+            duration
+        } else {
+            (reveal.elapsed + time.delta_secs()).min(duration)
+        };
+        let progress = reveal.elapsed / 0.65;
         let size = reveal.size * progress * progress * (3. - 2. * progress);
         transform.scale = Vec3::new(size.max(0.001), size.max(0.001), 1.);
-        if reveal.elapsed >= 0.18 {
+        if reveal.elapsed >= 0.65 {
             commands.entity(entity).remove::<Reveal>();
         }
     }
@@ -294,12 +349,95 @@ mod tests {
         result
     }
     #[test]
+    fn overflow_opacity_and_cutoff_follow_capacity_platform_and_night_without_mutating_shared_ink()
+    {
+        let mut app = App::new();
+        app.add_plugins(crate::test_support::minimal_plugins())
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<crate::presentation::palette::LineMaterials>()
+            .init_resource::<crate::presentation::layout::HudLayout>()
+            .insert_resource(ClearColor::default())
+            .add_plugins(crate::presentation::appearance::AppearancePlugin)
+            .add_systems(Startup, super::super::setup_assets)
+            .add_systems(Update, draw_passengers);
+        let mut queue = StationQueue::default();
+        queue.passengers = vec![crate::game::passengers::Passenger::new(Shape::Square); 40].into();
+        let station = app.world_mut().spawn(queue).id();
+        app.update();
+        assert_eq!(glyphs(app.world_mut(), station).len(), 19);
+        let observed = app
+            .world_mut()
+            .query::<(&ChildOf, &PassengerVisual, &MeshMaterial2d<ColorMaterial>)>()
+            .iter(app.world())
+            .filter(|(parent, _, _)| parent.parent() == station)
+            .map(|(_, glyph, material)| (glyph.slot, material.0.clone()))
+            .collect::<Vec<_>>();
+        let colors = app.world().resource::<Assets<ColorMaterial>>();
+        assert_eq!(
+            colors
+                .get(&observed.iter().find(|(slot, _)| *slot == 0).unwrap().1)
+                .unwrap()
+                .color
+                .alpha(),
+            1.
+        );
+        assert!(
+            (colors
+                .get(&observed.iter().find(|(slot, _)| *slot == 18).unwrap().1)
+                .unwrap()
+                .color
+                .alpha()
+                - 18. / 255.)
+                .abs()
+                < 0.00001
+        );
+        app.world_mut()
+            .resource_mut::<crate::application::settings::Appearance>()
+            .night = true;
+        app.update();
+        let colors = app.world().resource::<Assets<ColorMaterial>>();
+        assert!(
+            (colors
+                .get(&observed.iter().find(|(slot, _)| *slot == 18).unwrap().1)
+                .unwrap()
+                .color
+                .alpha()
+                - 18. / 255.)
+                .abs()
+                < 0.00001
+        );
+        app.world_mut()
+            .get_mut::<StationQueue>(station)
+            .unwrap()
+            .capacity = 18;
+        app.update();
+        assert_eq!(glyphs(app.world_mut(), station).len(), 31);
+        app.world_mut()
+            .get_mut::<StationQueue>(station)
+            .unwrap()
+            .capacity = 6;
+        app.world_mut()
+            .resource_mut::<crate::presentation::layout::HudLayout>()
+            .mobile = true;
+        app.update();
+        assert_eq!(glyphs(app.world_mut(), station).len(), 9);
+        assert_eq!(
+            app.world_mut()
+                .query::<&PassengerCount>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+    }
+    #[test]
     fn large_queue_reconciliation_preserves_slots_and_unrelated_children() {
         let mut app = App::new();
         app.add_plugins(crate::test_support::minimal_plugins())
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
             .init_resource::<crate::presentation::palette::LineMaterials>()
+            .init_resource::<crate::presentation::appearance::ThemeMaterials>()
             .add_systems(Startup, super::super::setup_assets)
             .add_systems(PostUpdate, draw_passengers);
         let station = app
@@ -324,14 +462,13 @@ mod tests {
             .id();
         app.update();
         let before = glyphs(app.world_mut(), station);
-        assert_eq!(before.len(), QUEUE_GLYPH_LIMIT + 1);
+        assert_eq!(before.len(), QUEUE_GLYPH_LIMIT);
         assert_eq!(
             app.world_mut()
                 .query::<&PassengerCount>()
-                .single(app.world())
-                .unwrap()
-                .count,
-            4096 - QUEUE_GLYPH_LIMIT
+                .iter(app.world())
+                .count(),
+            0
         );
         let other_before = glyphs(app.world_mut(), other);
         let started = std::time::Instant::now();
@@ -348,6 +485,14 @@ mod tests {
         assert_eq!(after.len(), before.len());
         assert_eq!(&after[1..], &before[1..]);
         assert_eq!(after[0].2, Shape::Square);
+        assert!(
+            app.world().get::<Reveal>(after[0].1).is_none(),
+            "An existing rider moving to the previous slot must not replay an entrance"
+        );
+        assert_eq!(
+            app.world().get::<Transform>(after[0].1).unwrap().scale.x,
+            3.85
+        );
         assert_eq!(glyphs(app.world_mut(), other), other_before);
         assert!(app.world().get_entity(decoration).is_ok());
         assert_eq!(
@@ -361,12 +506,13 @@ mod tests {
     }
 
     #[test]
-    fn overflowing_queues_show_all_destination_counts_and_remove_them_after_relief() {
+    fn overflowing_queues_fade_without_revealing_hidden_destination_counts() {
         let mut app = App::new();
         app.add_plugins(crate::test_support::minimal_plugins())
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
             .init_resource::<crate::presentation::palette::LineMaterials>()
+            .init_resource::<crate::presentation::appearance::ThemeMaterials>()
             .add_systems(Startup, super::super::setup_assets)
             .add_systems(PostUpdate, draw_passengers);
         let station = app
@@ -381,22 +527,17 @@ mod tests {
             })
             .id();
         app.update();
-        assert_eq!(
-            glyphs(app.world_mut(), station).len(),
-            QUEUE_GLYPH_LIMIT + Shape::ALL.len()
-        );
+        assert_eq!(glyphs(app.world_mut(), station).len(), QUEUE_GLYPH_LIMIT);
         assert_eq!(
             app.world_mut()
                 .query::<&PassengerCount>()
                 .iter(app.world())
                 .count(),
-            Shape::ALL.len()
+            0
         );
-        assert!(
-            app.world_mut()
-                .query::<&Text2d>()
-                .iter(app.world())
-                .all(|text| text.0 == "1")
+        assert_eq!(
+            app.world_mut().query::<&Text2d>().iter(app.world()).count(),
+            0
         );
         app.world_mut()
             .get_mut::<StationQueue>(station)
@@ -532,7 +673,9 @@ mod tests {
         app.update();
         app.update();
         let halfway = app.world().get::<Transform>(entity).unwrap().scale;
-        assert!((halfway.x - 1.6).abs() < 0.001);
+        assert!(
+            (halfway.x - 3.2 * (0.09_f32 / 0.65).powi(2) * (3. - 2. * 0.09 / 0.65)).abs() < 0.001
+        );
         app.world_mut()
             .resource_mut::<NextState<crate::game::state::GameState>>()
             .set(crate::game::state::GameState::Photo);
@@ -541,12 +684,56 @@ mod tests {
         app.world_mut()
             .resource_mut::<NextState<crate::game::state::GameState>>()
             .set(crate::game::state::GameState::Playing);
-        app.update();
+        for _ in 0..8 {
+            app.update();
+        }
         assert_eq!(
             app.world().get::<Transform>(entity).unwrap().scale,
             Vec3::new(3.2, 3.2, 1.)
         );
         assert!(app.world().get::<Reveal>(entity).is_none());
+    }
+    #[test]
+    fn physical_carriage_slots_stay_in_place_after_the_leading_unit_unloads() {
+        let mut app = App::new();
+        app.add_plugins(crate::test_support::minimal_plugins())
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<crate::presentation::palette::LineMaterials>()
+            .init_resource::<crate::presentation::appearance::ThemeMaterials>()
+            .add_systems(Startup, super::super::setup_assets)
+            .add_systems(PostUpdate, draw_passengers);
+        let passengers = (0..12)
+            .map(|index| {
+                let mut passenger = crate::game::passengers::Passenger::new(if index < 6 {
+                    Shape::Square
+                } else {
+                    Shape::Triangle
+                });
+                passenger.unit = Some(index / 6);
+                passenger
+            })
+            .collect();
+        let train = app
+            .world_mut()
+            .spawn(Onboard {
+                passengers,
+                capacity: 12,
+            })
+            .id();
+        let first = app.world_mut().spawn(TrainUnit { train, index: 0 }).id();
+        let second = app.world_mut().spawn(TrainUnit { train, index: 1 }).id();
+        app.update();
+        let carriage = glyphs(app.world_mut(), second);
+        assert_eq!(carriage.len(), 6);
+        app.world_mut()
+            .get_mut::<Onboard>(train)
+            .unwrap()
+            .passengers
+            .drain(..4);
+        app.update();
+        assert_eq!(glyphs(app.world_mut(), first).len(), 2);
+        assert_eq!(glyphs(app.world_mut(), second), carriage);
     }
     #[test]
     fn appending_or_removing_passengers_preserves_unchanged_station_and_carriage_slots() {
@@ -555,6 +742,7 @@ mod tests {
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
             .init_resource::<crate::presentation::palette::LineMaterials>()
+            .init_resource::<crate::presentation::appearance::ThemeMaterials>()
             .add_systems(Startup, super::super::setup_assets)
             .add_systems(PostUpdate, draw_passengers);
         let station = app

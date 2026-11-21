@@ -53,15 +53,19 @@ fn edit(
         return;
     }
     let (camera, global) = *scene.camera;
+    let units = crate::presentation::input::world_units_per_pixel(camera, global);
     let position = scene
         .window
         .cursor_position()
         .and_then(|p| camera.viewport_to_world_2d(global, p).ok());
     let over_ui = position.is_some_and(|position| {
-        scene
-            .buttons
-            .iter()
-            .any(|(button, transform)| button.contains(transform, position))
+        scene.buttons.iter().any(|(button, transform)| {
+            button.contains_minimum(
+                transform,
+                position,
+                crate::presentation::input::world_units_per_pixel(camera, global),
+            )
+        })
     });
     if scene.mouse.just_pressed(MouseButton::Left) {
         *armed = position.filter(|_| !over_ui);
@@ -71,14 +75,16 @@ fn edit(
     }
     let start = armed.take();
     let Some(position) =
-        position.filter(|p| !over_ui && start.is_some_and(|start| start.distance(*p) < 6.))
+        position.filter(|p| !over_ui && start.is_some_and(|start| start.distance(*p) < 6. * units))
     else {
         return;
     };
     let station = scene
         .stations
         .iter()
-        .filter(|(_, station)| station.position.distance(position) < STATION_RADIUS + 10.)
+        .filter(|(_, station)| {
+            station.position.distance(position) < (STATION_RADIUS + 10.).max(22. * units)
+        })
         .min_by(|(_, a), (_, b)| {
             a.position
                 .distance_squared(position)

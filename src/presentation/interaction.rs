@@ -80,6 +80,24 @@ impl UiButton {
     pub fn contains(&self, transform: &GlobalTransform, point: Vec2) -> bool {
         contains_rect(transform, point, self.size)
     }
+    pub fn contains_minimum(
+        &self,
+        transform: &GlobalTransform,
+        point: Vec2,
+        units_per_pixel: f32,
+    ) -> bool {
+        let scale = transform.affine().matrix3;
+        let sx = scale.x_axis.length().max(0.0001);
+        let sy = scale.y_axis.length().max(0.0001);
+        contains_rect(
+            transform,
+            point,
+            self.size.max(Vec2::new(
+                44. * units_per_pixel / sx,
+                44. * units_per_pixel / sy,
+            )),
+        )
+    }
 }
 fn contains_rect(transform: &GlobalTransform, point: Vec2, size: Vec2) -> bool {
     let local = transform

@@ -7,7 +7,7 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
-use mini_metro::presentation::appearance::AppearancePalette;
+use mini_metro::presentation::appearance::{AppearancePalette, ThemeRole};
 use mini_metro::{
     application::session::SessionAction,
     game::{
@@ -251,6 +251,12 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     .all(|queue| queue.capacity == 4)
             );
             world.resource_mut::<PassengerDemand>().enabled = false;
+            // Seed the complete queue rather than depending on random births before
+            // demand was disabled. This stage must always contain exactly five.
+            for mut queue in world.query::<&mut StationQueue>().iter_mut(world) {
+                queue.passengers.clear();
+            }
+            world.resource_mut::<PassengerStats>().generated = 0;
             let station = world
                 .query::<(Entity, &StationQueue)>()
                 .iter(world)
@@ -310,12 +316,12 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 world
                     .query::<&StationQueue>()
                     .iter(world)
-                    .any(|queue| queue.capacity == 18 && queue.passengers.len() == 5)
+                    .any(|queue| queue.capacity == 12 && queue.passengers.len() == 5)
             );
             let station = world
                 .query::<(Entity, &StationQueue)>()
                 .iter(world)
-                .find(|(_, q)| q.capacity == 18)
+                .find(|(_, q)| q.capacity == 12)
                 .unwrap()
                 .0;
             await_condition!(
@@ -329,7 +335,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "finish" => {
             println!(
-                "Verified map selection/resume, city-specific menu text, Paris four-place platforms and four tunnels, five-person pressure, and eighteen-place integration"
+                "Verified map selection/resume, city-specific menu text, Paris four-place platforms and four tunnels, five-person pressure, and twelve-place Paris integration"
             );
             world.write_message(AppExit::Success);
         }
@@ -364,7 +370,7 @@ fn capture(world: &mut World, path: &'static str) {
         let points = [
             (
                 Vec2::new(330., 30.) + water * 0.17,
-                appearance.color(mini_metro::presentation::palette::water(city).0),
+                ThemeRole::Water.color(appearance.night, city),
             ),
             (Vec2::new(330., 30.) + land * 0.17, appearance.background()),
             (

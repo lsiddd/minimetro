@@ -31,11 +31,20 @@ type UiContext<'w> = (
     Res<'w, crate::game::statistics::SessionHistory>,
     Res<'w, crate::application::statistics::StatisticsView>,
 );
+type NavigationContext<'w> = (
+    Res<'w, GameResult>,
+    Res<'w, crate::presentation::layout::HudLayout>,
+    Res<'w, crate::application::session::MenuFlow>,
+    Res<'w, crate::application::settings::UserPreferences>,
+    Res<'w, crate::application::session::daily::DailyChallenge>,
+    Res<'w, crate::application::session::PersistenceRecovery>,
+    Res<'w, crate::game::records::AchievementProgress>,
+);
 pub(super) fn build_ui(
     mut commands: Commands,
     state: Res<State<GameState>>,
     status: UiContext,
-    result: Res<GameResult>,
+    navigation: NavigationContext,
     assets: Res<UiAssets>,
     old: Query<Entity, With<UiRoot>>,
     mut memory: Local<UiMemory>,
@@ -54,6 +63,7 @@ pub(super) fn build_ui(
         history,
         statistics_view,
     ) = status;
+    let (result, hud_layout, flow, preferences, daily, recovery, achievements) = navigation;
     let settings = (editor.tool, editor.shape, demand.enabled);
     let editor_changed =
         modes.active == crate::game::modes::GameMode::Creative && memory.editor != Some(settings);
@@ -73,6 +83,12 @@ pub(super) fn build_ui(
     memory.city = Some(maps.selected);
     if !state.is_changed()
         && !(weekly.is_changed() && *state.get() == GameState::Upgrade)
+        && !hud_layout.is_changed()
+        && !flow.is_changed()
+        && !preferences.is_changed()
+        && !daily.is_changed()
+        && !recovery.is_changed()
+        && !achievements.is_changed()
         && !maps.is_changed()
         && !modes.is_changed()
         && !audio.is_changed()
@@ -94,22 +110,25 @@ pub(super) fn build_ui(
     commands
         .spawn((UiRoot, Transform::default(), Visibility::default()))
         .with_children(|p| {
-            if *state.get() != GameState::Playing {
+            if matches!(
+                state.get(),
+                GameState::Paused | GameState::GameOver | GameState::Guide | GameState::Statistics
+            ) {
                 button(
                     p,
                     &assets,
                     if audio.enabled { "SOM" } else { "MUDO" },
                     SessionAction::ToggleAudio,
-                    LayoutAnchor::TopRight(Vec2::new(-35., -100.)),
-                    Vec2::new(46., 36.),
+                    LayoutAnchor::TopRight(Vec2::new(-62., -100.)),
+                    Vec2::new(104., 36.),
                 );
                 button(
                     p,
                     &assets,
                     if appearance.night { "DIA" } else { "NOITE" },
                     SessionAction::ToggleNight,
-                    LayoutAnchor::TopRight(Vec2::new(-35., -145.)),
-                    Vec2::new(46., 36.),
+                    LayoutAnchor::TopRight(Vec2::new(-62., -145.)),
+                    Vec2::new(104., 36.),
                 );
                 button(
                     p,
@@ -120,8 +139,8 @@ pub(super) fn build_ui(
                         "CORES I"
                     },
                     SessionAction::ToggleLineColors,
-                    LayoutAnchor::TopRight(Vec2::new(-42., -235.)),
-                    Vec2::new(64., 36.),
+                    LayoutAnchor::TopRight(Vec2::new(-62., -235.)),
+                    Vec2::new(104., 36.),
                 );
                 if weekly.offers.is_none()
                     && !matches!(state.get(), GameState::Guide | GameState::Statistics)
@@ -131,8 +150,8 @@ pub(super) fn build_ui(
                         &assets,
                         "GUIA",
                         SessionAction::OpenGuide,
-                        LayoutAnchor::TopRight(Vec2::new(-35., -190.)),
-                        Vec2::new(46., 36.),
+                        LayoutAnchor::TopRight(Vec2::new(-62., -190.)),
+                        Vec2::new(104., 36.),
                     );
                 }
                 if matches!(
@@ -144,16 +163,16 @@ pub(super) fn build_ui(
                         &assets,
                         "FOTO",
                         SessionAction::TakePhoto,
-                        LayoutAnchor::TopRight(Vec2::new(-35., -280.)),
-                        Vec2::new(46., 36.),
+                        LayoutAnchor::TopRight(Vec2::new(-62., -280.)),
+                        Vec2::new(104., 36.),
                     );
                     button(
                         p,
                         &assets,
                         "GIF",
                         SessionAction::ExportTimelapse,
-                        LayoutAnchor::TopRight(Vec2::new(-35., -370.)),
-                        Vec2::new(46., 36.),
+                        LayoutAnchor::TopRight(Vec2::new(-62., -370.)),
+                        Vec2::new(104., 36.),
                     );
                 }
                 if status.started
@@ -168,8 +187,8 @@ pub(super) fn build_ui(
                         &assets,
                         "DADOS",
                         SessionAction::OpenStatistics,
-                        LayoutAnchor::TopRight(Vec2::new(-35., -325.)),
-                        Vec2::new(56., 36.),
+                        LayoutAnchor::TopRight(Vec2::new(-62., -325.)),
+                        Vec2::new(104., 36.),
                     );
                 }
             }
@@ -190,6 +209,13 @@ pub(super) fn build_ui(
                         maps: &maps,
                         modes: &modes,
                         records: &records,
+                        flow: &flow,
+                        preferences: &preferences,
+                        audio: &audio,
+                        appearance: &appearance,
+                        daily: &daily,
+                        recovery: &recovery,
+                        achievements: &achievements,
                         slide,
                     },
                 ),
@@ -202,13 +228,21 @@ pub(super) fn build_ui(
                         maps: &maps,
                         modes: &modes,
                         records: &records,
-                        history: &history,
-                        statistics_view: &statistics_view,
+                        preferences: &preferences,
                     },
                 ),
-                GameState::Playing | GameState::Paused => {
-                    gameplay::draw(p, &assets, &state, &modes, &editor, &demand)
-                }
+                GameState::Playing | GameState::Paused => gameplay::draw(
+                    p,
+                    &assets,
+                    gameplay::Data {
+                        state: &state,
+                        modes: &modes,
+                        editor: &editor,
+                        demand: &demand,
+                        preferences: &preferences,
+                        layout: *hud_layout,
+                    },
+                ),
             }
         });
 }

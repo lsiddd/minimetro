@@ -110,25 +110,27 @@ pub fn stroked(shape: Shape, radius: f32, width: f32) -> Mesh {
         .into_iter()
         .map(|p| p * radius)
         .collect::<Vec<_>>();
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
-    for i in 0..points.len() {
-        let a = points[i];
-        let b = points[(i + 1) % points.len()];
-        let normal = (b - a).normalize().perp() * width * 0.5;
-        let start = positions.len() as u32;
-        positions.extend([a - normal, b - normal, b + normal, a + normal].map(|p| [p.x, p.y, 0.0]));
-        indices.extend_from_slice(&[start, start + 1, start + 2, start, start + 2, start + 3]);
-        // Round joins keep concave symbols legible at passenger size as well.
-        let center = positions.len() as u32;
-        positions.push([a.x, a.y, 0.0]);
-        for j in 0..=8 {
-            let p = a + Vec2::from_angle(j as f32 * std::f32::consts::TAU / 8.0) * width * 0.5;
-            positions.push([p.x, p.y, 0.0]);
-            if j < 8 {
-                indices.extend_from_slice(&[center, center + j + 1, center + j + 2]);
-            }
-        }
+    let mut positions = Vec::with_capacity(points.len() * 2);
+    let mut indices = Vec::with_capacity(points.len() * 6);
+    for index in 0..points.len() {
+        let point = points[index];
+        let before = (point - points[(index + points.len() - 1) % points.len()])
+            .normalize_or_zero()
+            .perp();
+        let after = (points[(index + 1) % points.len()] - point)
+            .normalize_or_zero()
+            .perp();
+        let miter = (before + after).normalize_or_zero();
+        let denominator = miter.dot(after);
+        let offset = if denominator.abs() > 0.001 {
+            miter * (width * 0.5 / denominator)
+        } else {
+            after * width * 0.5
+        };
+        positions.extend([point - offset, point + offset].map(|point| [point.x, point.y, 0.]));
+        let a = (index * 2) as u32;
+        let b = (((index + 1) % points.len()) * 2) as u32;
+        indices.extend([a, b, a + 1, a + 1, b, b + 1]);
     }
     mesh(positions, indices)
 }

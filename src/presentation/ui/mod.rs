@@ -6,7 +6,6 @@ use crate::{
         state::{GameClock, GameResult, GameState, SessionStatus},
     },
     presentation::{
-        config,
         input::{MapInputSet, PointerState},
         interaction::{UiButton, UiHover},
         scene::MapCamera,
@@ -15,17 +14,20 @@ use crate::{
 mod city_preview;
 mod hud;
 mod statistic_plot;
-mod statistics_ui;
 mod stock_icons;
+use crate::presentation::appearance::{ThemeMaterials, ThemeRole};
 use bevy::prelude::*;
 
 mod assets;
 mod buttons;
 mod components;
 mod layout;
+mod localization;
 mod screens;
 mod text;
+mod text_metrics;
 
+pub use assets::FontProvenance;
 use assets::{UiAssets, setup_assets};
 use buttons::buttons;
 use components::*;
@@ -39,6 +41,8 @@ impl Plugin for GameUiPlugin {
         app.init_resource::<HoverHint>()
             .init_resource::<crate::presentation::palette::LineMaterials>()
             .init_resource::<crate::presentation::view::MapView>()
+            .init_resource::<ThemeMaterials>()
+            .init_resource::<crate::presentation::layout::HudLayout>()
             .add_systems(Startup, setup_assets)
             .add_systems(
                 PostUpdate,
@@ -54,6 +58,7 @@ impl Plugin for GameUiPlugin {
                     update_agent,
                     buttons,
                     fade_text,
+                    localization::localize,
                 )
                     .chain()
                     .after(crate::presentation::view::ViewUpdate)
@@ -76,3 +81,6 @@ fn update_agent(
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

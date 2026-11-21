@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from minimetro_agent.contracts import plan, public_observation
 
 API_VERSION = 2
+RULES_VERSION = 2
 
 
 def native_module():
@@ -22,6 +23,8 @@ def native_module():
         raise RuntimeError(
             "native API mismatch; rebuild the binding with `maturin develop --release`"
         )
+    if getattr(module, "RULES_VERSION", None) != RULES_VERSION:
+        raise RuntimeError("native rules mismatch; rebuild the Rust binding for fidelity rules v2")
     return module
 
 

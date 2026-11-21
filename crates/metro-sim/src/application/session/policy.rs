@@ -10,7 +10,13 @@ pub(super) fn allowed(action: SessionAction, state: GameState, upgrading: bool) 
     if upgrading
         && !matches!(
             action,
-            ChooseUpgrade(_) | Resume | NewGame | ToggleAudio | ToggleNight | ToggleLineColors
+            ChooseUpgrade(_)
+                | AcknowledgeLocomotive
+                | Resume
+                | NewGame
+                | ToggleAudio
+                | ToggleNight
+                | ToggleLineColors
         )
     {
         return false;

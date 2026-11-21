@@ -277,7 +277,7 @@ fn unlimited_stock_can_be_allocated_repeatedly_and_normal_restart_restores_limit
     }
     run(&mut app, 3);
     let world = app.world_mut();
-    assert_eq!(world.query::<&Train>().iter(world).count(), 12);
+    assert_eq!(world.query::<&Train>().iter(world).count(), 8);
     assert_eq!(world.query::<&Interchange>().iter(world).count(), 3);
     world.resource_mut::<ModeSelection>().selected = GameMode::Normal;
     world.write_message(SessionAction::NewGame);

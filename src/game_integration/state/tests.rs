@@ -33,7 +33,7 @@ fn an_hour_of_fixed_ticks_preserves_clock_precision_and_day_boundaries() {
         "{} vs {expected}",
         clock.elapsed
     );
-    assert_eq!(clock.day(), 301);
+    assert_eq!(clock.day(), 181);
 }
 
 fn fixture() -> App {
@@ -351,16 +351,23 @@ fn an_actual_train_can_rescue_a_full_sector_but_an_approaching_train_cannot_exte
                 *app.world().resource::<State<GameState>>().get(),
                 GameState::Playing
             );
-            assert_eq!(
+            // Arriving within the rescue window starts individual loading.
+            // The queue falls below capacity before all six seats have filled.
+            assert!(
                 app.world()
                     .get::<StationQueue>(target)
                     .unwrap()
                     .passengers
-                    .len(),
-                1
+                    .len()
+                    <= 6
             );
+            assert!(
+                app.world().get::<Overcrowding>(target).unwrap().seconds
+                    < OVERCROWDING_DEFEAT_SECONDS
+            );
+            run(&mut app, 120);
             assert!(app.world().get::<Overcrowding>(target).unwrap().fraction() < 1.);
-            run(&mut app, 360);
+            run(&mut app, 900);
             assert_eq!(app.world().resource::<PassengerStats>().delivered, 6);
         } else {
             assert_eq!(
@@ -395,7 +402,7 @@ fn an_actual_train_can_rescue_a_full_sector_but_an_approaching_train_cannot_exte
     }
 }
 #[test]
-fn station_service_suspends_overcrowding_even_when_queue_still_exceeds_capacity() {
+fn a_train_without_seats_does_not_suspend_overcrowding() {
     let mut app = fixture();
     action(&mut app, SessionAction::NewGame);
     let station = overcrowd(&mut app);
@@ -418,10 +425,7 @@ fn station_service_suspends_overcrowding_even_when_queue_still_exceeds_capacity(
         .extend([Passenger::new(Shape::Square); 7]);
     let before = world.get::<Overcrowding>(station).unwrap().seconds;
     run(&mut app, 600);
-    assert_eq!(
-        app.world().get::<Overcrowding>(station).unwrap().seconds,
-        before
-    );
+    assert!(app.world().get::<Overcrowding>(station).unwrap().seconds > before + 9.);
 }
 #[test]
 fn restart_clears_result_queues_routes_and_clock_without_duplicate_stations() {
@@ -586,11 +590,9 @@ fn map_selection_applies_only_to_a_new_game_and_resume_preserves_the_city() {
     let terrain = world.resource::<Terrain>().clone();
     let mut stations = world.query::<&Station>();
     assert_eq!(stations.iter(world).count(), 3);
-    assert!(
-        stations
-            .iter(world)
-            .all(|station| terrain.is_land(station.position, 22.))
-    );
+    assert!(stations.iter(world).all(|station| {
+        terrain.is_land(station.position, crate::game::stations::STATION_RADIUS + 8.)
+    }));
 }
 
 #[test]
@@ -625,6 +627,9 @@ fn endless_selection_survives_resume_and_prevents_overcrowding_defeat() {
         7
     );
     action(&mut app, SessionAction::Menu);
+    app.world_mut()
+        .resource_mut::<crate::game::records::AchievementProgress>()
+        .london_one_tunnel = true;
     action(&mut app, SessionAction::NextMode);
     action(&mut app, SessionAction::Resume);
     assert_eq!(
@@ -1037,7 +1042,7 @@ fn daily_history_freezes_with_the_session_survives_endless_and_resets_for_new_ga
     action(&mut app, SessionAction::NewGame);
     app.world_mut().resource_mut::<PassengerDemand>().enabled = false;
     app.world_mut().resource_mut::<PassengerStats>().delivered = 8;
-    app.world_mut().resource_mut::<GameClock>().elapsed = 13.;
+    app.world_mut().resource_mut::<GameClock>().elapsed = DAY_SECONDS + 1.;
     action(&mut app, SessionAction::Pause);
     let before = app.world().resource::<SessionHistory>().days.clone();
     run(&mut app, 30);
@@ -1237,7 +1242,7 @@ fn network_statistics_follow_carriages_closed_routes_and_clean_restarts() {
         .passengers
         .extend([Passenger::new(Shape::Square); 2]);
     app.world_mut().resource_mut::<PassengerStats>().generated = 2;
-    run(&mut app, 1);
+    run(&mut app, 55);
     assert_eq!(
         app.world()
             .resource::<SessionHistory>()

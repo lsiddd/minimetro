@@ -6,7 +6,7 @@ use crate::game::{
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-pub const DAY_SECONDS: f64 = 12.0;
+pub const DAY_SECONDS: f64 = 20.0;
 /// The sector fills before the final, invisible rescue window expires.
 /// Historical developer reference: Steam discussion 35221584552224188 (2014).
 pub const OVERCROWDING_SECONDS: f32 = 45.0;
@@ -126,22 +126,33 @@ impl Plugin for GameStatePlugin {
             );
     }
 }
-pub(crate) fn tick_clock(time: Res<Time<Fixed>>, mut clock: ResMut<GameClock>) {
+pub(crate) fn tick_clock(
+    time: Res<Time<Fixed>>,
+    mut clock: ResMut<GameClock>,
+    weekly: Option<ResMut<crate::game::progression::WeeklyProgress>>,
+) {
     clock.elapsed += time.delta_secs_f64();
+    if let Some(mut weekly) = weekly
+        && weekly.grace_remaining > 0.
+    {
+        weekly.grace_remaining = (weekly.grace_remaining - time.delta_secs()).max(0.);
+    }
 }
+type OvercrowdingContext<'w> = (
+    Res<'w, Time<Fixed>>,
+    Res<'w, GameClock>,
+    Res<'w, crate::game::modes::ModeSelection>,
+    Option<Res<'w, crate::game::progression::WeeklyProgress>>,
+);
 fn update_overcrowding(
-    context: (
-        Res<Time<Fixed>>,
-        Res<GameClock>,
-        Res<crate::game::modes::ModeSelection>,
-    ),
+    context: OvercrowdingContext,
     stats: Option<Res<PassengerStats>>,
     mut result: ResMut<GameResult>,
     mut next: ResMut<NextState<GameState>>,
     mut stations: Query<(Entity, &Station, &StationQueue, &mut Overcrowding)>,
-    trains: Query<(&Train, &RailLeg)>,
+    trains: Query<(&Train, &RailLeg, &crate::game::passengers::PassengerStop)>,
 ) {
-    let (time, clock, mode) = context;
+    let (time, clock, mode, weekly) = context;
     if matches!(
         mode.active,
         crate::game::modes::GameMode::Endless | crate::game::modes::GameMode::Creative
@@ -158,8 +169,9 @@ fn update_overcrowding(
     }
     let mut defeated: Option<(Entity, Vec2)> = None;
     for (entity, station, queue, mut pressure) in &mut stations {
-        let dwelling = trains.iter().any(|(t, l)| {
-            t.dwell > 0.0
+        let dwelling = trains.iter().any(|(t, l, stop)| {
+            stop.relieving_queue()
+                && t.dwell > 0.0
                 && ((t.distance < 0.001 && l.from == entity)
                     || (t.distance >= l.path.length() && l.to == entity))
         });
@@ -174,7 +186,9 @@ fn update_overcrowding(
         if seconds != pressure.seconds {
             pressure.seconds = seconds;
         }
-        if seconds >= OVERCROWDING_DEFEAT_SECONDS {
+        if seconds >= OVERCROWDING_DEFEAT_SECONDS
+            && weekly.as_ref().is_none_or(|w| w.grace_remaining <= 0.)
+        {
             // Update every station in this tick, including the defeat tick.
             // Archetype iteration order can change after restoring a save.
             let precedes = |point: Vec2| {

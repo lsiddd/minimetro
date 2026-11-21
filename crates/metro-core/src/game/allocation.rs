@@ -2,6 +2,9 @@
 use crate::game::{modes::GameMode, network::MAX_LINES, transfers::PendingTransfer};
 use bevy::prelude::*;
 pub const MAX_TRAINS_PER_LINE: usize = 4;
+/// Desktop sandbox limit confirmed by Game.MaxLocomotivesPerRoute and
+/// Constants.MAX_LOCOMOTIVES_PER_ROUTE_SANDBOX. A native mobile host uses six.
+pub const MAX_CREATIVE_TRAINS_PER_LINE: usize = 8;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LineLoad(pub [usize; MAX_LINES]);
 impl LineLoad {
@@ -43,8 +46,14 @@ impl LineLoad {
     ) -> bool {
         self.0.get(line).is_some_and(|count| {
             source_line == Some(line)
-                || mode == GameMode::Creative
-                || *count < city.rules().trains_per_line()
+                || *count
+                    < if mode == GameMode::Creative {
+                        city.rules()
+                            .trains_per_line()
+                            .max(MAX_CREATIVE_TRAINS_PER_LINE)
+                    } else {
+                        city.rules().trains_per_line()
+                    }
         })
     }
 }
@@ -71,4 +80,46 @@ pub(crate) fn available(world: &mut World, line: usize, source: Option<Entity>) 
         source,
     );
     load.allows_for_city(line, source_line, mode, city)
+}
+
+#[cfg(test)]
+mod fidelity_tests {
+    use super::*;
+    #[test]
+    fn london_limits_four_in_normal_and_eight_in_desktop_creative() {
+        let mut load = LineLoad::default();
+        load.0[0] = 4;
+        assert!(!load.allows_for_city(
+            0,
+            None,
+            GameMode::Normal,
+            crate::game::maps::CityMap::London
+        ));
+        assert!(load.allows_for_city(
+            0,
+            None,
+            GameMode::Creative,
+            crate::game::maps::CityMap::London
+        ));
+        load.0[0] = 7;
+        assert!(load.allows_for_city(
+            0,
+            None,
+            GameMode::Creative,
+            crate::game::maps::CityMap::London
+        ));
+        load.0[0] = 8;
+        assert!(!load.allows_for_city(
+            0,
+            None,
+            GameMode::Creative,
+            crate::game::maps::CityMap::London
+        ));
+        assert!(load.allows_for_city(
+            0,
+            Some(0),
+            GameMode::Creative,
+            crate::game::maps::CityMap::London
+        ));
+    }
 }

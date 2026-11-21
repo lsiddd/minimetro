@@ -20,6 +20,8 @@ pub(super) struct ResetSession;
 #[derive(SystemParam)]
 pub(super) struct ResetResources<'w> {
     records: ResMut<'w, crate::game::records::Records>,
+    scope: ResMut<'w, crate::game::records::ScoreScope>,
+    daily: ResMut<'w, super::daily::DailyChallenge>,
     history: ResMut<'w, crate::game::statistics::SessionHistory>,
     network: ResMut<'w, Network>,
     maps: ResMut<'w, crate::game::maps::MapSelection>,
@@ -53,11 +55,18 @@ pub(super) fn reset_session(
 ) {
     // FixedUpdate may have delivered passengers earlier in this same
     // frame. Commit that score before resetting or changing its owner.
-    resources.records.submit(
-        resources.maps.active,
-        resources.modes.active,
-        resources.stats.delivered,
-    );
+    if let Some(date) = resources.scope.daily {
+        if resources.modes.active == crate::game::modes::GameMode::Normal {
+            resources.daily.submit(date, resources.stats.delivered);
+        }
+    } else {
+        resources.records.submit(
+            resources.maps.active,
+            resources.modes.active,
+            resources.stats.delivered,
+        );
+    }
+    *resources.scope = default();
     resources.modes.active = resources.modes.selected;
     *resources.efficiency = default();
     resources.maps.active = resources.maps.selected;

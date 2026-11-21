@@ -2,6 +2,7 @@
 use crate::game::terrain::{River, Terrain};
 use bevy::prelude::*;
 mod geography;
+pub(crate) mod london;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CityMap {
@@ -19,6 +20,7 @@ pub enum CityMap {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrowthProfile {
     Standard,
+    London,
     Dense,
     Sprawling,
 }
@@ -26,6 +28,7 @@ pub enum GrowthProfile {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CityRules {
     pub station_capacity: usize,
+    pub interchange_capacity: usize,
     pub initial_tunnels: usize,
     pub station_spacing: f32,
     pub passenger_scale: f32,
@@ -60,6 +63,7 @@ impl CityMap {
         use crate::game::stations::Shape;
         let standard = CityRules {
             station_capacity: 6,
+            interchange_capacity: 18,
             initial_tunnels: 3,
             station_spacing: 100.,
             passenger_scale: 1.,
@@ -74,9 +78,10 @@ impl CityMap {
         match self {
             Self::Paris => CityRules {
                 station_capacity: 4,
+                interchange_capacity: 12,
                 initial_tunnels: 4,
                 station_spacing: 75.,
-                passenger_scale: 1.1,
+                passenger_scale: 1.,
                 growth: GrowthProfile::Dense,
                 ..standard
             },
@@ -125,7 +130,14 @@ impl CityMap {
                 maximum_scale: 2.,
                 ..standard
             },
-            Self::London | Self::Procedural => standard,
+            Self::London => CityRules {
+                growth: GrowthProfile::London,
+                station_spacing: 90.,
+                maximum_scale: 2.4,
+                initial_stations: &[Shape::Square, Shape::Circle, Shape::Triangle],
+                ..standard
+            },
+            Self::Procedural => standard,
         }
     }
 
@@ -224,33 +236,7 @@ pub struct MapSelection {
 }
 
 fn london_terrain() -> Terrain {
-    // Trace the visible Thames reaches in the official press screenshot.
-    // The off-screen extensions and world scale remain our calibration.
-    let knots = [
-        (175., 6500.),
-        (175., 500.),
-        (416., 500.),
-        (416., 301.),
-        (648., 301.),
-        (718., 371.),
-        (787., 301.),
-        (860., 301.),
-        (860., 466.),
-        (987., 466.),
-        (987., 301.),
-        (6500., 301.),
-    ]
-    .map(|(x, y)| Vec2::new(x - 512., 288. - y) * (800. / 576.));
-    let (centers, ribbon) = crate::game::river_ribbon::sections(&knots, 28., 18.);
-    Terrain {
-        river: Some(River {
-            centers,
-            ribbon,
-            half_width: 18.,
-            widths: Vec::new(),
-            islands: Vec::new(),
-        }),
-    }
+    london::terrain()
 }
 
 fn paris_terrain() -> Terrain {
@@ -345,7 +331,10 @@ mod tests {
                             map,
                         )
                         .unwrap();
-                    assert!(terrain.is_land(station.position, 22.));
+                    assert!(
+                        terrain
+                            .is_land(station.position, crate::game::stations::STATION_RADIUS + 8.)
+                    );
                     assert!(map.allows_station(shape, station.position, &terrain));
                     occupied.push(station.position);
                 }

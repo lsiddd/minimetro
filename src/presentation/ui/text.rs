@@ -1,15 +1,28 @@
 //! Dynamic labels and their reveal animation.
 use super::*;
 
+type ClockVisuals<'w, 's> = (
+    Query<'w, 's, Entity, With<ClockVisual>>,
+    Query<'w, 's, &'static Children>,
+    Query<'w, 's, (&'static mut MeshMaterial2d<ColorMaterial>, Has<ClockFace>)>,
+);
+type DynamicContext<'w> = (
+    Res<'w, PassengerStats>,
+    Res<'w, GameClock>,
+    Res<'w, State<GameState>>,
+    Res<'w, Time<Virtual>>,
+    Res<'w, crate::application::settings::UserPreferences>,
+);
 pub(super) fn update_text(
-    stats: Res<PassengerStats>,
-    clock: Res<GameClock>,
-    state: Res<State<GameState>>,
-    time: Res<Time<Virtual>>,
+    context: DynamicContext,
     pointer: HudState,
     mut labels: Query<(&DynamicText, &mut Text2d)>,
     mut hands: Query<&mut Transform, With<ClockHand>>,
+    clock_visuals: ClockVisuals,
+    assets: Res<UiAssets>,
 ) {
+    let (stats, clock, state, time, preferences) = context;
+    let (clocks, children, mut clock_parts) = clock_visuals;
     for (kind, mut text) in &mut labels {
         let value = match kind {
             DynamicText::PhotoNotice => pointer.10.notice.clone().unwrap_or_default(),
@@ -129,13 +142,27 @@ pub(super) fn update_text(
                 }
             }
         };
+        let value = super::localization::translate(value, preferences.language);
         if text.0 != value {
             text.0 = value;
         }
     }
+    let dark = ((clock.elapsed / (crate::game::state::DAY_SECONDS * 0.5)).floor() as u64) % 2 == 1;
+    for entity in &clocks {
+        for child in children.iter_descendants(entity) {
+            if let Ok((mut material, face)) = clock_parts.get_mut(child) {
+                material.0 = if face != dark {
+                    assets.background.clone()
+                } else {
+                    assets.ink.clone()
+                };
+            }
+        }
+    }
     for mut transform in &mut hands {
         transform.rotation = Quat::from_rotation_z(
-            (-clock.elapsed / crate::game::state::DAY_SECONDS * std::f64::consts::TAU) as f32,
+            (-clock.elapsed / (crate::game::state::DAY_SECONDS * 0.5) * std::f64::consts::TAU)
+                as f32,
         );
     }
 }
@@ -143,10 +170,19 @@ pub(super) fn fade_text(
     time: Res<Time<Real>>,
     state: Res<State<GameState>>,
     mut texts: Query<(Ref<FadeText>, &mut TextColor)>,
+    preferences: Option<Res<crate::application::settings::UserPreferences>>,
+    flow: Option<Res<crate::application::session::MenuFlow>>,
 ) {
     for (fade, mut color) in &mut texts {
         // Rebuilding controls within the same screen must not flash the whole UI.
-        if fade.is_added() && !state.is_changed() {
+        if preferences.as_ref().is_some_and(|p| p.reduced_motion) {
+            color.0.set_alpha(1.);
+            continue;
+        }
+        if fade.is_added()
+            && !state.is_changed()
+            && !flow.as_ref().is_some_and(|flow| flow.is_changed())
+        {
             color.0.set_alpha(1.);
             continue;
         }

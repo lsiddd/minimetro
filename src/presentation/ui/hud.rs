@@ -11,7 +11,13 @@ fn rect(p: &mut ChildSpawnerCommands, assets: &UiAssets, point: Vec2, size: Vec2
             .with_scale(size.extend(1.)),
     ));
 }
-pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool, mode: GameMode) {
+pub(super) fn draw(
+    p: &mut ChildSpawnerCommands,
+    assets: &UiAssets,
+    paused: bool,
+    mode: GameMode,
+    layout: crate::presentation::layout::HudLayout,
+) {
     let score = label(
         p,
         "0",
@@ -86,6 +92,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             text: "Relógio · Clique ou use Espaço para pausar e continuar",
             size: Vec2::splat(38.),
         },
+        ClockVisual,
         LayoutAnchor::TopRight(Vec2::new(-30., -30.)),
         Transform::from_xyz(0., 0., 52.),
         Visibility::default(),
@@ -97,7 +104,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             Transform::from_scale(Vec3::new(14., 14., 1.)),
         ));
         p.spawn((
-            ButtonFill,
+            ClockFace,
             Mesh2d(assets.circle.clone()),
             MeshMaterial2d(assets.background.clone()),
             Transform::from_xyz(0., 0., 0.1).with_scale(Vec3::new(12.5, 12.5, 1.)),
@@ -149,7 +156,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             -std::f32::consts::FRAC_PI_4,
         );
     });
-    for (x, action, counter) in [
+    for (index, (_x, action, counter)) in [
         (
             -260.,
             SessionAction::DeployTrain,
@@ -166,7 +173,17 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             SessionAction::PlaceInterchange,
             Some(DynamicText::Interchanges),
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let index = match index {
+            0 => 0,
+            1 => 1,
+            2 => 4,
+            _ => 2,
+        };
+        let point = layout.resource(index);
         if action == SessionAction::RecallTrain && mode == GameMode::Extreme {
             continue;
         }
@@ -175,7 +192,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             assets,
             "",
             action,
-            LayoutAnchor::Fixed(Vec2::new(x, -325.)),
+            LayoutAnchor::Fixed(point),
             Vec2::new(48., 36.),
         );
         if let Some(counter) = counter {
@@ -184,7 +201,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
                 "",
                 16.,
                 INK,
-                LayoutAnchor::Fixed(Vec2::new(x + 25., -309.)),
+                LayoutAnchor::Fixed(point + Vec2::new(24., 16.)),
             );
             p.commands().entity(entity).insert(counter);
         }
@@ -194,7 +211,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             text: "Túneis livres · Travessias são usadas ao cruzar a água",
             size: Vec2::new(48., 64.),
         },
-        LayoutAnchor::Fixed(Vec2::new(255., -325.)),
+        LayoutAnchor::Fixed(layout.resource(3)),
         Transform::from_xyz(0., 0., 52.),
         Visibility::default(),
     ))
@@ -206,7 +223,13 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, paused: bool
             rect(p, assets, Vec2::new(x, 0.), Vec2::new(2., 18.), 0.);
         }
     });
-    let tunnels = label(p, "", 16., INK, LayoutAnchor::Fixed(Vec2::new(280., -309.)));
+    let tunnels = label(
+        p,
+        "",
+        16.,
+        INK,
+        LayoutAnchor::Fixed(layout.resource(3) + Vec2::new(24., 16.)),
+    );
     p.commands().entity(tunnels).insert(DynamicText::Tunnels);
     let slots = label(p, "", 12., MUTED, LayoutAnchor::Fixed(Vec2::new(0., -275.)));
     p.commands().entity(slots).insert(DynamicText::LineSlots);

@@ -50,6 +50,7 @@ mod traffic_smoke;
 mod train_smoke;
 mod vehicle_drag_smoke;
 mod view_smoke;
+mod visual_fidelity;
 mod weekly_smoke;
 
 fn case_args() -> impl Iterator<Item = String> {
@@ -57,6 +58,16 @@ fn case_args() -> impl Iterator<Item = String> {
 }
 fn main() {
     let case = std::env::args().nth(1).unwrap_or_else(|| "--list".into());
+    if case != "--list"
+        && !matches!(
+            case.as_str(),
+            "simulation_campaign" | "engine_perf" | "routing_perf" | "demand_stress"
+        )
+    {
+        let seed = std::env::var("MINIMETRO_SEED")
+            .expect("Graphical scenarios require an explicit MINIMETRO_SEED for reproduction");
+        seed.parse::<u64>().expect("MINIMETRO_SEED must be a u64");
+    }
     match case.as_str() {
         "agent_smoke" => agent_smoke::scenario_main(),
         "allocation_smoke" => allocation_smoke::scenario_main(),
@@ -102,9 +113,10 @@ fn main() {
         "train_smoke" => train_smoke::scenario_main(),
         "vehicle_drag_smoke" => vehicle_drag_smoke::scenario_main(),
         "view_smoke" => view_smoke::scenario_main(),
+        "visual_fidelity" => visual_fidelity::scenario_main(),
         "weekly_smoke" => weekly_smoke::scenario_main(),
         "--list" => println!(
-            "agent_smoke\nallocation_smoke\naudio_smoke\nbypass_smoke\nconvoy_journey_smoke\ncreative_smoke\ndemand_stress\ndirection_smoke\nedit_smoke\nendless_smoke\nengine_perf\nextreme_smoke\nfocus_smoke\ngrowth_smoke\nguide_smoke\ninsert_smoke\ninterchange_smoke\nisland_smoke\njourney_smoke\nlifecycle_smoke\nmaps_smoke\nnight_smoke\npalette_smoke\nparallel_smoke\npartial_smoke\npassenger_smoke\nphoto_smoke\npreferences_smoke\npressure_smoke\nqueue_smoke\nrender_campaign\nresume_smoke\nreverse_smoke\nriver_smoke\nrouting_perf\nsimulation_campaign\nsmoke\nstatistics_smoke\nterminal_smoke\ntimelapse_smoke\ntraffic_smoke\ntrain_smoke\nvehicle_drag_smoke\nview_smoke\nweekly_smoke"
+            "agent_smoke\nallocation_smoke\naudio_smoke\nbypass_smoke\nconvoy_journey_smoke\ncreative_smoke\ndemand_stress\ndirection_smoke\nedit_smoke\nendless_smoke\nengine_perf\nextreme_smoke\nfocus_smoke\ngrowth_smoke\nguide_smoke\ninsert_smoke\ninterchange_smoke\nisland_smoke\njourney_smoke\nlifecycle_smoke\nmaps_smoke\nnight_smoke\npalette_smoke\nparallel_smoke\npartial_smoke\npassenger_smoke\nphoto_smoke\npreferences_smoke\npressure_smoke\nqueue_smoke\nrender_campaign\nresume_smoke\nreverse_smoke\nriver_smoke\nrouting_perf\nsimulation_campaign\nsmoke\nstatistics_smoke\nterminal_smoke\ntimelapse_smoke\ntraffic_smoke\ntrain_smoke\nvehicle_drag_smoke\nview_smoke\nvisual_fidelity\nweekly_smoke"
         ),
         _ => {
             eprintln!("Unknown scenario: {case}; use --list");

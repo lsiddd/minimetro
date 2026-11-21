@@ -6,7 +6,7 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
-use mini_metro::presentation::appearance::AppearancePalette;
+use mini_metro::presentation::appearance::ThemeRole;
 use mini_metro::{
     application::{session::SessionAction, settings::Appearance},
     game::{network::Network, state::GameState, stations::Station},
@@ -105,17 +105,14 @@ fn capture(world: &mut World, alternative: bool) {
                 );
             }
             if let Some(points) = water {
-                for (point, base) in points.into_iter().zip([
-                    Color::srgb(198. / 255., 231. / 255., 248. / 255.),
-                    Color::srgb(106. / 255., 203. / 255., 236. / 255.),
-                ]) {
+                for (point, role) in points.into_iter().zip([ThemeRole::Water, ThemeRole::Shore]) {
                     let point = point * scale;
                     let actual = event
                         .image
                         .get_color_at(point.x as u32, point.y as u32)
                         .unwrap()
                         .to_srgba();
-                    let expected = appearance.color(base).to_srgba();
+                    let expected = role.color(appearance.night, city).to_srgba();
                     assert!(
                         (actual.red - expected.red).abs() < 0.08
                             && (actual.green - expected.green).abs() < 0.08

@@ -6,7 +6,9 @@ use crate::game::{
     maps::MapSelection,
     modes::{Efficiency, ModeSelection},
     network::Network,
-    passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
+    passengers::{
+        Onboard, Passenger, PassengerDemand, PassengerStats, PassengerStop, StationQueue,
+    },
     progression::WeeklyProgress,
     simulation::{RailLeg, RetiringTrain, Train, TrainMotion},
     state::{GameClock, GameResult, GameState, Overcrowding},
@@ -49,10 +51,18 @@ struct SavedTrain {
     trail: TrainTrail,
     retiring: Option<RetiringTrain>,
     transfer: Option<PendingTransfer>,
+    #[serde(default)]
+    service: PassengerStop,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
+    #[serde(default = "legacy_rules_version")]
+    rules_version: u32,
+    #[serde(default)]
+    achievements: crate::game::records::AchievementProgress,
+    #[serde(default)]
+    score_scope: crate::game::records::ScoreScope,
     #[serde(default)]
     seed: crate::game::random::SessionSeed,
     #[serde(default)]
@@ -76,7 +86,29 @@ pub struct Snapshot {
     history: SessionHistory,
     speed: f32,
 }
+fn legacy_rules_version() -> u32 {
+    1
+}
+
 impl Snapshot {
+    /// Migration preserves calendar progress, stock, passengers and RNG. Physical
+    /// travel, waiting and pressure already accrued are intentionally unchanged.
+    pub fn migrate_legacy_rules(&mut self) -> Result<bool, String> {
+        if self.rules_version > crate::game::RULES_VERSION || self.rules_version == 0 {
+            return Err("Versão de regras incompatível".into());
+        }
+        if self.rules_version == crate::game::RULES_VERSION {
+            return Ok(false);
+        }
+        let factor = crate::game::state::DAY_SECONDS / 12.;
+        self.clock.elapsed *= factor;
+        self.demand.migrate_legacy_clock(factor);
+        self.generator.migrate_legacy_clock(factor);
+        self.efficiency.migrate_legacy_clock(factor);
+        self.efficiency.now = self.clock.elapsed;
+        self.rules_version = crate::game::RULES_VERSION;
+        Ok(true)
+    }
     pub fn capture(world: &mut World) -> Self {
         crate::game::commands::sync_object_ids(world);
         let mut stations = world
@@ -114,22 +146,26 @@ impl Snapshot {
                 &TrainTrail,
                 Option<&RetiringTrain>,
                 Option<&PendingTransfer>,
+                &PassengerStop,
             )>()
             .iter(world)
             .map(
-                |(id, train, motion, leg, onboard, stock, trail, retiring, transfer)| SavedTrain {
-                    id,
-                    object_id: world
-                        .get::<crate::game::commands::ObjectId>(id)
-                        .map(|id| id.0),
-                    train: train.clone(),
-                    motion: *motion,
-                    leg: leg.clone(),
-                    onboard: onboard.clone(),
-                    stock: stock.clone(),
-                    trail: trail.clone(),
-                    retiring: retiring.cloned(),
-                    transfer: transfer.copied(),
+                |(id, train, motion, leg, onboard, stock, trail, retiring, transfer, service)| {
+                    SavedTrain {
+                        id,
+                        object_id: world
+                            .get::<crate::game::commands::ObjectId>(id)
+                            .map(|id| id.0),
+                        train: train.clone(),
+                        motion: *motion,
+                        leg: leg.clone(),
+                        onboard: onboard.clone(),
+                        stock: stock.clone(),
+                        trail: trail.clone(),
+                        retiring: retiring.cloned(),
+                        transfer: transfer.copied(),
+                        service: service.clone(),
+                    }
                 },
             )
             .collect::<Vec<_>>();
@@ -140,7 +176,11 @@ impl Snapshot {
         demand
             .clocks
             .retain(|(id, _), _| stations.iter().any(|station| station.id == *id));
+        demand.retain_calendar_entities(|id| stations.iter().any(|s| s.id == id));
         Self {
+            rules_version: crate::game::RULES_VERSION,
+            achievements: *world.resource::<crate::game::records::AchievementProgress>(),
+            score_scope: world.resource::<crate::game::records::ScoreScope>().clone(),
             seed: *world.resource::<crate::game::random::SessionSeed>(),
             object_ids: world.resource::<crate::game::commands::ObjectIds>().clone(),
             stations,
@@ -192,7 +232,8 @@ impl Snapshot {
         {
             return invalid();
         }
-        if self.stations.len() > 10_000
+        if self.rules_version != crate::game::RULES_VERSION
+            || self.stations.len() > 10_000
             || self.trains.len() > 10_000
             || all_ids.len() != self.stations.len() + self.trains.len()
             || !finite(self.clock.elapsed)
@@ -267,7 +308,12 @@ impl Snapshot {
             }
         }
         for t in &self.trains {
-            if t.train.line >= 7
+            if !t.service.save_valid()
+                || !t.service.matches_onboard(&t.onboard)
+                || t.service
+                    .station
+                    .is_some_and(|id| !station_ids.contains(&id))
+                || t.train.line >= 7
                 || !t.motion.speed.is_finite()
                 || !(0. ..=t.motion.max_speed()).contains(&t.motion.speed)
                 || ![-1, 1].contains(&t.train.direction)
@@ -284,6 +330,14 @@ impl Snapshot {
                     != Some(t.onboard.capacity)
                 || t.onboard.passengers.len() > t.onboard.capacity
                 || !t.onboard.passengers.iter().all(passenger)
+                || t.onboard
+                    .passengers
+                    .iter()
+                    .any(|p| p.unit.is_some_and(|unit| unit >= t.onboard.unit_count()))
+                || (0..t.onboard.unit_count()).any(|unit| {
+                    t.onboard.unit_passengers(unit).count()
+                        > crate::game::passengers::TRAIN_CAPACITY
+                })
                 || !t.trail.save_valid()
             {
                 return invalid();
@@ -343,6 +397,8 @@ impl Snapshot {
                     *stop = mapper.get_mapped(*stop);
                 }
             }
+            self.demand
+                .remap_calendar_entities(|id| Some(mapper.get_mapped(id)));
             self.demand.clocks = std::mem::take(&mut self.demand.clocks)
                 .into_iter()
                 .map(|((id, shape), time)| ((mapper.get_mapped(id), shape), time))
@@ -356,6 +412,12 @@ impl Snapshot {
                 map_passenger(p, mapper);
             }
             for t in &mut self.trains {
+                t.service.station = t.service.station.map(|id| mapper.get_mapped(id));
+                if let Some(withdrawal) = &mut t.service.withdrawal {
+                    for p in &mut withdrawal.passengers {
+                        map_passenger(p, mapper);
+                    }
+                }
                 t.leg.from = mapper.get_mapped(t.leg.from);
                 t.leg.to = mapper.get_mapped(t.leg.to);
                 for p in &mut t.onboard.passengers {
@@ -398,6 +460,7 @@ impl Snapshot {
                     t.onboard,
                     t.stock,
                     t.trail,
+                    t.service,
                     Transform::from_translation(position.extend(4.))
                         .with_rotation(Quat::from_rotation_z(angle)),
                 ));
@@ -409,6 +472,13 @@ impl Snapshot {
                 }
             }
         });
+        if let Some(achievements) =
+            world.get_resource::<crate::game::records::AchievementProgress>()
+        {
+            self.achievements.london_one_tunnel |= achievements.london_one_tunnel;
+        }
+        world.insert_resource(self.achievements);
+        world.insert_resource(self.score_scope);
         world.insert_resource(self.object_ids);
         // Derived memoization must belong to its own world after an in-memory fork.
         self.network.track_cache = default();

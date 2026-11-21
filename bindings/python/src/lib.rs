@@ -27,6 +27,11 @@ impl SimBatch {
         {
             return Err("provide one observation or one per seed".into());
         }
+        if let Some(values) = &observations {
+            for value in values {
+                metro_sim::application::agent::ScenarioFactory::validate_public(value)?;
+            }
+        }
         let count = workers.min(seeds.len());
         let mut batch = Self {
             owners: Vec::new(),
@@ -224,6 +229,10 @@ impl SimBatch {
                 "scenario replacement must preserve batch size",
             ));
         }
+        for value in &values {
+            metro_sim::application::agent::ScenarioFactory::validate_public(value)
+                .map_err(PyRuntimeError::new_err)?;
+        }
         let ops = self
             .ranges
             .iter()
@@ -305,5 +314,6 @@ fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(planning::plan_features, module)?)?;
     module.add_function(wrap_pyfunction!(public_plan_costs, module)?)?;
     module.add("API_VERSION", 2)?;
+    module.add("RULES_VERSION", metro_sim::game::RULES_VERSION)?;
     Ok(())
 }

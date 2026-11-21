@@ -132,6 +132,7 @@ def source_identity(root=None):
         "rust": rust.stdout.strip(),
         "packages": versions,
         "native_api_schema": native.API_VERSION,
+        "rules_version": native.RULES_VERSION,
         "native_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
     }
 

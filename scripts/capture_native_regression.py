@@ -51,7 +51,7 @@ def main():
     if args.output.exists():
         parser.error("refusing to overwrite a frozen engine regression")
     native = Path(native_module().__file__)
-    fixture = {"schema_version": 1, "native_sha256": hashlib.sha256(native.read_bytes()).hexdigest(),
+    fixture = {"schema_version": 2, "rules_version": native_module().RULES_VERSION, "native_sha256": hashlib.sha256(native.read_bytes()).hexdigest(),
                "episodes": [capture(int(seed), args.steps) for seed in args.seeds.split(",")]}
     encoded = json.dumps(fixture, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     args.output.parent.mkdir(parents=True, exist_ok=True)

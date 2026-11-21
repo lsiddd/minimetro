@@ -19,29 +19,55 @@ pub(crate) fn holds(
     speed: impl Fn(Entity) -> f32,
     station_dwell: impl Fn(Entity) -> f32,
 ) -> HashMap<Entity, f32> {
-    holds_with_limits(
+    holds_with_profiles(
         frame,
         network,
         position,
         dwell,
         speed,
-        |_| crate::game::motion::MAX_SPEED,
+        |_| crate::game::motion::VehicleKind::Locomotive.definition(),
         station_dwell,
     )
 }
-pub(crate) fn holds_with_limits(
+#[cfg(test)]
+pub(crate) fn holds_with_profiles(
     frame: &TrafficFrame,
     network: &Network,
     position: impl Fn(Entity) -> Option<Vec2>,
     dwell: impl Fn(Entity) -> f32,
     speed: impl Fn(Entity) -> f32,
-    max_speed: impl Fn(Entity) -> f32,
+    vehicle: impl Fn(Entity) -> crate::game::motion::VehicleDefinition,
     station_dwell: impl Fn(Entity) -> f32,
 ) -> HashMap<Entity, f32> {
+    holds_with_releases(
+        frame,
+        network,
+        position,
+        dwell,
+        speed,
+        vehicle,
+        (station_dwell, |_| None),
+    )
+}
+
+/// A withdrawn locomotive clears its old lane at its temporal unload event,
+/// even when traffic ahead would otherwise prevent its departure indefinitely.
+pub(crate) fn holds_with_releases(
+    frame: &TrafficFrame,
+    network: &Network,
+    position: impl Fn(Entity) -> Option<Vec2>,
+    dwell: impl Fn(Entity) -> f32,
+    speed: impl Fn(Entity) -> f32,
+    vehicle: impl Fn(Entity) -> crate::game::motion::VehicleDefinition,
+    timing: (impl Fn(Entity) -> f32, impl Fn(Entity) -> Option<f32>),
+) -> HashMap<Entity, f32> {
+    let (station_dwell, disappears_at) = timing;
     let mut dependencies: HashMap<Entity, Vec<(Entity, f32)>> = HashMap::new();
     let mut lengths = RouteLengths::default();
-    for follower in &frame.0 {
-        for leader in &frame.0 {
+    let mut vehicles = frame.0.iter().collect::<Vec<_>>();
+    vehicles.sort_by_key(|vehicle| vehicle.entity.to_bits());
+    for follower in &vehicles {
+        for leader in &vehicles {
             if leader.entity == follower.entity
                 || leader.line != follower.line
                 || leader.direction != follower.direction
@@ -70,7 +96,7 @@ pub(crate) fn holds_with_limits(
                 &mut lengths,
                 &position,
                 &station_dwell,
-                (speed(leader.entity), max_speed(leader.entity)),
+                (speed(leader.entity), vehicle(leader.entity)),
             );
             dependencies
                 .entry(follower.entity)
@@ -79,11 +105,12 @@ pub(crate) fn holds_with_limits(
         }
     }
     let mut memo = HashMap::new();
-    for vehicle in &frame.0 {
+    for vehicle in &vehicles {
         release(
             vehicle.entity,
             &dependencies,
             &dwell,
+            &disappears_at,
             &mut HashSet::new(),
             &mut memo,
         );
@@ -94,6 +121,7 @@ fn release(
     entity: Entity,
     dependencies: &HashMap<Entity, Vec<(Entity, f32)>>,
     dwell: &impl Fn(Entity) -> f32,
+    disappears_at: &impl Fn(Entity) -> Option<f32>,
     visiting: &mut HashSet<Entity>,
     memo: &mut HashMap<Entity, f32>,
 ) -> f32 {
@@ -105,7 +133,8 @@ fn release(
     }
     let mut time = dwell(entity).max(0.);
     for (leader, travel) in dependencies.get(&entity).into_iter().flatten() {
-        time = time.max(release(*leader, dependencies, dwell, visiting, memo) + travel);
+        let release = release(*leader, dependencies, dwell, disappears_at, visiting, memo) + travel;
+        time = time.max(release.min(disappears_at(*leader).unwrap_or(f32::INFINITY)));
     }
     visiting.remove(&entity);
     memo.insert(entity, time);
@@ -118,9 +147,9 @@ fn clear_time(
     lengths: &mut RouteLengths,
     position: &impl Fn(Entity) -> Option<Vec2>,
     station_dwell: &impl Fn(Entity) -> f32,
-    motion: (f32, f32),
+    motion: (f32, crate::game::motion::VehicleDefinition),
 ) -> f32 {
-    let (mut speed, max_speed) = motion;
+    let (mut speed, vehicle) = motion;
     let Some(line) = network.lines.get(leader.line) else {
         return f32::INFINITY;
     };
@@ -129,7 +158,7 @@ fn clear_time(
     let mut direction = leader.direction;
     let mut time = 0.;
     for _ in 0..=line.stops.len() * 2 + 2 {
-        let profile = Profile::with_speed(remaining, speed, true, max_speed);
+        let profile = Profile::with_vehicle(remaining, speed, true, vehicle);
         if needed <= remaining {
             return time + profile.time_to_distance(needed);
         }
@@ -156,7 +185,6 @@ fn clear_time(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::simulation::TRAIN_SPEED;
     fn fixture() -> (Network, HashMap<Entity, Vec2>, [Entity; 3]) {
         let ids = [1, 2, 3].map(Entity::from_bits);
         let points = HashMap::from([
@@ -181,6 +209,30 @@ mod tests {
         }
     }
     #[test]
+    fn withdrawal_releases_a_convoy_at_its_last_passenger_without_fake_body_clearance() {
+        let (network, points, [a, b, _]) = fixture();
+        let mut leader = vehicle(100, a, b, 0.);
+        leader.carriages = 2;
+        let follower = vehicle(101, a, b, 0.);
+        let mut frame = TrafficFrame(vec![leader.clone(), follower.clone()]);
+        let forecast = |frame: &TrafficFrame| {
+            holds_with_releases(
+                frame,
+                &network,
+                |id| points.get(&id).copied(),
+                |id| if id == leader.entity { 2.5 } else { 0. },
+                |_| 0.,
+                |_| crate::game::motion::VehicleKind::Locomotive.definition(),
+                (|_| 0.8, |id| (id == leader.entity).then_some(2.5)),
+            )
+        };
+        let first = forecast(&frame);
+        assert_eq!(first[&follower.entity], 2.5);
+        frame.0.reverse();
+        assert_eq!(forecast(&frame), first);
+    }
+
+    #[test]
     fn coincident_convoy_release_propagates_dwell_and_carriages_without_query_order_dependence() {
         let (network, points, [a, b, _]) = fixture();
         let mut leader = vehicle(100, a, b, 0.);
@@ -200,8 +252,12 @@ mod tests {
         };
         let first = predict(&frame);
         assert_eq!(first[&leader.entity], 3.);
-        assert!((first[&middle.entity] - (3.5 + 96. / TRAIN_SPEED)).abs() < 0.001);
-        assert!((first[&tail.entity] - 6.).abs() < 0.001);
+        let profile = Profile::new(130., 0., true);
+        assert!((first[&middle.entity] - (3. + profile.time_to_distance(96.001))).abs() < 0.001);
+        assert!(
+            (first[&tail.entity] - first[&middle.entity] - profile.time_to_distance(34.001)).abs()
+                < 0.001
+        );
         frame.0.reverse();
         assert_eq!(predict(&frame), first);
     }
@@ -219,7 +275,11 @@ mod tests {
             |_| 0.,
             |_| 0.65,
         );
-        assert!((times[&follower.entity] - (4. + (28. / 65.0_f32).sqrt())).abs() < 0.001);
+        assert!(
+            (times[&follower.entity] - (4. + (28. / crate::game::motion::ACCELERATION).sqrt()))
+                .abs()
+                < 0.001
+        );
         let follower = vehicle(101, b, c, 110.);
         let leader = vehicle(100, b, c, 125.);
         let times = holds(

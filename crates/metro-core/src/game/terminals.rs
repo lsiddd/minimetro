@@ -53,12 +53,20 @@ pub fn at(
     point: Vec2,
     position: impl Fn(Entity) -> Option<Vec2>,
 ) -> Option<Terminal> {
+    at_with_tolerance(network, point, position, 13.)
+}
+pub fn at_with_tolerance(
+    network: &Network,
+    point: Vec2,
+    position: impl Fn(Entity) -> Option<Vec2>,
+    tolerance: f32,
+) -> Option<Terminal> {
     if !point.is_finite() {
         return None;
     }
     handles(network, position)
         .into_iter()
-        .filter(|handle| handle.tip.distance(point) <= 13.)
+        .filter(|handle| handle.tip.distance(point) <= tolerance)
         .min_by(|a, b| {
             a.tip
                 .distance_squared(point)

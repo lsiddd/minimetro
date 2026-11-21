@@ -1,4 +1,5 @@
 use super::*;
+use crate::game::simulation::STATION_DWELL;
 use crate::game::simulation::TRAIN_SPEED;
 use crate::game::{geometry::TrackPath, network::Line};
 
@@ -80,9 +81,11 @@ fn sample(
         .unwrap()
         .length(),
         speed: 0.,
-        max_speed: TRAIN_SPEED,
+        vehicle: crate::game::motion::VehicleKind::Locomotive.definition(),
         full: false,
         unload_destinations: [false; 10],
+        load: [0; 10],
+        capacity: 6,
     }
 }
 #[test]
@@ -197,6 +200,7 @@ fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
         no_known_vacancy: false,
     };
     let mut journeys = Journeys {
+        platforms: HashMap::new(),
         rides: HashMap::from([
             (a, vec![ride(one, x, 0., 30.), ride(direct, c, 0., 50.)]),
             (x, vec![ride(two, c, 31., 1.)]),
@@ -230,6 +234,7 @@ fn converging_rides_choose_the_earliest_arrival_and_searches_do_not_leak_state()
         no_known_vacancy: false,
     };
     let mut journeys = Journeys {
+        platforms: HashMap::new(),
         rides: HashMap::from([
             (a, vec![ride(b, 0., 30.), ride(c, 0., 5.)]),
             (c, vec![ride(b, 6., 1.)]),
@@ -279,9 +284,11 @@ fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats()
         dwell: STATION_DWELL,
         length: TrackPath::between(Vec2::ZERO, Vec2::new(260., 0.)).length(),
         speed: 0.,
-        max_speed: TRAIN_SPEED,
+        vehicle: crate::game::motion::VehicleKind::Locomotive.definition(),
         full: false,
         unload_destinations: [false; 10],
+        load: [0; 10],
+        capacity: 6,
     };
     let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[service]);
     assert!(
@@ -502,4 +509,36 @@ fn an_available_detour_is_taken_instead_of_waiting_for_unsubstantiated_express_s
     express.full = false;
     let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[detour, express]);
     assert!(!journeys.board(detour, Shape::Square));
+}
+
+#[test]
+fn future_loading_uses_native_depth_buckets_while_live_service_keeps_its_pending_time() {
+    for depth in [0, 1, 2] {
+        assert_eq!(forecast_loading_delay(depth, 0), 0.);
+        assert_eq!(forecast_loading_delay(depth, 1), 0.875);
+        assert_eq!(forecast_loading_delay(depth, 2), 1.75);
+        assert_eq!(forecast_loading_delay(depth, 3), 1.75);
+        assert_eq!(forecast_loading_delay(depth, 4), 3.5);
+        assert_eq!(forecast_loading_delay(depth, 100), 3.5);
+    }
+    assert_eq!(forecast_loading_delay(3, 0), 3.5);
+    let [a, b, _, _] = ids();
+    let map = [
+        (a, Shape::Circle, Vec2::ZERO),
+        (b, Shape::Square, Vec2::new(130., 0.)),
+    ];
+    let mut network = Network::default();
+    network.lines[0].stops = vec![a, b];
+    let mut service = sample(&network, &map, 0, a, b, 1);
+    service.dwell = 2.05;
+    let expected = service.arrival();
+    let mut cache = JourneyCache::default();
+    let first = cache
+        .refresh_with_queues(&network, &map, &HashSet::new(), &[service], &[])
+        .rides[&a][0]
+        .departure;
+    let loaded =
+        cache.refresh_with_queues(&network, &map, &HashSet::new(), &[service], &[(b, [6; 10])]);
+    assert_eq!(loaded.rides[&a][0].departure, first);
+    assert!((expected - service.dwell - service.travel_time(130., 0.)).abs() < 1e-6);
 }

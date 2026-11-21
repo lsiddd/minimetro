@@ -25,7 +25,7 @@ fn ring(fraction: f32) -> Mesh {
     for i in 0..=steps {
         let angle = std::f32::consts::FRAC_PI_2
             - fraction * std::f32::consts::TAU * i as f32 / steps as f32;
-        for radius in [0.0, 30.0] {
+        for radius in [0.0, 22.0] {
             positions.push([radius * angle.cos(), radius * angle.sin(), 0.0]);
         }
         if i < steps {
@@ -76,6 +76,7 @@ pub(super) fn animate_pressure(
         Option<Ref<crate::game::interchanges::Interchange>>,
     )>,
     mut rings: Query<(&PressureVisual, &mut Visibility, &mut Transform)>,
+    preferences: Option<Res<crate::application::settings::UserPreferences>>,
 ) {
     for (ring_visual, mut visibility, mut transform) in &mut rings {
         let Ok((pressure, facility)) = stations.get(ring_visual.station) else {
@@ -91,7 +92,9 @@ pub(super) fn animate_pressure(
                 Visibility::Hidden
             };
         }
-        let pulse = if pressure.fraction() > 0.5 {
+        let pulse = if pressure.fraction() > 0.5
+            && !preferences.as_ref().is_some_and(|p| p.reduced_motion)
+        {
             1.0 + 0.035 * (time.elapsed_secs() * 7.0).sin()
         } else {
             1.0
@@ -103,13 +106,19 @@ pub(super) fn animate_pressure(
 pub(super) fn reveal_stations(
     time: Res<Time<Real>>,
     mut stations: Query<(&mut StationReveal, &mut Transform)>,
+    preferences: Option<Res<crate::application::settings::UserPreferences>>,
 ) {
     for (mut reveal, mut transform) in &mut stations {
-        if reveal.elapsed >= 0.35 {
+        if preferences.as_ref().is_some_and(|p| p.reduced_motion) {
+            reveal.elapsed = 0.65;
+            transform.scale = Vec3::ONE;
             continue;
         }
-        reveal.elapsed = (reveal.elapsed + time.delta_secs()).min(0.35);
-        let t = reveal.elapsed / 0.35;
+        if reveal.elapsed >= 0.65 {
+            continue;
+        }
+        reveal.elapsed = (reveal.elapsed + time.delta_secs()).min(0.65);
+        let t = reveal.elapsed / 0.65;
         let scale = 1.0 - (1.0 - t).powi(3);
         transform.scale = Vec3::new(scale, scale, 1.0);
     }
@@ -156,7 +165,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<NextState<crate::game::state::GameState>>()
             .set(crate::game::state::GameState::Playing);
-        for _ in 0..4 {
+        for _ in 0..8 {
             app.update();
         }
         assert_eq!(

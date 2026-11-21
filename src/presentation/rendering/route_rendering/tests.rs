@@ -9,6 +9,7 @@ fn fixture() -> (App, [Entity; 3]) {
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<ColorMaterial>>()
         .init_resource::<crate::presentation::palette::LineMaterials>()
+        .init_resource::<crate::presentation::appearance::ThemeMaterials>()
         .init_resource::<Network>()
         .init_resource::<crate::presentation::input::PointerState>()
         .add_systems(Startup, setup_assets)

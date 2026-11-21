@@ -5,6 +5,7 @@ pub mod audio;
 pub mod bypass;
 pub mod config;
 pub mod creative_input;
+mod effects;
 pub mod input;
 pub mod interaction;
 pub mod keyboard;
@@ -39,6 +40,7 @@ impl Plugin for PresentationPlugin {
             audio::AudioScorePlugin,
             view::MapViewPlugin,
             appearance::AppearancePlugin,
+            effects::SceneEffectsPlugin,
             photo::PhotoPlugin,
             timelapse::TimelapsePlugin,
         ));

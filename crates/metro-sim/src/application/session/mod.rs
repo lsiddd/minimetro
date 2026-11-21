@@ -2,12 +2,13 @@
 use crate::{
     application::{
         guide::Guide,
-        settings::{Appearance, AudioSettings},
+        settings::{Appearance, AudioSettings, UserPreferences},
         statistics::StatisticsView,
     },
     game::{GameResourcesPlugin, progression::WeeklyProgress, state::GameState},
 };
 mod control;
+pub mod daily;
 mod navigation;
 mod policy;
 mod reset;
@@ -18,10 +19,28 @@ use bevy::{ecs::message::MessageCursor, prelude::*};
 #[derive(Message, Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionAction {
     NewGame,
+    ShowHome,
+    ShowCities,
+    ShowModes,
+    ShowDaily,
+    SelectMode(crate::game::modes::GameMode),
+    OpenOptions,
+    CloseOptions,
+    StartDaily,
+    AcknowledgeLocomotive,
+    RecoverPersistence,
+    CycleLanguage,
+    CycleAudioMode,
+    PreviousAudioMode,
+    VolumeDown,
+    VolumeUp,
+    ToggleTransitions,
+    ToggleVibration,
     NextMap,
     PreviousMap,
     NextMode,
     ContinueEndless,
+    ContinueCreative,
     Resume,
     Pause,
     Menu,
@@ -47,6 +66,30 @@ pub enum SessionAction {
     CreativeTool,
     CreativeShape,
     CreativeDemand,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuScreen {
+    #[default]
+    Home,
+    Cities,
+    Modes,
+    Options,
+    Daily,
+}
+#[derive(Resource, Default, Debug)]
+pub struct MenuFlow {
+    pub screen: MenuScreen,
+    pub return_to: GameState,
+}
+/// Explicit adapter request. Both preference and session stores archive their
+/// protected files before allowing replacement.
+#[derive(Event)]
+pub struct RecoverPersistence;
+#[derive(Resource, Default, Debug)]
+pub struct PersistenceRecovery {
+    pub session: bool,
+    pub preferences: bool,
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -88,10 +131,20 @@ impl Plugin for SessionPlugin {
             .init_resource::<StatisticsView>()
             .init_resource::<Appearance>()
             .init_resource::<AudioSettings>()
+            .init_resource::<UserPreferences>()
+            .init_resource::<MenuFlow>()
+            .init_resource::<PersistenceRecovery>()
+            .init_resource::<crate::game::records::ScoreScope>()
+            .init_resource::<crate::game::records::AchievementProgress>()
+            .init_resource::<daily::DailyChallenge>()
             .add_observer(reset::reset_session)
             .add_observer(control::control_session)
             .add_observer(control::continue_endless)
+            .add_observer(control::continue_creative)
             .add_observer(navigation::navigate)
+            .add_observer(navigation::menu_flow)
+            .add_observer(daily::start)
+            .add_systems(PostUpdate, daily::track)
             .add_observer(navigation::select)
             .add_observer(tools::settings)
             .add_observer(tools::creative)
@@ -133,13 +186,36 @@ fn dispatch(world: &mut World) {
             | SessionAction::Resume
             | SessionAction::Menu
             | SessionAction::ToggleSpeed => world.trigger(control::Control(action)),
+            SessionAction::ContinueCreative => world.trigger(control::ContinueCreative),
             SessionAction::ContinueEndless => world.trigger(control::ContinueEndless),
-            SessionAction::ToggleAudio
+            SessionAction::ShowHome
+            | SessionAction::ShowCities
+            | SessionAction::ShowModes
+            | SessionAction::ShowDaily
+            | SessionAction::OpenOptions
+            | SessionAction::CloseOptions => world.trigger(navigation::MenuNavigation(action)),
+            SessionAction::StartDaily if !restarted => {
+                restarted = true;
+                world.trigger(daily::Start);
+            }
+            SessionAction::AcknowledgeLocomotive => {
+                world.resource_mut::<WeeklyProgress>().locomotive_pending = false;
+            }
+            SessionAction::RecoverPersistence => world.trigger(RecoverPersistence),
+            SessionAction::CycleLanguage
+            | SessionAction::CycleAudioMode
+            | SessionAction::PreviousAudioMode
+            | SessionAction::VolumeDown
+            | SessionAction::VolumeUp
+            | SessionAction::ToggleTransitions
+            | SessionAction::ToggleVibration
+            | SessionAction::ToggleAudio
             | SessionAction::ToggleNight
             | SessionAction::ToggleLineColors => world.trigger(tools::Settings(action)),
-            SessionAction::NextMap | SessionAction::PreviousMap | SessionAction::NextMode => {
-                world.trigger(navigation::Selection(action))
-            }
+            SessionAction::NextMap
+            | SessionAction::PreviousMap
+            | SessionAction::NextMode
+            | SessionAction::SelectMode(_) => world.trigger(navigation::Selection(action)),
             SessionAction::OpenGuide
             | SessionAction::CloseGuide
             | SessionAction::GuidePage(_)

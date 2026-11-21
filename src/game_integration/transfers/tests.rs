@@ -71,7 +71,18 @@ fn load(app: &mut App, station: Entity) {
         .passengers
         .extend([Passenger::new(Shape::Square); 12]);
     app.world_mut().resource_mut::<PassengerStats>().generated = 12;
-    run(app, 55);
+    for _ in 0..900 {
+        app.update();
+        let world = app.world_mut();
+        if world
+            .query::<(&Train, &Onboard)>()
+            .iter(world)
+            .any(|(t, o)| t.line == 0 && t.distance > 0.001 && o.passengers.len() == 12)
+        {
+            return;
+        }
+    }
+    panic!("Train did not load its twelve owned passengers and depart");
 }
 fn conserved(app: &mut App) {
     let world = app.world_mut();
@@ -103,7 +114,7 @@ fn conserved(app: &mut App) {
     assert!(carriages <= world.resource::<Fleet>().carriages);
 }
 fn finish(app: &mut App, source: Entity) {
-    for _ in 0..300 {
+    for _ in 0..900 {
         app.update();
         conserved(app);
         if app.world().get::<PendingTransfer>(source).is_none() {
@@ -374,7 +385,7 @@ fn batched_fleet_commands_balance_departures_and_recall_distinct_trains() {
     world
         .resource_mut::<NextState<GameState>>()
         .set(GameState::Playing);
-    run(&mut app, 3);
+    run(&mut app, 120);
     assert_eq!(count_line(&mut app, 0), 0);
     conserved(&mut app);
 }
@@ -550,9 +561,18 @@ fn departure_ready_platform_waiters_can_be_redistributed_or_recalled_without_los
             app.world_mut()
                 .resource_mut::<NextState<GameState>>()
                 .set(GameState::Playing);
-            run(&mut app, 3);
+            run(&mut app, 360);
             assert!(app.world().get::<Train>(source).is_none());
         } else {
+            assert_eq!(
+                app.world().get::<Train>(source).unwrap().line,
+                0,
+                "A paused transfer must retain its riders"
+            );
+            app.world_mut()
+                .resource_mut::<NextState<GameState>>()
+                .set(GameState::Playing);
+            finish(&mut app, source);
             assert_eq!(app.world().get::<Train>(source).unwrap().line, 1);
             assert!(app.world().get::<PendingTransfer>(source).is_none());
             assert!(
@@ -941,7 +961,7 @@ fn redeployment_unloading_preserves_trip_distance_and_records_each_arrival_once(
             .is_empty()
     );
     app.world_mut().get_mut::<Train>(source).unwrap().dwell = 0.5;
-    run(&mut app, 1);
+    run(&mut app, 30);
     let passenger = app
         .world()
         .get::<Onboard>(source)

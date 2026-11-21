@@ -67,3 +67,16 @@ def test_resume_can_change_execution_but_not_learning_semantics(tmp_path, monkey
         train(replace(loaded, learning_rate=.1), resume=tmp_path, stop_event=event)
     assert (tmp_path / "manifest.json").read_bytes() == manifest
     assert (tmp_path / first["checkpoint"]).exists()
+
+
+def test_old_rules_weights_load_without_reusing_value_calibration(tmp_path):
+    model = build_model(ModelConfig(width=8, graph_layers=0))
+    path = tmp_path / "old-rules.pt"
+    payload = {"schema_version": 2, **model_payload(model), "rules_version": 1,
+               "value_calibration": {"validated": True}}
+    torch.save(payload, path)
+    policy, metadata = load_policy(path)
+    assert metadata["value_calibration"]["validated"] is False
+    assert metadata["value_calibration"]["reason"] == "different_simulation_rules"
+    for name, value in model.state_dict().items():
+        assert torch.equal(value, policy.model.state_dict()[name])

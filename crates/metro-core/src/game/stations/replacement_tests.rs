@@ -193,7 +193,7 @@ fn live_replacement_preserves_routes_upgrades_queues_and_moving_riders() {
                     .cost(others[0], original)
                     .is_infinite()
             );
-            for _ in 0..120 {
+            for _ in 0..500 {
                 app.update();
             }
             let world = app.world_mut();

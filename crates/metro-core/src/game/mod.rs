@@ -61,6 +61,8 @@ impl Plugin for GameResourcesPlugin {
             .init_resource::<pathfinding::Routing>()
             .init_resource::<creative::CreativeEditor>()
             .init_resource::<records::Records>()
+            .init_resource::<records::AchievementProgress>()
+            .init_resource::<records::ScoreScope>()
             .init_resource::<statistics::SessionHistory>()
             .add_message::<fleet::FleetCommand>();
     }
@@ -94,3 +96,6 @@ pub mod snapshot;
 
 #[cfg(feature = "test-support")]
 pub mod testing;
+
+/// Fidelity rules: 20-second days, individual service and London schedules.
+pub const RULES_VERSION: u32 = 2;

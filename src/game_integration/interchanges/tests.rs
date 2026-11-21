@@ -165,7 +165,15 @@ fn upgraded_stations_have_faster_initial_service_and_refresh_route_costs() {
         let mut trains = world.query::<(&Train, &RailLeg)>();
         let (train, leg) = trains.single(world).unwrap();
         if leg.from == ids[1] {
-            assert!(train.dwell <= INTERCHANGE_DWELL && train.dwell > 0.0);
+            // Loading a rider adds its temporal operation before release; the
+            // interchange halves loading cadence, not every entire stop.
+            assert!(train.dwell > 0.0);
+            assert!(
+                train.dwell
+                    <= crate::game::passengers::DEPARTURE_DELAY_SECONDS
+                        + crate::game::passengers::PASSENGER_SERVICE_SECONDS * 0.5
+                        + 0.001
+            );
             return;
         }
     }
