@@ -101,9 +101,6 @@ impl Owner {
                             Ok(BatchData::Empty)
                         },
                         Operation::Checkpoint => {
-                            if checkpoints.len() + simulations.len() > simulations.len() * 64 {
-                                return Err("checkpoint capacity reached; release unused checkpoints".into());
-                            }
                             last_observations.fill(None);
                             let mut tokens=Vec::new();
                             for simulator in &mut simulations {

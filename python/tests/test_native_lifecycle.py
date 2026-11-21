@@ -49,3 +49,20 @@ def test_native_checkpoint_release_and_batch_isolation():
 def test_invalid_native_configuration_fails_before_construction(seeds, workers):
     with pytest.raises(ValueError):
         native.ParallelBatch(seeds, workers=workers)
+
+
+@pytest.mark.parametrize("seeds,workers", [([42], 1), ([42, 43, 44], 2)])
+def test_checkpoint_limit_preserves_batch_and_outstanding_handles(seeds, workers):
+    with native.NativeBatch(seeds, workers=workers) as batch:
+        initial = batch.observe()
+        handles = [batch.checkpoint() for _ in range(64)]
+        with pytest.raises(RuntimeError, match="checkpoint capacity"):
+            batch.checkpoint()
+        assert not batch.closed
+        batch.release(handles[0])
+        batch.step([plan()] * len(seeds), 3)
+        replacement = batch.checkpoint()
+        assert batch.restore(handles[-1]) == initial
+        assert batch.restore(replacement)[0]["tick"] == 3
+        batch.reset(seeds)
+        assert batch.restore(batch.checkpoint()) == initial
