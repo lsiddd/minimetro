@@ -192,32 +192,42 @@ fn apply_recorded(world: &mut World) {
 }
 
 fn finish(world: &mut World) {
-    world.resource_scope(|world, mut playback: Mut<Playback>| {
-        let terminal = *world.resource::<State<GameState>>().get() == GameState::GameOver;
-        let end = playback
-            .data
-            .final_tick
-            .is_some_and(|tick| playback.tick >= tick);
-        if playback.finished || (!terminal && !end) {
-            return;
-        }
-        playback.finished = true;
-        let score = world.resource::<PassengerStats>().delivered;
-        let elapsed = world.resource::<GameClock>().elapsed;
-        let valid = playback
+    let terminal = command_state(
+        world.resource::<State<GameState>>(),
+        world.resource::<NextState<GameState>>(),
+    ) == GameState::GameOver;
+    let playback = world.resource::<Playback>();
+    let end = playback
+        .data
+        .final_tick
+        .is_some_and(|tick| playback.tick >= tick);
+    if playback.finished || (!terminal && !end) {
+        return;
+    }
+
+    // FixedFirst can reach the final tick after this frame's First schedule.
+    // Drain its decisions at the boundary, before pausing or advancing again.
+    if !terminal {
+        apply_recorded(world);
+    }
+    let score = world.resource::<PassengerStats>().delivered;
+    let elapsed = world.resource::<GameClock>().elapsed;
+    let mut playback = world.resource_mut::<Playback>();
+    playback.finished = true;
+    let valid = playback.data.decisions.is_empty()
+        && playback
             .data
             .expected_score
             .is_none_or(|expected| expected == score);
-        world.resource_mut::<AgentStatus>().message = format!(
-            "REPLAY {} · {score} passageiros · {elapsed:.1}s simulados",
-            if valid { "CONCLUÍDO" } else { "DIVERGENTE" },
-        );
-        if !terminal {
-            world
-                .resource_mut::<NextState<GameState>>()
-                .set(GameState::Paused);
-        }
-    });
+    world.resource_mut::<AgentStatus>().message = format!(
+        "REPLAY {} · {score} passageiros · {elapsed:.1}s simulados",
+        if valid { "CONCLUÍDO" } else { "DIVERGENTE" },
+    );
+    if !terminal {
+        world
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Paused);
+    }
 }
 
 #[cfg(test)]
@@ -254,6 +264,43 @@ mod tests {
         assert_eq!(app.world().resource::<Fleet>().carriages, before + 1);
         assert_eq!(app.world().resource::<Playback>().tick, tick);
         assert_eq!(app.world().resource::<AgentStatus>().rejected, 0);
+    }
+
+    #[test]
+    fn playback_applies_final_boundary_decisions_without_advancing_an_extra_tick() {
+        use crate::{application::agent::observe_world, game::commands::GameCommand};
+
+        for final_tick in [0, 5] {
+            let plan = ActionPlan {
+                actions: vec![GameCommand::SetLine {
+                    line: 0,
+                    stops: vec![1, 2],
+                    closed: false,
+                }],
+            };
+            let mut app = crate::build_headless_app();
+            app.add_plugins(ReplayPlugin(ReplayData {
+                seed: 42,
+                decisions: VecDeque::from([(final_tick, plan)]),
+                final_tick: Some(final_tick),
+                expected_score: Some(0),
+            }));
+            for _ in 0..12 {
+                app.update();
+            }
+            assert_eq!(app.world().resource::<Playback>().tick, final_tick);
+            assert_eq!(app.world().resource::<AgentStatus>().decisions, 1);
+            assert_eq!(
+                observe_world(app.world_mut(), final_tick).lines[0].stops,
+                [1, 2]
+            );
+            assert!(
+                app.world()
+                    .resource::<AgentStatus>()
+                    .message
+                    .contains("CONCLUÍDO")
+            );
+        }
     }
 
     #[test]
