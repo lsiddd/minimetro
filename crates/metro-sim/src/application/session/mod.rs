@@ -19,6 +19,7 @@ use bevy::{ecs::message::MessageCursor, prelude::*};
 #[derive(Message, Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionAction {
     NewGame,
+    RestartCurrent,
     ShowHome,
     ShowCities,
     ShowModes,
@@ -179,10 +180,13 @@ fn dispatch(world: &mut World) {
         match action {
             SessionAction::NewGame if !restarted => {
                 restarted = true;
-                world.trigger(match state {
-                    GameState::Paused | GameState::GameOver => reset::ResetSession::RestartCurrent,
-                    _ => reset::ResetSession::StartSelected,
-                });
+                world.trigger(reset::ResetSession::StartSelected);
+            }
+            SessionAction::RestartCurrent
+                if !restarted && matches!(state, GameState::Paused | GameState::GameOver) =>
+            {
+                restarted = true;
+                world.trigger(reset::ResetSession::RestartCurrent);
             }
             SessionAction::Pause
             | SessionAction::Resume

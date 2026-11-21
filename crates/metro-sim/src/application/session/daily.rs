@@ -120,7 +120,7 @@ mod tests {
         let opening = positions(app.world_mut());
         act(&mut app, SessionAction::Pause);
         app.world_mut().resource_mut::<DailyChallenge>().date = 20772;
-        act(&mut app, SessionAction::NewGame);
+        act(&mut app, SessionAction::RestartCurrent);
         assert!(app.world().resource::<DailyChallenge>().results.is_empty());
         assert_eq!(app.world().resource::<ScoreScope>().daily, Some(20771));
         assert_eq!(positions(app.world_mut()), opening);

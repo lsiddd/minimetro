@@ -64,7 +64,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, data: Data) 
             ),
             (
                 preferences.language.text("Reiniciar", "Restart"),
-                SessionAction::NewGame,
+                SessionAction::RestartCurrent,
                 -1.,
                 -std::f32::consts::FRAC_PI_4,
             ),

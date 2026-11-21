@@ -15,7 +15,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use super::{InteractionRequest, SessionReset};
 
-#[derive(Event)]
+#[derive(Event, Clone, Copy)]
 pub(super) enum ResetSession {
     StartSelected,
     RestartCurrent,
@@ -61,7 +61,18 @@ pub(super) fn reset_session(
 ) {
     use crate::game::{maps::CityMap, modes::GameMode, state::command_state};
     let state = command_state(&state, &next);
-    let date = match event.event() {
+    // Older callers retry a paused or finished Daily through NewGame.
+    let intent = match *event.event() {
+        ResetSession::StartSelected
+            if matches!(state, GameState::Paused | GameState::GameOver)
+                && resources.modes.active == GameMode::Normal
+                && resources.scope.daily.is_some() =>
+        {
+            ResetSession::RestartCurrent
+        }
+        intent => intent,
+    };
+    let date = match intent {
         ResetSession::StartDaily => Some(resources.daily.date),
         ResetSession::RestartCurrent if resources.modes.active == GameMode::Normal => {
             resources.scope.daily
@@ -83,7 +94,7 @@ pub(super) fn reset_session(
     }
     *resources.scope = default();
     resources.scope.daily = date;
-    match event.event() {
+    match intent {
         ResetSession::StartDaily => {
             resources.maps.selected = CityMap::London;
             resources.modes.selected = GameMode::Normal;

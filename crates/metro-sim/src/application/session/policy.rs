@@ -14,6 +14,7 @@ pub(super) fn allowed(action: SessionAction, state: GameState, upgrading: bool) 
                 | AcknowledgeLocomotive
                 | Resume
                 | NewGame
+                | RestartCurrent
                 | ToggleAudio
                 | ToggleNight
                 | ToggleLineColors

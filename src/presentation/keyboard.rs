@@ -177,7 +177,8 @@ fn keyboard_actions(
                 SessionAction::StartDaily
             }
             GameState::Menu if status.started && result.station.is_none() => SessionAction::Resume,
-            GameState::Menu | GameState::GameOver => SessionAction::NewGame,
+            GameState::Menu => SessionAction::NewGame,
+            GameState::GameOver => SessionAction::RestartCurrent,
             GameState::Paused => SessionAction::Resume,
             GameState::Playing => SessionAction::Pause,
             GameState::Upgrade => SessionAction::ChooseUpgrade(0),
@@ -207,7 +208,7 @@ fn keyboard_actions(
     } else if keys.just_pressed(KeyCode::KeyR)
         && matches!(state.get(), GameState::Paused | GameState::GameOver)
     {
-        Some(SessionAction::NewGame)
+        Some(SessionAction::RestartCurrent)
     } else if keys.just_pressed(KeyCode::Tab)
         && matches!(state.get(), GameState::Playing | GameState::Paused)
     {

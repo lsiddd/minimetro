@@ -578,7 +578,7 @@ fn map_selection_applies_only_to_a_new_game_and_resume_preserves_the_city() {
             .resource_mut::<NextState<GameState>>()
             .set(state);
         run(&mut app, 2);
-        action(&mut app, SessionAction::NewGame);
+        action(&mut app, SessionAction::RestartCurrent);
         assert_eq!(
             app.world().resource::<MapSelection>().active,
             CityMap::London

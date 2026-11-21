@@ -31,6 +31,20 @@ fn actions(app: &mut App) -> Vec<SessionAction> {
         .collect()
 }
 #[test]
+fn paused_and_game_over_buttons_restart_the_current_session() {
+    let mut app = fixture();
+    for state in [GameState::Paused, GameState::GameOver] {
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(state);
+        app.update();
+        let buttons = actions(&mut app);
+        assert!(buttons.contains(&SessionAction::RestartCurrent));
+        assert!(!buttons.contains(&SessionAction::NewGame));
+    }
+}
+
+#[test]
 fn home_city_modes_and_options_are_distinct_navigable_surfaces() {
     let mut app = fixture();
     let home = actions(&mut app);

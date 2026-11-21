@@ -46,7 +46,7 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, data: Data) 
     for (text, action, y, size) in [
         (
             tr("Reiniciar", "Restart"),
-            SessionAction::NewGame,
+            SessionAction::RestartCurrent,
             100.,
             58.,
         ),
