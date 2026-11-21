@@ -75,6 +75,12 @@ fn week_grants_one_locomotive_then_freezes_until_exactly_one_choice_is_made() {
     assert_eq!(app.world().resource::<GameClock>().elapsed, elapsed);
     assert_eq!(app.world().resource::<Fleet>().locomotives, 4);
     app.world_mut()
+        .write_message(SessionAction::ChooseUpgrade(0));
+    run(&mut app, 2);
+    assert!(app.world().resource::<WeeklyProgress>().locomotive_pending);
+    app.world_mut()
+        .write_message(SessionAction::AcknowledgeLocomotive);
+    app.world_mut()
         .write_message(SessionAction::ChooseUpgrade(99));
     run(&mut app, 2);
     assert_eq!(
@@ -400,6 +406,8 @@ fn endless_rewards_require_efficiency_instead_of_elapsed_weeks() {
     assert_eq!(app.world().resource::<GameClock>().elapsed, frozen);
     assert_eq!(app.world().resource::<Fleet>().locomotives, 4);
     app.world_mut()
+        .write_message(SessionAction::AcknowledgeLocomotive);
+    app.world_mut()
         .write_message(SessionAction::ChooseUpgrade(0));
     run(&mut app, 3);
     assert!(app.world().resource::<WeeklyProgress>().offers.is_none());
@@ -425,6 +433,8 @@ fn extreme_keeps_weekly_budgets_and_can_continue_in_endless_after_defeat() {
         GameState::Upgrade
     );
     assert_eq!(app.world().resource::<Fleet>().locomotives, 4);
+    app.world_mut()
+        .write_message(SessionAction::AcknowledgeLocomotive);
     app.world_mut()
         .write_message(SessionAction::ChooseUpgrade(0));
     run(&mut app, 3);

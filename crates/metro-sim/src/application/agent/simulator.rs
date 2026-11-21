@@ -120,6 +120,9 @@ impl Simulator {
             self.app
                 .world_mut()
                 .run_schedule(bevy::state::state::StateTransition);
+            if *self.app.world().resource::<State<GameState>>().get() == GameState::Upgrade {
+                crate::application::session::acknowledge_locomotive(self.app.world_mut());
+            }
             self.tick += advanced;
             commands::sync_object_ids(self.app.world_mut());
         }
@@ -266,6 +269,39 @@ mod tests {
             assert_eq!(actual.reward, expected.reward);
             assert_eq!(actual.observation, expected.observation);
         }
+    }
+    #[test]
+    fn weekly_choice_is_private_until_receipt_and_headless_play_can_take_the_reward() {
+        let mut simulator = Simulator::new(42);
+        simulator
+            .app
+            .world_mut()
+            .resource_mut::<crate::game::state::GameClock>()
+            .elapsed = crate::game::progression::WEEK_SECONDS;
+        let reached = simulator.advance_ticks(10);
+        assert_eq!(reached.executed_ticks, 1);
+        assert_eq!(reached.observation.upgrade_offers.len(), 2);
+        simulator
+            .app
+            .world_mut()
+            .resource_mut::<WeeklyProgress>()
+            .locomotive_pending = true;
+        let plan = ActionPlan {
+            actions: vec![GameCommand::ChooseUpgrade { index: 0 }],
+        };
+        assert!(simulator.observe().upgrade_offers.is_empty());
+        assert!(!simulator.apply_plan(&plan).accepted);
+        simulator
+            .app
+            .world_mut()
+            .write_message(SessionAction::AcknowledgeLocomotive);
+        simulator.app.update();
+        assert_eq!(
+            simulator.observe().upgrade_offers,
+            reached.observation.upgrade_offers
+        );
+        assert!(simulator.apply_plan(&plan).accepted);
+        assert_eq!(simulator.advance_ticks(1).executed_ticks, 1);
     }
     #[test]
     fn checkpoint_restores_an_upgrade_without_advancing_time() {

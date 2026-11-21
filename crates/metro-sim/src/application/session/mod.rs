@@ -197,8 +197,8 @@ fn dispatch(world: &mut World) {
                 restarted = true;
                 world.trigger(reset::ResetSession::StartDaily);
             }
-            SessionAction::AcknowledgeLocomotive => {
-                world.resource_mut::<WeeklyProgress>().locomotive_pending = false;
+            SessionAction::AcknowledgeLocomotive if state == GameState::Upgrade => {
+                acknowledge_locomotive(world);
             }
             SessionAction::RecoverPersistence => world.trigger(RecoverPersistence),
             SessionAction::CycleLanguage
@@ -246,4 +246,14 @@ fn dispatch(world: &mut World) {
             _ => {}
         }
     }
+}
+
+/// Advance the single-button receipt without advancing game time or selecting equipment.
+pub fn acknowledge_locomotive(world: &mut World) -> bool {
+    let mut weekly = world.resource_mut::<WeeklyProgress>();
+    if weekly.locomotive_pending && weekly.offers.is_some() {
+        weekly.locomotive_pending = false;
+        return true;
+    }
+    false
 }

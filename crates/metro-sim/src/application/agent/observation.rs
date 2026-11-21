@@ -462,7 +462,7 @@ pub(super) fn observe_world_cached(
         upgrade_offers: if state == GameState::Upgrade {
             world
                 .resource::<WeeklyProgress>()
-                .offers
+                .visible_offers()
                 .map(|offers| offers.into_iter().map(|o| format!("{o:?}")).collect())
                 .unwrap_or_default()
         } else {

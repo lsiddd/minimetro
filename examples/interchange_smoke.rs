@@ -154,6 +154,8 @@ fn drive(
         "apply fixture change",
         "capture special shapes",
         "advance game clock",
+        "acknowledge locomotive 1",
+        "release receipt 1",
         "apply ChooseUpgrade",
         "release Left",
         "verify passengers",
@@ -228,6 +230,10 @@ fn drive(
                 vec![(screen(&scene, extra + Vec2::new(13.0, 0.0)), true)],
             );
         }
+        "acknowledge locomotive 1" => {
+            await_scene_click!(flow, scene, SessionAction::AcknowledgeLocomotive);
+        }
+        "release receipt 1" => scene.mouse.release(MouseButton::Left),
         "advance game clock" => scene.clock.elapsed = WEEK_SECONDS - 0.001,
         "apply ChooseUpgrade" => {
             await_equal!(flow, *scene.state.get(), GameState::Upgrade);

@@ -86,6 +86,13 @@ impl WeeklyProgress {
             ..default()
         }
     }
+    pub fn visible_offers(&self) -> Option<[Upgrade; 2]> {
+        if self.locomotive_pending {
+            None
+        } else {
+            self.offers
+        }
+    }
     pub fn choose(
         &mut self,
         index: usize,
@@ -112,7 +119,7 @@ impl WeeklyProgress {
         interchanges: &mut crate::game::interchanges::InterchangeStock,
         city: crate::game::maps::CityMap,
     ) -> bool {
-        let Some(offers) = self.offers else {
+        let Some(offers) = self.visible_offers() else {
             return false;
         };
         let Some(upgrade) = offers.get(index) else {
@@ -135,7 +142,6 @@ impl WeeklyProgress {
             Upgrade::Interchange => interchanges.total += 1,
         }
         self.chosen[upgrade.index()] += 1;
-        self.locomotive_pending = false;
         self.offers = self.pending_upgrades.take();
         if self.offers.is_none() {
             self.grace_remaining = WEEKLY_GRACE_SECONDS;
@@ -287,6 +293,10 @@ mod fidelity_tests {
         let mut network = Network::default();
         let mut tunnels = TunnelBudget::default();
         let mut interchanges = crate::game::interchanges::InterchangeStock::default();
+        assert!(!weekly.choose(0, &mut fleet, &mut network, &mut tunnels, &mut interchanges));
+        assert_eq!(fleet.carriages, 0);
+        assert!(weekly.visible_offers().is_none());
+        weekly.locomotive_pending = false;
         assert!(weekly.choose_for_city(
             0,
             &mut fleet,

@@ -519,6 +519,14 @@ impl Campaign {
                         "Upgrade modal must freeze simulation"
                     );
                     let choice = (self.report.upgrades % 2) as usize;
+                    if self
+                        .app
+                        .world()
+                        .resource::<WeeklyProgress>()
+                        .locomotive_pending
+                    {
+                        self.action(SessionAction::AcknowledgeLocomotive);
+                    }
                     self.action(SessionAction::ChooseUpgrade(choice));
                     self.report.upgrades += 1;
                     self.wait_for(GameState::Playing);

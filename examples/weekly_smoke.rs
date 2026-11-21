@@ -149,6 +149,8 @@ fn drive(
         "weekly modal applied",
         "capture weekly modal",
         "verify frozen clock",
+        "acknowledge locomotive 1",
+        "release receipt 1",
         "choose carriage",
         "release carriage choice",
         "carriage stock available",
@@ -162,6 +164,8 @@ fn drive(
         "second train available",
         "capture following carriage",
         "reach second week",
+        "acknowledge locomotive 2",
+        "release receipt 2",
         "choose fourth line",
         "release line choice",
         "fourth line available",
@@ -266,6 +270,10 @@ fn drive(
             scene.network.lines[0].stops = vec![origin, middle, end];
         }
         "press locked line" => scene.keys.press(KeyCode::Digit4),
+        "acknowledge locomotive 1" | "acknowledge locomotive 2" => {
+            await_scene_click!(flow, scene, SessionAction::AcknowledgeLocomotive);
+        }
+        "release receipt 1" | "release receipt 2" => scene.mouse.release(MouseButton::Left),
         "release locked line" => scene.keys.release(KeyCode::Digit4),
         "verify locked line" => {
             await_equal!(

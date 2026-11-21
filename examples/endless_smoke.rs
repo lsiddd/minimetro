@@ -89,6 +89,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "apply fixture change",
         "verify deliveries",
         "capture endless upgrade",
+        "acknowledge locomotive 1",
+        "release receipt 1",
         "apply ChooseUpgrade",
         "release Left (3)",
         "capture endless",
@@ -114,9 +116,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "apply NextMode" | "apply NextMode (2)" | "apply NextMode (3)" | "apply NextMode (4)" => {
             await_click!(flow, world, SessionAction::NextMode)
         }
-        "release Left" | "release Left (2)" | "release Left (3)" | "release Left (4)"
-        | "release Left (5)" | "release Left (6)" | "release Left (7)" | "release Left (8)"
-        | "release Left (9)" => {
+        "release receipt 1" | "release Left" | "release Left (2)" | "release Left (3)"
+        | "release Left (4)" | "release Left (5)" | "release Left (6)" | "release Left (7)"
+        | "release Left (8)" | "release Left (9)" => {
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .release(MouseButton::Left);
@@ -175,6 +177,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 world.get::<Overcrowding>(station).unwrap().seconds,
                 0.
             );
+        }
+        "acknowledge locomotive 1" => {
+            await_click!(flow, world, SessionAction::AcknowledgeLocomotive)
         }
         "capture endless upgrade" => capture(world, "/tmp/mini-metro-endless-upgrade.png"),
         "apply ChooseUpgrade" => await_click!(flow, world, SessionAction::ChooseUpgrade(0)),

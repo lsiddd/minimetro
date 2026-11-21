@@ -167,6 +167,9 @@ fn apply_recorded(world: &mut World) {
         if playback.finished {
             return;
         }
+        if state == GameState::Upgrade {
+            crate::application::session::acknowledge_locomotive(world);
+        }
         while playback
             .data
             .decisions
@@ -220,6 +223,38 @@ fn finish(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_applies_a_recorded_weekly_choice_at_the_receipt_tick() {
+        use crate::game::{commands::GameCommand, fleet::Fleet, progression::Upgrade};
+        let mut app = crate::build_headless_app();
+        app.add_plugins(ReplayPlugin(ReplayData {
+            seed: 42,
+            decisions: VecDeque::new(),
+            final_tick: None,
+            expected_score: None,
+        }));
+        for _ in 0..3 {
+            app.update();
+        }
+        app.insert_resource(State::new(GameState::Upgrade));
+        let mut weekly = app.world_mut().resource_mut::<WeeklyProgress>();
+        weekly.offers = Some([Upgrade::Carriage, Upgrade::Tunnels]);
+        weekly.locomotive_pending = true;
+        let mut playback = app.world_mut().resource_mut::<Playback>();
+        let tick = playback.tick;
+        playback.data.decisions.push_back((
+            tick,
+            ActionPlan {
+                actions: vec![GameCommand::ChooseUpgrade { index: 0 }],
+            },
+        ));
+        let before = app.world().resource::<Fleet>().carriages;
+        apply_recorded(app.world_mut());
+        assert_eq!(app.world().resource::<Fleet>().carriages, before + 1);
+        assert_eq!(app.world().resource::<Playback>().tick, tick);
+        assert_eq!(app.world().resource::<AgentStatus>().rejected, 0);
+    }
 
     #[test]
     fn playback_uses_engine_commands_without_advancing_before_tick_zero() {

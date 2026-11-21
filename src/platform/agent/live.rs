@@ -263,6 +263,10 @@ fn send_observation(world: &mut World) {
         if !world.resource::<AgentStatus>().enabled {
             return;
         }
+        if state == GameState::Upgrade && crate::application::session::acknowledge_locomotive(world)
+        {
+            return;
+        }
         let now = Instant::now();
         if runtime
             .last_observation
@@ -458,6 +462,25 @@ mod tests {
         .add_systems(Update, receive)
         .add_systems(Last, send_observation);
         (app, request_rx, response_tx)
+    }
+
+    #[test]
+    fn live_agent_acknowledges_the_receipt_before_requesting_a_choice() {
+        use crate::game::progression::{Upgrade, WeeklyProgress};
+        let (mut app, requests, _) = fixture();
+        app.insert_resource(State::new(GameState::Upgrade));
+        let mut weekly = app.world_mut().resource_mut::<WeeklyProgress>();
+        weekly.offers = Some([Upgrade::Tunnels, Upgrade::Carriage]);
+        weekly.locomotive_pending = true;
+        app.world_mut().resource_mut::<AgentStatus>().enabled = false;
+        send_observation(app.world_mut());
+        assert!(app.world().resource::<WeeklyProgress>().locomotive_pending);
+        app.world_mut().resource_mut::<AgentStatus>().enabled = true;
+        send_observation(app.world_mut());
+        assert!(requests.try_recv().is_err());
+        send_observation(app.world_mut());
+        let request = requests.try_recv().unwrap();
+        assert_eq!(request.observation.upgrade_offers, ["Tunnels", "Carriage"]);
     }
 
     fn arm(app: &mut App, sent: Instant) -> Response {

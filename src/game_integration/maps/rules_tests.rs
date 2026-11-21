@@ -112,6 +112,7 @@ fn lisbon_enforces_its_five_line_limit_in_rewards_and_creative() {
     );
     app.world_mut().resource_mut::<WeeklyProgress>().offers =
         Some([Upgrade::Line, Upgrade::Carriage]);
+    action(&mut app, SessionAction::AcknowledgeLocomotive);
     action(&mut app, SessionAction::ChooseUpgrade(0));
     assert_eq!(app.world().resource::<Network>().unlocked, 5);
     assert_eq!(
