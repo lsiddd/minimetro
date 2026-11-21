@@ -76,7 +76,8 @@ fn update(
         scope.london_max_crossings = scope
             .london_max_crossings
             .max(tunnels.as_ref().map_or(0, |t| t.used));
-        if modes.active == GameMode::Normal
+        if !achievements.london_one_tunnel
+            && modes.active == GameMode::Normal
             && scope.daily.is_none()
             && stats.delivered >= 1000
             && scope.london_max_crossings <= 1

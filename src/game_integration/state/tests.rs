@@ -985,6 +985,30 @@ fn guide_preserves_defeat_and_cannot_bypass_a_weekly_reward() {
 }
 
 #[test]
+fn london_achievement_only_signals_a_change_when_first_earned() {
+    use crate::game::{
+        maps::{CityMap, MapSelection},
+        records::{AchievementProgress, RecordsPlugin},
+    };
+    let mut app = fixture();
+    app.add_plugins(RecordsPlugin);
+    app.world_mut().resource_mut::<MapSelection>().selected = CityMap::London;
+    action(&mut app, SessionAction::NewGame);
+    app.world_mut().resource_mut::<PassengerStats>().delivered = 1000;
+    run(&mut app, 1);
+    let earned = app.world().resource_ref::<AchievementProgress>();
+    assert!(earned.london_one_tunnel);
+    let changed = earned.last_changed();
+    run(&mut app, 3);
+    assert_eq!(
+        app.world()
+            .resource_ref::<AchievementProgress>()
+            .last_changed(),
+        changed
+    );
+}
+
+#[test]
 fn session_transitions_commit_the_latest_score_before_resetting_or_changing_its_owner() {
     use crate::game::maps::CityMap;
     use crate::game::maps::MapSelection;
