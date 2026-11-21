@@ -1,9 +1,26 @@
 //! Comparative normalized series for the paused statistics screen.
 use super::*;
+use crate::application::settings::Language;
 use crate::{
     application::statistics::StatisticsView,
     game::statistics::{GraphMetric, SessionHistory},
 };
+
+fn metric_label(metric: GraphMetric, language: Language) -> &'static str {
+    let english = match metric {
+        GraphMetric::Distance => "AVERAGE TRIP DISTANCE",
+        GraphMetric::Waiting => "AVERAGE WAIT",
+        GraphMetric::Transfers => "TRANSFERS PER TRIP",
+        GraphMetric::Stations => "STATIONS",
+        GraphMetric::TotalTrips => "TOTAL TRIPS",
+        GraphMetric::TrackLength => "TRACK LENGTH",
+        GraphMetric::Capacity => "TOTAL CAPACITY",
+        GraphMetric::UsedCapacity => "OCCUPIED CAPACITY",
+        GraphMetric::DailyTrips => "TRIPS PER DAY",
+    };
+    language.text(metric.label(), english)
+}
+
 fn paint(assets: &UiAssets, metric: GraphMetric) -> &Handle<ColorMaterial> {
     let colours = &assets.previews[1].colors; // London/reference analysis colours.
     match metric {
@@ -43,10 +60,11 @@ pub(super) fn draw(
     assets: &UiAssets,
     history: &SessionHistory,
     view: &StatisticsView,
+    language: Language,
 ) {
     label(
         parent,
-        "DADOS DA REDE",
+        language.text("DADOS DA REDE", "NETWORK STATISTICS"),
         28.,
         INK,
         LayoutAnchor::Fixed(Vec2::new(0., 235.)),
@@ -72,7 +90,7 @@ pub(super) fn draw(
                     Transform::from_scale(Vec3::new(260., 34., 1.)),
                 ));
                 p.spawn((
-                    Text2d::new(metric.label()),
+                    Text2d::new(metric_label(metric, language)),
                     TextFont {
                         font_size: bevy::text::FontSize::Px(if metric == view.metric {
                             16.
@@ -169,7 +187,7 @@ pub(super) fn draw(
         };
         label(
             parent,
-            format!("{} · {number}", view.metric.label()),
+            format!("{} · {number}", metric_label(view.metric, language)),
             14.,
             INK,
             LayoutAnchor::Fixed(Vec2::new(130., 190.)),
@@ -177,8 +195,14 @@ pub(super) fn draw(
         label(
             parent,
             format!(
-                "Dias {}–{} · último dia parcial · escalas independentes",
-                history.days[0].day, last.day
+                "{} {}–{} · {}",
+                language.text("Dias", "Days"),
+                history.days[0].day,
+                last.day,
+                language.text(
+                    "último dia parcial · escalas independentes",
+                    "last day partial · independent scales"
+                )
             ),
             12.,
             MUTED,
@@ -188,7 +212,7 @@ pub(super) fn draw(
     if !view.enabled.iter().any(|enabled| *enabled) {
         label(
             parent,
-            "Selecione uma métrica",
+            language.text("Selecione uma métrica", "Select a metric"),
             18.,
             MUTED,
             LayoutAnchor::Fixed(Vec2::new(130., 0.)),
@@ -196,7 +220,10 @@ pub(super) fn draw(
     }
     label(
         parent,
-        "←/→ escolhem · Espaço inclui ou remove",
+        language.text(
+            "←/→ escolhem · Espaço inclui ou remove",
+            "←/→ select · Space toggles the metric",
+        ),
         12.,
         MUTED,
         LayoutAnchor::Fixed(Vec2::new(130., -230.)),

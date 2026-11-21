@@ -198,7 +198,9 @@ pub(super) fn build_ui(
             }
             match state.get() {
                 GameState::Photo => {}
-                GameState::Statistics => statistics::draw(p, &assets, &history, &statistics_view),
+                GameState::Statistics => {
+                    statistics::draw(p, &assets, &history, &statistics_view, preferences.language)
+                }
                 GameState::Guide => guide::draw(p, &assets, &guide),
                 GameState::Menu => menu::draw(
                     p,

@@ -69,6 +69,63 @@ fn home_city_modes_and_options_are_distinct_navigable_surfaces() {
 }
 
 #[test]
+fn statistics_translates_metrics_values_and_day_range_in_both_directions() {
+    use crate::{
+        application::settings::{Language, UserPreferences},
+        game::statistics::{DaySample, SessionHistory},
+    };
+    let mut app = fixture();
+    app.world_mut().resource_mut::<SessionHistory>().days = vec![DaySample {
+        day: 4,
+        ..default()
+    }];
+    app.world_mut()
+        .resource_mut::<crate::application::statistics::StatisticsView>()
+        .enabled
+        .fill(false);
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Statistics);
+    for (lang, expected) in [
+        (
+            Language::English,
+            [
+                "NETWORK STATISTICS",
+                "AVERAGE TRIP DISTANCE",
+                "AVERAGE TRIP DISTANCE · 0.0",
+                "Days 4–4 · last day partial · independent scales",
+                "Select a metric",
+                "BACK",
+            ],
+        ),
+        (
+            Language::Portuguese,
+            [
+                "DADOS DA REDE",
+                "DISTÂNCIA MÉDIA DE VIAGEM",
+                "DISTÂNCIA MÉDIA DE VIAGEM · 0.0",
+                "Dias 4–4 · último dia parcial · escalas independentes",
+                "Selecione uma métrica",
+                "VOLTAR",
+            ],
+        ),
+    ] {
+        app.world_mut().resource_mut::<UserPreferences>().language = lang;
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let texts = world
+            .query::<&Text2d>()
+            .iter(world)
+            .map(|t| t.0.as_str())
+            .collect::<Vec<_>>();
+        for value in expected {
+            assert!(texts.contains(&value), "{value} missing from {texts:?}");
+        }
+    }
+}
+
+#[test]
 fn options_volume_buttons_have_separate_click_targets() {
     let mut app = fixture();
     app.world_mut().resource_mut::<MenuFlow>().screen = MenuScreen::Options;
