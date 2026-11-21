@@ -64,6 +64,14 @@ pub struct Efficiency {
     pub now: f64,
 }
 impl Efficiency {
+    /// A public score gives the cumulative total, but no timestamps for past deliveries.
+    pub fn from_public_score(delivered: u64, now: f64) -> Self {
+        Self {
+            last_delivered: delivered,
+            now,
+            ..Self::default()
+        }
+    }
     pub(crate) fn migrate_legacy_clock(&mut self, factor: f64) {
         self.now *= factor;
         for (time, _) in &mut self.deliveries {

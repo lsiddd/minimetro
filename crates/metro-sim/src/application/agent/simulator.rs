@@ -382,6 +382,36 @@ mod tests {
         assert_eq!(simulator.advance_ticks(100).executed_ticks, 0);
     }
     #[test]
+    fn endless_scenario_counts_only_deliveries_after_reconstruction() {
+        use crate::application::agent::ScenarioFactory;
+        use crate::game::modes::Efficiency;
+        let mut observation =
+            Simulator::with_map_mode(42, CityMap::London, GameMode::Endless).observe();
+        observation.score = 100;
+        observation.elapsed_seconds = 400.;
+        observation.tick = 24_000;
+        let mut scenario = ScenarioFactory::from_public(&observation, 7).unwrap();
+
+        let next = scenario.advance_ticks(1).observation;
+        assert_eq!(next.score, observation.score);
+        assert!(next.upgrade_offers.is_empty());
+        assert_eq!(next.stock, observation.stock);
+        assert_eq!(scenario.app.world().resource::<Efficiency>().per_day(), 0.);
+
+        let mut stats = scenario.app.world_mut().resource_mut::<PassengerStats>();
+        stats.generated += 1;
+        stats.delivered += 1;
+        assert!(
+            scenario
+                .advance_ticks(1)
+                .observation
+                .upgrade_offers
+                .is_empty()
+        );
+        assert_eq!(scenario.app.world().resource::<Efficiency>().per_day(), 1.);
+    }
+
+    #[test]
     fn public_scenario_preserves_passengers_in_each_train_unit() {
         let mut simulator = Simulator::new(42);
         connect(&mut simulator);

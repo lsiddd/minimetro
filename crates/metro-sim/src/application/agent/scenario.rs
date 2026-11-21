@@ -8,6 +8,7 @@ use crate::game::{
     commands::{ObjectId, sync_object_ids},
     fleet::{Fleet, RollingStock, TrainTrail},
     interchanges::{Interchange, InterchangeStock},
+    modes::Efficiency,
     motion::{MAX_SPEED, TrainMotion},
     network::{Line, Network},
     passengers::{
@@ -241,9 +242,9 @@ impl ScenarioFactory {
             generated: observation.score + (waiting + riding) as u64,
             ..default()
         });
-        world.insert_resource(GameClock {
-            elapsed: f64::from(observation.elapsed_seconds),
-        });
+        let elapsed = f64::from(observation.elapsed_seconds);
+        world.insert_resource(GameClock { elapsed });
+        world.insert_resource(Efficiency::from_public_score(observation.score, elapsed));
         world.insert_resource(PassengerDemand::public_scenario_prior(
             own_seed ^ 0xe7037ed1a0b428db,
             observation.elapsed_seconds,
