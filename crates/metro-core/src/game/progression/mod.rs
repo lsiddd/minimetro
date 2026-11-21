@@ -203,8 +203,13 @@ fn weekly_reward(
     let mut choices = vec![Upgrade::Carriage, Upgrade::Tunnels];
     // FromStream and NumLeft confirm London's week and chosen-count fields.
     // GetAssets tests definition.Week <= Clock.Week + 1 (the upcoming week).
+    let reward_week = if mode.active == crate::game::modes::GameMode::Endless {
+        (clock.day() - 1) / 7 + 1
+    } else {
+        weekly.week
+    };
     if city != crate::game::maps::CityMap::London
-        || (weekly.week >= 3 && weekly.chosen[Upgrade::Interchange.index()] < 2)
+        || (reward_week >= 3 && weekly.chosen[Upgrade::Interchange.index()] < 2)
     {
         choices.push(Upgrade::Interchange);
     }

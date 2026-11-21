@@ -381,6 +381,41 @@ fn pause_and_menu_inputs_cannot_dismiss_a_pending_weekly_choice() {
 }
 
 #[test]
+fn london_endless_interchanges_use_the_calendar_week_and_respect_the_offer_limit() {
+    use crate::game::{
+        maps::{CityMap, MapSelection},
+        modes::{GameMode, ModeSelection},
+    };
+    for (elapsed, chosen, eligible) in [
+        (WEEK_SECONDS, 0, false),
+        (2. * WEEK_SECONDS, 0, true),
+        (3. * WEEK_SECONDS, 2, false),
+    ] {
+        let mut appeared = false;
+        for seed in 0..16 {
+            let (mut app, _) = fixture();
+            app.world_mut().resource_mut::<ModeSelection>().active = GameMode::Endless;
+            app.world_mut().resource_mut::<MapSelection>().active = CityMap::London;
+            let mut weekly = WeeklyProgress::seeded(seed);
+            weekly.chosen[Upgrade::Interchange.index()] = chosen;
+            app.insert_resource(weekly);
+            app.world_mut().resource_mut::<GameClock>().elapsed = elapsed;
+            run(&mut app, 3);
+            assert!(app.world().resource::<WeeklyProgress>().offers.is_none());
+            app.world_mut().resource_mut::<PassengerStats>().delivered = 28;
+            run(&mut app, 3);
+            appeared |= app
+                .world()
+                .resource::<WeeklyProgress>()
+                .offers
+                .unwrap()
+                .contains(&Upgrade::Interchange);
+        }
+        assert_eq!(appeared, eligible);
+    }
+}
+
+#[test]
 fn endless_rewards_require_efficiency_instead_of_elapsed_weeks() {
     use crate::game::modes::Efficiency;
     use crate::game::modes::GameMode;
