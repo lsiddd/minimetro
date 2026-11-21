@@ -145,10 +145,8 @@ fn london_score_and_queue_events_follow_the_measured_25_frame_sequence() {
     );
     // Independent reference is the frame measurements of original London, not
     // the simulation constant. Quantization may move an event by one frame.
-    let measured: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../artifacts/fidelity-audit-2026-11-14/measurements/london-score-events.json"
-    ))
-    .unwrap();
+    let measured: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/london-score-events.json")).unwrap();
     let reference_delta =
         measured[1]["tfirst"].as_f64().unwrap() - measured[0]["tfirst"].as_f64().unwrap();
     for pair in events[..6].windows(2) {
