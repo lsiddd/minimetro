@@ -177,11 +177,9 @@ pub struct PublicStation {
     pub x: f32,
     pub y: f32,
     pub shape: Shape,
-    /// Visible FIFO prefix, then visible overflow destination counts expanded in
-    /// Shape::ALL order. Counted riders retain their destinations, never their
-    /// hidden FIFO order. `queue_visible_count` marks the boundary.
+    /// Destinations of visible passenger glyphs in FIFO order, after layout and clipping.
     pub queue: Vec<Shape>,
-    /// Number of FIFO glyphs before the unordered, counted overflow.
+    /// Number of visible glyphs. The current observer sets this to `queue.len()`.
     #[serde(default)]
     pub queue_visible_count: usize,
     /// Rendered ring fraction, quantized to 1/64. Full rings hide the grace window.

@@ -69,8 +69,9 @@ Tests compare likelihoods, gradients, full optimizer updates, Adam moments, RNG 
 against full-support scoring. This is a numerical-equivalence check, not evidence of better
 policy quality or a measured training speedup.
 
-Observations preserve visible passenger FIFO order separately from unordered overflow counts,
-Shinkansen attributes and public resource stock. Unknown stops break adjacency instead of
+Station observations list the passenger glyphs visible in the viewport, in FIFO order.
+The queue length excludes passengers hidden by the display cutoff or clipped by the viewport.
+Observations also include Shinkansen attributes and public resource stock. Unknown stops break adjacency instead of
 creating fictitious track segments. Public geometry participates in the revision used to reject
 stale decisions. Policy inputs contain only public fields, and cached feature inputs are frozen.
 Preparation caches have byte and entry limits; learned recurrent prefixes are invalidated by an
