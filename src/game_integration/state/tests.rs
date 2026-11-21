@@ -557,6 +557,8 @@ fn map_selection_applies_only_to_a_new_game_and_resume_preserves_the_city() {
     );
     action(&mut app, SessionAction::Menu);
     action(&mut app, SessionAction::NextMap);
+    use crate::game::modes::{GameMode, ModeSelection};
+    action(&mut app, SessionAction::SelectMode(GameMode::Endless));
     action(&mut app, SessionAction::Resume);
     assert_eq!(
         app.world().resource::<MapSelection>().active,
@@ -571,11 +573,30 @@ fn map_selection_applies_only_to_a_new_game_and_resume_preserves_the_city() {
             .centers,
         london
     );
+    for state in [GameState::Paused, GameState::GameOver] {
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(state);
+        run(&mut app, 2);
+        action(&mut app, SessionAction::NewGame);
+        assert_eq!(
+            app.world().resource::<MapSelection>().active,
+            CityMap::London
+        );
+        assert_eq!(
+            app.world().resource::<ModeSelection>().active,
+            GameMode::Normal
+        );
+    }
     action(&mut app, SessionAction::Menu);
     action(&mut app, SessionAction::NewGame);
     assert_eq!(
         app.world().resource::<MapSelection>().active,
         CityMap::Paris
+    );
+    assert_eq!(
+        app.world().resource::<ModeSelection>().active,
+        GameMode::Endless
     );
     assert_ne!(
         app.world()

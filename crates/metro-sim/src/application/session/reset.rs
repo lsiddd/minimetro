@@ -17,7 +17,8 @@ use super::{InteractionRequest, SessionReset};
 
 #[derive(Event)]
 pub(super) enum ResetSession {
-    NewGame,
+    StartSelected,
+    RestartCurrent,
     StartDaily,
 }
 #[derive(SystemParam)]
@@ -62,13 +63,10 @@ pub(super) fn reset_session(
     let state = command_state(&state, &next);
     let date = match event.event() {
         ResetSession::StartDaily => Some(resources.daily.date),
-        ResetSession::NewGame
-            if matches!(state, GameState::Paused | GameState::GameOver)
-                && resources.modes.active == GameMode::Normal =>
-        {
+        ResetSession::RestartCurrent if resources.modes.active == GameMode::Normal => {
             resources.scope.daily
         }
-        ResetSession::NewGame => None,
+        _ => None,
     };
     // FixedUpdate may have delivered passengers earlier in this same
     // frame. Commit that score before resetting or changing its owner.
@@ -85,19 +83,26 @@ pub(super) fn reset_session(
     }
     *resources.scope = default();
     resources.scope.daily = date;
-    if date.is_some() {
-        resources.maps.selected = CityMap::London;
+    match event.event() {
+        ResetSession::StartDaily => {
+            resources.maps.selected = CityMap::London;
+            resources.modes.selected = GameMode::Normal;
+            resources.maps.active = CityMap::London;
+            resources.modes.active = GameMode::Normal;
+        }
+        ResetSession::StartSelected => {
+            if !resources
+                .achievements
+                .mode_unlocked(resources.maps.selected, resources.modes.selected)
+            {
+                resources.modes.selected = GameMode::Normal;
+            }
+            resources.maps.active = resources.maps.selected;
+            resources.modes.active = resources.modes.selected;
+        }
+        ResetSession::RestartCurrent => {}
     }
-    if date.is_some()
-        || !resources
-            .achievements
-            .mode_unlocked(resources.maps.selected, resources.modes.selected)
-    {
-        resources.modes.selected = GameMode::Normal;
-    }
-    resources.modes.active = resources.modes.selected;
     *resources.efficiency = default();
-    resources.maps.active = resources.maps.selected;
     *resources.terrain = resources.maps.active.terrain();
     for e in &entities {
         commands.entity(e).despawn();

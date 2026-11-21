@@ -179,7 +179,10 @@ fn dispatch(world: &mut World) {
         match action {
             SessionAction::NewGame if !restarted => {
                 restarted = true;
-                world.trigger(reset::ResetSession::NewGame);
+                world.trigger(match state {
+                    GameState::Paused | GameState::GameOver => reset::ResetSession::RestartCurrent,
+                    _ => reset::ResetSession::StartSelected,
+                });
             }
             SessionAction::Pause
             | SessionAction::Resume
