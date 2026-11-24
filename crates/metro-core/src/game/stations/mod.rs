@@ -66,14 +66,10 @@ pub struct Station {
 pub struct CityGenerator {
     random: Random,
     growth: GrowthScheduler,
-    #[serde(default)]
     square_spawns: u32,
 }
 
 impl CityGenerator {
-    pub(crate) fn migrate_legacy_clock(&mut self, factor: f64) {
-        self.growth.migrate_legacy_clock(factor);
-    }
     pub(crate) fn save_valid(&self) -> bool {
         self.growth.save_valid()
     }

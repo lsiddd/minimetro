@@ -8,7 +8,8 @@ import pytest
 
 from minimetro_agent.contracts import plan
 from minimetro_agent.engine.native import NativeBatch, native_module
-from minimetro_agent.features.plans import as_plan, plan_catalog, reference_plan_catalog
+from reference_catalog import reference_plan_catalog
+from minimetro_agent.features.plans import as_plan, plan_catalog
 
 
 @pytest.fixture

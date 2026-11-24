@@ -1,8 +1,3 @@
-"""Control-loop tests use a tiny game fixture and the actual optimizer/model.
-
-These verify continuity, cancellation and artifact lifecycle, not Mini Metro
-playing strength; the native simulator has its own integration regressions.
-"""
 from __future__ import annotations
 from minimetro_agent.runtime import collection
 
@@ -22,7 +17,7 @@ from minimetro_agent.runtime.training import TrainConfig, train
 
 
 def public_observation():
-    return {"schema_version": 1, "tick": 0, "elapsed_seconds": 0.0, "score": 0,
+    return {"schema_version": 2, "rules_version": 2, "tick": 0, "elapsed_seconds": 0.0, "score": 0,
             "terminal": False, "revision": 0, "upgrade_offers": [], "map": "London", "mode": "Normal",
             "stations": [{"id": 1, "x": 0.0, "y": 0.0, "shape": "Circle", "queue": [],
                           "pressure": 0.0, "interchange": False},
@@ -82,8 +77,6 @@ def harness(monkeypatch):
 
     value = Harness()
     monkeypatch.setattr(collection, "play_batch", value.play)
-    # Source/environment discovery is unrelated to the training state machine.
-    monkeypatch.setattr(runs, "source_identity", lambda: {"source_sha256": "fixture-source"})
     return value
 
 
@@ -263,25 +256,15 @@ def test_incompatible_checkpoint_does_not_mark_a_completed_run_running(tmp_path,
     assert read(directory / "manifest.json") == before
 
 
-def test_changed_source_requires_explicit_resume_and_keeps_checkpoint_state(tmp_path, harness, monkeypatch):
-    directory = tmp_path / "source-change"
+def test_moved_run_resumes_from_its_committed_checkpoint(tmp_path, harness):
+    original = tmp_path / "first"
+    moved = tmp_path / "second"
     finite = replace(config(), forever=False, episodes=2)
-    train(finite, directory=directory, stop_event=harness.stop_event)
-    before = read(directory / "manifest.json")
-    checkpoint_bytes = (directory / "checkpoint.pt").read_bytes()
-    monkeypatch.setattr(runs, "source_identity", lambda: {"source_sha256": "optimized-source"})
-    with pytest.raises(ValueError, match="allow-source-change"):
-        train(finite, resume=directory, stop_event=harness.stop_event)
-    assert read(directory / "manifest.json") == before
-    train(finite, resume=directory, stop_event=harness.stop_event, allow_source_change=True)
-    manifest = read(directory / "manifest.json")
-    assert manifest["environment"]["source_sha256"] == "fixture-source"
-    assert manifest["current_environment"]["source_sha256"] == "optimized-source"
-    assert manifest["source_changes"][0]["completed_episodes"] == 2
-    assert (directory / "checkpoint.pt").read_bytes() == checkpoint_bytes
-    # The next ordinary resume checks the last accepted source, not the initial one.
-    train(finite, resume=directory, stop_event=harness.stop_event)
-    assert len(read(directory / "manifest.json")["source_changes"]) == 1
+    train(finite, directory=original, stop_event=harness.stop_event)
+    original.rename(moved)
+    train(replace(finite, episodes=4), resume=moved, stop_event=harness.stop_event)
+    assert checkpoint(moved)["completed_episodes"] == 4
+    assert [row["episode"] for row in runs.read_jsonl(moved / "metrics.jsonl")] == list(range(4))
 
 
 def test_resume_records_execution_changes_but_preserves_learning_configuration(tmp_path, harness):

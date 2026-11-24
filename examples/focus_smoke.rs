@@ -117,9 +117,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 world.resource::<GameClock>().elapsed
                     > world.resource::<Scenario>().frozen.unwrap()
             );
-            println!(
-                "Verified focus loss pauses, focus return preserves pause and Space resumes the real window"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

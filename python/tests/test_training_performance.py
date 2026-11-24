@@ -119,8 +119,8 @@ def test_aggregated_action_features_preserve_shared_station_coverage():
         action = {"type": "set_line", "line": line, "stops": [1, 3]}
         if line is None:
             action = {"type": "wait"}
-        assert action_features(observation, action, architecture_version=7, context=context) == action_features(
-            observation, action, architecture_version=7, context=context, aggregates=aggregates)
+        assert action_features(observation, action, context=context) == action_features(
+            observation, action, context=context, aggregates=aggregates)
 
 
 
@@ -272,7 +272,7 @@ def test_collected_features_are_reused_without_retaining_weight_dependent_tensor
     assert not model._collected_features.entries
 
 
-def test_plan_keys_preserve_historical_json_and_catalog_sampling():
+def test_plan_keys_preserve_canonical_json_and_catalog_sampling():
     import json
     from minimetro_agent.features import plans
     observation = visible(120)
@@ -289,7 +289,7 @@ def test_plan_keys_preserve_historical_json_and_catalog_sampling():
 
 
 @pytest.mark.parametrize("deterministic", [False, True])
-def test_parallel_v4_collection_preserves_independent_games(deterministic):
+def test_parallel_collection_preserves_independent_games(deterministic):
     model = network()
     seeds = [71, 82, 93]
     sequential = [play_episode(NeuralPolicy(model, seed=seed), seed=seed, max_ticks=900,

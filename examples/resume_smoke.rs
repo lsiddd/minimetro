@@ -52,9 +52,7 @@ pub fn scenario_main() {
 fn screenshot(world: &mut World, path: &'static str) {
     world
         .spawn(Screenshot::primary_window())
-        .observe(bevy::render::view::screenshot::save_to_disk(
-            artifacts::path(path),
-        ))
+        .observe(artifacts::capture(path))
         .observe(
             |_: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| scenario.captures += 1,
         );
@@ -226,9 +224,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             let bytes = std::fs::read(directory.join("session.ron")).unwrap();
             await_condition!(flow, !bytes.is_empty());
             std::fs::write(directory.join("expected.txt"), fingerprint(world)).unwrap();
-            println!(
-                "Verified native session saved with moving trains, passengers, carriage, interchange and GIF history"
-            );
             world.write_message(AppExit::Success);
         }
         "inspect restored menu" => {
@@ -283,9 +278,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "await screenshots" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            println!(
-                "Verified native Continue restores exact simulation data in another process and resumes via Enter"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

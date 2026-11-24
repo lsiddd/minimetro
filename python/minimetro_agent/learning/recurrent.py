@@ -13,11 +13,6 @@ def observed(row):
     )
 
 
-def current_prefix_memory(model, trace, end):
-    """Current recurrent state from a true episode boundary, without gradients."""
-    return current_prefix_memories(model, [(trace, end)])[0]
-
-
 def recurrent_sequences(cell, sequences, hidden):
     """Run a GRUCell's existing parameters as whole independent sequences.
 

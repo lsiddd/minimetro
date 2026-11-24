@@ -1,4 +1,4 @@
-//! Original, deterministic stereo timbres; no recorded or licensed game assets.
+//! Deterministic stereo synthesis for game audio cues.
 use crate::{
     application::audio::{AudioCue, AudioProfile},
     game::stations::Shape,
@@ -13,8 +13,6 @@ fn pitch(root: f32, semitones: f32) -> f32 {
 pub fn render(cue: AudioCue) -> Vec<f32> {
     render_for(cue, AudioProfile::Generic)
 }
-/// London uses its declared harmony roles while retaining original synthetic timbres.
-/// The audit videos are silent: this is not a claim of perceptual equivalence.
 pub fn render_for(cue: AudioCue, profile: AudioProfile) -> Vec<f32> {
     let (mut frequency, duration, brightness, pan) = match cue {
         AudioCue::Station(shape) => {

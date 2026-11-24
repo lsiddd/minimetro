@@ -1,9 +1,10 @@
 [package]
+include = ["/src/**"]
 name = "metro-sim"
 version = "0.1.0"
 edition = "2024"
 [dependencies]
-metro-core = { path = "../metro-core" }
+metro-core = { version = "0.1.0", path = "../metro-core" }
 bevy = { version = "0.20.0", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_state", "bevy_log"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

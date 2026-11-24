@@ -1,11 +1,9 @@
-#![allow(unused_imports)]
 use crate::game::transfers::*;
 use crate::game::{
-    fleet::{Fleet, RollingStock, TrainTrail},
-    geometry::TrackPath,
+    fleet::{Fleet, RollingStock},
     network::Network,
-    passengers::{Onboard, PassengerService, PassengerStats, StationQueue, TRAIN_CAPACITY},
-    simulation::{RailLeg, RetiringTrain, SimulationSet, Train, TrainMotion},
+    passengers::{Onboard, PassengerStats, StationQueue},
+    simulation::{RailLeg, RetiringTrain, Train, TrainMotion},
     state::GameState,
     stations::Station,
 };

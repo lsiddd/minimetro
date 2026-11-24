@@ -218,13 +218,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_condition!(flow, world.resource::<PointerState>().draft.is_some());
             world.spawn(Screenshot::primary_window()).observe(
                 |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
-                    event
-                        .image
-                        .clone()
-                        .try_into_dynamic()
-                        .unwrap()
-                        .save(artifacts::path("/tmp/mini-metro-insert-preview.png"))
-                        .unwrap();
+                    artifacts::save(&event.image, "mini-metro-insert-preview.png");
                     scenario.captures += 1;
                 },
             );
@@ -315,22 +309,13 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                         colour.red > 0.9 && colour.green > 0.9 && colour.blue > 0.9,
                         "Old occupied rail must disappear after arrival"
                     );
-                    event
-                        .image
-                        .clone()
-                        .try_into_dynamic()
-                        .unwrap()
-                        .save(artifacts::path("/tmp/mini-metro-insert.png"))
-                        .unwrap();
+                    artifacts::save(&event.image, "mini-metro-insert.png");
                     scenario.captures += 1;
                 },
             );
         }
         "verify state (3)" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            println!(
-                "Verified rail insertion, two-tunnel validation, loaded-leg preservation, Esc/cursor cancellation, closing-edge insertion, all nine deliveries and old-rail cleanup"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

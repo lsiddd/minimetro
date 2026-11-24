@@ -86,7 +86,6 @@ def collected(monkeypatch):
         return metrics, traces, engine
 
     monkeypatch.setattr(collection, "play_batch", play)
-    monkeypatch.setattr(runs, "source_identity", lambda: {"source_sha256": "option-safe-fixture"})
     return calls
 
 

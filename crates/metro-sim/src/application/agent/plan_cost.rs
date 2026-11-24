@@ -143,7 +143,8 @@ mod tests {
 
     fn public_fixture(routes: &[Vec<u64>]) -> PublicObservation {
         serde_json::from_value(serde_json::json!({
-            "schema_version": 1, "tick": 0, "elapsed_seconds": 0.,
+            "schema_version": 2, "rules_version": crate::game::RULES_VERSION,
+            "tick": 0, "elapsed_seconds": 0.,
             "score": 0, "terminal": false, "upgrade_offers": [],
             "stations": [
                 {"id": 1, "x": -200., "y": -300., "shape": "Circle",

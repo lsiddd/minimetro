@@ -137,9 +137,7 @@ const SPRAWLING_PATTERNS: [GrowthPattern; 2] = [
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GrowthScheduler {
     random: Random,
-    #[serde(default)]
     london_pattern: usize,
-    #[serde(default)]
     london_calendar: bool,
     #[serde(skip, default = "default_patterns")]
     patterns: &'static [GrowthPattern],
@@ -276,14 +274,6 @@ impl GrowthScheduler {
     }
     pub(crate) fn elapsed(&self) -> f64 {
         self.elapsed
-    }
-    pub(crate) fn migrate_legacy_clock(&mut self, factor: f64) {
-        self.cooldown *= factor;
-        self.elapsed *= factor;
-        self.next_start *= factor;
-        for (at, _) in &mut self.pending {
-            *at *= factor;
-        }
     }
 }
 impl Default for GrowthScheduler {

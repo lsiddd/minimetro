@@ -27,7 +27,6 @@ mod screens;
 mod text;
 mod text_metrics;
 
-pub use assets::FontProvenance;
 use assets::{UiAssets, setup_assets};
 use buttons::buttons;
 use components::*;

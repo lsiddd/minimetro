@@ -277,7 +277,7 @@ impl StationAgenda {
                 continue;
             }
             let count = entry.count * scale * demand_profile::tension(day, 0.08);
-            // This draw also occurs for an integer count in the original.
+            // Always advance the RNG, including for integer counts.
             let amount = count.floor() as usize + usize::from(random.unit() < count.fract());
             if f64::from(entry.hour) <= hour {
                 continue;
@@ -309,14 +309,6 @@ impl PassengerDemand {
     }
     pub(crate) fn retain_calendar_entities(&mut self, mut live: impl FnMut(Entity) -> bool) {
         self.calendar.agendas.retain(|agenda| live(agenda.station));
-    }
-    pub(crate) fn migrate_legacy_clock(&mut self, factor: f64) {
-        self.elapsed *= factor;
-        for agenda in &mut self.calendar.agendas {
-            for birth in &mut agenda.pending {
-                birth.at *= factor;
-            }
-        }
     }
     /// First pickup in one visit; later pickups in that visit add no service.
     pub(crate) fn record_first_pickup(&mut self, station: Entity) {

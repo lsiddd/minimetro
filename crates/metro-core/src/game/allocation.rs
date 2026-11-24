@@ -2,8 +2,6 @@
 use crate::game::{modes::GameMode, network::MAX_LINES, transfers::PendingTransfer};
 use bevy::prelude::*;
 pub const MAX_TRAINS_PER_LINE: usize = 4;
-/// Desktop sandbox limit confirmed by Game.MaxLocomotivesPerRoute and
-/// Constants.MAX_LOCOMOTIVES_PER_ROUTE_SANDBOX. A native mobile host uses six.
 pub const MAX_CREATIVE_TRAINS_PER_LINE: usize = 8;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LineLoad(pub [usize; MAX_LINES]);

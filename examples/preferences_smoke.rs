@@ -71,9 +71,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
             world
                 .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
-                .observe(bevy::render::view::screenshot::save_to_disk(
-                    artifacts::path("mini-metro-record-menu.png"),
-                ))
+                .observe(artifacts::capture("mini-metro-record-menu.png"))
                 .observe(
                     |_: On<bevy::render::view::screenshot::ScreenshotCaptured>,
                      mut done: ResMut<CaptureDone>| {
@@ -86,10 +84,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             assert!(!world.resource::<AudioSettings>().enabled);
             assert!(world.resource::<Appearance>().night);
             assert!(world.resource::<Appearance>().alternative_lines);
-            println!(
-                "Verified {} preferences in a real application process",
-                if writing { "saved" } else { "restored" }
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

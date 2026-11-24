@@ -79,7 +79,7 @@ pub fn scenario_main() {
     assert!(stats.generated > 0);
     assert!(world.resource::<GameClock>().elapsed >= 9.9);
     println!(
-        "Verified {count} stations over 600 simulation frames: {waiting} passengers conserved, valid destinations; {:.2} ms/frame headless in this build",
+        "{count} stations over 600 simulation frames: {waiting} passengers conserved, valid destinations; {:.2} ms/frame headless in this build",
         elapsed.as_secs_f64() * 1000. / 600.
     );
 }

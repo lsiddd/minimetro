@@ -45,10 +45,8 @@ impl VehicleDefinition {
 #[derive(Component, Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct TrainMotion {
     pub speed: f32,
-    #[serde(default)]
     pub shinkansen: Option<bool>,
-    /// None decodes the pre-fidelity boolean without discarding its train identity.
-    #[serde(default)]
+    /// An explicit vehicle profile overrides the class assigned from fleet stock.
     pub kind: Option<VehicleKind>,
     /// A service decision is retained once braking for this station has begun.
     pub stop_at_next: bool,

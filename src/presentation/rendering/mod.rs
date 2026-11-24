@@ -37,7 +37,6 @@ pub(super) struct TrainUnit {
 }
 #[derive(Resource)]
 struct VectorAssets {
-    queue_count_font: Handle<Font>,
     circle: Handle<Mesh>,
     connection_ring: Handle<Mesh>,
     direction: Handle<Mesh>,
@@ -121,16 +120,8 @@ fn setup_assets(
     mut theme: ResMut<ThemeMaterials>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    mut fonts: Option<ResMut<Assets<Font>>>,
 ) {
     commands.insert_resource(VectorAssets {
-        // Queue counts stay readable at small sizes independently of the light
-        // face used by the desktop UI. Reuse Bevy's bundled regular face instead
-        // of depending on platform-installed fonts.
-        queue_count_font: fonts
-            .as_mut()
-            .map(|fonts| fonts.add(Font::from_bytes(bevy::text::DEFAULT_FONT_DATA.to_vec())))
-            .unwrap_or_default(),
         connection_ring: meshes.add(crate::presentation::shapes::stroked(
             Shape::Circle,
             22.,

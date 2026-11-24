@@ -61,20 +61,27 @@ fn verify(
     );
     assert!(status.available && status.enabled);
     assert_eq!(status.decisions, 0);
-    commands.spawn(Screenshot::primary_window())
-        .observe(bevy::render::view::screenshot::save_to_disk(artifacts::path("agent-status.png")))
-        .observe(|event: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
-            let image = &event.image;
-            let mut ink = 0;
-            for y in 75..150.min(image.height()) {
-                for x in 0..800.min(image.width()) {
-                    let pixel = image.get_color_at(x, y).unwrap().to_srgba();
-                    if pixel.red < 0.65 && pixel.green < 0.65 && pixel.blue < 0.65 { ink += 1; }
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(artifacts::capture("agent-status.png"))
+        .observe(
+            |event: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
+                let image = &event.image;
+                let mut ink = 0;
+                for y in 75..150.min(image.height()) {
+                    for x in 0..800.min(image.width()) {
+                        let pixel = image.get_color_at(x, y).unwrap().to_srgba();
+                        if pixel.red < 0.65 && pixel.green < 0.65 && pixel.blue < 0.65 {
+                            ink += 1;
+                        }
+                    }
                 }
-            }
-            assert!(ink > 100, "Agent status text must be present in the rendered frame");
-            println!("Verified visible agent status and continued simulation without a service ({ink} text pixels)");
-            exit.write(AppExit::Success);
-        });
+                assert!(
+                    ink > 100,
+                    "Agent status text must be present in the rendered frame"
+                );
+                exit.write(AppExit::Success);
+            },
+        );
     flow.advance();
 }

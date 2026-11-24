@@ -73,13 +73,7 @@ fn capture(world: &mut World) {
                 }
             }
             assert!(dark > 10, "Alternative train did not render");
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path("/tmp/mini-metro-convoy-journey.png"))
-                .unwrap();
+            artifacts::save(&event.image, "mini-metro-convoy-journey.png");
             scenario.captures += 1;
         },
     );
@@ -263,9 +257,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "verify deliveries" => {
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 36);
             await_equal!(flow, world.resource::<Scenario>().captures, 1);
-            println!(
-                "Verified six passengers choose the available alternate line over a convoy-blocked locomotive, four carriage bodies, frozen pause, and all 36 deliveries without loss"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

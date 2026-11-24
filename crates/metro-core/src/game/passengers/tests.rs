@@ -1244,16 +1244,6 @@ fn platform_clock_preserves_eager_waiting_across_arrivals_boarding_and_saves() {
         if tick % 79 == 0 {
             let queue = app.world().get::<StationQueue>(entity).unwrap();
             let saved = ron::to_string(queue).unwrap();
-            #[derive(serde::Deserialize)]
-            struct LegacyQueue {
-                passengers: VecDeque<Passenger>,
-                capacity: usize,
-            }
-            let legacy: LegacyQueue = ron::from_str(&saved).unwrap();
-            assert_eq!(legacy.capacity, queue.capacity);
-            for (actual, expected) in legacy.passengers.iter().zip(&eager) {
-                assert!((actual.waiting - expected.waiting).abs() < 1e-10);
-            }
             let restored: StationQueue = ron::from_str(&saved).unwrap();
             assert_eq!(&restored, queue);
             for (actual, expected) in restored.passengers.iter().zip(&eager) {

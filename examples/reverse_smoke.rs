@@ -1,11 +1,7 @@
 //! Choose reverse circulation with Shift during a real stock drag onto a loop.
 use crate::artifacts;
 use crate::scenario;
-use bevy::{
-    app::AppExit,
-    prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
-};
+use bevy::{app::AppExit, prelude::*, render::view::screenshot::Screenshot};
 use mini_metro::{
     application::session::SessionAction,
     game::{
@@ -172,14 +168,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
             world
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(artifacts::path(
-                    "/tmp/mini-metro-reverse-loop.png",
-                )));
+                .observe(artifacts::capture("mini-metro-reverse-loop.png"));
         }
         "apply fixture change (2)" => {
-            println!(
-                "Verified Shift stock drag, reverse preview and two locomotives circulating in opposite directions on a loop"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

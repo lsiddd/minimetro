@@ -105,13 +105,7 @@ fn capture(world: &mut World, output: &'static str) {
                     + (color.blue - expected.blue).abs()
                     < 0.05
             );
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(output))
-                .unwrap();
+            artifacts::save(&event.image, output);
             scenario.captures += 1;
         },
     );
@@ -168,7 +162,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             world.resource_mut::<Network>().lines[0].stops = stations[..2].to_vec();
             world.resource_mut::<Scenario>().stations = stations;
         }
-        "capture view start" => capture(world, "/tmp/mini-metro-view-start.png"),
+        "capture view start" => capture(world, "mini-metro-view-start.png"),
         "advance game clock" => world.resource_mut::<GameClock>().elapsed = 56. * DAY_SECONDS,
         "configure city (2)" => {
             await_equal!(flow, world.resource::<MapView>().scale, 1.8);
@@ -185,7 +179,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 position: Vec2::new(600., 300.),
             });
         }
-        "capture view expanded" => capture(world, "/tmp/mini-metro-view-expanded.png"),
+        "capture view expanded" => capture(world, "mini-metro-view-expanded.png"),
         "apply fixture change" => {
             let scale = world.resource::<MapView>().scale;
             click(world, palette_position(1, 3) * scale);
@@ -253,9 +247,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "verify state (5)" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            println!(
-                "Verified expanding camera, stable HUD pixels, late-game palette and route picking, locomotive placement, pause and restart"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

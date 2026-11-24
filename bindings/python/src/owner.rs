@@ -104,7 +104,7 @@ impl Owner {
                             last_observations.fill(None);
                             let mut tokens=Vec::new();
                             for simulator in &mut simulations {
-                                let token=NEXT_CHECKPOINT.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
+                                let token=NEXT_CHECKPOINT.try_update(Ordering::Relaxed, Ordering::Relaxed,
                                     |value|value.checked_add(1)).map_err(|_|"checkpoint token space exhausted")?;
                                 checkpoints.insert(token,simulator.exact_checkpoint()); tokens.push(token);
                             }

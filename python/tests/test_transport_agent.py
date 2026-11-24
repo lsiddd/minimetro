@@ -1,4 +1,4 @@
-"""Behavioral contracts for the v4 policy, replay and public teacher."""
+"""Behavioral contracts for the policy, replay and public teacher."""
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -10,7 +10,8 @@ from minimetro_agent.contracts import Decision, plan
 from minimetro_agent.runtime.collection import play_episode, step_decisions
 from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model, load_policy, model_payload
 from minimetro_agent.engine.native import NativeBatch
-from minimetro_agent.features.plans import as_plan, commands, family, object_key, plan_catalog, public_valid
+from reference_catalog import public_valid
+from minimetro_agent.features.plans import as_plan, commands, family, object_key, plan_catalog
 from minimetro_agent.learning.ppo import advantage_targets, transition_reward, update_return_scale
 from minimetro_agent.learning.recurrent import sequence_scores
 from minimetro_agent.runtime.training import TrainConfig, train
@@ -64,7 +65,7 @@ def test_joint_distribution_is_normalized_and_balanced_over_objects():
     assert all(torch.isfinite(parameter.grad).all() for parameter in network.parameters() if parameter.grad is not None)
 
 
-def test_v4_likelihoods_replay_with_action_outcome_context():
+def test_likelihoods_replay_with_action_outcome_context():
     network = model()
     policy = NeuralPolicy(network, seed=13, exploration=.05)
     trace = []
@@ -163,7 +164,7 @@ def test_value_gate_uses_the_actual_continuation_mode_and_discount():
 
 
 
-def test_v4_rebuilds_prefix_after_weights_change():
+def test_rebuilds_prefix_after_weights_change():
     network = model()
     _, trace = play_episode(NeuralPolicy(network, seed=5), seed=42, max_ticks=360)
     with torch.no_grad():
@@ -179,7 +180,7 @@ def test_v4_rebuilds_prefix_after_weights_change():
     torch.testing.assert_close(scores[0], expected)
 
 
-def test_public_secret_fields_do_not_enter_v4_features():
+def test_public_secret_fields_do_not_enter_features():
     network = model()
     visible = observation()
     secret = deepcopy(visible)

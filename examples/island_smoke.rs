@@ -69,13 +69,7 @@ fn capture(world: &mut World) {
     let scale = windows.single(world).unwrap().scale_factor();
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path("mini-metro-islands.png"))
-                .unwrap();
+            artifacts::save(&event.image, "mini-metro-islands.png");
             for (point, water) in probes {
                 let point = point * scale;
                 let color = event
@@ -191,9 +185,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "verify deliveries" => {
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 3);
             await_condition!(flow, world.resource::<Scenario>().captured);
-            println!(
-                "Verified two Paris islands and water channels, safe stations, two island access tunnels and all three deliveries without loss"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

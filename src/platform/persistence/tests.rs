@@ -199,13 +199,10 @@ fn population(world: &mut World) -> usize {
 
 #[test]
 fn unsupported_save_schema_is_rejected_and_preserved() {
-    let directory = directory("legacy-v1");
+    let directory = directory("unsupported-format");
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("session.ron");
-    let original = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/session-v1.ron"
-    ));
+    let original = "unknown-session-format\n";
     std::fs::write(&path, original).unwrap();
     assert!(
         file::load(&path)
@@ -554,7 +551,7 @@ fn atomic_writes_reject_stale_jobs_and_invalid_snapshots_preserving_the_last_fil
 fn unknown_or_broken_files_never_partially_apply_or_get_overwritten() {
     for (name, text) in [
         ("future", "minimetro-session-v2\n()"),
-        ("broken", "minimetro-session-v1\n(network:(unlocked:99))"),
+        ("broken", "minimetro-session-v2\n(network:(unlocked:99))"),
     ] {
         let directory = directory(name);
         std::fs::create_dir_all(&directory).unwrap();

@@ -13,7 +13,12 @@ from pathlib import Path
 
 from minimetro_agent.artifacts.store import RunStore, atomic_json, read_jsonl
 from minimetro_agent.contracts import plan
-from minimetro_agent.engine.native import NativeBatch, ParallelBatch, default_worker_count
+from minimetro_agent.engine.native import (
+    RULES_VERSION,
+    NativeBatch,
+    ParallelBatch,
+    default_worker_count,
+)
 from minimetro_agent.policy.baselines import make_policy
 from minimetro_agent.runtime.collection import play_episode
 from minimetro_agent.runtime.planner import PlannerConfig, SampledPlanner, continuation_value_valid
@@ -68,7 +73,7 @@ def evaluate(
     if agent == "planner":
         policy = SampledPlanner(policy, config=planner_config, budget_ms=budget_ms)
     config = {
-        "rules_version": 2,
+        "rules_version": RULES_VERSION,
         "agent": agent,
         "seeds": list(seeds),
         "checkpoint": str(Path(checkpoint).resolve()) if checkpoint else None,
@@ -244,14 +249,16 @@ def compare_runs(first, second, *, output=None, objective="score_until_terminal"
     b_manifest = json.loads((second / "manifest.json").read_text())
     a_config, b_config = a_manifest["config"], b_manifest["config"]
     compatibility = []
-    for key in ("decision_ticks", "max_ticks", "budget_ms", "evaluation_mode", "deterministic"):
+    for key in (
+        "rules_version",
+        "decision_ticks",
+        "max_ticks",
+        "budget_ms",
+        "evaluation_mode",
+        "deterministic",
+    ):
         if a_config.get(key) != b_config.get(key):
             compatibility.append(f"different_{key}")
-    for key in ("source_sha256", "native_sha256", "native_api_schema", "rules_version"):
-        if a_manifest["environment"].get(key) != b_manifest["environment"].get(key):
-            compatibility.append(
-                "different_source_revision" if key == "source_sha256" else f"different_{key}"
-            )
     a_planner, b_planner = a_config.get("planner"), b_config.get("planner")
     if a_planner and b_planner:
         for key in ("candidates", "max_edits", "horizon_ticks", "particles", "chunk_ticks"):

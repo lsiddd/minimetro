@@ -44,7 +44,7 @@ def hierarchical_entropy(probabilities, actions):
 
 
 def representation_health(features):
-    """One minibatch's pooled encoder features, not a plasticity guarantee."""
+    """Measure activity and effective rank of pooled encoder features."""
     with torch.no_grad():
         values = features.detach().float()
         activity = values.abs().mean(0)

@@ -518,6 +518,10 @@ fn speed_toggle_scales_simulation_time_and_menu_resume_preserves_session() {
 fn clock_rolls_days_and_weeks() {
     let mut clock = GameClock::default();
     assert_eq!(clock.time_label(), "SEG  00:00");
+    clock.elapsed = 19.999;
+    assert_eq!(clock.time_label(), "SEG  23:59");
+    clock.elapsed = 20.;
+    assert_eq!(clock.time_label(), "TER  00:00");
     clock.elapsed = DAY_SECONDS * 7.0;
     assert_eq!(clock.day(), 8);
     assert_eq!(clock.weekday(), "SEG");
@@ -645,7 +649,6 @@ fn london_extreme_requires_unlock_on_city_navigation_and_new_game() {
             GameMode::Normal
         );
     }
-    // Preferences from an older build can still contain the locked pair.
     app.world_mut().resource_mut::<ModeSelection>().selected = GameMode::Extreme;
     action(&mut app, SessionAction::NewGame);
     assert_eq!(

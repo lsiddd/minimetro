@@ -18,7 +18,6 @@ pub struct StockReservations {
 pub const CARRIAGE_SPACING: f32 = 31.;
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Fleet {
-    #[serde(default)]
     pub shinkansens: usize,
     pub locomotives: usize,
     pub carriages: usize,

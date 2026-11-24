@@ -3315,6 +3315,7 @@ version = "0.1.0"
 dependencies = [
  "metro-sim",
  "pyo3",
+ "pyo3-build-config",
  "serde",
  "serde_json",
 ]

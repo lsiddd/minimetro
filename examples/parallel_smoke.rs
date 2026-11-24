@@ -1,4 +1,4 @@
-//! Verifies lane pixels, reverse running, input projection, legacy rails and tunnel accounting.
+//! Verifies lane pixels, reverse running, input projection, occupied rails after edits and tunnel accounting.
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
@@ -139,13 +139,7 @@ fn capture(world: &mut World, path: &'static str, probes: Vec<(Vec2, Option<Colo
                     );
                 }
             }
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(path))
-                .unwrap();
+            artifacts::save(&event.image, path);
             scenario.captures += 1;
         },
     );
@@ -287,7 +281,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     (lane.sample(lane.length() * 0.4).0, Some(LINE_COLORS[line]))
                 })
                 .collect();
-            capture(world, "/tmp/mini-metro-parallel.png", probes);
+            capture(world, "mini-metro-parallel.png", probes);
         }
         "apply fixture change" => {
             world.resource_mut::<Fleet>().carriages = 1;
@@ -459,13 +453,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .map(|point| (point, None))
                 .collect::<Vec<_>>();
             await_condition!(flow, !probes.is_empty());
-            capture(world, "/tmp/mini-metro-parallel-edited.png", probes);
+            capture(world, "mini-metro-parallel-edited.png", probes);
         }
         "verify passengers" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            println!(
-                "Verified three parallel colours on a curve, train alignment/speed, reversed blue lane, locomotive/carriage lane hit testing, route selection, conserved passengers and old crossing release"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

@@ -3,7 +3,6 @@
 use super::*;
 use crate::game::{fleet::RollingStock, state::GameClock, transfers::PendingTransfer};
 
-/// 25 frames at 60 Hz; measured London events differ by 0.4167 seconds (± one frame).
 pub const PASSENGER_SERVICE_SECONDS: f32 = 25. / 60.;
 /// A release delay follows service, rather than replacing the service itself.
 pub const DEPARTURE_DELAY_SECONDS: f32 = 0.8;
@@ -59,18 +58,11 @@ pub struct PassengerStop {
     pub pending: Option<PendingService>,
     pub remaining: f32,
     pub withdrawal: Option<Withdrawal>,
-    #[serde(default)]
     pub first_pickup_recorded: bool,
     /// Destinations selected together before their loading time affects the ETA.
     /// Passengers remain in the live FIFO queue until their individual event.
-    #[serde(default)]
     pub boarding: [usize; 10],
-    #[serde(default = "default_interval")]
     pub interval: f32,
-}
-
-fn default_interval() -> f32 {
-    PASSENGER_SERVICE_SECONDS
 }
 
 impl PassengerStop {

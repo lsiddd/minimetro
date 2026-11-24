@@ -9,7 +9,10 @@ name = "minimetro_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-metro-sim = { path = "../../crates/metro-sim" }
+metro-sim = { version = "0.1.0", path = "../../crates/metro-sim" }
 pyo3 = { version = "0.27", features = ["extension-module"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
+
+[build-dependencies]
+pyo3-build-config = "0.27"

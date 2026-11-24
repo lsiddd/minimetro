@@ -77,13 +77,7 @@ fn capture(world: &mut World, output: &'static str, point: Vec3) {
                 }
             }
             assert!(ink > 10, "Expected rendered queue or occupied express");
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(output))
-                .unwrap();
+            artifacts::save(&event.image, output);
             scenario.captures += 1;
         },
     );
@@ -229,7 +223,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 );
                 capture(
                     world,
-                    "/tmp/mini-metro-journey-overflow.png",
+                    "mini-metro-journey-overflow.png",
                     world.get::<Transform>(local).unwrap().translation,
                 );
             } else {
@@ -247,7 +241,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 );
                 capture(
                     world,
-                    "/tmp/mini-metro-journey-wait.png",
+                    "mini-metro-journey-wait.png",
                     world.get::<Station>(origin).unwrap().position.extend(3.)
                         + Vec3::new(45., 8., 0.),
                 );
@@ -269,9 +263,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             capture(
                 world,
                 if overflow() {
-                    "/tmp/mini-metro-journey-overflow-moving.png"
+                    "mini-metro-journey-overflow-moving.png"
                 } else {
-                    "/tmp/mini-metro-journey-express.png"
+                    "mini-metro-journey-express.png"
                 },
                 world.get::<Transform>(express).unwrap().translation,
             );
@@ -287,10 +281,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 "Completed trip distances differ from the actual tracks"
             );
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            println!(
-                "Verified {} passengers, correct local/express allocation, rendered vehicles and complete delivery without loss",
-                total()
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

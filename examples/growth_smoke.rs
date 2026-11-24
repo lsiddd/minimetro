@@ -1,4 +1,3 @@
-//! Native regression for live growth beyond the former 24-station limit.
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
@@ -118,16 +117,14 @@ fn capture(world: &mut World) {
                 ink > 10,
                 "New station did not render after crossing 24 stations"
             );
-            image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(if replacement.is_some() {
-                    "/tmp/mini-metro-station-replacement.png"
+            artifacts::save(
+                image,
+                if replacement.is_some() {
+                    "mini-metro-station-replacement.png"
                 } else {
-                    "/tmp/mini-metro-growth.png"
-                }))
-                .unwrap();
+                    "mini-metro-growth.png"
+                },
+            );
             scenario.captures += 1;
         },
     );
@@ -238,9 +235,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_equal!(flow, world.resource::<Scenario>().captures, 1);
             let (entity, shape) = world.resource::<Scenario>().replacement.unwrap();
             assert_eq!(world.get::<Station>(entity).unwrap().shape, shape);
-            println!(
-                "Verified live Square replacement, preserved entity/position/queues and rendered special glyph"
-            );
             world.write_message(AppExit::Success);
         }
         "pause growth" => {
@@ -287,9 +281,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
             await_equal!(flow, world.resource::<Scenario>().captures, 1);
             verify(world);
-            println!(
-                "Verified growth past 24 stations, rendered glyphs, land clearance, spacing, pause and resume"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

@@ -1,9 +1,7 @@
-//! Station agendas transcribed from StationDatabase.Load (Android 2.57.2).
-//! The historical destination filter remains for cities not calibrated in this audit.
+//! Passenger demand by station shape and day of the week.
 
 use crate::game::stations::Shape;
 /// Triangle demand follows the developer's documented circle/star/pentagon rule.
-/// Other origins retain their existing profile pending verified per-shape rates.
 pub(super) fn allows(origin: Shape, destination: Shape) -> bool {
     origin != destination
         && (origin != Shape::Triangle
@@ -233,8 +231,7 @@ pub(super) fn agenda(origin: Shape) -> &'static [AgendaEntry] {
     }
 }
 
-/// Clock.Tension: weekly growth saturates after 24 weeks; only weekdays add
-/// the within-week increment (Clock ctor 0x115a728, Tension 0x115ae48).
+/// Demand growth saturates after 24 weeks. Weekdays add an intraweek increment.
 pub(super) fn tension(day: u32, scale: f32) -> f32 {
     let week = (day / 7).min(24);
     let weekday = day % 7;

@@ -1,4 +1,3 @@
-//! External-reference timing plus conservation/resume of real fixed simulation.
 use bevy::{ecs::message::MessageCursor, prelude::*, time::TimeUpdateStrategy};
 use metro_sim::{
     application::session::SessionAction,
@@ -11,11 +10,11 @@ use metro_sim::{
         network::Network,
         passengers::{
             Onboard, Passenger, PassengerDemand, PassengerEventKind, PassengerServiceEvent,
-            PassengerStats, PassengerStop, ServicePhase, StationQueue,
+            PassengerStats, PassengerStop, StationQueue,
         },
         simulation::{RailLeg, Train},
         snapshot::Snapshot,
-        state::{DAY_SECONDS, GameClock, GameState, Overcrowding},
+        state::{GameState, Overcrowding},
         stations::{Shape, Station},
         terrain::Terrain,
     },
@@ -97,13 +96,12 @@ fn conserved(world: &mut World) {
 }
 
 #[test]
-fn london_score_and_queue_events_follow_the_measured_25_frame_sequence() {
+fn london_unloads_then_boards_one_passenger_every_25_ticks() {
     let (mut app, ids, train) = fixture(4, 2);
     app.world_mut().resource_mut::<ModeSelection>().active = GameMode::Normal;
     let mut cursor = MessageCursor::<PassengerServiceEvent>::default();
     let mut events = Vec::new();
     let mut departed = None;
-    let mut frames = String::from("tick,elapsed,score,queue,onboard,distance,speed,dwell,phase\n");
     for tick in 0..240 {
         app.update();
         events.extend(
@@ -112,22 +110,6 @@ fn london_score_and_queue_events_follow_the_measured_25_frame_sequence() {
                 .copied(),
         );
         conserved(app.world_mut());
-        let world = app.world();
-        let vehicle = world.get::<Train>(train).unwrap();
-        frames.push_str(&format!(
-            "{tick},{:.9},{},{},{},{:.9},{:.9},{:.9},{:?}\n",
-            world.resource::<GameClock>().elapsed,
-            world.resource::<PassengerStats>().delivered,
-            world.get::<StationQueue>(ids[0]).unwrap().passengers.len(),
-            world.get::<Onboard>(train).unwrap().passengers.len(),
-            vehicle.distance,
-            world
-                .get::<metro_sim::game::motion::TrainMotion>(train)
-                .unwrap()
-                .speed,
-            vehicle.dwell,
-            world.get::<PassengerStop>(train).unwrap().phase
-        ));
         if app.world().get::<Train>(train).unwrap().distance > 0.001 && departed.is_none() {
             departed = Some(tick);
         }
@@ -143,33 +125,9 @@ fn london_score_and_queue_events_follow_the_measured_25_frame_sequence() {
             .iter()
             .all(|e| e.kind == PassengerEventKind::Boarded && e.station == ids[0])
     );
-    // Independent reference is the frame measurements of original London, not
-    // the simulation constant. Quantization may move an event by one frame.
-    let measured: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/london-score-events.json")).unwrap();
-    let reference_delta =
-        measured[1]["tfirst"].as_f64().unwrap() - measured[0]["tfirst"].as_f64().unwrap();
     for pair in events[..6].windows(2) {
-        assert!(
-            (pair[1].at - pair[0].at - reference_delta).abs() < 1. / 60. + 0.0001,
-            "{pair:?}"
-        );
-    }
-    if let Some(directory) = std::env::var_os("MINIMETRO_FIDELITY_TRACE_DIR") {
-        let path = std::path::PathBuf::from(directory);
-        std::fs::create_dir_all(&path).unwrap();
-        std::fs::write(path.join("london-service-frames.csv"), &frames).unwrap();
-        let rows=events.iter().map(|e|serde_json::json!({"at":e.at,"kind":format!("{:?}",e.kind),"unit":e.passenger.unit})).collect::<Vec<_>>();
-        std::fs::write(
-            path.join("london-service-events.json"),
-            serde_json::to_string_pretty(&serde_json::json!({
-                "rules_version":metro_sim::game::RULES_VERSION,"seed":42,"mode":"Normal","dt":1./60.,
-                "original_reference":"measurements/london-score-events.json",
-                "reference_delta":reference_delta,"departure_tick":departed,"events":rows
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+        let ticks = (pair[1].at - pair[0].at) * 60.;
+        assert!((ticks - 25.).abs() <= 1.001, "{pair:?}");
     }
     assert!(
         departed.unwrap() >= 195,
@@ -333,41 +291,18 @@ fn recalling_mid_service_returns_each_owned_passenger_once() {
 }
 
 #[test]
-fn old_rules_migrate_calendar_progress_without_changing_passengers_or_pressure() {
-    let (mut app, ids, _) = fixture(2, 3);
-    app.world_mut().resource_mut::<GameClock>().elapsed = 42.;
-    app.world_mut()
-        .get_mut::<Overcrowding>(ids[0])
-        .unwrap()
-        .seconds = 31.;
-    let mut legacy = serde_json::to_value(Snapshot::capture(app.world_mut())).unwrap();
-    legacy.as_object_mut().unwrap().remove("rules_version");
-    let mut snapshot: Snapshot = serde_json::from_value(legacy).unwrap();
-    assert!(snapshot.migrate_legacy_rules().unwrap());
-    assert!(!snapshot.migrate_legacy_rules().unwrap());
-    snapshot.restore(app.world_mut());
-    assert_eq!(app.world().resource::<GameClock>().elapsed, 70.);
-    assert_eq!(app.world().resource::<GameClock>().day(), 4);
-    assert_eq!(DAY_SECONDS, 20.);
+fn snapshots_require_the_current_simulation_rules() {
+    let (mut app, _, _) = fixture(2, 3);
+    let mut data = serde_json::to_value(Snapshot::capture(app.world_mut())).unwrap();
+    data["rules_version"] = 0.into();
     assert!(
-        app.world_mut()
-            .query::<&Overcrowding>()
-            .iter(app.world())
-            .any(|p| p.seconds == 31.)
+        serde_json::from_value::<Snapshot>(data.clone())
+            .unwrap()
+            .validate()
+            .is_err()
     );
-    conserved(app.world_mut());
-}
-
-#[test]
-fn twenty_second_days_keep_two_ten_second_clock_cycles() {
-    let mut clock = GameClock { elapsed: 19.999 };
-    assert_eq!(clock.day(), 1);
-    clock.elapsed = 20.;
-    assert_eq!(clock.day(), 2);
-    clock.elapsed = 40.;
-    assert_eq!(clock.day(), 3);
-    assert_eq!(20. / 10., 2.);
-    assert_eq!(ServicePhase::Idle, PassengerStop::default().phase);
+    data.as_object_mut().unwrap().remove("rules_version");
+    assert!(serde_json::from_value::<Snapshot>(data).is_err());
 }
 
 #[test]

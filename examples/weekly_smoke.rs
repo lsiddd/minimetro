@@ -95,12 +95,7 @@ fn capture(commands: &mut Commands, path: &'static str, centers: Vec<Vec2>) {
     commands.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
             let image = &event.image;
-            image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(path))
-                .unwrap();
+            artifacts::save(image, path);
             for center in &centers {
                 let mut ink = 0;
                 for y in (center.y as u32).saturating_sub(16)
@@ -291,7 +286,7 @@ fn drive(
         }
         "capture weekly modal" => capture(
             &mut commands,
-            "/tmp/mini-metro-weekly.png",
+            "mini-metro-weekly.png",
             vec![screen(&scene, Vec2::new(0.0, 130.0))],
         ),
         "verify frozen clock" => {
@@ -377,7 +372,7 @@ fn drive(
             );
             capture(
                 &mut commands,
-                "/tmp/mini-metro-carriage.png",
+                "mini-metro-carriage.png",
                 vec![
                     screen(&scene, transform.translation.truncate()),
                     screen(&scene, carriage),
@@ -421,9 +416,6 @@ fn drive(
             );
             await_equal!(flow, scene.usage.locomotives_free, 3);
             await_equal!(flow, scenario.captures, 2);
-            println!(
-                "Verified weekly modal and choice clicks, frozen time, 12-seat carriage with visible following body, extra train, fourth-line drawing and safe vehicle recall"
-            );
             exit.write(AppExit::Success);
         }
         _ => {}

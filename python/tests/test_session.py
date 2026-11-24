@@ -124,13 +124,9 @@ def test_resume_resolves_checkpoint_settings_before_cli_defaults(tmp_path):
         assert getattr(resolved, field) == getattr(original, field)
 
 
-def test_old_checkpoints_keep_their_sampling_layout_unless_explicitly_overridden(tmp_path):
-    import torch
+def test_resume_requires_a_committed_checkpoint(tmp_path):
     from minimetro_agent.cli import resolve_training_config
-    from minimetro_agent.runtime.training import TrainConfig
-    values = asdict(TrainConfig())
-    values.pop("lazy_inference")
-    torch.save({"schema_version": 1, "train_config": values}, tmp_path / "checkpoint.pt")
+    (tmp_path / "checkpoint.pt").touch()
     with pytest.raises(FileNotFoundError, match="commit.json"):
         resolve_training_config({}, resume=tmp_path)
 

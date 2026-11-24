@@ -10,7 +10,7 @@ from minimetro_agent.runtime.collection import play_batch
 
 
 def observation(seed, tick=0, terminal=False):
-    return {"schema_version": 1, "tick": tick, "score": seed, "terminal": terminal,
+    return {"schema_version": 2, "rules_version": 2, "tick": tick, "score": seed, "terminal": terminal,
             "stations": [], "lines": [], "trains": [], "stock": {}}
 
 

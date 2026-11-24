@@ -352,41 +352,6 @@ fn dense_network_forecasts_reuse_decisions_for_identical_waiting_destinations() 
     assert!(journeys.decisions.len() <= 84);
 }
 
-/// Repeatable CPU diagnostic using the production planner, without a timing assertion.
-#[test]
-#[ignore = "CPU diagnostic: cargo test --lib forecast_cpu_diagnostic -- --ignored --nocapture"]
-fn forecast_cpu_diagnostic() {
-    let (network, map, services) = dense_fixture();
-    let mut samples = Vec::new();
-    let mut signature = None;
-    for _ in 0..7 {
-        let start = std::time::Instant::now();
-        for _ in 0..20 {
-            let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &services);
-            let mut decisions = Vec::new();
-            for service in &services {
-                for destination in Shape::BASIC {
-                    decisions.push(journeys.board(*service, destination));
-                    decisions.push(journeys.would_board(*service, 1., destination));
-                }
-            }
-            if let Some(expected) = &signature {
-                assert_eq!(&decisions, expected);
-            } else {
-                signature = Some(decisions);
-            }
-            std::hint::black_box(journeys);
-        }
-        samples.push(start.elapsed().as_secs_f64() * 1e6 / 20.);
-    }
-    samples.sort_by(f64::total_cmp);
-    println!(
-        "36 stations, 28 trains, 84 present + 84 future decisions: {:.2} us/iteration (median of 7 samples); decisions={:?}",
-        samples[3],
-        signature.unwrap()
-    );
-}
-
 #[test]
 fn a_reverse_loop_forecast_follows_the_running_train_instead_of_assuming_forward_service() {
     let [a, b, c, d] = ids();

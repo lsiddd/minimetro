@@ -64,7 +64,7 @@ def clipped_policy_loss(log_probability, old_log_probability, advantages, clip_r
     return loss, kl, clipped
 
 
-def exploration_entropy(probabilities, prior, *, balanced):
+def exploration_entropy(probabilities, prior):
     """Explore relative to the grammar prior without rewarding catalog size.
 
     Joint Shannon entropy favors operation families with more concrete plans,
@@ -73,8 +73,6 @@ def exploration_entropy(probabilities, prior, *, balanced):
     """
     log_probabilities = probabilities.clamp_min(1e-12).log()
     entropy = -(probabilities * log_probabilities).sum()
-    if not balanced:
-        return entropy, entropy
     bonus = -(probabilities * (log_probabilities - prior.clamp_min(1e-12).log())).sum()
     return entropy, bonus
 
@@ -203,9 +201,7 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
                     log_probabilities.append(
                         mixture[training["action_index"]].clamp_min(1e-12).log()
                     )
-                    entropy, bonus = exploration_entropy(
-                        mixture, prior, balanced=model.config.architecture_version >= 3
-                    )
+                    entropy, bonus = exploration_entropy(mixture, prior)
                     entropy_terms.append(entropy)
                     bonus_terms.append(bonus)
                     if record_health:

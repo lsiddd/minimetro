@@ -26,11 +26,6 @@ simulation threads and drops each Bevy world on its owner thread. Python submits
 slots through typed objects; inactive worlds are not stepped or serialized. Planning and
 scenario construction retain separate cold-path adapters.
 
-The Python dependency checker enforces lower-layer imports. Runtime coordinates those layers;
-the policy and learner do not import runtime. `TrackPath` exposes read-only points and computes
-length internally. Rendering reuses unchanged route geometry during cursor previews, and PNG
-encoding/writing runs on the I/O task pool.
-
 ## Run
 
 ```sh
@@ -57,17 +52,14 @@ shows the remaining stock. Removed crossings remain reserved while a train is us
 Install the optional dashboard with `uv sync --frozen --extra dev --extra dashboard`, then use
 `minimetro-agent start` or `minimetro-agent dashboard`. The CLI and Python API resolve the same
 `TrainConfig`; use `--print-config` to inspect defaults or the configuration of a resumed run.
-`scripts/experiment.py` exposes the same train/evaluate/compare/benchmark commands.
+Wheel installations use the `mini-metro` desktop executable on PATH for episode replay.
 
 ## Training and public information
 
-The default model is architecture 7: recurrent PPO with a hierarchical family/object/plan
+The default model uses recurrent PPO with a hierarchical family/object/plan
 actor and causal memory of the previous observation and complete action. Rewards are raw
-passenger score, with gamma fixed to 1. The default entropy coefficient remains 0.005.
+passenger score, with gamma fixed to 1. The default entropy coefficient is 0.005.
 The selected-group likelihood optimization runs only when that coefficient is explicitly zero.
-Tests compare likelihoods, gradients, full optimizer updates, Adam moments, RNG and KL stopping
-against full-support scoring. This is a numerical-equivalence check, not evidence of better
-policy quality or a measured training speedup.
 
 Station observations list the passenger glyphs visible in the viewport, in FIFO order.
 The queue length excludes passengers hidden by the display cutoff or clipped by the viewport.
@@ -79,7 +71,7 @@ explicit parameter version after updates.
 
 ## World-model agent
 
-Architecture 8 is a new recurrent model-based actor-critic, trained from scratch.
+The world-model agent is a recurrent model-based actor-critic trained from scratch.
 It shares the public graph features and hierarchical plan grammar with PPO, but
 uses a 128-unit belief GRU, three probabilistic dynamics heads, episode replay,
 real-data V-trace updates and short imagined policy updates. This is a
@@ -101,7 +93,7 @@ uv run --no-sync minimetro-agent evaluate --checkpoint artifacts/agents/world/be
   --seeds 10001:10065
 ```
 
-Defaults are eight environments, four simulation workers (on the M1), sequences of
+Defaults are eight environments, four simulation workers at most, sequences of
 32 decisions, eight sampled sequences per update, and one update per 64 new real
 decisions. Replay retains whole episodes up to 50,000 transitions or 1 GiB of
 compressed data. It preserves the actual behavior catalog and likelihood, including
@@ -125,38 +117,9 @@ No simulator checkpoints, private seeds or hidden scheduling state enter the mod
 World-model checkpoints atomically include replay bytes, target parameters,
 optimizer state, replay sampler and device RNG. `--wall-seconds` is a cumulative
 training-time budget across resumes; updates stop at its deadline and collection
-finishes its current bounded batch before committing. PPO v7 remains loadable.
+finishes its current bounded batch before committing.
 
-### Bounded quality experiment
-
-```sh
-uv run --no-sync minimetro-agent world-experiment \
-  --baseline artifacts/agents/runs/EXISTING_PPO_RUN \
-  --run-dir artifacts/agents/world-pilot --budget-seconds 14400
-```
-
-Use an empty destination. The runner freezes the PPO reference, profiles numerical
-agreement and a complete collection/update cycle on CPU and MPS, and chooses MPS
-only if it is at least 20% faster. It trains the new model for 150 minutes (saving
-a 30-minute reference), trains the imagination-off ablation for 30 minutes, and
-evaluates five frozen agents on 64 common test seeds. The extra time is reserved
-for profiling and evaluation; subprocess deadlines bound the overall pilot.
-
-Validation uses seeds 910001–910016; final testing uses 10001–10064. New-model and
-ablation comparisons at 30 minutes isolate the imagination contribution at equal
-wall-clock budgets. Comparison with the existing PPO is a practical score
-comparison; its historical training cost is reported separately when available.
-One training seed cannot establish robustness across initializations.
-
-`experiment.json` records phases, immutable model hashes, device measurements,
-score comparisons and whether the target was met: at least 50% higher mean score,
-a positive 95% paired-bootstrap interval, and all 64 uncensored pairs. Missing or
-censored evaluation stays inconclusive. Forecast metrics in validation and
-`forecasts.jsonl` evaluate predictions before conditioning on their real outcomes;
-their constant-predictor references are not evidence of policy improvement.
-
-
-## Durable runs and compatibility
+## Saved games and training runs
 
 `commit.json` is the authority for a training run. It points to immutable checkpoint bytes with
 a SHA-256 digest and records committed log prefixes. A checkpoint includes model, optimizer,
@@ -170,28 +133,8 @@ protected validation winners. Increasing an episode horizon invalidates prior ca
 best-model selection while preserving the old winner. Other learning-configuration changes
 require a new run. Evaluation loads immutable bytes once and rejects duplicate seeds.
 
-Current versions are simulation rules 2, native API 2, public observation 2, feature schema 2,
-run/checkpoint 2, model architectures 7 (PPO) and 8 (world model), and desktop save header
-`minimetro-session-v2`. The socket and episode replay envelopes remain version 1.
-
-Rules 2 use 20-second days, individual passenger service and decoded London schedules.
-Existing v2 desktop saves migrate their calendar progress once (20/12), preserving passengers,
-RNG, geometry, accrued waiting, pressure and rolling stock. New stops persist their phase,
-reservation and remaining service time. Existing saved geography remains intact; new London
-sessions use the recovered Thames. Corrupt or incompatible files remain protected until the
-player explicitly archives them through recovery.
-
-Agent observations, native builds, checkpoint metadata and evaluation manifests identify the
-rules version. Resuming training across rule versions requires a new run. Older policy weights
-remain loadable, with value calibration invalidated. Historical regression fixtures remain
-unchanged; the active reference is `native-regression-rules-v2.json.gz`.
-See [the fidelity audit](artifacts/fidelity-audit-2026-11-14/AUDITORIA.md) for evidence and the
-per-item implementation checklist.
-
-The complete earlier implementation is preserved by tag `archive/pre-refactor-20261101`
-(commit `c56a181ed18d3224d562e5df8558a8ffea7ddee6`). See `archive/manifest.json` for retired hybrid,
-PQN, joint-actor, one-option and experiment entrypoints. Use a separate checkout of that tag to
-reproduce those runs.
+If the game cannot read a save, choose **Archive and recover save** in the menu
+to keep a copy and start a new game.
 
 Native simulation checkpoints are owner-bound, invalidated by reset and explicitly released
 with `release`; at most 64 outstanding checkpoints per world are retained.
@@ -213,12 +156,6 @@ python -B -m unittest discover -s scripts -p 'test_*.py'
 uv run --no-sync python scripts/agent_smoke.py
 ```
 
-CI builds the native extension and runs these bounded checks. Mypy currently covers shared
-contracts, model/training configuration and prepared-feature storage. The native extension is
-tested through pytest, including frozen simulator regression fixtures and buffer lifetimes.
-The smoke script exercises real-engine collection, a PPO update, resume and evaluation; it is
-not a learning-quality benchmark.
-
 For graphical checks on Linux with Xvfb and Mesa/Vulkan installed:
 
 ```sh
@@ -227,6 +164,8 @@ python scripts/graphics_smoke.py --no-build photo_smoke
 python scripts/test_campaign.py --profile short
 ```
 
-The campaign runs every scenario through the same runner binary, writes isolated artifacts and
-preserves failure logs. Long training, statistical performance comparisons and the full nightly
-graphical campaign are separate from the fast CI lane.
+Pass `--profile nightly` for the full graphical suite. To keep screenshots and logs,
+pass `--artifacts DIRECTORY`.
+
+On Linux with PulseAudio or PipeWire's PulseAudio server and the ALSA PulseAudio plugin,
+`python scripts/audio_capture_smoke.py` checks playback, mute and pause using a private sink.

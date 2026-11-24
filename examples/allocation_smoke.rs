@@ -229,13 +229,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                         color.red > 0.8 && color.green < 0.4 && color.blue < 0.4,
                         "Rail disappeared during the stock drag"
                     );
-                    event
-                        .image
-                        .clone()
-                        .try_into_dynamic()
-                        .unwrap()
-                        .save(artifacts::path("/tmp/mini-metro-line-limit.png"))
-                        .unwrap();
+                    artifacts::save(&event.image, "mini-metro-line-limit.png");
                     scenario.captured = true;
                 },
             );
@@ -282,9 +276,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     .is_some()
             );
             await_condition!(flow, world.resource::<Scenario>().captured);
-            println!(
-                "Verified four-slot HUD, fifth locomotive rejection, full-line stock and vehicle drag previews, same-line repositioning and conserved inventory"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

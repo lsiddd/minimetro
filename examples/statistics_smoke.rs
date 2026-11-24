@@ -58,20 +58,15 @@ fn capture(world: &mut World, night: bool) {
     );
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(
-                    match (crate::case_args().any(|arg| arg == "--small"), night) {
-                        (true, true) => "/tmp/mini-metro-statistics-small-night.png",
-                        (true, false) => "/tmp/mini-metro-statistics-small-day.png",
-                        (false, true) => "/tmp/mini-metro-statistics-night.png",
-                        (false, false) => "/tmp/mini-metro-statistics-day.png",
-                    },
-                ))
-                .unwrap();
+            artifacts::save(
+                &event.image,
+                match (crate::case_args().any(|arg| arg == "--small"), night) {
+                    (true, true) => "mini-metro-statistics-small-night.png",
+                    (true, false) => "mini-metro-statistics-small-day.png",
+                    (false, true) => "mini-metro-statistics-night.png",
+                    (false, false) => "mini-metro-statistics-day.png",
+                },
+            );
             scenario.captures += 1;
         },
     );
@@ -275,7 +270,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     .iter(world)
                     .any(|text| text.0 == "DADOS DA REDE")
             );
-            capture_comparison(world, "/tmp/mini-metro-statistics-during-play.png");
+            capture_comparison(world, "mini-metro-statistics-during-play.png");
         }
         "click comparison close" => {
             let position = world
@@ -334,7 +329,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "enable night" => world.resource_mut::<Appearance>().night = true,
         "capture night comparison" => {
-            capture_comparison(world, "/tmp/mini-metro-statistics-comparison-night.png")
+            capture_comparison(world, "mini-metro-statistics-comparison-night.png")
         }
         "close night comparison" => {
             world.write_message(SessionAction::CloseStatistics);
@@ -363,9 +358,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_equal!(flow, history.days.len(), 1);
             await_equal!(flow, history.days[0].delivered, 0);
             await_equal!(flow, history.peak_station_queue, 0);
-            println!(
-                "Verified five daily samples, daily delivery deltas, peak queue, result graphs in both themes and clean restart"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,
@@ -411,13 +403,7 @@ fn capture_comparison(world: &mut World, path: &'static str) {
     );
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(path))
-                .unwrap();
+            artifacts::save(&event.image, path);
             scenario.captures += 1;
         },
     );

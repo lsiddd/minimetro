@@ -26,9 +26,6 @@ impl Snapshot {
                 .cloned(),
         }
     }
-    pub(crate) fn migrate_legacy_rules(&mut self) -> Result<bool, String> {
-        self.simulation.migrate_legacy_rules()
-    }
     pub(crate) fn validate(&self) -> Result<(), String> {
         self.simulation.validate()
     }

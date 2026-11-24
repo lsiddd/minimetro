@@ -25,7 +25,6 @@ fn scenery(p: &mut ChildSpawnerCommands, assets: &UiAssets) {
         MeshMaterial2d(assets.menu_background.clone()),
         Transform::from_xyz(0., 0., 40.).with_scale(Vec3::new(10000., 10000., 1.)),
     ));
-    // An original vector composition of the menu's peripheral transit lines.
     for (a, b, line) in [
         (Vec2::new(-900., -260.), Vec2::new(-250., 420.), 3),
         (Vec2::new(-900., -202.), Vec2::new(-481., -202.), 2),

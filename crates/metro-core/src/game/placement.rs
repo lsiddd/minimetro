@@ -39,8 +39,7 @@ pub(crate) fn find_london_position(
             .map(|(_, weight)| *weight)
             .sum::<f32>()
     };
-    // The central/suburban bounds are declared native values. Their interpolation
-    // remains local calibration pending a full native FilterPositions trace.
+    // The 69-day interpolation approximates the shift from central to suburban spacing.
     let spread = ((elapsed / DAY_SECONDS - 1.) / 69.).clamp(0., 1.) as f32;
     let spacing = 90. - 40. * spread;
     let valid = |point: Vec2| {

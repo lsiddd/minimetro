@@ -34,9 +34,8 @@ pub struct Config {
     pub artifacts: PathBuf,
 }
 
-#[derive(Debug, Default, serde::Serialize)]
+#[derive(Debug, Default)]
 pub struct Report {
-    pub seed: u64,
     pub updates: u64,
     pub simulated_seconds: f64,
     pub delivered: u64,
@@ -614,18 +613,10 @@ pub fn run(config: Config) -> Report {
     let log = BufWriter::new(File::create(config.artifacts.join("actions.log")).unwrap());
     let mut campaign = Campaign {
         app: fixture(config.seed),
-        report: Report {
-            seed: config.seed,
-            ..Default::default()
-        },
+        report: Report::default(),
         config,
         log,
     };
-    let command = format!(
-        "cargo run --locked --example simulation_campaign -- --seed {} --steps {}\n",
-        campaign.config.seed, campaign.config.steps
-    );
-    fs::write(campaign.config.artifacts.join("reproduce.sh"), command).unwrap();
     let started = Instant::now();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| campaign.drive()));
     campaign.report.wall_seconds = started.elapsed().as_secs_f64();
@@ -646,10 +637,5 @@ pub fn run(config: Config) -> Report {
         fs::write(campaign.config.artifacts.join("failure.txt"), diagnostic).unwrap();
         std::panic::resume_unwind(error);
     }
-    fs::write(
-        campaign.config.artifacts.join("report.ron"),
-        ron::ser::to_string_pretty(&campaign.report, Default::default()).unwrap(),
-    )
-    .unwrap();
     campaign.report
 }

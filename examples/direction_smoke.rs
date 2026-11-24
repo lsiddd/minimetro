@@ -97,13 +97,7 @@ fn capture(world: &mut World, visible: bool, output: &'static str) {
                     "Wrong direction marker pixel: {actual:?}, expected {expected:?}"
                 );
             }
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(output))
-                .unwrap();
+            artifacts::save(&event.image, output);
             scenario.captures += 1;
         },
     );
@@ -186,7 +180,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 })
                 .collect();
             world.resource_mut::<Scenario>().clock = world.resource::<GameClock>().elapsed;
-            capture(world, true, "/tmp/mini-metro-directions-paused.png");
+            capture(world, true, "mini-metro-directions-paused.png");
         }
         "apply Resume" => {
             let scenario = world.resource::<Scenario>();
@@ -213,7 +207,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 flow,
                 world.resource::<GameClock>().elapsed > world.resource::<Scenario>().clock
             );
-            capture(world, false, "/tmp/mini-metro-directions-running.png")
+            capture(world, false, "mini-metro-directions-running.png")
         }
         "apply Pause" => {
             world.write_message(SessionAction::Pause);
@@ -224,13 +218,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 *world.resource::<State<GameState>>().get(),
                 GameState::Paused
             );
-            capture(world, true, "/tmp/mini-metro-directions-repaused.png")
+            capture(world, true, "mini-metro-directions-repaused.png")
         }
         "verify state" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 3);
-            println!(
-                "Verified paused direction pixels on a curve and a reverse leg, frozen train poses/clock, hide on resume and reveal on pause"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

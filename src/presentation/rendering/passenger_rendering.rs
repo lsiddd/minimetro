@@ -20,11 +20,6 @@ pub(super) struct Reveal {
     elapsed: f32,
     size: f32,
 }
-#[derive(Component)]
-pub(super) struct PassengerCount {
-    slot: usize,
-    count: usize,
-}
 type Glyphs<'w, 's> = Query<
     'w,
     's,
@@ -34,25 +29,12 @@ type Glyphs<'w, 's> = Query<
         &'static mut Transform,
         &'static mut MeshMaterial2d<ColorMaterial>,
     ),
-    Without<PassengerCount>,
->;
-type Counts<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static mut PassengerCount,
-        &'static mut Text2d,
-        &'static mut Transform,
-    ),
-    Without<PassengerVisual>,
 >;
 #[derive(Clone)]
 struct Slot {
     index: usize,
     destination: Shape,
     position: Vec3,
-    count: Option<usize>,
     material: Option<Handle<ColorMaterial>>,
 }
 struct Style<'a> {
@@ -63,7 +45,6 @@ struct Style<'a> {
 fn sync(
     commands: &mut Commands,
     glyphs: &mut Glyphs,
-    labels: &mut Counts,
     children: &Query<&Children>,
     host: Entity,
     slots: &[Slot],
@@ -73,20 +54,9 @@ fn sync(
     // scanning every glyph in the city and searching the queue for each one.
     let mut retained = vec![None; slots.len()];
     let mut occupied = vec![false; slots.len()];
-    let mut retained_labels = vec![None; slots.len()];
     if let Ok(children) = children.get(host) {
         for child in children.iter() {
             let Ok((entity, glyph, _, _)) = glyphs.get(child) else {
-                if let Ok((entity, label, _, _)) = labels.get(child) {
-                    if slots
-                        .get(label.slot)
-                        .is_some_and(|slot| slot.count.is_some())
-                    {
-                        retained_labels[label.slot] = Some(entity);
-                    } else {
-                        commands.entity(entity).despawn();
-                    }
-                }
                 continue;
             };
             if let Some(occupied) = occupied.get_mut(glyph.slot) {
@@ -103,35 +73,6 @@ fn sync(
         }
     }
     for slot in slots {
-        if let Some(count) = slot.count {
-            let position = slot.position + Vec3::new(12., 0., 0.01);
-            if let Some(entity) = retained_labels[slot.index] {
-                let (_, mut label, mut text, mut transform) = labels.get_mut(entity).unwrap();
-                if label.count != count {
-                    label.count = count;
-                    text.0 = count.to_string();
-                }
-                if transform.translation != position {
-                    transform.translation = position;
-                }
-            } else {
-                commands.entity(host).with_children(|parent| {
-                    parent.spawn((
-                        PassengerCount {
-                            slot: slot.index,
-                            count,
-                        },
-                        Text2d::new(count.to_string()),
-                        TextFont::from_font_size(12.)
-                            .with_font(style.assets.queue_count_font.clone()),
-                        TextColor(crate::presentation::appearance::ThemeRole::Ink.day()),
-                        crate::presentation::appearance::ThemeRole::Ink,
-                        bevy::sprite::Anchor::CENTER_LEFT,
-                        Transform::from_translation(position),
-                    ));
-                });
-            }
-        }
         if let Some(entity) = retained[slot.index] {
             let (_, _, mut transform, mut material) = glyphs.get_mut(entity).unwrap();
             let expected = slot.material.as_ref().unwrap_or(style.material);
@@ -187,12 +128,11 @@ pub(super) fn draw_passengers(
         Ref<Onboard>,
         Option<&crate::game::simulation::Train>,
     )>,
-    visuals: (Glyphs, Counts),
+    mut previous: Glyphs,
     units: Query<(Entity, Ref<TrainUnit>)>,
     children: Query<&Children>,
 ) {
     let (assets, mut theme, mut materials, layout, maps) = palette;
-    let (mut previous, mut labels) = visuals;
     let base_capacity = maps
         .as_ref()
         .map_or(6, |maps| maps.active.rules().station_capacity);
@@ -221,7 +161,6 @@ pub(super) fn draw_passengers(
                     mobile,
                 )
                 .extend(0.3),
-                count: None,
                 material: Some(theme.add(
                     &mut materials,
                     crate::presentation::appearance::ThemeRole::Ink,
@@ -232,7 +171,6 @@ pub(super) fn draw_passengers(
         sync(
             &mut commands,
             &mut previous,
-            &mut labels,
             &children,
             host,
             &slots,
@@ -259,7 +197,6 @@ pub(super) fn draw_passengers(
                 .map(|(index, passenger)| Slot {
                     index,
                     destination: passenger.destination,
-                    count: None,
                     material: None,
                     position: Vec3::new(
                         -7. + (index % 3) as f32 * 7.,
@@ -271,7 +208,6 @@ pub(super) fn draw_passengers(
             sync(
                 &mut commands,
                 &mut previous,
-                &mut labels,
                 &children,
                 unit_entity,
                 &slots,
@@ -422,13 +358,6 @@ mod tests {
             .mobile = true;
         app.update();
         assert_eq!(glyphs(app.world_mut(), station).len(), 9);
-        assert_eq!(
-            app.world_mut()
-                .query::<&PassengerCount>()
-                .iter(app.world())
-                .count(),
-            0
-        );
     }
     #[test]
     fn large_queue_reconciliation_preserves_slots_and_unrelated_children() {
@@ -463,15 +392,7 @@ mod tests {
         app.update();
         let before = glyphs(app.world_mut(), station);
         assert_eq!(before.len(), QUEUE_GLYPH_LIMIT);
-        assert_eq!(
-            app.world_mut()
-                .query::<&PassengerCount>()
-                .iter(app.world())
-                .count(),
-            0
-        );
         let other_before = glyphs(app.world_mut(), other);
-        let started = std::time::Instant::now();
         for destination in [Shape::Star, Shape::Triangle, Shape::Circle, Shape::Square] {
             app.world_mut()
                 .get_mut::<StationQueue>(station)
@@ -480,7 +401,6 @@ mod tests {
                 .destination = destination;
             app.update();
         }
-        eprintln!("4096 glyphs, four reconciliations: {:?}", started.elapsed());
         let after = glyphs(app.world_mut(), station);
         assert_eq!(after.len(), before.len());
         assert_eq!(&after[1..], &before[1..]);
@@ -529,13 +449,6 @@ mod tests {
         app.update();
         assert_eq!(glyphs(app.world_mut(), station).len(), QUEUE_GLYPH_LIMIT);
         assert_eq!(
-            app.world_mut()
-                .query::<&PassengerCount>()
-                .iter(app.world())
-                .count(),
-            0
-        );
-        assert_eq!(
             app.world_mut().query::<&Text2d>().iter(app.world()).count(),
             0
         );
@@ -546,13 +459,6 @@ mod tests {
             .truncate(QUEUE_GLYPH_LIMIT);
         app.update();
         assert_eq!(glyphs(app.world_mut(), station).len(), QUEUE_GLYPH_LIMIT);
-        assert_eq!(
-            app.world_mut()
-                .query::<&PassengerCount>()
-                .iter(app.world())
-                .count(),
-            0
-        );
     }
     #[test]
     fn impatient_queue_symbols_freeze_in_pause_and_photo_and_settle_after_relief() {

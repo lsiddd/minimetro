@@ -1,5 +1,3 @@
-from minimetro_agent.runtime import collection
-"""Score@H selection never treats a technical limit as an observed defeat."""
 from types import SimpleNamespace
 import json
 import threading
@@ -7,8 +5,8 @@ import threading
 import pytest
 import torch
 
+from minimetro_agent.runtime import collection
 from minimetro_agent.runtime import evaluation as evaluation
-from minimetro_agent.artifacts import store as runs
 from minimetro_agent.runtime import training as training
 from minimetro_agent.runtime import validation as validation_module
 from minimetro_agent.runtime.training import TrainConfig
@@ -37,7 +35,6 @@ def test_survivors_are_eligible_for_score_at_horizon_selection(monkeypatch):
     assert report["score_horizon_ticks"] == 600
     assert report["evaluation_complete"]
     assert report["evaluated_episodes"] == report["censored_episodes"] == 2
-    # Preserve the legacy terminal-count field; never invent terminal returns.
     assert report["completed_episodes"] == report["terminal_episodes"] == 0
     assert not report["validated"] and report["samples"] == 0
     assert report["rmse"] is None and report["mean_return"] is None
@@ -79,7 +76,6 @@ def test_stopped_validation_cannot_select_from_partial_seed_list(monkeypatch):
 def test_best_checkpoint_can_promote_survivor_and_survive_later_regression(tmp_path, monkeypatch):
     validation_rows = iter(([result(10, True)], [result(100, False)], [result(50, False)]))
     monkeypatch.setattr(validation_module, "_calibration_episodes", lambda *args: iter(next(validation_rows)))
-    monkeypatch.setattr(runs, "source_identity", lambda: {"source_sha256": "horizon-fixture"})
     engine = SimpleNamespace(close=lambda: None)
 
     def collect(policies, *, seeds, episodes, **kwargs):
@@ -133,18 +129,23 @@ def test_score_at_horizon_requires_explicit_horizon():
         evaluation.paired_comparison(*paired_rows(), objective="score_at_horizon")
 
 
-@pytest.mark.parametrize("second_horizon", [600, 1200])
-def test_compare_runs_checks_horizon_compatibility(tmp_path, second_horizon):
+@pytest.mark.parametrize(("second_horizon", "same_rules", "issues"), [
+    (600, True, []),
+    (1200, True, ["different_max_ticks"]),
+    (600, False, ["different_rules_version"]),
+])
+def test_compare_runs_checks_horizon_and_rules(tmp_path, second_horizon, same_rules, issues):
     first, _ = paired_rows()
     _, second = paired_rows(second_horizon)
     directories = [tmp_path / "first", tmp_path / "second"]
-    for directory, horizon, rows in zip(directories, (600, second_horizon), (first, second)):
+    rules = evaluation.RULES_VERSION
+    for directory, horizon, rules_version, rows in zip(
+        directories, (600, second_horizon), (rules, rules if same_rules else rules + 1), (first, second)
+    ):
         directory.mkdir()
-        manifest = {"config": {"max_ticks": horizon},
-                    "environment": {"source_sha256": "horizon-fixture"}}
+        manifest = {"config": {"max_ticks": horizon, "rules_version": rules_version}}
         (directory / "manifest.json").write_text(json.dumps(manifest))
         (directory / "metrics.jsonl").write_text("\n".join(json.dumps(row) for row in rows))
     report = evaluation.compare_runs(*directories, objective="score_at_horizon")
-    assert report["conclusion"] == ("improved" if second_horizon == 600 else "inconclusive")
-    if second_horizon != 600:
-        assert "different_max_ticks" in report["compatibility_issues"]
+    assert report["conclusion"] == ("inconclusive" if issues else "improved")
+    assert report["compatibility_issues"] == issues

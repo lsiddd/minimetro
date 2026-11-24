@@ -1,4 +1,4 @@
-//! Shared map geometry, used by rendering and future train movement.
+//! Shared map geometry, used by rendering and train movement.
 use bevy::prelude::*;
 
 /// A schematic route made of horizontal, vertical and 45-degree segments.

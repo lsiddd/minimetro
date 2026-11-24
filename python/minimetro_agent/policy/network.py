@@ -135,7 +135,7 @@ class PlanPolicyValue(nn.Module):
     @staticmethod
     def _graph_features(raw):
         observation = public_observation(raw, copy=False)
-        rows, identities, edges = encode_objects(observation, architecture_version=4)
+        rows, identities, edges = encode_objects(observation)
         reachable = reachable_shapes(observation)
         stations = {row["id"]: row for row in observation.get("stations", [])}
         for identity, index in identities.items():
@@ -242,7 +242,7 @@ class PlanPolicyValue(nn.Module):
         for index, context in enumerate(contexts or [None] * count):
             if isinstance(context, dict):
                 if context.get("schema_version") != 2:
-                    raise ValueError("architecture v5 requires public history schema 2")
+                    raise ValueError("the recurrent policy requires public history schema 2")
                 transitions.append(context["transition"])
                 before, candidate = (
                     context.get("previous_observation"),
@@ -443,7 +443,6 @@ class PlanPolicyValue(nn.Module):
                     feature_cache[path] = action_features(
                         current,
                         action,
-                        architecture_version=3,
                         stations=root_stations,
                         context=contexts[prefix],
                         aggregates=aggregates[prefix],
@@ -644,9 +643,7 @@ class PlanPolicyValue(nn.Module):
             self.config.architecture_version != 7
             or self.config.actor_distribution != "hierarchical"
         ):
-            raise ValueError(
-                "selected-group probabilities require hierarchical architecture v4 or v5"
-            )
+            raise ValueError("selected-group probabilities require hierarchical PPO architecture 7")
         count = len(observations)
         selected = (
             selected_indices.tolist()

@@ -76,8 +76,7 @@ fn probe_frame(
     );
 }
 
-/// Do not mutate a scene while its screenshot is in flight or UI is fading in.
-#[allow(dead_code)] // Media observers use `initialized` while captures are in flight.
+/// Wait for pending screenshots and UI transitions before changing the scene.
 pub fn ready(
     probe: Res<RenderReady>,
     flow: Res<Flow>,
@@ -91,19 +90,16 @@ pub fn ready(
 }
 
 /// Media scenarios must keep observing while their asynchronous capture is active.
-#[allow(dead_code)] // Only photo/GIF scenarios need to observe in-flight captures.
 pub fn initialized(probe: Res<RenderReady>) -> bool {
     probe.usable
 }
 
-#[allow(dead_code)] // Drivers with a Scene parameter set the same flag directly.
 pub fn focus(world: &mut World) {
     if let Some(mut window) = world.query::<&mut Window>().iter_mut(world).next() {
         window.bypass_change_detection().focused = true;
     }
 }
 
-#[allow(dead_code)] // Pixel probes of station outlines require their completed appearance.
 pub fn stations_revealed(world: &mut World) -> bool {
     use mini_metro::game::stations::Station;
     let count = world.query::<&Station>().iter(world).count();
@@ -111,7 +107,6 @@ pub fn stations_revealed(world: &mut World) -> bool {
     transforms.iter(world).count() == count && transforms.iter(world).all(|t| t.scale.x >= 0.999)
 }
 
-#[allow(dead_code)] // Queue glyphs grow independently of the passenger model.
 pub fn queue_revealed(world: &mut World, station: Entity) -> bool {
     world
         .query::<(&ChildOf, &Transform)>()
@@ -139,15 +134,7 @@ pub struct Flow {
 impl Flow {
     pub fn step(&mut self, stages: &[&'static str]) -> &'static str {
         let name = stages.get(self.index).copied().unwrap_or("finished");
-        let entered = self.entered.get_or_insert_with(|| {
-            println!("Waiting for stage: {name}");
-            std::fs::write(
-                super::artifacts::path("scenario-stage.txt"),
-                format!("stage={name}\n"),
-            )
-            .expect("Write scenario progress");
-            Instant::now()
-        });
+        let entered = self.entered.get_or_insert_with(Instant::now);
         self.polls += 1;
         assert!(
             entered.elapsed() < Duration::from_secs(120) && self.polls <= 15_000,
@@ -158,7 +145,6 @@ impl Flow {
         name
     }
 
-    #[allow(dead_code)] // Some examples only request a capture and verify its callback.
     pub fn wait(&mut self, satisfied: bool, description: &'static str) -> bool {
         if !satisfied && self.waiting != Some(description) {
             println!("  awaiting {description}");
@@ -167,7 +153,6 @@ impl Flow {
         satisfied
     }
 
-    #[allow(dead_code)] // Only scenarios that measure a duration need this method.
     pub fn observe_for(&mut self, delta: Duration, duration: Duration) -> bool {
         self.observed += delta;
         self.observed >= duration
@@ -185,7 +170,7 @@ impl Flow {
 
 // Assertions about eventual outcomes become bounded waits. Invariants and pixel
 // assertions stay ordinary asserts, outside these stage-only macros.
-#[allow(unused_macros)]
+
 macro_rules! await_condition {
     ($flow:expr, $condition:expr $(, $($message:tt)*)?) => {{
         let satisfied = $condition;
@@ -195,7 +180,6 @@ macro_rules! await_condition {
     }};
 }
 
-#[allow(unused_macros)]
 macro_rules! await_equal {
     ($flow:expr, $actual:expr, $expected:expr $(, $($message:tt)*)?) => {{
         let satisfied = $actual == $expected;
@@ -208,7 +192,6 @@ macro_rules! await_equal {
     }};
 }
 
-#[allow(unused_macros)]
 macro_rules! await_click {
     ($flow:expr, $world:expr, $action:expr $(,)?) => {{
         let action = $action;
@@ -225,7 +208,6 @@ macro_rules! await_click {
     }};
 }
 
-#[allow(unused_macros)]
 macro_rules! await_scene_click {
     ($flow:expr, $scene:expr, $action:expr $(,)?) => {{
         let action = $action;

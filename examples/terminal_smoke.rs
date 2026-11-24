@@ -142,13 +142,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                         color.red > 0.7 && color.green < 0.4 && color.blue < 0.4,
                         "Dragged terminal bar missing: {color:?}"
                     );
-                    event
-                        .image
-                        .clone()
-                        .try_into_dynamic()
-                        .unwrap()
-                        .save(artifacts::path("/tmp/mini-metro-terminal-preview.png"))
-                        .unwrap();
+                    artifacts::save(&event.image, "mini-metro-terminal-preview.png");
                     scenario.captures += 1;
                 },
             );
@@ -207,22 +201,13 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                             "Terminal bar missing: {color:?}"
                         );
                     }
-                    event
-                        .image
-                        .clone()
-                        .try_into_dynamic()
-                        .unwrap()
-                        .save(artifacts::path("/tmp/mini-metro-terminals.png"))
-                        .unwrap();
+                    artifacts::save(&event.image, "mini-metro-terminals.png");
                     scenario.captures += 1;
                 },
             );
         }
         "verify terminal captures" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            println!(
-                "Verified both terminal drags, automatic line selection, prepend/append and visible transverse bars"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

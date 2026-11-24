@@ -1,50 +1,44 @@
-//! Opens a real window, verifies a GPU-rendered frame, then exits.
+//! Check that the home menu exposes Play and renders its transit lines.
 use crate::artifacts;
-use crate::scenario;
 use bevy::{
     app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
+use mini_metro::{application::session::SessionAction, presentation::interaction::UiButton};
 
 pub fn scenario_main() {
     mini_metro::build_app()
-        .add_plugins(scenario::SupportPlugin)
-        .add_systems(Update, capture_once.run_if(scenario::ready))
+        .add_systems(Update, check_menu)
         .run();
 }
 
-fn capture_once(mut commands: Commands, mut flow: ResMut<scenario::Flow>) {
-    if flow.step(&["request usable rendered frame", "await pixel verification"])
-        == "request usable rendered frame"
+fn check_menu(buttons: Query<&UiButton>, captures: Query<&Screenshot>, mut commands: Commands) {
+    if !captures.is_empty()
+        || !buttons
+            .iter()
+            .any(|button| button.action == SessionAction::ShowCities)
     {
-        commands
-            .spawn(Screenshot::primary_window())
-            .observe(bevy::render::view::screenshot::save_to_disk(
-                artifacts::path("smoke.png"),
-            ))
-            .observe(verify_frame);
-        flow.advance();
+        return;
     }
-}
-
-fn verify_frame(capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>) {
-    let image = &capture.image;
-    assert!(image.width() > 0 && image.height() > 0);
-    let pixel = image.get_color_at(0, 0).expect("Readable screenshot");
-    let actual = pixel.to_srgba();
-    let expected = mini_metro::presentation::config::BACKGROUND.to_srgba();
-    for (a, b) in [
-        (actual.red, expected.red),
-        (actual.green, expected.green),
-        (actual.blue, expected.blue),
-    ] {
-        assert!((a - b).abs() < 0.01, "Unexpected background color");
-    }
-    println!(
-        "Verified rendered window: {} × {}, background correct",
-        image.width(),
-        image.height()
+    commands.spawn(Screenshot::primary_window()).observe(
+        |event: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
+            let image = &event.image;
+            let has_colored_line = (0..20).any(|y| {
+                (0..32).any(|x| {
+                    let pixel = image
+                        .get_color_at(x * (image.width() - 1) / 31, y * (image.height() - 1) / 19)
+                        .expect("Readable menu frame")
+                        .to_srgba();
+                    pixel.red.max(pixel.green).max(pixel.blue)
+                        - pixel.red.min(pixel.green).min(pixel.blue)
+                        > 0.2
+                })
+            });
+            if has_colored_line {
+                artifacts::save(image, "smoke.png");
+                exit.write(AppExit::Success);
+            }
+        },
     );
-    exit.write(AppExit::Success);
 }

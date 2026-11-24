@@ -38,7 +38,7 @@ impl Default for River {
     }
 }
 impl River {
-    /// A legacy height sample; ribbons may have multiple Y values for an X.
+    /// Sample the centerline at X. A ribbon can cross the same X more than once.
     /// Use `contains`, `banks` or `section` for complete ribbon geometry.
     pub fn center_y(&self, x: f32) -> f32 {
         if !self.ribbon.is_empty() {
@@ -62,7 +62,7 @@ impl River {
         let b = self.centers[i];
         a.y + (b.y - a.y) * ((x - a.x) / (b.x - a.x)).clamp(0.0, 1.0)
     }
-    /// Legacy scalar-profile width; ribbons define their full width in `section`.
+    /// Interpolated half-width for rivers defined by a centerline.
     pub fn width_at(&self, x: f32) -> f32 {
         if self.widths.len() != self.centers.len() {
             return self.half_width;

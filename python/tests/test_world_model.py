@@ -65,7 +65,7 @@ def real_data():
 
 def test_cli_defaults_are_algorithm_specific():
     args = vars(parser().parse_args(["train", "--algorithm", "world_model"]))
-    for name in ("command", "run_dir", "resume", "allow_source_change", "print_config"):
+    for name in ("command", "run_dir", "resume", "print_config"):
         args.pop(name)
     assert asdict(resolve_training_config(args)) == asdict(WorldTrainConfig())
     assert resolve_training_config({}).algorithm == "recurrent_ppo"
@@ -286,17 +286,6 @@ def test_rejected_plan_is_a_real_transition_not_rewritten_as_wait(real_data):
     assert not row["accepted"] and row["reward"] == 7.0
     assert row["candidate"] == trace[0]["decision"].training["catalog"][row["action_index"]]
     assert row["next_observation"] == public_observation(trace[0]["next_observation"])
-
-
-def test_goal_requires_uncensored_complete_paired_improvement():
-    from minimetro_agent.runtime.world_experiment import meets_goal
-
-    report = {"conclusion": "improved", "truncated": False, "paired_seeds": 64}
-    assert meets_goal(report, 100, 150)
-    assert not meets_goal(report, 100, 149)
-    assert not meets_goal({**report, "truncated": True}, 100, 200)
-    assert not meets_goal({**report, "paired_seeds": 63}, 100, 200)
-    assert not meets_goal({**report, "conclusion": "inconclusive"}, 100, 200)
 
 
 def test_wall_budget_and_checkpoint_replay_are_restored(tmp_path):

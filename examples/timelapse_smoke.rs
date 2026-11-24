@@ -1,13 +1,6 @@
 //! Actual offscreen GPU frames, native GIF export, decoding and clean restart.
-use crate::artifacts;
 use crate::scenario;
-use bevy::{
-    asset::RenderAssetUsages,
-    input::InputSystems,
-    prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    time::TimeUpdateStrategy,
-};
+use bevy::{input::InputSystems, prelude::*, time::TimeUpdateStrategy};
 use mini_metro::{
     application::{
         media::{HEIGHT, WIDTH},
@@ -97,26 +90,6 @@ fn verify(path: &std::path::Path) {
         frames[0][rail] > 200 && frames[0][rail + 1] < 100 && frames[0][rail + 2] < 100,
         "The first map lost its committed red track"
     );
-    for (pixels, path) in [
-        (&frames[0], "/tmp/mini-metro-timelapse-first.png"),
-        (frames.last().unwrap(), "/tmp/mini-metro-timelapse-last.png"),
-    ] {
-        Image::new(
-            Extent3d {
-                width: WIDTH.into(),
-                height: HEIGHT.into(),
-                ..default()
-            },
-            TextureDimension::D2,
-            pixels.clone(),
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
-        )
-        .try_into_dynamic()
-        .unwrap()
-        .save(artifacts::path(path))
-        .unwrap();
-    }
     println!(
         "GIF_EXPORT {} ({} map-only frames)",
         path.display(),
@@ -295,7 +268,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 assert!(world.resource::<Timelapse>().last_path.is_none());
                 assert!(world.resource::<Timelapse>().frame_count() >= 3);
                 assert!(!world.resource::<Timelapse>().is_exporting());
-                println!("Verified failed GIF export preserves play/pause and recorded history");
                 world.write_message(bevy::app::AppExit::Success);
                 return;
             }
@@ -325,9 +297,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 "Restart was not observed before the first new recording"
             );
             assert_eq!(world.resource::<Timelapse>().frame_count(), 0);
-            println!(
-                "Verified GPU recording, network changes, GIF decoding, day/night, hidden HUD, button/F11 export and clean restart"
-            );
             world.write_message(bevy::app::AppExit::Success);
         }
         _ => return,

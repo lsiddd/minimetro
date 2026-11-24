@@ -220,7 +220,7 @@ mod tests {
                 ..default()
             };
             let mut next = NextState::default();
-            let path = PathBuf::from("/tmp/example-metro.png");
+            let path = PathBuf::from("example-metro.png");
             complete(&mut photo, &mut next, Ok(path.clone()));
             assert_eq!(photo.last_path, Some(path));
             assert!(matches!(&next, NextState::Pending(value) if *value == origin));

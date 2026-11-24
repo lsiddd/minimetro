@@ -9,7 +9,8 @@ import torch
 from minimetro_agent.contracts import public_observation
 from minimetro_agent.policy.loading import ModelConfig, build_model
 from minimetro_agent.engine.native import NativeBatch, native_module
-from minimetro_agent.features.plans import plan_catalog, reference_plan_catalog
+from reference_catalog import reference_plan_catalog
+from minimetro_agent.features.plans import plan_catalog
 
 
 def observation(count, seed):
@@ -100,11 +101,11 @@ def test_typed_object_bridge_keeps_active_slots_and_public_projection():
     assert isolated != shared
 
 
-def test_old_rules_public_scenario_is_rejected_without_replacing_the_live_session():
+def test_mismatched_rules_are_rejected_without_replacing_the_live_session():
     with NativeBatch([42]) as engine:
         original = engine.observe()
-        legacy = deepcopy(original[0])
-        legacy["rules_version"] = 1
+        incompatible = deepcopy(original[0])
+        incompatible["rules_version"] = 1
         with pytest.raises(RuntimeError, match="rules mismatch"):
-            engine.replace_scenarios(legacy, [71])
+            engine.replace_scenarios(incompatible, [71])
         assert engine.observe() == original

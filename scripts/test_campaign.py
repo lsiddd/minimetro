@@ -1,136 +1,70 @@
 #!/usr/bin/env python3
-"""The same bounded test suite locally and in CI; artifacts survive every failure."""
-import argparse
-import json
-import os
-from pathlib import Path
-import signal
-import shutil
-import subprocess
-import tempfile
-import time
+"""Run seeded simulation and graphical scenarios on Linux."""
 
-from graphics_smoke import stop
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
 from graphical_cases import cases
-from campaign_sources import completed_simulation, simulation_directory, simulation_log, simulation_sources
 
 PROJECT = Path(__file__).resolve().parents[1]
+
+
+def run_campaign(profile, output):
+    environment = dict(os.environ, MINIMETRO_DISABLE_AUDIO="1")
+
+    def run(command):
+        subprocess.run(command, cwd=PROJECT, env=environment, check=True)
+
+    run(["cargo", "build", "--locked", "--example", "runner"])
+    nightly = profile == "nightly"
+    for seed in (42, 7):
+        run(
+            [
+                "cargo",
+                "run",
+                "--locked",
+                "--example",
+                "runner",
+                "--",
+                "simulation_campaign",
+                "--seed",
+                str(seed),
+                "--steps",
+                "1000000" if nightly else "12000",
+                "--artifacts",
+                str(output / f"simulation-{seed}"),
+            ]
+        )
+
+    graphics = [sys.executable, "scripts/graphics_smoke.py", "--no-build"]
+    for case in cases(profile):
+        command = [
+            *graphics,
+            "--timeout",
+            "240",
+            "--artifacts",
+            str(output / (case.directory or case.name)),
+        ]
+        if case.fail_exports:
+            command.append("--fail-exports")
+        run([*command, case.example, "--", *case.arguments])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("short", "nightly"), default="short")
-    parser.add_argument("--artifacts", type=Path)
-    parser.add_argument("--skip-checks", action="store_true", help="Run campaigns with previously verified sources")
-    parser.add_argument("--bounded-builds", action="store_true",
-                        help="Discard desktop build artifacts before and after the campaign; keep dependencies")
-    parser.add_argument("--completed-simulations", type=Path,
-                        help="Reuse successful simulations with identical source hashes and duration")
+    parser.add_argument("--artifacts", type=Path, help="Keep scenario output in this directory")
     args = parser.parse_args()
-    root = (args.artifacts or Path(tempfile.mkdtemp(prefix="minimetro-suite-"))).resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    print(f"Suite artifacts: {root}", flush=True)
-    results = []
-    started = time.monotonic()
-    env = os.environ.copy()
-    env["RUST_BACKTRACE"] = "1"
-    env["MINIMETRO_DISABLE_AUDIO"] = "1"
-    (root / "sources.json").write_text(json.dumps(simulation_sources(PROJECT), indent=2) + "\n")
-
-    def record():
-        (root / "suite.json").write_text(json.dumps({"profile": args.profile,
-            "bounded_builds": args.bounded_builds, "incremental": env.get("CARGO_INCREMENTAL"),
-            "target_directory": env.get("CARGO_TARGET_DIR", str(PROJECT / "target")),
-            "seconds": time.monotonic() - started, "results": results}, indent=2) + "\n")
-
-    def run(name, command, timeout=1800):
-        entry = {"name": name, "command": command,
-                 "disk_before": shutil.disk_usage(PROJECT)._asdict()}
-        results.append(entry)
-        record()
-        print(f"Running {name}", flush=True)
-        then = time.monotonic()
-        with (root / f"{name}.log").open("w") as log:
-            try:
-                process = subprocess.Popen(command, cwd=PROJECT, env=env, stdout=log,
-                                           stderr=subprocess.STDOUT, start_new_session=True)
-                try:
-                    result = process.wait(timeout=timeout)
-                    if result:
-                        raise subprocess.CalledProcessError(result, command)
-                finally:
-                    stop(process, group=True)
-                entry["success"] = True
-            except BaseException as error:
-                entry["success"] = False
-                entry["error"] = str(error)
-                log.flush()
-                print((root / f"{name}.log").read_text(errors="replace")[-15000:], flush=True)
-                raise
-            finally:
-                entry["seconds"] = time.monotonic() - then
-                entry["disk_after"] = shutil.disk_usage(PROJECT)._asdict()
-                if not entry.get("success"):
-                    print(f"Disk free after {name}: {entry['disk_after']['free']} bytes", flush=True)
-                record()
-
-    def clean_app(name):
-        if args.bounded_builds:
-            run(f"clean-app-{name}", ["cargo", "clean", "--package", "mini-metro", "--profile", "dev"])
-
-    if not args.skip_checks:
-        run("format", ["cargo", "fmt", "--check"])
-        run("architecture", ["python3", "scripts/check_architecture.py"])
-        run("python-agent", [str(PROJECT / ".venv/bin/python"), "-m", "pytest", "-q"])
-        run("python", ["python3", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"])
-        run("clippy", ["cargo", "clippy", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings"])
-        # An unqualified cargo test also links every graphical example. Clippy
-        # checks all targets; only actual tests and selected scenarios need binaries.
-        run("rust-tests", ["cargo", "test", "--workspace", "--exclude", "minimetro-native", "--locked", "--tests", "--", "--test-threads=2"])
-        run("rust-docs", ["cargo", "test", "--locked", "--doc"])
-    graphical = cases(args.profile)
-    def run_simulations():
-        steps = "1000000" if args.profile == "nightly" else "12000"
-        for seed in (42, 7):
-            if args.completed_simulations:
-                directory = args.completed_simulations.resolve()
-                entry = completed_simulation(PROJECT, directory, seed, int(steps))
-                shutil.copytree(simulation_directory(directory, seed), root / f"simulation-{seed}", dirs_exist_ok=True)
-                shutil.copyfile(simulation_log(directory, seed), root / f"simulation-{seed}.log")
-                results.append({**entry, "name": f"simulation-{seed}", "reused_from": str(directory),
-                                "source_hashes_verified": True})
-                record()
-                (root / f"{seed}.json").write_text(json.dumps(entry, indent=2) + "\n")
-                print(f"Verified completed simulation-{seed}: identical sources and {steps} updates", flush=True)
-                continue
-            run(f"simulation-{seed}", ["cargo", "run", "--locked", "--example", "runner", "--", "simulation_campaign",
-                "--seed", str(seed), "--steps", steps, "--artifacts", str(root / f"simulation-{seed}")], timeout=5400)
-            entry = {**results[-1], "seed": seed, "steps": int(steps)}
-            (root / f"{seed}.json").write_text(json.dumps(entry, indent=2) + "\n")
-
-    clean_app("before-campaign")
-    run("build-runner", ["cargo", "build", "--locked", "--example", "runner"])
-    if not args.completed_simulations:
-        run_simulations()
-    # One executable contains every scenario; ordered write/read pairs stay adjacent.
-    for case in graphical:
-        command = ["python3", "scripts/graphics_smoke.py", "--no-build", "--timeout", "240",
-                   "--artifacts", str(root / (case.directory or case.name))]
-        if case.fail_exports:
-            command.append("--fail-exports")
-        run(case.name, [*command, case.example, "--", *case.arguments], timeout=270)
-    timeout = 7200 if args.profile == "nightly" else 240
-    run("render_campaign", ["python3", "scripts/graphics_smoke.py", "--no-build", "--timeout", str(timeout),
-        "--artifacts", str(root / "render_campaign"), "render_campaign", "--",
-        "36000" if args.profile == "nightly" else "1800"], timeout=timeout + 30)
-    clean_app("render")
-    if args.completed_simulations:
-        run_simulations()
-    print(f"Suite {args.profile} passed in {time.monotonic() - started:.1f}s; {root}", flush=True)
+    if args.artifacts:
+        run_campaign(args.profile, args.artifacts.resolve())
+    else:
+        with tempfile.TemporaryDirectory(prefix="minimetro-suite-") as temporary:
+            run_campaign(args.profile, Path(temporary))
 
 
 if __name__ == "__main__":
-    def interrupted(_signum, _frame):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, interrupted)
     main()

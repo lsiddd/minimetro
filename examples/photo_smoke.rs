@@ -181,9 +181,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 );
                 assert!(world.resource::<Photo>().last_path.is_none());
                 await_condition!(flow, world.query::<&UiButton>().iter(world).count() > 0);
-                println!(
-                    "Verified an actual filesystem error restores the live session and its controls"
-                );
                 world.write_message(AppExit::Success);
                 return;
             }
@@ -217,9 +214,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "verify restored controls" => {
             await_condition!(flow, world.query::<&UiButton>().iter(world).count() > 0);
-            println!(
-                "Verified two clean exported PNGs, hidden controls/palette, frozen state and restored play/pause"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

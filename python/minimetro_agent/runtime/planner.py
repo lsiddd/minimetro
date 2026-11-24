@@ -70,11 +70,15 @@ class SampledPlanner:
     ):
         if (
             getattr(
-                getattr(getattr(policy, "model", None), "config", None), "architecture_version", 0
+                getattr(getattr(policy, "model", None), "config", None),
+                "architecture_version",
+                None,
             )
-            >= 5
+            is not None
         ):
-            raise ValueError("architecture v5 online search is not supported; use the policy agent")
+            raise ValueError(
+                "online search is not supported for this architecture; use the policy agent"
+            )
         self.policy = policy
         self.config = config or PlannerConfig()
         self.rng = random.Random(seed)
@@ -114,37 +118,6 @@ class SampledPlanner:
     def candidate_plans(self, observation, reference, memory=None, deadline=None):
         plans = [plan(), normalize_plan(reference)]
         keys = {tuple(action_key(action) for action in value["actions"]) for value in plans}
-        if (
-            getattr(getattr(self.policy, "model", None), "config", None) is not None
-            and self.policy.model.config.architecture_version == 4
-        ):
-            import torch
-
-            from minimetro_agent.features.plans import as_plan
-
-            # Complete v4 plans must survive proposal sampling intact.
-            choices = self.policy.model.candidates(observation)
-            with torch.no_grad():
-                scores, _, _ = self.policy.model(
-                    observation, choices, memory, contexts=[self.policy.context]
-                )
-            weights = scores.softmax(0).cpu().tolist()
-            available = list(range(len(choices)))
-            while available and len(plans) < self.config.candidates:
-                if deadline is not None and time.perf_counter() >= deadline:
-                    break
-                index = (
-                    self.rng.choice(available)
-                    if self.rng.random() < self.config.random_fraction
-                    else self.rng.choices(available, weights=[weights[i] for i in available])[0]
-                )
-                available.remove(index)
-                candidate = as_plan(choices[index])
-                key = tuple(action_key(action) for action in candidate["actions"])
-                if key not in keys and len(candidate["actions"]) <= self.config.max_edits:
-                    keys.add(key)
-                    plans.append(candidate)
-            return plans
         attempts = 0
         while len(plans) < self.config.candidates and attempts < self.config.candidates * 8:
             if deadline is not None and time.perf_counter() >= deadline:
@@ -205,14 +178,6 @@ class SampledPlanner:
         previous_decisions = [Decision(value) for value in initial_plans]
         previous_outcomes = result.get("outcomes", [None] * len(states))
         action_ticks = [0] * len(states)
-        uses_options = (
-            getattr(
-                getattr(getattr(self.policy, "model", None), "config", None),
-                "architecture_version",
-                0,
-            )
-            == 4
-        )
         stalled = 0
         while any(
             tick < self.config.horizon_ticks and not state.get("terminal") and not bad
@@ -230,19 +195,9 @@ class SampledPlanner:
                 if estimate > max(0, deadline - time.perf_counter()):
                     self._last_budget_guard = "estimated_horizon_exceeds_remaining_budget"
                     break
-            from minimetro_agent.features.plans import interrupt_hold
-
             needs_action = [
-                not state.get("terminal")
-                and (not bad or not uses_options)
-                and (
-                    bool(state.get("upgrade_offers"))
-                    or tick >= target
-                    or (uses_options and interrupt_hold(before, state))
-                )
-                for state, tick, target, bad, before in zip(
-                    states, advanced, continuation_at, invalid, before_action
-                )
+                not state.get("terminal") and (bool(state.get("upgrade_offers")) or tick >= target)
+                for state, tick, target in zip(states, advanced, continuation_at)
             ]
             if any(needs_action):
                 from minimetro_agent.runtime.collection import act_policies, record_feedback
@@ -449,8 +404,7 @@ class SampledPlanner:
         selected = candidates[best]
         self.last_plan = selected
         if "duration" in diagnostics:
-            # The legacy online planner compares roots at one fixed interval.
-            # Multi-interval options remain available in its continuations.
+            # All root candidates use the same decision interval.
             diagnostics["duration"] = 1
             self.policy.hold_until = int(observation.get("tick", 0)) + self.config.decision_ticks
         summary = [

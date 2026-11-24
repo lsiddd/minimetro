@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run a graphical example on private X11 + CPU Vulkan with isolated artifacts."""
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -9,7 +8,6 @@ import re
 from pathlib import Path
 import select
 import shutil
-import shlex
 import signal
 import subprocess
 import tempfile
@@ -85,7 +83,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xvfb", default=os.environ.get("MINIMETRO_XVFB", "Xvfb"))
     parser.add_argument("--artifacts", type=Path, help="Output directory; reuse for resume write/read")
-    parser.add_argument("--software-renderer", action="store_true", help="Compatibility flag; lavapipe is always used")
     parser.add_argument("--timeout", type=float, default=150., help="Execution timeout, excluding compilation")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-build", action="store_true", help="Use an already compiled debug example")
@@ -106,11 +103,18 @@ def main():
     drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
     if not drivers:
         parser.error("Mesa lavapipe was not found; install mesa-vulkan-drivers")
-    artifacts = (args.artifacts or Path(tempfile.mkdtemp(prefix="minimetro-graphics-"))).resolve()
+    if args.artifacts:
+        run(args, executable, project, drivers[0], args.artifacts.resolve())
+    else:
+        with tempfile.TemporaryDirectory(prefix="minimetro-graphics-") as temporary:
+            run(args, executable, project, drivers[0], Path(temporary))
+
+
+def run(args, executable, project, driver, artifacts):
     artifacts.mkdir(parents=True, exist_ok=True)
     logs = artifacts / "runs" / str(time.time_ns())
     logs.mkdir(parents=True)
-    env = isolated_environment(artifacts, drivers[0], args.seed)
+    env = isolated_environment(artifacts, driver, args.seed)
     if args.fail_exports:
         blocked = artifacts / "blocked-export"
         blocked.write_text("This regular file deliberately prevents creating an export directory.\n")
@@ -120,41 +124,11 @@ def main():
     binary = Path(metadata["target_directory"]) / "debug" / "examples" / "runner"
     if not args.no_build:
         subprocess.run(["cargo", "build", "--locked", "--example", "runner"], cwd=project, check=True)
-    manifest = {"example": args.example, "arguments": arguments, "seed": args.seed,
-                "timeout": args.timeout, "driver": str(drivers[0]),
-                "driver_sha256": hashlib.sha256(drivers[0].read_bytes()).hexdigest(),
-                "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
-                "git": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=project, text=True).strip(),
-                "resolution": "1280x800", "scale": 1, "audio": False,
-                "fail_exports": args.fail_exports}
-    sources = [project / "Cargo.lock", project / "Cargo.toml", project / "rust-toolchain.toml",
-               project / "examples" / (args.example + ".rs")]
-    sources += sorted((project / "src").rglob("*.rs"))
-    sources += sorted((project / "src").rglob("*.wesl"))
-    sources += sorted((project / "crates").rglob("*.rs"))
-    sources += sorted((project / "crates").rglob("Cargo.toml"))
-    sources += sorted(path for path in (project / "assets").rglob("*") if path.is_file())
-    sources += sorted((project / "examples/support").glob("*.rs"))
-    digest = hashlib.sha256()
-    for source in sources:
-        digest.update(str(source.relative_to(project)).encode() + b"\0" + source.read_bytes())
-    manifest["source_sha256"] = digest.hexdigest()
-    manifest["git_dirty"] = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=project))
-    (logs / "run.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    replay = ["python3", "scripts/graphics_smoke.py", "--seed", str(args.seed),
-              "--timeout", str(args.timeout)]
-    if args.fail_exports:
-        replay.append("--fail-exports")
-    replay += [args.example, "--", *arguments]
-    (logs / "reproduce.json").write_text(json.dumps(replay, indent=2) + "\n")
-    (logs / "reproduce.sh").write_text(shlex.join(replay) + "\n")
-    print(f"Artifacts: {artifacts}", flush=True)
     with (logs / "xvfb.log").open("w") as display_log, (logs / "game.log").open("w") as game_log:
         server = subprocess.Popen(
             [executable, "-displayfd", "1", "-screen", "0", "1280x800x24", "-dpi", "96", "-nolisten", "tcp", "-noreset"],
             stdout=subprocess.PIPE, stderr=display_log, text=True,
         )
-        started = time.monotonic()
         try:
             if not select.select([server.stdout], [], [], 10.)[0]:
                 raise RuntimeError(f"Xvfb startup timed out; see {logs / 'xvfb.log'}")
@@ -166,18 +140,15 @@ def main():
                                     stdout=game_log, stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 result = game.wait(timeout=args.timeout)
-                manifest["exit_code"] = result
                 if result:
                     raise subprocess.CalledProcessError(result, game.args)
                 game_log.flush()
                 diagnostics = render_failures((logs / "game.log").read_text(errors="replace"))
-                manifest["render_failures"] = diagnostics
                 if diagnostics:
                     raise RuntimeError("Render diagnostics failed: " + "\n".join(diagnostics[:8]))
             finally:
                 stop(game, group=True)
-        except BaseException as error:
-            manifest["error"] = str(error)
+        except BaseException:
             game_log.flush()
             output = (logs / "game.log").read_text(errors="replace")
             excerpt = output if len(output) <= 12000 else output[:4000] + "\n…\n" + output[-8000:]
@@ -186,9 +157,6 @@ def main():
         finally:
             stop(server)
             server.stdout.close()
-            manifest["wall_seconds"] = time.monotonic() - started
-            (logs / "run.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f"Verified {args.example}; log: {logs / 'game.log'}", flush=True)
 
 
 if __name__ == "__main__":

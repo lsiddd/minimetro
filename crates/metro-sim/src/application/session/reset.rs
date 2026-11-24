@@ -61,17 +61,7 @@ pub(super) fn reset_session(
 ) {
     use crate::game::{maps::CityMap, modes::GameMode, state::command_state};
     let state = command_state(&state, &next);
-    // Older callers retry a paused or finished Daily through NewGame.
-    let intent = match *event.event() {
-        ResetSession::StartSelected
-            if matches!(state, GameState::Paused | GameState::GameOver)
-                && resources.modes.active == GameMode::Normal
-                && resources.scope.daily.is_some() =>
-        {
-            ResetSession::RestartCurrent
-        }
-        intent => intent,
-    };
+    let intent = *event.event();
     let date = match intent {
         ResetSession::StartDaily => Some(resources.daily.date),
         ResetSession::RestartCurrent if resources.modes.active == GameMode::Normal => {

@@ -28,7 +28,6 @@ use std::collections::HashSet;
 struct SavedStation {
     #[serde(with = "crate::game::serialization::entity")]
     id: Entity,
-    #[serde(default)]
     object_id: Option<u64>,
     station: Station,
     queue: StationQueue,
@@ -40,10 +39,8 @@ struct SavedStation {
 struct SavedTrain {
     #[serde(with = "crate::game::serialization::entity")]
     id: Entity,
-    #[serde(default)]
     object_id: Option<u64>,
     train: Train,
-    #[serde(default)]
     motion: TrainMotion,
     leg: RailLeg,
     onboard: Onboard,
@@ -51,21 +48,15 @@ struct SavedTrain {
     trail: TrainTrail,
     retiring: Option<RetiringTrain>,
     transfer: Option<PendingTransfer>,
-    #[serde(default)]
     service: PassengerStop,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
-    #[serde(default = "legacy_rules_version")]
     rules_version: u32,
-    #[serde(default)]
     achievements: crate::game::records::AchievementProgress,
-    #[serde(default)]
     score_scope: crate::game::records::ScoreScope,
-    #[serde(default)]
     seed: crate::game::random::SessionSeed,
-    #[serde(default)]
     object_ids: crate::game::commands::ObjectIds,
     stations: Vec<SavedStation>,
     trains: Vec<SavedTrain>,
@@ -86,29 +77,7 @@ pub struct Snapshot {
     history: SessionHistory,
     speed: f32,
 }
-fn legacy_rules_version() -> u32 {
-    1
-}
-
 impl Snapshot {
-    /// Migration preserves calendar progress, stock, passengers and RNG. Physical
-    /// travel, waiting and pressure already accrued are intentionally unchanged.
-    pub fn migrate_legacy_rules(&mut self) -> Result<bool, String> {
-        if self.rules_version > crate::game::RULES_VERSION || self.rules_version == 0 {
-            return Err("Versão de regras incompatível".into());
-        }
-        if self.rules_version == crate::game::RULES_VERSION {
-            return Ok(false);
-        }
-        let factor = crate::game::state::DAY_SECONDS / 12.;
-        self.clock.elapsed *= factor;
-        self.demand.migrate_legacy_clock(factor);
-        self.generator.migrate_legacy_clock(factor);
-        self.efficiency.migrate_legacy_clock(factor);
-        self.efficiency.now = self.clock.elapsed;
-        self.rules_version = crate::game::RULES_VERSION;
-        Ok(true)
-    }
     pub fn capture(world: &mut World) -> Self {
         crate::game::commands::sync_object_ids(world);
         let mut stations = world

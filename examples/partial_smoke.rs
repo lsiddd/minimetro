@@ -151,13 +151,7 @@ fn capture(world: &mut World, output: &'static str, probes: Vec<(Vec2, Option<Co
                     );
                 }
             }
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(output))
-                .unwrap();
+            artifacts::save(&event.image, output);
             scenario.captures += 1;
         },
     );
@@ -274,7 +268,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     )
                 })
                 .collect();
-            capture(world, "/tmp/mini-metro-partial.png", probes);
+            capture(world, "mini-metro-partial.png", probes);
         }
         "apply fixture change" => {
             world.resource_mut::<Fleet>().locomotives = 4;
@@ -406,15 +400,12 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_equal!(flow, world.resource::<TunnelUsage>().used, 2);
             capture(
                 world,
-                "/tmp/mini-metro-partial-edited.png",
+                "mini-metro-partial-edited.png",
                 vec![(Vec2::new(40., -86.), None)],
             );
         }
         "verify state (5)" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            println!(
-                "Verified partial/express/local lane pixels, physical train paths, express bypass, stock and route picking, stable occupied paths, eight deliveries and obsolete lane cleanup"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

@@ -1,8 +1,3 @@
-"""Public topology keeps offscreen IDs; uncertain geometry remains a feature.
-
-These tests require rebuilding the binding after the Rust projection fix. They
-construct public dictionaries only, without a simulator or private-state oracle.
-"""
 from copy import deepcopy
 import json
 
@@ -10,11 +5,12 @@ import pytest
 
 from minimetro_agent.contracts import plan
 from minimetro_agent.engine.native import native_module
-from minimetro_agent.features.plans import _attach_public_costs, plan_catalog, reference_plan_catalog
+from reference_catalog import _attach_public_costs, reference_plan_catalog
+from minimetro_agent.features.plans import plan_catalog
 
 
 def public_observation(routes):
-    return {"schema_version": 1, "tick": 0, "elapsed_seconds": 0., "score": 0,
+    return {"schema_version": 2, "rules_version": 2, "tick": 0, "elapsed_seconds": 0., "score": 0,
             "terminal": False, "upgrade_offers": [], "map": "Procedural", "mode": "Normal", "revision": 0,
             "stations": [{"id": 1, "x": -200., "y": -300., "shape": "Circle",
                           "queue": [], "pressure": 0., "interchange": False},

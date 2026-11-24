@@ -18,79 +18,58 @@ struct Values {
 }
 impl Values {
     fn parse(text: &str) -> Option<Self> {
-        let mut version = None;
-        let mut sound = None;
-        let mut night = None;
-        let mut alternative_lines = false;
-        let mut records = crate::game::records::Records::default();
-        let mut volume = 55;
-        let mut audio_mode = AudioMode::Music;
-        let mut user = UserPreferences::default();
-        let mut achievement = crate::game::records::AchievementProgress::default();
-        let mut daily = std::collections::BTreeMap::new();
+        let mut fields = std::collections::BTreeMap::new();
         for line in text.lines() {
             let (key, value) = line.split_once('=')?;
-            match key {
-                "version" => version = Some(value.parse::<u32>().ok()?),
-                "sound" => sound = Some(value.parse::<bool>().ok()?),
-                "night" => night = Some(value.parse::<bool>().ok()?),
-                "alternative_lines" => alternative_lines = value.parse::<bool>().ok()?,
-                "volume" => {
-                    volume = value.parse::<u8>().ok()?;
-                    if volume > 100 {
-                        return None;
-                    }
-                }
-                "audio_mode" => {
-                    audio_mode = match value {
-                        "music" => AudioMode::Music,
-                        "minimal" => AudioMode::Minimal,
-                        "silent" => AudioMode::Silent,
-                        _ => return None,
-                    }
-                }
-                "language" => {
-                    user.language = match value {
-                        "pt" => Language::Portuguese,
-                        "en" => Language::English,
-                        _ => return None,
-                    }
-                }
-                "reduced_motion" => user.reduced_motion = value.parse().ok()?,
-                "vibration" => user.vibration = value.parse().ok()?,
-                "london2" => achievement.london_one_tunnel = value.parse().ok()?,
-                "daily" => {
-                    if !value.is_empty() {
-                        for result in value.split(',') {
-                            let (date, score) = result.split_once(':')?;
-                            daily.insert(date.parse().ok()?, score.parse().ok()?);
-                        }
-                    }
-                }
-                "records" => {
-                    let scores = value
-                        .split(',')
-                        .map(str::parse::<u64>)
-                        .collect::<Result<Vec<_>, _>>()
-                        .ok()?;
-                    // Six slots were written before the city catalogue expanded.
-                    if scores.len() != 6 && scores.len() != records.0.len() {
-                        return None;
-                    }
-                    records.0[..scores.len()].copy_from_slice(&scores);
-                }
-                _ => {}
+            if fields.insert(key, value).is_some() {
+                return None;
             }
         }
-        (matches!(version, Some(1 | 2))).then_some(Self {
-            sound: sound?,
-            night: night?,
-            alternative_lines,
-            records,
+        let field = |name| fields.get(name).copied();
+        if field("version")? != "2" {
+            return None;
+        }
+        let volume = field("volume")?.parse::<u8>().ok()?;
+        if volume > 100 {
+            return None;
+        }
+        let scores = field("records")?
+            .split(',')
+            .map(str::parse::<u64>)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        let mut daily = std::collections::BTreeMap::new();
+        let results = field("daily")?;
+        if !results.is_empty() {
+            for item in results.split(',') {
+                let (date, score) = item.split_once(':')?;
+                daily.insert(date.parse().ok()?, score.parse().ok()?);
+            }
+        }
+        Some(Self {
+            sound: field("sound")?.parse().ok()?,
+            night: field("night")?.parse().ok()?,
+            alternative_lines: field("alternative_lines")?.parse().ok()?,
+            records: crate::game::records::Records(scores.try_into().ok()?),
             volume,
-            audio_mode,
-            user,
-            achievement,
+            audio_mode: match field("audio_mode")? {
+                "music" => AudioMode::Music,
+                "minimal" => AudioMode::Minimal,
+                "silent" => AudioMode::Silent,
+                _ => return None,
+            },
+            user: UserPreferences {
+                language: match field("language")? {
+                    "pt" => Language::Portuguese,
+                    "en" => Language::English,
+                    _ => return None,
+                },
+                reduced_motion: field("reduced_motion")?.parse().ok()?,
+                vibration: field("vibration")?.parse().ok()?,
+            },
+            achievement: crate::game::records::AchievementProgress {
+                london_one_tunnel: field("london2")?.parse().ok()?,
+            },
             daily,
         })
     }
@@ -388,22 +367,20 @@ fn save(
 mod tests {
     use super::*;
     #[test]
-    fn legacy_records_keep_their_slots_and_new_cities_round_trip() {
-        use crate::game::{maps::CityMap, modes::GameMode};
-        let mut values =
-            Values::parse("version=1\nsound=true\nnight=false\nrecords=10,20,30,40,50,60\n")
-                .unwrap();
-        assert_eq!(
-            values.records.best(CityMap::Paris, GameMode::Extreme),
-            Some(60)
-        );
-        assert_eq!(
-            values.records.best(CityMap::Lagos, GameMode::Normal),
-            Some(0)
-        );
-        values.records.submit(CityMap::Lagos, GameMode::Normal, 800);
-        assert_eq!(Values::parse(&values.encode()), Some(values));
-        assert!(Values::parse("version=1\nsound=true\nnight=false\nrecords=1,2,3\n").is_none());
+    fn preferences_require_current_version_and_complete_city_records() {
+        let directory = directory("version");
+        let path = directory.join("preferences");
+        fixture(path.clone()).update();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(Values::parse(&saved).is_some());
+        assert!(Values::parse(&saved.replace("version=2", "version=1")).is_none());
+        let records = saved
+            .lines()
+            .find(|line| line.starts_with("records="))
+            .unwrap();
+        assert!(Values::parse(&saved.replace(records, "records=1,2,3")).is_none());
+        assert!(Values::parse(&saved.replace("daily=", "")).is_none());
+        std::fs::remove_dir_all(directory).unwrap();
     }
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
@@ -511,7 +488,7 @@ mod tests {
     fn a_delayed_read_never_overwrites_an_incompatible_or_malformed_file() {
         for (name, contents) in [
             ("future-retry", "version=3\nsound=false\nnight=true\n"),
-            ("malformed-retry", "version=1\nsound=oops\nnight=true\n"),
+            ("malformed-retry", "version=2\nsound=oops\nnight=true\n"),
         ] {
             let directory = directory(name);
             let path = directory.join("preferences");
@@ -761,8 +738,8 @@ mod tests {
     }
     #[test]
     fn invalid_settings_never_partially_apply() {
-        assert!(Values::parse("version=1\nsound=false\nnight=oops\n").is_none());
-        assert!(Values::parse("version=1\nsound=false\n").is_none());
+        assert!(Values::parse("version=2\nsound=false\nnight=oops\n").is_none());
+        assert!(Values::parse("version=2\nsound=false\n").is_none());
         for sound in [true, false] {
             for night in [true, false] {
                 let values = Values {
@@ -778,54 +755,6 @@ mod tests {
                 };
                 assert_eq!(Values::parse(&values.encode()), Some(values));
             }
-        }
-    }
-
-    #[test]
-    #[ignore = "manual preference I/O timing"]
-    fn measure_record_update_io() {
-        use std::time::Instant;
-        for increasing_score in [false, true] {
-            let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("target")
-                .join(format!(
-                    "preferences-bench-{}-{increasing_score}",
-                    std::process::id()
-                ));
-            std::fs::create_dir_all(&directory).unwrap();
-            let mut app = fixture(directory.join("preferences"));
-            app.update();
-            app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-                1. / 60.,
-            )));
-            let mut writes = 0;
-            let mut previous = app.world().resource::<Store>().saved.clone();
-            let mut times = Vec::new();
-            for score in 1..=600 {
-                if increasing_score {
-                    app.world_mut()
-                        .resource_mut::<crate::game::records::Records>()
-                        .0[0] = score;
-                }
-                let started = Instant::now();
-                app.update();
-                times.push(started.elapsed().as_nanos());
-                let saved = app.world().resource::<Store>().saved.clone();
-                if saved != previous {
-                    writes += 1;
-                    previous = saved;
-                }
-            }
-            let total = times.iter().sum::<u128>();
-            times.sort_unstable();
-            eprintln!(
-                "increasing_score={increasing_score}: writes={writes}/600, total={:.2} ms, p50={:.2} us, p95={:.2} us, p99={:.2} us",
-                total as f64 / 1e6,
-                times[300] as f64 / 1e3,
-                times[570] as f64 / 1e3,
-                times[594] as f64 / 1e3
-            );
-            std::fs::remove_dir_all(directory).unwrap();
         }
     }
 }

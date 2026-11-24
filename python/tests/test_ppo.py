@@ -114,7 +114,7 @@ def test_entropy_bonus_does_not_push_balanced_policy_into_largest_family():
     actions = [{"type": "wait"}] + [{"type": "set_line", "line": 0, "stops": [1, 2]}] * 100
     prior = model.exploration_prior(actions)
     scores = prior.log().detach().requires_grad_()
-    entropy, bonus = exploration_entropy(scores.softmax(0), prior, balanced=True)
+    entropy, bonus = exploration_entropy(scores.softmax(0), prior)
     # The previous entropy objective pushes probability away from wait solely
     # because route edits have more encodings, despite equal family mass.
     raw_gradient, = torch.autograd.grad(entropy, scores, retain_graph=True)
@@ -123,23 +123,21 @@ def test_entropy_bonus_does_not_push_balanced_policy_into_largest_family():
     torch.testing.assert_close(scores.grad, torch.zeros_like(scores), atol=1e-7, rtol=0)
     assert float(bonus.detach()) == pytest.approx(0, abs=1e-6)
     uniform = torch.full_like(prior, 1 / len(prior))
-    assert float(exploration_entropy(uniform, prior, balanced=True)[1]) < -.5
-    raw, legacy_bonus = exploration_entropy(uniform, prior, balanced=False)
-    torch.testing.assert_close(raw, legacy_bonus)
+    assert float(exploration_entropy(uniform, prior)[1]) < -.5
 
 
-def test_v3_features_distinguish_connecting_and_removing_service():
+def test_action_features_distinguish_connecting_and_removing_service():
     visible = observation()
     extension = {"type": "set_line", "line": 0, "stops": [1, 2, 3], "closed": False}
     deletion = {**extension, "stops": [1]}
-    added = action_features(visible, extension, architecture_version=7)
-    removed = action_features(visible, deletion, architecture_version=7)
+    added = action_features(visible, extension)
+    removed = action_features(visible, deletion)
     assert len(added) == 36
     assert added[24] > 0 and added[25] == 0
     assert removed[24] == 0 and removed[25] > 0
 
 
-def test_v3_checkpoint_roundtrip_preserves_probabilities(tmp_path):
+def test_ppo_checkpoint_roundtrip_preserves_probabilities(tmp_path):
     model, _ = trajectory()
     path = tmp_path / "model.pt"
     torch.save({"schema_version": 2, **model_payload(model)}, path)

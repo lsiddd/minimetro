@@ -34,8 +34,6 @@ pub struct Passenger {
     #[serde(with = "crate::game::serialization::option_entity")]
     pub last_train: Option<Entity>,
     /// Railcar ownership stays stable when other riders leave the train.
-    /// Legacy saves infer the unit from the original vector position.
-    #[serde(default)]
     pub unit: Option<usize>,
 }
 
@@ -103,7 +101,6 @@ impl<'de> serde::Deserialize<'de> for StationQueue {
         struct SavedQueue {
             passengers: VecDeque<Passenger>,
             capacity: usize,
-            #[serde(default)]
             waiting_intervals: Option<WaitingIntervals>,
         }
         let saved = SavedQueue::deserialize(deserializer)?;
@@ -112,41 +109,41 @@ impl<'de> serde::Deserialize<'de> for StationQueue {
             capacity: saved.capacity,
             wait_clock: 0.,
         };
-        if let Some(intervals) = saved.waiting_intervals {
-            if !intervals.clock.is_finite()
-                || intervals.clock < 0.
-                || intervals.origins.len() != queue.passengers.len()
-            {
-                return Err(serde::de::Error::custom(
-                    "invalid platform waiting intervals",
-                ));
-            }
-            queue.wait_clock = intervals.clock;
-            for (passenger, origin) in queue.passengers.iter_mut().zip(intervals.origins) {
-                if let Some((base, start)) = origin {
-                    if !base.is_finite()
-                        || base < 0.
-                        || !start.is_finite()
-                        || start < 0.
-                        || start > queue.wait_clock
-                        || passenger.waiting != base + (queue.wait_clock - start)
-                    {
-                        return Err(serde::de::Error::custom(
-                            "inconsistent passenger waiting interval",
-                        ));
-                    }
-                    passenger.waiting = base;
-                    passenger.waiting_since = Some(start);
+        let intervals = saved
+            .waiting_intervals
+            .ok_or_else(|| serde::de::Error::missing_field("waiting_intervals"))?;
+        if !intervals.clock.is_finite()
+            || intervals.clock < 0.
+            || intervals.origins.len() != queue.passengers.len()
+        {
+            return Err(serde::de::Error::custom(
+                "invalid platform waiting intervals",
+            ));
+        }
+        queue.wait_clock = intervals.clock;
+        for (passenger, origin) in queue.passengers.iter_mut().zip(intervals.origins) {
+            if let Some((base, start)) = origin {
+                if !base.is_finite()
+                    || base < 0.
+                    || !start.is_finite()
+                    || start < 0.
+                    || start > queue.wait_clock
+                    || passenger.waiting != base + (queue.wait_clock - start)
+                {
+                    return Err(serde::de::Error::custom(
+                        "inconsistent passenger waiting interval",
+                    ));
                 }
+                passenger.waiting = base;
+                passenger.waiting_since = Some(start);
             }
         }
         Ok(queue)
     }
 }
 
-// Materialized passenger records remain readable by older saves/readers. The
-// optional interval metadata also preserves floating-point evaluation order on
-// resume, so an interrupted and uninterrupted campaign stay exactly identical.
+// Save both elapsed waiting time and its clock origin so resumed queues accumulate
+// time in the same floating-point order as uninterrupted queues.
 impl serde::Serialize for StationQueue {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
@@ -196,9 +193,7 @@ impl Onboard {
             .map(|(_, passenger)| passenger)
     }
 
-    /// Materialize legacy ownership without moving passengers between valid
-    /// units. Invalid or missing tags take the first available seat; an invalid
-    /// over-capacity manifest remains intact for snapshot validation to reject.
+    /// Assign unseated passengers to the first available railcar and preserve occupied seats.
     pub fn assign_units(&mut self) {
         let mut loads = vec![0usize; self.unit_count()];
         for passenger in &mut self.passengers {
@@ -248,7 +243,6 @@ pub struct PassengerDemand {
     #[serde(with = "crate::game::serialization::demand_clocks")]
     pub(crate) clocks: HashMap<(Entity, Shape), f32>,
     elapsed: f64,
-    #[serde(default)]
     pub(crate) calendar: demand::DemandCalendar,
 }
 impl PassengerDemand {
@@ -442,13 +436,9 @@ mod onboard_units_tests {
     use super::*;
 
     #[test]
-    fn legacy_passengers_keep_order_and_acquire_unit_ownership() {
-        let mut saved = serde_json::to_value(Passenger::new(Shape::Circle)).unwrap();
-        saved.as_object_mut().unwrap().remove("unit");
-        let legacy: Passenger = serde_json::from_value(saved).unwrap();
-        assert_eq!(legacy.unit, None);
+    fn unseated_passengers_fill_railcars_in_order() {
         let mut onboard = Onboard {
-            passengers: vec![legacy; 12],
+            passengers: vec![Passenger::new(Shape::Circle); 12],
             capacity: 12,
         };
         assert_eq!(onboard.unit_count(), 2);

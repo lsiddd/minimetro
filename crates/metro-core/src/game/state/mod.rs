@@ -52,8 +52,7 @@ impl CommandState<'_> {
 
 #[derive(Resource, Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GameClock {
-    /// Canonical simulation seconds. RON keeps the existing numeric field so
-    /// legacy f32 saves load without a migration or loss of stored progress.
+    /// Elapsed simulation time in seconds.
     pub elapsed: f64,
 }
 impl GameClock {

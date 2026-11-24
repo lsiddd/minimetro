@@ -1,4 +1,4 @@
-"""V5 remembers past public actions with roles, never the action being sampled."""
+"""The policy remembers past public actions with roles, never the action being sampled."""
 from copy import deepcopy
 
 import pytest
@@ -124,7 +124,7 @@ def test_public_transfer_witness_is_disambiguated_by_causal_memory(network, pend
     assert not torch.allclose(pooled[0], pooled[1], atol=1e-7, rtol=1e-7)
 
 
-def test_reversed_train_roles_have_distinct_v5_embeddings_while_v4_stays_unchanged(network):
+def test_reversed_train_roles_have_distinct_action_embeddings(network):
     observation = scene()
     forward = candidate([{"type": "move_carriage", "train": 11, "target": 22}], "move_carriage")
     backward = candidate([{"type": "move_carriage", "train": 22, "target": 11}], "move_carriage")

@@ -10,4 +10,4 @@ pub use metro_sim::{build_headless_app, build_seeded_headless_app};
 mod game_integration;
 
 #[cfg(test)]
-mod test_support;
+use metro_core::test_support;

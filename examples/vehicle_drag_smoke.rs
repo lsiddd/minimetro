@@ -101,12 +101,7 @@ fn capture(commands: &mut Commands, path: &'static str, blue: Vec2) {
     commands.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
             let image = &event.image;
-            image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(path))
-                .unwrap();
+            artifacts::save(image, path);
             let c = image
                 .get_color_at(blue.x as u32, blue.y as u32)
                 .unwrap()
@@ -309,7 +304,7 @@ fn drive(
             point(&mut scene, Vec2::new(20.0, 50.0));
             capture(
                 &mut commands,
-                "/tmp/mini-metro-vehicle-drag.png",
+                "mini-metro-vehicle-drag.png",
                 // Inside the preview fill, outside the underlying rail and away
                 // from the antialiased border at a 1280×800 viewport.
                 screen(&scene, Vec2::new(24.0, 50.0)),
@@ -446,7 +441,7 @@ fn drive(
             await_equal!(flow, scene.stats.delivered, 6);
             capture(
                 &mut commands,
-                "/tmp/mini-metro-vehicle-transfer.png",
+                "mini-metro-vehicle-transfer.png",
                 screen(&scene, transform.translation.truncate()),
             );
         }
@@ -494,9 +489,6 @@ fn drive(
                 0
             );
             await_equal!(flow, scenario.captures, 2);
-            println!(
-                "Verified stock drags, Esc cancellation, loaded carriage/locomotive transfers, next-station unloading, vehicle recoloring and inventory return with no lost riders"
-            );
             exit.write(AppExit::Success);
         }
         _ => {}

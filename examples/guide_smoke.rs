@@ -2,10 +2,7 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
-    prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
-    time::TimeUpdateStrategy,
+    app::AppExit, prelude::*, render::view::screenshot::Screenshot, time::TimeUpdateStrategy,
 };
 use mini_metro::{
     application::{guide::Guide, session::SessionAction},
@@ -124,9 +121,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
             world
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(artifacts::path(
-                    "/tmp/mini-metro-guide-compact.png",
-                )));
+                .observe(artifacts::capture("mini-metro-guide-compact.png"));
         }
         "apply GuidePage"
         | "apply GuidePage (3)"
@@ -174,9 +169,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_equal!(flow, world.resource::<Guide>().page, 3);
             world
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(artifacts::path(
-                    "/tmp/mini-metro-guide-playing-compact.png",
-                )));
+                .observe(artifacts::capture("mini-metro-guide-playing-compact.png"));
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Escape);
@@ -193,9 +186,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_condition!(
                 flow,
                 world.resource::<GameClock>().elapsed > world.resource::<Scenario>().frozen
-            );
-            println!(
-                "Verified guide menu entry, rendered page navigation, frozen live city, Escape return and resumed clock"
             );
             world.write_message(AppExit::Success);
         }

@@ -55,14 +55,10 @@ impl Upgrade {
 pub struct WeeklyProgress {
     pub week: u32,
     pub offers: Option<[Upgrade; 2]>,
-    #[serde(default)]
     pub pending_upgrades: Option<[Upgrade; 2]>,
     /// Locomotive receipt is acknowledged before the equipment choice.
-    #[serde(default)]
     pub locomotive_pending: bool,
-    #[serde(default)]
     pub grace_remaining: f32,
-    #[serde(default)]
     pub chosen: [usize; 6],
     random: Random,
 }

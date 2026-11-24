@@ -70,17 +70,14 @@ fn capture(world: &mut World, night: bool) {
                     );
                 }
             }
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(if night {
-                    "/tmp/mini-metro-pressure-night.png"
+            artifacts::save(
+                &event.image,
+                if night {
+                    "mini-metro-pressure-night.png"
                 } else {
-                    "/tmp/mini-metro-pressure-day.png"
-                }))
-                .unwrap();
+                    "mini-metro-pressure-day.png"
+                },
+            );
             scenario.captures += 1;
         },
     );
@@ -140,9 +137,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     0.75 * OVERCROWDING_SECONDS,
                     OVERCROWDING_SECONDS
                 ]
-            );
-            println!(
-                "Verified quarter/three-quarter/full clockwise sectors, clear station interiors, frozen pressure and day/night rendering"
             );
             world.write_message(AppExit::Success);
         }

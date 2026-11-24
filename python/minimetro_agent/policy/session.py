@@ -316,9 +316,8 @@ class NeuralPolicy:
             policy.hold_observation = public_observation(observations[offset])
             policy.last_observation = public_observation(observations[offset])
             policy.last_proposal = copy.deepcopy(selected_plan)
-            if model.config.architecture_version >= 5:
-                policy.last_candidate = copy.deepcopy(actions[index])
-                policy.confirmed_action = None
+            policy.last_candidate = copy.deepcopy(actions[index])
+            policy.confirmed_action = None
             decisions.append(
                 Decision(
                     selected_plan,

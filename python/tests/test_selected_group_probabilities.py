@@ -27,7 +27,7 @@ def reference_features_only(monkeypatch):
 
 
 def scene(tick=60):
-    return {"schema_version": 1, "map": "London", "mode": "Normal", "tick": tick,
+    return {"schema_version": 2, "rules_version": 2, "map": "London", "mode": "Normal", "tick": tick,
             "elapsed_seconds": tick / 60, "score": tick / 60, "terminal": False,
             "stations": [{"id": index, "x": x, "y": y, "shape": shape,
                           "queue": ["Square"] if index == 1 else [], "pressure": index / 16,

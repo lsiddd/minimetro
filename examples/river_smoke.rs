@@ -159,12 +159,7 @@ fn drive(
             commands.spawn(Screenshot::primary_window()).observe(
                 move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
                     let image = &event.image;
-                    image
-                        .clone()
-                        .try_into_dynamic()
-                        .unwrap()
-                        .save(artifacts::path("/tmp/mini-metro-river.png"))
-                        .unwrap();
+                    artifacts::save(image, "mini-metro-river.png");
                     let color = image
                         .get_color_at(water.x as u32, water.y as u32)
                         .unwrap()
@@ -214,9 +209,6 @@ fn drive(
             await_condition!(flow, scene.pointer.error.is_none());
             await_equal!(flow, scene.usage.used, 1);
             await_equal!(flow, scenario.captures, 1);
-            println!(
-                "Verified river pixels and tunnel portals; rejected over-budget drags, retained occupied crossing and reused tunnel only after train retirement"
-            );
             exit.write(AppExit::Success);
         }
         _ => return,

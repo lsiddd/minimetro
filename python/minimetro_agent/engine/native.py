@@ -1,4 +1,4 @@
-"""Typed native API v2; Rust owns scheduling and world lifetimes."""
+"""Rust simulation owners and batch scheduling."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def native_module():
             "native API mismatch; rebuild the binding with `maturin develop --release`"
         )
     if getattr(module, "RULES_VERSION", None) != RULES_VERSION:
-        raise RuntimeError("native rules mismatch; rebuild the Rust binding for fidelity rules v2")
+        raise RuntimeError(f"native extension must use simulation rules {RULES_VERSION}")
     return module
 
 

@@ -1,11 +1,8 @@
 //! Queue visibility is independent of arrival order and boarding priority.
-//! Native Station.CalculatePeepAlpha fades overflow; no aggregate count exposes
-//! passengers whose glyphs have become invisible.
-use crate::game::{passengers::StationQueue, stations::Shape};
+//! Queue observations include only glyphs with visible opacity.
 use bevy::prelude::*;
 
 /// Normal London desktop queue, including its final faint glyph (index 18).
-/// PEEP_STATION_MAX_COUNT=18 is a declaration, not the active alpha cutoff.
 pub const QUEUE_GLYPH_LIMIT: usize = 19;
 
 pub fn queue_columns(capacity: usize, mobile: bool) -> usize {
@@ -47,7 +44,7 @@ pub fn queue_glyph_position_for(
 ) -> Vec2 {
     let columns = queue_columns(capacity, mobile);
     // The first row accommodates the corner glyph; subsequent rows turn
-    // back across the platform, as in PeepContainer.RepositionPeeps.
+    // back across the platform.
     let (row, column) = if index <= columns {
         (0, index)
     } else {
@@ -68,21 +65,6 @@ pub fn queue_glyph_position_for(
         5. - row as f32 * 9.8,
     )
 }
-pub fn queue_glyph_position(index: usize, interchange: bool) -> Vec2 {
-    queue_glyph_position_for(index, interchange, 6, false)
-}
-
-/// Retained for downstream renderer compatibility; overflow has no count glyphs.
-#[derive(Debug, Clone, Copy)]
-pub struct QueueCount {
-    pub destination: Shape,
-    pub count: usize,
-    pub position: Vec2,
-}
-pub fn queue_overflow(_queue: &StationQueue, _interchange: bool) -> Vec<QueueCount> {
-    Vec::new()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

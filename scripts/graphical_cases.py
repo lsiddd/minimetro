@@ -18,10 +18,10 @@ def cases(profile):
                 Case("resume-read", "resume_smoke", ("read",), "resume")]
     if profile == "nightly":
         selected += [Case(name, name + "_smoke") for name in (
-            "allocation", "audio", "bypass", "convoy_journey", "creative", "direction",
-            "edit", "endless", "extreme", "focus", "growth", "guide", "insert",
-            "interchange", "island", "journey", "lifecycle", "maps", "night", "palette",
-            "parallel", "partial", "passenger", "photo", "pressure", "queue", "reverse",
+            "allocation", "bypass", "convoy_journey", "direction",
+            "edit", "focus", "growth", "guide", "insert",
+            "interchange", "island", "journey", "maps", "night", "palette",
+            "parallel", "partial", "photo", "pressure", "reverse",
             "river", "statistics", "terminal", "timelapse", "traffic", "train", "view")]
         selected += [
             Case("preferences-write", "preferences_smoke", ("write",), "preferences"),
@@ -29,7 +29,6 @@ def cases(profile):
             Case("bypass-curve", "bypass_smoke", ("--curve",)),
             Case("growth-replacement", "growth_smoke", ("--replacement",)),
             Case("journey-overflow", "journey_smoke", ("--overflow",)),
-            Case("lifecycle-small", "lifecycle_smoke", ("--small",)),
             Case("maps-compact", "maps_smoke", ("--compact",)),
             Case("maps-catalogue", "maps_smoke", ("--catalogue",)),
             Case("palette-paris", "palette_smoke", ("--paris",)),

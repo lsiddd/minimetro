@@ -394,9 +394,8 @@ impl Journeys {
     }
 }
 
-/// Train.EstimatedTimeAtStation (0xf10900): the first two stops use
-/// live queue+occupancy buckets; more distant stops use the full loading cost.
-/// This is not the actual .4167-second boarding cadence.
+/// Predict loading from queue and occupancy at the first two stops.
+/// More distant stops use the full loading cost.
 pub(crate) fn forecast_loading_delay(depth: usize, passengers: usize) -> f32 {
     let factor = if depth > 2 {
         1.

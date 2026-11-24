@@ -35,6 +35,7 @@ pub fn scenario_main() {
             _ => panic!("Unknown argument: {arg}"),
         }
     }
+    let temporary = artifacts.is_none();
     let artifacts = artifacts.unwrap_or_else(|| {
         std::env::temp_dir().join(format!(
             "minimetro-campaign-{}-{}",
@@ -52,10 +53,13 @@ pub fn scenario_main() {
     let report = campaign::run(campaign::Config {
         seed,
         steps,
-        artifacts,
+        artifacts: artifacts.clone(),
     });
+    if temporary {
+        std::fs::remove_dir_all(artifacts).expect("Remove temporary campaign files");
+    }
     println!(
-        "Verified {} updates, {:.1}s simulated, {} deliveries, {} upgrades, {} restarts, {} checkpoints in {:.2}s",
+        "{} updates, {:.1}s simulated, {} deliveries, {} upgrades, {} restarts, {} checkpoints in {:.2}s",
         report.updates,
         report.simulated_seconds,
         report.delivered,

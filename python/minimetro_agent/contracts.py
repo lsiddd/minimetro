@@ -68,8 +68,7 @@ class Planner(Protocol):
     def act(self, observation: Observation, *, deterministic: bool = False) -> Decision: ...
 
 
-# This allowlist is intentional: a future native checkpoint field must never become
-# an accidental policy feature. Collector seeds only belong in run manifests.
+# Only public observations may reach the policy. Collector seeds belong in run manifests.
 PUBLIC_FIELDS = frozenset(
     {
         "schema_version",
@@ -123,8 +122,7 @@ def public_observation(value: Observation, *, copy=True) -> Observation:
             "shinkansens",
         }
         result["stock"] = {key: item for key, item in result["stock"].items() if key in allowed}
-    # Internal readers can share immutable leaf arrays. External snapshots retain
-    # the historical ownership guarantee, after stripping every private field.
+    # External snapshots own their nested values. Internal readers may share them.
     return deepcopy(result) if copy else result
 
 

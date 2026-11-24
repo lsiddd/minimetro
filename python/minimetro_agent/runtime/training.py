@@ -14,6 +14,7 @@ import torch
 
 from minimetro_agent.artifacts.checkpoints import CheckpointStore, checkpoint_bytes
 from minimetro_agent.artifacts.store import RunStore, atomic_json, utc_now
+from minimetro_agent.engine.native import RULES_VERSION
 from minimetro_agent.learning.config import TrainConfig
 from minimetro_agent.learning.ppo import PPOLearner
 from minimetro_agent.policy.loading import (
@@ -44,18 +45,14 @@ LEDGER_FIELDS = (
 class RunController:
     """Own run state; helpers own simulation, optimization and publication."""
 
-    def __init__(self, config, directory, *, resume, stop_event, allow_source_change):
+    def __init__(self, config, directory, *, resume, stop_event):
         self.config, self.stop_event = config, stop_event
         self.started_monotonic = time.monotonic()
         self.elapsed_before = 0.0
         self.checkpoints = CheckpointStore(directory)
         payload, record = self.checkpoints.read() if resume else (None, None)
-        from minimetro_agent.engine.native import RULES_VERSION
-
-        if payload and payload.get("rules_version", 1) != RULES_VERSION:
-            raise ValueError(
-                "simulation rules changed; start a new run with an identified rules baseline"
-            )
+        if payload and payload.get("rules_version") != RULES_VERSION:
+            raise ValueError(f"checkpoint requires simulation rules {RULES_VERSION}")
         changes = config.resume_changes(payload["train_config"]) if payload else {}
         torch.set_num_threads(config.threads)
         random.seed(config.seed)
@@ -118,8 +115,6 @@ class RunController:
             directory,
             config=asdict(config),
             resume=bool(resume),
-            resume_episode=self.completed,
-            allow_source_change=allow_source_change,
         )
         if record:
             self.checkpoints.recover_logs(record)
@@ -381,13 +376,9 @@ class RunController:
         return self.store.path
 
 
-def train(
-    config: TrainConfig, *, directory=None, resume=None, stop_event=None, allow_source_change=False
-):
+def train(config: TrainConfig, *, directory=None, resume=None, stop_event=None):
     if resume and directory and Path(resume).resolve() != Path(directory).resolve():
         raise ValueError("run directory and resume directory differ")
-    if allow_source_change and not resume:
-        raise ValueError("allow_source_change requires resume")
     destination = Path(
         resume
         or directory
@@ -404,5 +395,4 @@ def train(
             destination,
             resume=resume,
             stop_event=stop_event,
-            allow_source_change=allow_source_change,
         ).run()

@@ -6,7 +6,7 @@ use bevy::{
     ecs::system::SystemParam,
     input::InputSystems,
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
     window::PrimaryWindow,
 };
 use mini_metro::{
@@ -93,7 +93,7 @@ fn drive_pointer(
             );
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(artifacts::path("mini-metro-stage2.png")))
+                .observe(artifacts::capture("mini-metro-route-edit.png"))
                 .observe(verify_map);
             None
         }
@@ -134,8 +134,5 @@ fn verify_map(capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>)
         "Expected a visible red route, got {route_pixels}"
     );
     assert!(station_pixels > 100, "Expected station outlines");
-    println!(
-        "Verified three-stop drag through actual input; map has {route_pixels} route pixels and {station_pixels} outline pixels"
-    );
     exit.write(AppExit::Success);
 }

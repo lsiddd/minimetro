@@ -108,16 +108,27 @@ fn check_simulation(
             commands.spawn(Screenshot::primary_window()).observe(
                 move |capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
                     let image = &capture.image;
-                    image.clone().try_into_dynamic().unwrap().save(artifacts::path("mini-metro-stage3.png")).unwrap();
+                    artifacts::save(image, "mini-metro-train.png");
                     let mut dark = 0;
-                    for y in (center.y as u32).saturating_sub(14)..=(center.y as u32 + 14).min(image.height() - 1) {
-                        for x in (center.x as u32).saturating_sub(20)..=(center.x as u32 + 20).min(image.width() - 1) {
+                    for y in (center.y as u32).saturating_sub(14)
+                        ..=(center.y as u32 + 14).min(image.height() - 1)
+                    {
+                        for x in (center.x as u32).saturating_sub(20)
+                            ..=(center.x as u32 + 20).min(image.width() - 1)
+                        {
                             let c = image.get_color_at(x, y).unwrap().to_srgba();
-                            if (c.red < 0.3 && c.green < 0.3 && c.blue < 0.3) || c.red.max(c.green).max(c.blue) - c.red.min(c.green).min(c.blue) > 0.35 { dark += 1; }
+                            if (c.red < 0.3 && c.green < 0.3 && c.blue < 0.3)
+                                || c.red.max(c.green).max(c.blue) - c.red.min(c.green).min(c.blue)
+                                    > 0.35
+                            {
+                                dark += 1;
+                            }
                         }
                     }
-                    assert!(dark > 10, "Train should be visible at its simulated position");
-                    println!("Verified 65 world units per simulated second and a visible train ({dark} ink pixels)");
+                    assert!(
+                        dark > 10,
+                        "Train should be visible at its simulated position"
+                    );
                     exit.write(AppExit::Success);
                 },
             );

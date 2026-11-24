@@ -8,7 +8,7 @@ use mini_metro::{
         maps::{CityMap, MapSelection},
         modes::{GameMode, ModeSelection},
         network::Network,
-        passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
+        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
         state::{GameClock, GameState, SessionStatus},
         stations::{Shape, Station},
         terrain::Terrain,
@@ -36,7 +36,7 @@ fn run(app: &mut App, frames: usize) {
 }
 
 #[test]
-fn the_complete_simulation_delivers_passengers_without_presentation_or_devices() {
+fn passengers_over_capacity_transfer_and_arrive_without_presentation_or_devices() {
     let mut app = fixture();
     assert!(!app.world().contains_resource::<ButtonInput<KeyCode>>());
     assert!(!app.world().contains_resource::<AssetServer>());
@@ -56,28 +56,53 @@ fn the_complete_simulation_delivers_passengers_without_presentation_or_devices()
     }
     world.resource_mut::<PassengerDemand>().enabled = false;
     world.resource_mut::<Terrain>().river = None;
-    let a = world
+    let origin = world
         .spawn(Station {
             shape: Shape::Circle,
             position: Vec2::new(-65., 0.),
         })
         .id();
-    let b = world
+    let interchange = world
+        .spawn(Station {
+            shape: Shape::Triangle,
+            position: Vec2::ZERO,
+        })
+        .id();
+    let destination = world
         .spawn(Station {
             shape: Shape::Square,
             position: Vec2::new(65., 0.),
         })
         .id();
-    world.resource_mut::<Network>().lines[0].stops = vec![a, b];
+    world.resource_mut::<Network>().lines[0].stops = vec![origin, interchange];
+    world.resource_mut::<Network>().lines[1].stops = vec![interchange, destination];
     world
-        .get_mut::<StationQueue>(a)
+        .get_mut::<StationQueue>(origin)
         .unwrap()
         .passengers
-        .extend([Passenger::new(Shape::Square); 3]);
-    world.resource_mut::<PassengerStats>().generated = 3;
-    run(&mut app, 480);
+        .extend([Passenger::new(Shape::Square); 8]);
+    world.resource_mut::<PassengerStats>().generated = 8;
+    let mut trains = world.query::<&Onboard>();
+    let mut queues = world.query::<&StationQueue>();
+    let mut saw_full_train = false;
+    for _ in 0..3600 {
+        app.update();
+        let world = app.world();
+        let riding: usize = trains.iter(world).map(|train| train.passengers.len()).sum();
+        let waiting: usize = queues.iter(world).map(|queue| queue.passengers.len()).sum();
+        let delivered = world.resource::<PassengerStats>().delivered;
+        assert_eq!(riding as u64 + waiting as u64 + delivered, 8);
+        saw_full_train |= world.get::<StationQueue>(origin).unwrap().passengers.len() == 2
+            && trains.iter(world).any(|train| train.passengers.len() == 6);
+        if delivered == 8 {
+            break;
+        }
+    }
+    assert!(saw_full_train);
+    let stats = app.world().resource::<PassengerStats>();
+    assert_eq!(stats.delivered, 8);
+    assert_eq!(stats.delivered_transfers, 8);
     assert!(app.world().resource::<SessionStatus>().started);
-    assert_eq!(app.world().resource::<PassengerStats>().delivered, 3);
     assert_eq!(
         *app.world().resource::<State<GameState>>().get(),
         GameState::Playing

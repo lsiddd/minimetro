@@ -25,7 +25,6 @@ pub fn advance(world: &mut World, flow: &mut scenario::Flow) {
         "4:select", "4:menu", "4:start", "4:map", "finish",
     ]);
     if stage == "finish" {
-        println!("Verified five city menus, initial rules, water/land pixels, and palettes");
         world.write_message(AppExit::Success);
         flow.advance();
         return;
@@ -172,10 +171,10 @@ fn capture(world: &mut World, city: CityMap, menu: bool) {
             palette::standard(city)[0],
         ));
     }
-    let output = artifacts::path(format!(
+    let output = format!(
         "catalogue-{city:?}-{}.png",
         if menu { "menu" } else { "map" }
-    ));
+    );
     world
         .spawn(Screenshot::primary_window())
         .observe(move |event: On<ScreenshotCaptured>| {
@@ -193,12 +192,6 @@ fn capture(world: &mut World, city: CityMap, menu: bool) {
                     "{city:?} terrain pixel at {point:?}: {actual:?}, expected {expected:?}"
                 );
             }
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(&output)
-                .unwrap();
+            artifacts::save(&event.image, &output);
         });
 }

@@ -45,6 +45,23 @@ def test_native_checkpoint_release_and_batch_isolation():
             batch.restore(checkpoint)
 
 
+@pytest.mark.parametrize("seed", [42, 2**42 + 13])
+def test_restoring_a_running_line_reproduces_deliveries_and_rewards(seed):
+    with native.NativeBatch([seed]) as batch:
+        stops = [station["id"] for station in batch.observe()[0]["stations"]]
+        route = {"type": "set_line", "line": 0, "stops": stops, "closed": False}
+        edit = batch.step([plan([route])], 180)
+        assert edit["outcomes"][0]["accepted"]
+        checkpoint = batch.checkpoint()
+        trip = batch.step([plan()], 3600)
+        delivered = trip["observations"][0]["score"] - edit["observations"][0]["score"]
+        assert delivered > 0
+        assert trip["rewards"] == [delivered]
+        assert batch.restore(checkpoint) == edit["observations"]
+        assert batch.step([plan()], 3600) == trip
+        batch.release(checkpoint)
+
+
 @pytest.mark.parametrize("seeds,workers", [([], 1), ([1], 0), ([1], 257)])
 def test_invalid_native_configuration_fails_before_construction(seeds, workers):
     with pytest.raises(ValueError):

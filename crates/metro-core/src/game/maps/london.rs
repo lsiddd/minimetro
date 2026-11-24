@@ -1,12 +1,11 @@
-//! London geometry and region rules decoded from the versioned audit reference.
+//! London geometry and regional station rules.
 //! Coordinates are normalized once; rendering, tunnels and placement share them.
 use crate::game::stations::Shape;
 use bevy::prelude::*;
 
-/// Spatial conversion preserves the previously calibrated 65-unit/s cruise.
+/// World units per London map unit.
 pub(crate) const WORLD_UNITS_PER_SOURCE: f32 = 0.5;
-/// Opening-camera origin fitted to the Thames U bend and horizontal reach in
-/// original-london-start.png (2340×1080). Later camera origins remain unmeasured.
+/// Opening camera origin in London map coordinates.
 pub(crate) const OPENING_ORIGIN: Vec2 = Vec2::new(596.75, -208.);
 pub(crate) fn point(x: f32, y: f32) -> Vec2 {
     (Vec2::new(x, y) - OPENING_ORIGIN) * WORLD_UNITS_PER_SOURCE

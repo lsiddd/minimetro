@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -49,7 +50,6 @@ def training_arguments(command):
     destination = command.add_mutually_exclusive_group()
     destination.add_argument("--run-dir")
     destination.add_argument("--resume", metavar="RUN_DIR")
-    command.add_argument("--allow-source-change", action="store_true")
     command.add_argument(
         "--print-config", action="store_true", help="print resolved configuration and exit"
     )
@@ -95,12 +95,6 @@ def parser():
         "train", help="collect real episodes, fit policy/value, save resumable checkpoints"
     )
     training_arguments(train)
-    pilot = sub.add_parser(
-        "world-experiment", help="bounded world-model quality pilot with a frozen PPO reference"
-    )
-    pilot.add_argument("--baseline", required=True)
-    pilot.add_argument("--run-dir", required=True)
-    pilot.add_argument("--budget-seconds", type=positive, default=14400)
     start = sub.add_parser(
         "start", help="continuous training + live dashboard + automatic browser opening"
     )
@@ -170,7 +164,9 @@ def parser():
     )
     replay = sub.add_parser("replay", help="open a recorded episode in the Bevy game")
     replay.add_argument("episode")
-    replay.add_argument("--debug", action="store_true")
+    replay.add_argument(
+        "--debug", action="store_true", help="use a debug build in a source checkout"
+    )
     benchmark = sub.add_parser("benchmark", help="measure the actual accelerated Rust engine")
     benchmark.add_argument("--ticks", type=positive, default=1200)
     benchmark.add_argument("--environments", type=positive, default=2)
@@ -202,16 +198,9 @@ def main(argv=None):
     arguments = vars(parser().parse_args(argv))
     command = arguments.pop("command")
     try:
-        if command == "world-experiment":
-            from minimetro_agent.runtime.world_experiment import run_experiment
-
-            arguments["directory"] = arguments.pop("run_dir")
-            print(run_experiment(**arguments))
-            return 0
         if command in {"train", "start"}:
             directory = arguments.pop("run_dir")
             resume = arguments.pop("resume")
-            allow_source_change = arguments.pop("allow_source_change")
             print_config = arguments.pop("print_config")
             if print_config:
                 from dataclasses import asdict
@@ -226,8 +215,6 @@ def main(argv=None):
                     )
                 )
                 return 0
-            if allow_source_change and not resume:
-                raise ValueError("--allow-source-change requires --resume")
             if command == "start":
                 from minimetro_agent.runtime.session import launch
 
@@ -241,7 +228,6 @@ def main(argv=None):
                         resume=resume,
                         port=port,
                         open_browser=browser,
-                        allow_source_change=allow_source_change,
                     )
                 )
             else:
@@ -252,7 +238,6 @@ def main(argv=None):
                         resolve_training_config(arguments, resume),
                         directory=directory,
                         resume=resume,
-                        allow_source_change=allow_source_change,
                     )
                 )
         elif command == "evaluate":
@@ -278,14 +263,22 @@ def main(argv=None):
             rows = read_jsonl(episode)
             if not rows or rows[0].get("type") != "episode":
                 raise ValueError("not an episode JSONL file")
-            cmd = (
-                ["cargo", "run"]
-                + ([] if arguments["debug"] else ["--release"])
-                + ["--", "--replay", str(episode)]
-            )
-            return subprocess.run(
-                cmd, cwd=Path(__file__).resolve().parents[2], check=False
-            ).returncode
+            module = Path(__file__).resolve()
+            project = module.parents[2]
+            if (
+                module == project / "python/minimetro_agent/cli.py"
+                and (project / "Cargo.toml").is_file()
+            ):
+                cmd = ["cargo", "run", "--locked"]
+                if not arguments["debug"]:
+                    cmd.append("--release")
+                return subprocess.run(
+                    [*cmd, "--", "--replay", str(episode)], cwd=project
+                ).returncode
+            binary = shutil.which("mini-metro")
+            if binary is None:
+                raise ValueError("replay requires the mini-metro desktop executable on PATH")
+            return subprocess.run([binary, "--replay", str(episode)]).returncode
         elif command == "benchmark":
             from minimetro_agent.artifacts.store import atomic_json
             from minimetro_agent.runtime.evaluation import benchmark

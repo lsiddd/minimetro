@@ -16,13 +16,13 @@ from minimetro_agent.artifacts.checkpoints import CheckpointStore
 
 def test_cli_api_share_defaults():
     args = vars(parser().parse_args(["train"]))
-    for key in ("command", "run_dir", "resume", "allow_source_change", "print_config"):
+    for key in ("command", "run_dir", "resume", "print_config"):
         args.pop(key)
     assert asdict(resolve_training_config(args)) == asdict(TrainConfig()) == asdict(resolve_config())
 
 
-@pytest.mark.parametrize("version", [None, 1, 2, 3, 4, 5, 6, 8])
-def test_model_refuses_old_or_unspecified_checkpoint_representation(version):
+@pytest.mark.parametrize("version", [None, 0, 8])
+def test_ppo_requires_its_own_checkpoint_representation(version):
     with pytest.raises(ValueError, match="architecture"):
         ModelConfig.from_checkpoint({"architecture_version": version, "width": 8})
 
@@ -37,7 +37,7 @@ def test_model_roundtrip_is_explicit(tmp_path):
     for key, value in model.state_dict().items():
         assert torch.equal(value, policy.model.state_dict()[key])
     torch.save({"schema_version": 1, **model_payload(model)}, path)
-    with pytest.raises(ValueError, match="schema 1"):
+    with pytest.raises(ValueError, match="requires schema"):
         load_policy(path)
 
 
@@ -48,9 +48,7 @@ def test_invalid_config_fails_before_creating_a_run(overrides):
         TrainConfig(**overrides)
 
 
-def test_resume_can_change_execution_but_not_learning_semantics(tmp_path, monkeypatch):
-    from minimetro_agent.artifacts import store
-    monkeypatch.setattr(store, "source_identity", lambda: {"source_sha256": "fixture"})
+def test_resume_can_change_execution_but_not_learning_semantics(tmp_path):
     event = threading.Event()
     event.set()
     config = TrainConfig(width=8, graph_layers=0, workers=1, validation_every=0)
@@ -69,14 +67,14 @@ def test_resume_can_change_execution_but_not_learning_semantics(tmp_path, monkey
     assert (tmp_path / first["checkpoint"]).exists()
 
 
-def test_old_rules_weights_load_without_reusing_value_calibration(tmp_path):
-    model = build_model(ModelConfig(width=8, graph_layers=0))
-    path = tmp_path / "old-rules.pt"
-    payload = {"schema_version": 2, **model_payload(model), "rules_version": 1,
-               "value_calibration": {"validated": True}}
+@pytest.mark.parametrize("rules_version", [None, 0])
+def test_policy_requires_current_simulation_rules(tmp_path, rules_version):
+    path = tmp_path / "policy.pt"
+    payload = {"schema_version": 2, **model_payload(build_model(ModelConfig(width=8)))}
+    if rules_version is None:
+        del payload["rules_version"]
+    else:
+        payload["rules_version"] = rules_version
     torch.save(payload, path)
-    policy, metadata = load_policy(path)
-    assert metadata["value_calibration"]["validated"] is False
-    assert metadata["value_calibration"]["reason"] == "different_simulation_rules"
-    for name, value in model.state_dict().items():
-        assert torch.equal(value, policy.model.state_dict()[name])
+    with pytest.raises(ValueError, match="simulation rules"):
+        load_policy(path)

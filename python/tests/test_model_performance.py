@@ -35,16 +35,15 @@ def test_ordered_route_encoder_distinguishes_equal_length_permutations():
     assert not torch.isclose(logits[0], logits[1], atol=1e-7, rtol=1e-6)
 
 
-def test_upgrade_actions_describe_offered_resources_and_preserve_legacy_encoding():
+def test_upgrade_actions_describe_offered_resources_in_display_order():
     torch.manual_seed(14)
     model = PlanPolicyValue(ModelConfig(width=16)).eval()
     first = {**observation(), "upgrade_offers": ["Line", "Carriage"]}
     second = {**first, "upgrade_offers": ["Carriage", "Line"]}
     choices = catalog(first)
     action = choices[0]
-    assert action_features(first, action) == action_features(second, action)
-    assert action_features(first, action, architecture_version=7)[12:16] == [1, 0, 0, 0]
-    assert action_features(second, action, architecture_version=7)[12:16] == [0, 1, 0, 0]
+    assert action_features(first, action)[12:16] == [1, 0, 0, 0]
+    assert action_features(second, action)[12:16] == [0, 1, 0, 0]
     first_logits, first_value, _ = model(first, choices)
     second_logits, second_value, _ = model(second, choices)
     assert not torch.allclose(first_logits, second_logits, atol=1e-7, rtol=1e-6)

@@ -201,7 +201,6 @@ def action_features(
     action: Action,
     *,
     stations=None,
-    architecture_version=1,
     context=None,
     aggregates=None,
 ) -> list[float]:
@@ -226,7 +225,7 @@ def action_features(
     if target:
         features[17] = len(target.get("queue", [])) / 24
         features[18] = float(target.get("pressure", 0))
-    if architecture_version >= 2 and action["type"] == "choose_upgrade":
+    if action["type"] == "choose_upgrade":
         offers = observation.get("upgrade_offers") or []
         index = action.get("index", 0)
         if isinstance(index, int) and 0 <= index < len(offers):
@@ -235,44 +234,43 @@ def action_features(
             # the actual offered resource as well as its displayed position.
             features[12:16] = [float(offered == kind) for kind in UPGRADE_TYPES]
     features[19] = float(action.get("index", 0)) / 4
-    if architecture_version >= 3:
-        context = action_context(observation) if context is None else context
-        lines, fleets, covered, served = context
-        previous = lines.get(action.get("line"), {}).get("stops", [])
-        if aggregates is None:
-            other = {
-                stop
-                for index, line in lines.items()
-                if index != action.get("line")
-                for stop in line.get("stops", [])
-            }
-            queued = sum(len(value.get("queue", [])) for value in stations.values())
-            pressure = max((value.get("pressure", 0) for value in stations.values()), default=0)
-        else:
-            queued, pressure, other_lines = aggregates
-            other = other_lines.get(action.get("line"), covered)
-        features.extend(
-            [
-                fleets.get(action.get("line"), 0) / 8,
-                len(previous) / 32,
-                (len(stops) - len(previous)) / 32 if action["type"] == "set_line" else 0.0,
-                len({value.get("shape") for value in route}) / 10,
-                len(set(stops) - covered) / max(1, len(stations)),
-                len(set(previous) - set(stops) - other) / max(1, len(stations))
-                if action["type"] == "set_line"
-                else 0.0,
-                sum(len(value.get("queue", [])) for value in route) / 96,
-                max((value.get("pressure", 0) for value in route), default=0),
-                len(covered) / max(1, len(stations)),
-                len(served) / max(1, len(stations)),
-                queued / 96,
-                pressure,
-                len(observation.get("trains", [])) / 8,
-                observation.get("stock", {}).get("locomotives", 0) / 8,
-                len(stations) / 32,
-                float(observation.get("elapsed_seconds", 0)) / 600,
-            ]
-        )
+    context = action_context(observation) if context is None else context
+    lines, fleets, covered, served = context
+    previous = lines.get(action.get("line"), {}).get("stops", [])
+    if aggregates is None:
+        other = {
+            stop
+            for index, line in lines.items()
+            if index != action.get("line")
+            for stop in line.get("stops", [])
+        }
+        queued = sum(len(value.get("queue", [])) for value in stations.values())
+        pressure = max((value.get("pressure", 0) for value in stations.values()), default=0)
+    else:
+        queued, pressure, other_lines = aggregates
+        other = other_lines.get(action.get("line"), covered)
+    features.extend(
+        [
+            fleets.get(action.get("line"), 0) / 8,
+            len(previous) / 32,
+            (len(stops) - len(previous)) / 32 if action["type"] == "set_line" else 0.0,
+            len({value.get("shape") for value in route}) / 10,
+            len(set(stops) - covered) / max(1, len(stations)),
+            len(set(previous) - set(stops) - other) / max(1, len(stations))
+            if action["type"] == "set_line"
+            else 0.0,
+            sum(len(value.get("queue", [])) for value in route) / 96,
+            max((value.get("pressure", 0) for value in route), default=0),
+            len(covered) / max(1, len(stations)),
+            len(served) / max(1, len(stations)),
+            queued / 96,
+            pressure,
+            len(observation.get("trains", [])) / 8,
+            observation.get("stock", {}).get("locomotives", 0) / 8,
+            len(stations) / 32,
+            float(observation.get("elapsed_seconds", 0)) / 600,
+        ]
+    )
     return features
 
 

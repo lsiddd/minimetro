@@ -219,7 +219,6 @@ pub struct PublicStock {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PublicObservation {
     pub schema_version: u32,
-    #[serde(default = "legacy_rules_version")]
     pub rules_version: u32,
     pub tick: u64,
     pub elapsed_seconds: f32,
@@ -236,9 +235,6 @@ pub struct PublicObservation {
     #[serde(default)]
     pub mode: GameMode,
     pub revision: u64,
-}
-fn legacy_rules_version() -> u32 {
-    1
 }
 fn quantize(value: f32, unit: f32) -> f32 {
     (value / unit).round() * unit

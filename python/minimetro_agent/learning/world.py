@@ -194,9 +194,7 @@ class WorldLearner:
         actor_loss = -(logp * advantages / self.advantage_scale).mean()
         critic_loss = F.smooth_l1_loss(values / model.return_scale, targets / model.return_scale)
         entropy_terms = [
-            exploration_entropy(scores.softmax(0), model.exploration_prior(catalog), balanced=True)[
-                1
-            ]
+            exploration_entropy(scores.softmax(0), model.exploration_prior(catalog))[1]
             for scores, catalog in zip(logits, catalogs)
         ]
         entropy = torch.stack(entropy_terms).mean()

@@ -140,7 +140,7 @@ mod tests {
         pressure.seconds = OVERCROWDING_DEFEAT_SECONDS;
         world.run_schedule(FixedUpdate);
         assert!(world.resource::<GameResult>().station.is_some());
-        act(&mut app, SessionAction::NewGame);
+        act(&mut app, SessionAction::RestartCurrent);
         assert_eq!(
             app.world().resource::<DailyChallenge>().results.get(&20771),
             Some(&37)

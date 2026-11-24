@@ -1,4 +1,4 @@
-"""V5 public action history survives feedback, replay and complete resume."""
+"""Public action history survives feedback, replay and complete resume."""
 from copy import deepcopy
 from dataclasses import replace
 import math
@@ -92,7 +92,7 @@ def test_unapplied_live_proposal_is_recorded_and_releases_its_hold(monkeypatch):
 
 
 
-def test_v5_full_checkpoint_resume_matches_uninterrupted_updates(tmp_path):
+def test_full_checkpoint_resume_matches_uninterrupted_updates(tmp_path):
     config = TrainConfig(
 
                          episodes=4, workers=2, simulation_workers=1, catalog_workers=1, threads=1,
@@ -115,7 +115,7 @@ def test_v5_full_checkpoint_resume_matches_uninterrupted_updates(tmp_path):
 
 
 @pytest.mark.parametrize("epsilon", [0.0, .37, 1.0])
-def test_v5_lazy_sampler_matches_full_joint_law_with_prior_action(epsilon):
+def test_lazy_sampler_matches_full_joint_law_with_prior_action(epsilon):
     from test_lazy_inference import grouped_indices, inputs
 
     model = network()
@@ -144,7 +144,7 @@ def test_v5_lazy_sampler_matches_full_joint_law_with_prior_action(epsilon):
     torch.testing.assert_close(actual_hidden, hidden.repeat(len(intervals), 1), atol=2e-6, rtol=2e-6)
 
 
-def test_v5_history_reuses_shifted_graphs_in_a_sequence(monkeypatch):
+def test_history_reuses_shifted_graphs_in_a_sequence(monkeypatch):
     model = network()
     observations = [observation(index * 60) for index in range(4)]
     contexts = [[0.] * 32] + [{"schema_version": 2, "transition": [0.] * 32,
@@ -162,7 +162,7 @@ def test_v5_history_reuses_shifted_graphs_in_a_sequence(monkeypatch):
     assert sizes == [4]  # Four current graphs, not seven current+previous copies.
 
 
-def test_v5_socket_service_handles_confirmed_public_history(tmp_path, monkeypatch):
+def test_socket_service_handles_confirmed_public_history(tmp_path, monkeypatch):
     model = network()
     checkpoint = tmp_path / "initial.pt"
     torch.save({"schema_version": 2, **model_payload(model)}, checkpoint)
@@ -179,7 +179,7 @@ def test_v5_socket_service_handles_confirmed_public_history(tmp_path, monkeypatc
             if process.poll() is not None:
                 raise AssertionError(process.stderr.read())
             if time.monotonic() >= deadline:
-                raise AssertionError("v5 service did not become ready")
+                raise AssertionError("policy service did not become ready")
             time.sleep(.01)
         with NativeBatch([42]) as engine, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
             stream.settimeout(20)

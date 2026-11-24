@@ -32,7 +32,7 @@ def queue_shapes(values):
     return result
 
 
-def encode_objects(observation, *, architecture_version=7):
+def encode_objects(observation):
     rows, identities, edges = [], {}, []
 
     def node(identity, kind, x=0.0, y=0.0):
@@ -98,11 +98,10 @@ def encode_objects(observation, *, architecture_version=7):
     ):
         global_row[29 + offset] = float(stock.get(name, 0)) / 8
     global_row[-1] = float(stock.get("shinkansens", 0)) / 8
-    if architecture_version >= 2:
-        offers = [str(value).lower() for value in observation.get("upgrade_offers") or []]
-        for offset, name in enumerate(UPGRADE_TYPES):
-            global_row[34 + offset] = offers.count(name)
-        global_row[38] = float(bool(offers))
+    offers = [str(value).lower() for value in observation.get("upgrade_offers") or []]
+    for offset, name in enumerate(UPGRADE_TYPES):
+        global_row[34 + offset] = offers.count(name)
+    global_row[38] = float(bool(offers))
     global_index = identities[("global", 0)]
     for index in range(len(rows)):
         edge(index, global_index, 0)

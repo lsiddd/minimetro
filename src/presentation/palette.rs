@@ -9,7 +9,6 @@ struct LineMaterial {
     city: Option<crate::game::maps::CityMap>,
     occupancy: bool,
 }
-// Verified Colorblind theme in measurements/assets-decoded.json.
 pub const ALTERNATIVE: [Color; 7] = [
     Color::srgb(230. / 255., 159. / 255., 0.),
     Color::srgb(88. / 255., 180. / 255., 233. / 255.),
@@ -75,8 +74,6 @@ pub fn standard(city: crate::game::maps::CityMap) -> [Color; 7] {
             .map(|(r, g, b)| Color::srgb(r as f32 / 255., g as f32 / 255., b as f32 / 255.));
     }
     if city == crate::game::maps::CityMap::Paris {
-        // Only these three unlocked colours are visible in the identified Paris
-        // screenshot. Keep the remaining project colours until verified.
         let mut colors = crate::presentation::palette::LINE_COLORS;
         for (index, (r, g, b)) in [(243, 202, 48), (39, 112, 173), (157, 155, 65)]
             .into_iter()
@@ -96,8 +93,6 @@ pub fn standard(city: crate::game::maps::CityMap) -> [Color; 7] {
         (7, 159, 219),
         (0, 139, 59),
         (243, 134, 160),
-        // JSON.ToColor (0xfc2e48) packs the integer's low eight bits;
-        // 315 becomes 59, also verified against the direct PNG palette.
         (176, 95, 59),
     ]
     .map(|(r, g, b)| Color::srgb(r as f32 / 255., g as f32 / 255., b as f32 / 255.))
@@ -135,9 +130,6 @@ pub fn materials(
 }
 /// Light, line-tinted occupancy glyphs, separately identified from train bodies.
 fn occupancy_color(line: Color) -> Color {
-    // Theme.GetPeepColor (0x115bd28), called by the train/line material path.
-    // Tube has no explicit passenger-colour override. See implementation/
-    // train-passenger-color.md for the retained native evidence.
     let mut color = Hsla::from(line);
     let hue = color.hue;
     color.hue = (hue + 10.).rem_euclid(360.);

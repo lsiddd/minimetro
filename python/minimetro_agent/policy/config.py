@@ -1,4 +1,4 @@
-"""The supported policy representation, explicitly versioned."""
+"""Model configuration for recurrent PPO."""
 
 from dataclasses import dataclass
 
@@ -22,9 +22,7 @@ class ModelConfig:
         ):
             raise ValueError("width must be positive and graph_layers nonnegative integers")
         if self.architecture_version != ARCHITECTURE_VERSION:
-            raise ValueError(
-                "unsupported architecture; historical models require archive/pre-refactor-20261101"
-            )
+            raise ValueError(f"unsupported architecture for PPO: expected {ARCHITECTURE_VERSION}")
         if self.shaping_coefficient != 0 or self.actor_distribution != "hierarchical":
             raise ValueError("the supported policy uses raw rewards and a hierarchical actor")
 

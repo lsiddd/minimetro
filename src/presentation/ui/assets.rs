@@ -1,13 +1,6 @@
 //! Font and vector assets owned by the UI plugin.
 use super::*;
 
-#[derive(Resource, Debug, serde::Serialize)]
-pub struct FontProvenance {
-    pub regular_source: String,
-    pub bold_source: String,
-    pub regular_bytes: usize,
-    pub bold_bytes: usize,
-}
 #[derive(Resource)]
 pub(super) struct UiAssets {
     pub(super) bold: Handle<Font>,
@@ -40,36 +33,19 @@ pub(super) fn setup_assets(
     // System fonts are read at runtime; no proprietary font is distributed.
     // Arial is metrically compatible with Helvetica; fall back to the licensed
     // embedded Latin face on hosts without either family.
-    let system_font = |paths: &[&str]| {
-        paths.iter().find_map(|path| {
-            std::fs::read(path)
-                .ok()
-                .map(|bytes| ((*path).to_owned(), bytes))
-        })
-    };
-    let (regular_source, regular) = system_font(&[
+    let system_font = |paths: &[&str]| paths.iter().find_map(|path| std::fs::read(path).ok());
+    let regular = system_font(&[
         "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
         "C:/Windows/Fonts/arial.ttf",
     ])
-    .unwrap_or_else(|| {
-        (
-            "embedded/IBMPlexSans-Regular.ttf".to_owned(),
-            include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf").to_vec(),
-        )
-    });
-    let (bold_source, bold_data) = system_font(&[
+    .unwrap_or_else(|| include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf").to_vec());
+    let bold_data = system_font(&[
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
     ])
-    .unwrap_or_else(|| (regular_source.clone(), regular.clone()));
-    commands.insert_resource(FontProvenance {
-        regular_source,
-        bold_source,
-        regular_bytes: regular.len(),
-        bold_bytes: bold_data.len(),
-    });
+    .unwrap_or_else(|| regular.clone());
     fonts
         .insert(AssetId::default(), Font::from_bytes(regular))
         .expect("Default font asset");

@@ -29,8 +29,7 @@ pub(super) fn load(path: &Path) -> Result<Option<Snapshot>, String> {
     let body = text
         .strip_prefix(HEADER)
         .ok_or("Formato de partida desconhecido")?;
-    let mut snapshot: Snapshot = ron::from_str(body).map_err(|e| e.to_string())?;
-    snapshot.migrate_legacy_rules()?;
+    let snapshot: Snapshot = ron::from_str(body).map_err(|e| e.to_string())?;
     snapshot.validate()?;
     Ok(Some(snapshot))
 }

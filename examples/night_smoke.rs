@@ -122,13 +122,7 @@ fn capture(world: &mut World, output: &'static str, map: bool, stroke: bool) {
                     "Wrong theme pixel: {actual:?} vs {expected:?}"
                 );
             }
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(output))
-                .unwrap();
+            artifacts::save(&event.image, output);
             scenario.captures += 1;
         },
     );
@@ -216,7 +210,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "capture night" => {
             await_condition!(flow, scenario::stations_revealed(world));
             await_condition!(flow, world.resource::<Appearance>().night);
-            capture(world, "/tmp/mini-metro-night.png", true, true);
+            capture(world, "mini-metro-night.png", true, true);
         }
         "apply Menu" => {
             world.write_message(SessionAction::Menu);
@@ -227,12 +221,12 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             .release(MouseButton::Left),
         "capture day menu" => {
             await_condition!(flow, !world.resource::<Appearance>().night);
-            capture(world, "/tmp/mini-metro-day-menu.png", false, false);
+            capture(world, "mini-metro-day-menu.png", false, false);
         }
         "apply Resume" => {
             world.write_message(SessionAction::Resume);
         }
-        "capture day restored" => capture(world, "/tmp/mini-metro-day-restored.png", true, true),
+        "capture day restored" => capture(world, "mini-metro-day-restored.png", true, true),
         "apply NewGame" => {
             await_condition!(flow, world.resource::<Appearance>().night);
             world.resource_mut::<Scenario>().audit_initial_session = false;
@@ -240,13 +234,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "capture night restart" => {
             await_condition!(flow, world.resource::<Appearance>().night);
-            capture(world, "/tmp/mini-metro-night-restart.png", true, false);
+            capture(world, "mini-metro-night-restart.png", true, false);
         }
         "verify state" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 4);
-            println!(
-                "Verified day/night background, water, island, station and line pixels, real button/N input, conservation and preference across restart"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

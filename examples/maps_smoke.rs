@@ -96,14 +96,14 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "select London" | "select Paris" => {
             world.write_message(SessionAction::NextMap);
         }
-        "capture city transition" => capture(world, "/tmp/mini-metro-city-transition.png"),
+        "capture city transition" => capture(world, "mini-metro-city-transition.png"),
         "capture London menu" => {
             await_equal!(
                 flow,
                 world.resource::<MapSelection>().selected,
                 CityMap::London
             );
-            capture(world, "/tmp/mini-metro-map-menu.png");
+            capture(world, "mini-metro-map-menu.png");
         }
         "start London" | "start Paris" => {
             world.write_message(SessionAction::NewGame);
@@ -133,7 +133,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     .all(|queue| queue.capacity == 6)
             );
             world.resource_mut::<PassengerDemand>().enabled = false;
-            capture(world, "/tmp/mini-metro-london.png");
+            capture(world, "mini-metro-london.png");
         }
         "return to map menu" => {
             world.write_message(SessionAction::Menu);
@@ -224,7 +224,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     .iter(world)
                     .any(|text| text.0 == CityMap::Paris.rules().description())
             );
-            capture(world, "/tmp/mini-metro-paris-menu.png");
+            capture(world, "mini-metro-paris-menu.png");
         }
         "verify Paris rules and seed pressure" => {
             await_equal!(
@@ -269,7 +269,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .passengers
                 .extend([Passenger::new(Shape::Square); 5]);
             world.resource_mut::<PassengerStats>().generated += 5;
-            capture(world, "/tmp/mini-metro-paris.png");
+            capture(world, "mini-metro-paris.png");
         }
         "capture fidgeting queue" => {
             await_condition!(
@@ -298,7 +298,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 5,
                 "All five waiting symbols should fidget under pressure"
             );
-            capture(world, "/tmp/mini-metro-paris-pressure.png");
+            capture(world, "mini-metro-paris-pressure.png");
         }
         "install interchange" => {
             let station = world
@@ -334,9 +334,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
         }
         "finish" => {
-            println!(
-                "Verified map selection/resume, city-specific menu text, Paris four-place platforms and four tunnels, five-person pressure, and twelve-place Paris integration"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,
@@ -424,12 +421,6 @@ fn capture(world: &mut World, path: &'static str) {
                     "City thumbnail pixel differs at {point:?}: {actual:?} expected {expected:?}"
                 );
             }
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(&output))
-                .unwrap();
+            artifacts::save(&event.image, &output);
         });
 }

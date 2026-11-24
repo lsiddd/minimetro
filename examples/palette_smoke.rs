@@ -121,17 +121,14 @@ fn capture(world: &mut World, alternative: bool) {
                     );
                 }
             }
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(if alternative {
-                    "/tmp/mini-metro-alternative-colors.png"
+            artifacts::save(
+                &event.image,
+                if alternative {
+                    "mini-metro-alternative-colors.png"
                 } else {
-                    "/tmp/mini-metro-standard-colors.png"
-                }))
-                .unwrap();
+                    "mini-metro-standard-colors.png"
+                },
+            );
             scenario.captures += 1;
         },
     );
@@ -208,9 +205,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "capture scene (2)" | "capture scene (3)" => capture(world, false),
         "verify state (2)" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 4);
-            println!(
-                "Verified seven rail colours, night compatibility and reversible standard palette by pixels"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,

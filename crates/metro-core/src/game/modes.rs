@@ -57,10 +57,8 @@ pub struct Efficiency {
     deliveries: VecDeque<(f64, u64)>,
     last_delivered: u64,
     recent: u64,
-    #[serde(default)]
     waiting: u64,
     pub rewards: usize,
-    #[serde(default)]
     pub now: f64,
 }
 impl Efficiency {
@@ -70,12 +68,6 @@ impl Efficiency {
             last_delivered: delivered,
             now,
             ..Self::default()
-        }
-    }
-    pub(crate) fn migrate_legacy_clock(&mut self, factor: f64) {
-        self.now *= factor;
-        for (time, _) in &mut self.deliveries {
-            *time *= factor;
         }
     }
     pub(crate) fn save_valid(&self) -> bool {
@@ -99,9 +91,7 @@ impl Efficiency {
                 == Some(self.recent)
     }
     pub fn per_day(&self) -> f32 {
-        // Transcribed from ScoreController.get_RollingScore / DiscreteRollingScore.
-        // Recent deliveries have a linear weight; the busiest 24h bin caps it.
-        // A queue penalty is not present in the recovered function.
+        // The busiest 24-hour bin caps the linearly weighted delivery rate.
         if self.now < DAY_SECONDS {
             return self.recent as f32;
         }

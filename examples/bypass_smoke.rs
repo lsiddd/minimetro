@@ -109,24 +109,18 @@ fn capture(world: &mut World, hollow: bool, night: bool) {
                 );
             }
             let base = if !hollow {
-                "/tmp/mini-metro-bypass-connected.png"
+                "mini-metro-bypass-connected.png"
             } else if night {
-                "/tmp/mini-metro-bypass-night.png"
+                "mini-metro-bypass-night.png"
             } else {
-                "/tmp/mini-metro-bypass-day.png"
+                "mini-metro-bypass-day.png"
             };
             let output = if crate::case_args().any(|arg| arg == "--curve") {
                 base.replace(".png", "-curve.png")
             } else {
                 base.to_owned()
             };
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(output))
-                .unwrap();
+            artifacts::save(&event.image, output);
             scenario.captures += 1;
         },
     );
@@ -259,9 +253,6 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 flow,
                 world.resource::<Network>().lines[0].stops,
                 vec![s[0], s[1]]
-            );
-            println!(
-                "Verified hollow bypass edges/day/night, solid explicit connection, unchanged stops and both passengers conserved"
             );
             world.write_message(AppExit::Success);
         }

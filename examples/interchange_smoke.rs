@@ -102,12 +102,7 @@ fn capture(
     commands.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
             let image = &event.image;
-            image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(path))
-                .unwrap();
+            artifacts::save(image, path);
             for center in &centers {
                 let mut ink = 0;
                 for y in center.y as u32 - 20..center.y as u32 + 20 {
@@ -225,7 +220,7 @@ fn drive(
                 .collect();
             capture(
                 &mut commands,
-                "/tmp/mini-metro-special-shapes.png",
+                "mini-metro-special-shapes.png",
                 centers,
                 vec![(screen(&scene, extra + Vec2::new(13.0, 0.0)), true)],
             );
@@ -293,7 +288,7 @@ fn drive(
             await_condition!(flow, pressure.seconds < 8.0);
             capture(
                 &mut commands,
-                "/tmp/mini-metro-interchange.png",
+                "mini-metro-interchange.png",
                 vec![screen(&scene, origin)],
                 vec![(screen(&scene, origin + Vec2::new(20.0, 0.0)), true)],
             );
@@ -308,7 +303,7 @@ fn drive(
         }
         "capture shape change" => capture(
             &mut commands,
-            "/tmp/mini-metro-shape-change.png",
+            "mini-metro-shape-change.png",
             vec![screen(&scene, extra)],
             vec![(screen(&scene, extra + Vec2::new(13.0, 0.0)), false)],
         ),
@@ -324,9 +319,6 @@ fn drive(
                     .passengers
                     .len(),
                 10
-            );
-            println!(
-                "Verified ten vector station/passenger shapes, live shape refresh, weekly integration grant, native drag installation, 18-place capacity and one-time stock consumption"
             );
             exit.write(AppExit::Success);
         }

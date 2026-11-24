@@ -153,7 +153,7 @@ def step_decisions(engine, observations, decisions, limits, decision_ticks):
 
 
 def recorded_behavior(decision):
-    """V4 trajectories retain the actual likelihood context for later audits."""
+    """Record the likelihood context used to sample the action."""
     if "grammar_version" not in decision.diagnostics or not decision.training:
         return None
     training = decision.training

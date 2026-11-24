@@ -24,7 +24,7 @@ class Engine:
         self.instances.append(self)
 
     def observe(self):
-        return [{"schema_version": 1, "tick": self.tick,
+        return [{"schema_version": 2, "rules_version": 2, "tick": self.tick,
                  "elapsed_seconds": self.tick / 60, "score": 0,
                  "revision": 2 if self.change_revision and self.tick else 1,
                  "terminal": False, "upgrade_offers": [], "stations": [],

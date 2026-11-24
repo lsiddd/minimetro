@@ -22,8 +22,7 @@ pub fn city_scale(elapsed: f64) -> f32 {
     city_scale_for(elapsed, super::maps::CityMap::Procedural)
 }
 /// Source zoom is magnification; Bevy's orthographic scale is its inverse.
-/// The 0.4 opening projection is calibrated against the 2340×1080 London
-/// opening, whose circle is ~68px (the later service video uses another zoom).
+/// At 2340×1080 the opening station circle spans about 68 pixels.
 pub fn city_scale_for(elapsed: f64, city: super::maps::CityMap) -> f32 {
     if city == super::maps::CityMap::London {
         return 0.4 * 1.2 / london_zoom(elapsed);
@@ -31,8 +30,7 @@ pub fn city_scale_for(elapsed: f64, city: super::maps::CityMap) -> f32 {
     let progress = ((elapsed / DAY_SECONDS - 1.) / 55.).clamp(0., 1.);
     1. + (city.rules().maximum_scale - 1.) * (progress * progress * (3. - 2. * progress)) as f32
 }
-/// Game.GetZoomAtTime, source address 0xf2ccc4: two cosine interpolations,
-/// powered by the early/late coefficients, blended over the first 10%.
+/// Blend the early and late zoom curves over the first tenth of city growth.
 pub fn london_zoom(elapsed: f64) -> f32 {
     let progress = ((elapsed / DAY_SECONDS - 1.) / 69.).clamp(0., 1.);
     let interpolate = |coefficient| {
@@ -42,11 +40,6 @@ pub fn london_zoom(elapsed: f64) -> f32 {
     let late = interpolate(0.375);
     let blend = (progress / 0.1).min(1.);
     (early * (1. - blend) + late * blend) as f32
-}
-/// The audit has one registered opening origin. Later shifts require matching
-/// observations; retain this common coordinate frame instead of inventing pan.
-pub fn city_center_for(_elapsed: f64, _city: super::maps::CityMap) -> bevy::prelude::Vec2 {
-    bevy::prelude::Vec2::ZERO
 }
 pub(crate) fn growth_half_size(elapsed: f64, city: super::maps::CityMap) -> bevy::prelude::Vec2 {
     // London bounds come from the opening projection with the native station

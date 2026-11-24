@@ -103,13 +103,7 @@ fn spawn_vehicle(
 fn capture(world: &mut World, path: &'static str) {
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
-            event
-                .image
-                .clone()
-                .try_into_dynamic()
-                .unwrap()
-                .save(artifacts::path(path))
-                .unwrap();
+            artifacts::save(&event.image, path);
             scenario.captures += 1;
         },
     );
@@ -246,7 +240,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     .abs()
                     < 0.001
             );
-            capture(world, "/tmp/mini-metro-traffic-queue.png");
+            capture(world, "mini-metro-traffic-queue.png");
         }
         "press Space (2)" => {
             world
@@ -256,14 +250,11 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "capture traffic curve" => {
             let follower = world.resource::<Scenario>().follower.unwrap();
             await_condition!(flow, world.get::<Train>(follower).unwrap().distance > 200.);
-            capture(world, "/tmp/mini-metro-traffic-curve.png");
+            capture(world, "mini-metro-traffic-curve.png");
         }
         "verify deliveries" => {
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 8);
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            println!(
-                "Verified same-line following behind two carriages, station boundary spacing, pause/resume, curved consist history and all eight deliveries"
-            );
             world.write_message(AppExit::Success);
         }
         _ => return,
