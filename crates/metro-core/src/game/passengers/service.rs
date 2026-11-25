@@ -364,6 +364,50 @@ fn remaining_work(
     unload_pulses + boarding_pulses
 }
 
+/// Time until a withdrawing train clears its lane, including any remaining journey.
+fn withdrawal_release_time(
+    train: &Train,
+    leg: &RailLeg,
+    onboard: &Onboard,
+    motion: &TrainMotion,
+    stop: &PassengerStop,
+    parallel: bool,
+    is_interchange: impl Fn(Entity) -> bool,
+) -> f32 {
+    let at_origin = motion.speed <= 0.001 && train.distance <= 0.001;
+    let station = if at_origin { leg.from } else { leg.to };
+    let interval = PASSENGER_SERVICE_SECONDS * if is_interchange(station) { 0.5 } else { 1. };
+    let pulses = if parallel {
+        (0..onboard.unit_count())
+            .map(|unit| onboard.unit_passengers(unit).count())
+            .max()
+            .unwrap_or(0)
+    } else {
+        onboard.passengers.len()
+    };
+    if at_origin {
+        if pulses == 0 {
+            return 0.;
+        }
+        let first = if matches!(
+            stop.phase,
+            ServicePhase::Idle | ServicePhase::Ready | ServicePhase::Departing
+        ) {
+            interval
+        } else {
+            stop.remaining.max(0.)
+        };
+        return first + pulses.saturating_sub(1) as f32 * interval;
+    }
+    let travel = crate::game::motion::Profile::with_vehicle(
+        (leg.path.length() - train.distance).max(0.),
+        motion.speed,
+        true,
+        motion.definition(),
+    );
+    travel.duration() + pulses as f32 * interval
+}
+
 type ServiceContext<'w> = (
     Res<'w, Time<Fixed>>,
     Res<'w, GameClock>,
@@ -432,54 +476,15 @@ pub(super) fn service_trains(
                 if retiring.is_none() && !leaves_line && network.lines[t.line].stops.len() >= 2 {
                     return None;
                 }
-                if motion.speed <= 0.001 && t.distance <= 0.001 {
-                    let interval = PASSENGER_SERVICE_SECONDS
-                        * if facilities.contains(leg.from) {
-                            0.5
-                        } else {
-                            1.
-                        };
-                    let pulses = if parallel {
-                        (0..onboard.unit_count())
-                            .map(|unit| onboard.unit_passengers(unit).count())
-                            .max()
-                            .unwrap_or(0)
-                    } else {
-                        onboard.passengers.len()
-                    };
-                    if pulses == 0 {
-                        return Some(0.);
-                    }
-                    let first = if matches!(
-                        stop.phase,
-                        ServicePhase::Idle | ServicePhase::Ready | ServicePhase::Departing
-                    ) {
-                        interval
-                    } else {
-                        stop.remaining.max(0.)
-                    };
-                    return Some(first + pulses.saturating_sub(1) as f32 * interval);
-                }
-                let interval =
-                    PASSENGER_SERVICE_SECONDS * if facilities.contains(leg.to) { 0.5 } else { 1. };
-                Some(
-                    crate::game::motion::Profile::with_vehicle(
-                        (leg.path.length() - t.distance).max(0.),
-                        motion.speed,
-                        true,
-                        motion.definition(),
-                    )
-                    .duration()
-                        + if parallel {
-                            (0..onboard.unit_count())
-                                .map(|unit| onboard.unit_passengers(unit).count())
-                                .max()
-                                .unwrap_or(0) as f32
-                                * interval
-                        } else {
-                            onboard.passengers.len() as f32 * interval
-                        },
-                )
+                Some(withdrawal_release_time(
+                    t,
+                    leg,
+                    onboard,
+                    motion,
+                    stop,
+                    parallel,
+                    |station| facilities.contains(station),
+                ))
             },
         ),
     );
