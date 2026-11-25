@@ -10,6 +10,7 @@ import copy
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 
 from minimetro_agent.contracts import plan, public_observation, rejected
 from minimetro_agent.engine.native import NativeBatch
@@ -51,44 +52,49 @@ def play_realtime_episode(
         budget_ms = 200
     if not math.isfinite(budget_ms) or budget_ms <= 0:
         raise ValueError("realtime budget_ms must be finite and positive")
-    engine = engine_factory([seed])
-    observation = engine.observe()[0]
-    initial_tick = int(observation.get("tick", 0))
-    policy.reset()
-    if hasattr(policy, "budget_ms"):
-        policy.budget_ms = max(0, budget_ms - 10)
-    filename = f"episodes/{episode:06d}.jsonl"
-    if store:
-        store.append(
-            filename,
-            {
-                "type": "episode",
-                "schema_version": 1,
-                "seed": seed,
-                "map": observation.get("map", "London"),
-                "mode": observation.get("mode", "Normal"),
-                "evaluation_mode": "realtime",
-            },
-        )
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-evaluation")
-    background = None
-    if hasattr(policy, "belief"):
-        from minimetro_agent.runtime.service import BackgroundBelief
+    with ExitStack() as resources:
+        engine = engine_factory([seed])
+        if hasattr(engine, "close"):
+            resources.callback(engine.close)
+        observation = engine.observe()[0]
+        initial_tick = int(observation.get("tick", 0))
+        policy.reset()
+        if hasattr(policy, "budget_ms"):
+            policy.budget_ms = max(0, budget_ms - 10)
+        filename = f"episodes/{episode:06d}.jsonl"
+        if store:
+            store.append(
+                filename,
+                {
+                    "type": "episode",
+                    "schema_version": 1,
+                    "seed": seed,
+                    "map": observation.get("map", "London"),
+                    "mode": observation.get("mode", "Normal"),
+                    "evaluation_mode": "realtime",
+                },
+            )
+        background = None
+        if hasattr(policy, "belief"):
+            from minimetro_agent.runtime.service import BackgroundBelief
 
-        background = BackgroundBelief()
-    pending = None
-    source = None
-    submitted = 0.0
-    expired = False
-    last_request_tick = -decision_ticks
-    last_plan = plan()
-    history = []
-    latencies = []
-    refusals = timeouts = stale = decisions = planning_ticks = 0
-    peak_queue = 0
-    started = previous_wall = last_sensor = time.perf_counter()
-    accumulator = 0.0
-    try:
+            background = BackgroundBelief()
+            resources.callback(background.close)
+        # Join inference before releasing the background belief or the engine.
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-evaluation")
+        resources.callback(pool.shutdown, wait=True, cancel_futures=True)
+        pending = None
+        source = None
+        submitted = 0.0
+        expired = False
+        last_request_tick = -decision_ticks
+        last_plan = plan()
+        history = []
+        latencies = []
+        refusals = timeouts = stale = decisions = planning_ticks = 0
+        peak_queue = 0
+        started = previous_wall = last_sensor = time.perf_counter()
+        accumulator = 0.0
         while (
             not observation.get("terminal")
             and int(observation.get("tick", 0)) - initial_tick < max_ticks
@@ -186,14 +192,6 @@ def play_realtime_episode(
             # A short cooperative wait limits CPU spin; transport/physics are
             # still advanced by the elapsed wall time on the following pass.
             time.sleep(0.001)
-    finally:
-        # A running future can still mutate this policy's recurrent state. The
-        # evaluator reuses it for the next seed, so reset must await its owner.
-        pool.shutdown(wait=True, cancel_futures=True)
-        if background is not None:
-            background.close()
-        if hasattr(engine, "close"):
-            engine.close()
     elapsed = time.perf_counter() - started
     ordered = sorted(latencies)
 
