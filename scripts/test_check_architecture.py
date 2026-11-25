@@ -73,6 +73,20 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(len(self.check(source, "src/platform/audio.rs")), 1)
         self.assertEqual(self.check("use crate::game::state;", "src/platform/audio.rs"), [])
 
+    def test_domain_validators_and_file_helpers_do_not_depend_on_callers(self):
+        cases = [
+            ("crates/metro-core/src/game/network.rs", "use super::commands::validate_plan;"),
+            ("crates/metro-core/src/game/terrain/intersections.rs", "use super::super::commands;"),
+            ("src/platform/persistence/mod.rs", "use crate::{platform::{preferences as prefs}};"),
+            ("src/platform/preferences.rs", "fn recover() { super::persistence::recover(); }"),
+            ("src/platform/local_files.rs", "use crate::platform as desktop; use desktop::preferences;"),
+        ]
+        for filename, source in cases:
+            with self.subTest(filename=filename):
+                self.assertEqual(len(self.check(source, filename)), 1)
+        self.assertEqual(self.check("use super::local_files;", "src/platform/preferences.rs"), [])
+        self.assertEqual(self.check("use super::network::Line;", "crates/metro-core/src/game/commands.rs"), [])
+
     def test_malformed_code_is_reported_instead_of_silently_skipped(self):
         for source in ["/* unfinished", 'r#"unfinished', "#[cfg(test)] mod tests {"]:
             with self.subTest(source=source):
@@ -96,6 +110,22 @@ class PythonArchitectureTests(unittest.TestCase):
                 self.assertEqual(len(list(python_violations(root))), 1)
                 path.write_text("from ..features import graph\nfrom . import config")
                 self.assertEqual(list(python_violations(root)), [])
+
+
+    def test_artifact_primitives_are_independent_of_the_stores(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "python/minimetro_agent/artifacts"
+            package.mkdir(parents=True)
+            checkpoint = package / "checkpoints.py"
+            checkpoint.write_text("from .store import atomic_json")
+            self.assertEqual(len(list(python_violations(root))), 1)
+            checkpoint.write_text("from .atomic import atomic_json")
+            atomic = package / "atomic.py"
+            atomic.write_text("from minimetro_agent.artifacts import checkpoints")
+            self.assertEqual(len(list(python_violations(root))), 1)
+            atomic.write_text("import os")
+            self.assertEqual(list(python_violations(root)), [])
 
 
 if __name__ == "__main__":

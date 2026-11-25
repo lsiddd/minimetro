@@ -115,6 +115,49 @@ def expand_import(tree, prefix=""):
             yield from expand_import(member, head)
 
 
+def rust_references(source, module):
+    """Resolve rooted paths and imported module aliases in the production tokens."""
+    aliases = {}
+
+    def resolve(path):
+        parts = re.split(r"\s*::\s*", path.strip())
+        first, rest = parts[0], parts[1:]
+        if first == "crate":
+            return tuple(rest)
+        if first in ("self", "super"):
+            base = module if first == "self" else module[:-1]
+            while rest and rest[0] == "super":
+                base, rest = base[:-1], rest[1:]
+            return (*base, *rest)
+        if first in aliases:
+            return (*aliases[first], *rest)
+        return ()
+
+    for tree in re.findall(r"\buse\s+([^;]+);", source):
+        for reference in expand_import(tree):
+            path, _, alias = reference.strip().partition(" as ")
+            target = resolve(path)
+            if target[-1:] == ("self",):
+                target = target[:-1]
+            if target and target[-1] != "*":
+                aliases[alias or target[-1]] = target
+            if target:
+                yield target
+    for path in re.findall(r"\b\w+(?:\s*::\s*\w+)+", source):
+        if target := resolve(path):
+            yield target
+
+
+# These modules own file operations and route rules used by their callers.
+FORBIDDEN_SIBLINGS = {
+    ("platform", "persistence"): {"preferences"},
+    ("platform", "preferences"): {"persistence"},
+    ("platform", "local_files"): {"persistence", "preferences"},
+    ("game", "network"): {"commands"},
+    ("game", "terrain"): {"commands"},
+}
+
+
 def violations(root):
     rules = {
         "game": {"application", "presentation", "platform"},
@@ -127,19 +170,19 @@ def violations(root):
             directories.append(root / "crates/metro-core/src/game")
         elif layer == "application":
             directories.append(root / "crates/metro-sim/src/application")
-        for path in sorted(path for directory in directories for path in directory.rglob("*.rs")):
-            if path.stem.endswith("tests") or path == root / "src/application/composition.rs":
-                continue
-            # Test fixtures may intentionally assemble more than one layer.
-            source = production_source(path.read_text())
-            references = re.findall(r"\bcrate\s*::\s*(\w+)", source)
-            for tree in re.findall(r"\buse\s+(crate\s*::[^;]+);", source):
-                for reference in expand_import(tree):
-                    parts = re.split(r"\s*::\s*", reference)
-                    if len(parts) > 1:
-                        references.append(parts[1])
-            for dependency in sorted(set(references) & forbidden):
-                yield f"{path.relative_to(root)}: {layer} must not depend on {dependency}"
+        for directory in directories:
+            for path in sorted(directory.rglob("*.rs")):
+                if path.stem.endswith("tests") or path == root / "src/application/composition.rs":
+                    continue
+                module = path.relative_to(directory.parent).with_suffix("").parts
+                if module[-1] == "mod":
+                    module = module[:-1]
+                references = set(rust_references(production_source(path.read_text()), module))
+                for dependency in sorted({ref[0] for ref in references} & forbidden):
+                    yield f"{path.relative_to(root)}: {layer} must not depend on {dependency}"
+                siblings = {ref[1] for ref in references if len(ref) >= 2 and ref[0] == layer}
+                for dependency in sorted(siblings & FORBIDDEN_SIBLINGS.get(module[:2], set())):
+                    yield f"{path.relative_to(root)}: {module[1]} must not depend on {dependency}"
 
 
 def python_violations(root):
@@ -169,7 +212,12 @@ def python_violations(root):
             for target in targets:
                 if not target.startswith("minimetro_agent."):
                     continue
-                dependency = target.split(".")[1]
+                parts = target.split(".")
+                dependency = parts[1]
+                if area == dependency == "artifacts" and len(parts) >= 3:
+                    forbidden = {"checkpoints": {"store"}, "atomic": {"store", "checkpoints"}}
+                    if parts[2] in forbidden.get(path.stem, set()):
+                        yield f"{path.relative_to(root)}:{node.lineno}: {path.stem} must not depend on {parts[2]}"
                 if dependency != area and dependency not in allowed[area]:
                     yield f"{path.relative_to(root)}:{node.lineno}: {area} must not depend on {dependency}"
 
