@@ -26,6 +26,10 @@ simulation threads and drops each Bevy world on its owner thread. Python submits
 slots through typed objects; inactive worlds are not stepped or serialized. Planning and
 scenario construction retain separate cold-path adapters.
 
+The [architecture guide](ARCHITECTURE.md) follows a route edit from input to simulation
+and a training decision from observation to checkpoint. It also describes the module
+boundaries checked in CI.
+
 ## Run
 
 ```sh
@@ -141,7 +145,12 @@ with `release`; at most 64 outstanding checkpoints per world are retained.
 
 ## Verification
 
+Use Python 3.11 and include the dashboard extra to exercise its tests alongside the agent.
+
 ```sh
+uv sync --python 3.11 --frozen --extra dev --extra dashboard
+cargo build --workspace --locked
+cargo check --workspace --locked --all-targets
 cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --exclude minimetro-native --locked --lib --tests
