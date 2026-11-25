@@ -1,5 +1,7 @@
 //! Ordered routes and transactional editing. A drag commits only on release.
+use crate::game::modes::GameMode;
 use bevy::prelude::*;
+use std::collections::HashSet;
 
 pub const MAX_LINES: usize = 7;
 
@@ -46,13 +48,39 @@ impl Default for Network {
 }
 
 impl Network {
-    pub fn replace_line(
-        &mut self,
+    pub(crate) fn validate_line_edit(
+        &self,
         index: usize,
-        line: Line,
-        mode: crate::game::modes::GameMode,
-    ) -> bool {
-        if crate::game::commands::validate_line_edit(self, index, &line, mode).is_err() {
+        line: &Line,
+        mode: GameMode,
+    ) -> Result<(), String> {
+        if index >= self.unlocked
+            || index >= self.lines.len()
+            || line.stops.len() == 1
+            || (line.closed && line.stops.len() < 3)
+            || line.stops.iter().collect::<HashSet<_>>().len() != line.stops.len()
+        {
+            return Err("Invalid line or repeated stations".into());
+        }
+        for (a, b) in line.connections() {
+            let shared = self
+                .lines
+                .iter()
+                .enumerate()
+                .filter(|(i, other)| *i != index && crate::game::tracks::connects(other, a, b))
+                .count();
+            if shared >= 4 {
+                return Err("At most four lines may share the same connection".into());
+            }
+        }
+        if !mode.allows_line_change(&self.lines[index], line) {
+            return Err("Game mode forbids this route change".into());
+        }
+        Ok(())
+    }
+
+    pub fn replace_line(&mut self, index: usize, line: Line, mode: GameMode) -> bool {
+        if self.validate_line_edit(index, &line, mode).is_err() {
             return false;
         }
         self.lines[index] = line;
