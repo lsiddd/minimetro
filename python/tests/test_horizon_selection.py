@@ -12,6 +12,14 @@ from minimetro_agent.runtime import validation as validation_module
 from minimetro_agent.runtime.training import TrainConfig
 
 
+@pytest.mark.parametrize("max_ticks", [-1, 0, 1.5, True])
+def test_evaluation_rejects_invalid_horizon_before_creating_run(tmp_path, max_ticks):
+    directory = tmp_path / "evaluation"
+    with pytest.raises(ValueError, match="max_ticks must be a positive integer"):
+        evaluation.evaluate(agent="heuristic", seeds=[42], directory=directory, max_ticks=max_ticks)
+    assert not directory.exists()
+
+
 def result(score, terminal, *, seed=1, horizon=600):
     metric = {"episode": 0, "seed": seed, "score": score,
               "decisions": 1, "rejected_decisions": 0,

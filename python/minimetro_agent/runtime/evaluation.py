@@ -42,6 +42,8 @@ def evaluate(
         budget_ms = 200
     from minimetro_agent.artifacts.checkpoints import checkpoint_bytes as read_checkpoint
 
+    if type(max_ticks) is not int or max_ticks < 1:
+        raise ValueError("max_ticks must be a positive integer")
     seeds = list(seeds)
     if (
         not seeds
