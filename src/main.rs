@@ -1,14 +1,9 @@
 //! Desktop entry point. Optional learning tools never touch the desktop save.
 use bevy::prelude::*;
+use metro_sim::configure_seed;
 use mini_metro::{
     application::session::SessionAction,
-    game::{
-        maps::{CityMap, MapSelection},
-        passengers::PassengerDemand,
-        progression::WeeklyProgress,
-        random::SessionSeed,
-        stations::CityGenerator,
-    },
+    game::maps::{CityMap, MapSelection},
     platform::agent::{AgentConfig, AgentPlugin, ReplayData, ReplayPlugin},
 };
 use std::{
@@ -112,7 +107,7 @@ fn run() -> Result<(), String> {
         app.add_plugins(ReplayPlugin(replay));
     } else if let Some(socket) = options.socket {
         let seed = options.seed.unwrap_or(42);
-        seed_app(&mut app, seed);
+        configure_seed(&mut app, seed);
         app.insert_resource(MapSelection {
             selected: CityMap::London,
             active: CityMap::London,
@@ -126,7 +121,7 @@ fn run() -> Result<(), String> {
         });
     } else {
         if let Some(seed) = options.seed {
-            seed_app(&mut app, seed);
+            configure_seed(&mut app, seed);
         }
         app.add_plugins(mini_metro::platform::DesktopPlugin);
     }
@@ -135,22 +130,19 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-fn seed_app(app: &mut App, seed: u64) {
-    app.insert_resource(SessionSeed(Some(seed)))
-        .insert_resource(CityGenerator::seeded(seed))
-        .insert_resource(PassengerDemand::seeded(seed))
-        .insert_resource(WeeklyProgress::seeded(seed));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mini_metro::game::{
+        passengers::PassengerDemand, progression::WeeklyProgress, random::SessionSeed,
+        stations::CityGenerator,
+    };
 
     #[test]
     fn desktop_seed_replaces_every_seeded_resource() {
         let mut app = App::new();
         for seed in [42, 7] {
-            seed_app(&mut app, seed);
+            configure_seed(&mut app, seed);
             let world = app.world();
             assert_eq!(world.resource::<SessionSeed>().0, Some(seed));
             assert_eq!(
