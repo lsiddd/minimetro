@@ -7,7 +7,7 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       MINIMETRO_DISABLE_AUDIO: "1"
       CARGO_TERM_COLOR: always
@@ -15,7 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: System dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev \
+            libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers xvfb
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.97.1
@@ -40,6 +43,13 @@ jobs:
           cargo clippy --workspace --locked --all-targets -- -D warnings
           cargo test --workspace --exclude minimetro-native --locked --lib --tests -- --test-threads=2
           cargo test --workspace --exclude minimetro-native --locked --doc
+      - name: Map interaction on a virtual display
+        run: |
+          cargo build --locked --example runner
+          for scenario in edit_smoke vehicle_drag_smoke view_smoke; do
+            echo "Running $scenario"
+            python scripts/graphics_smoke.py --no-build --timeout 360 "$scenario"
+          done
       - name: Python contracts and real simulator regressions
         run: |
           uv run --no-sync pytest -q
