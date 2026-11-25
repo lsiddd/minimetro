@@ -80,10 +80,6 @@ class ArchitectureTests(unittest.TestCase):
                     self.check(source)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PythonArchitectureTests(unittest.TestCase):
     def test_all_static_import_forms_enforce_the_same_boundary(self):
         for source in (
@@ -100,3 +96,7 @@ class PythonArchitectureTests(unittest.TestCase):
                 self.assertEqual(len(list(python_violations(root))), 1)
                 path.write_text("from ..features import graph\nfrom . import config")
                 self.assertEqual(list(python_violations(root)), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
