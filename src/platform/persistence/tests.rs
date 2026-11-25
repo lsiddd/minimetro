@@ -692,3 +692,48 @@ fn explicit_recovery_preserves_bad_save_and_allows_the_next_new_session_to_persi
     drop(app);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn default_paths_follow_the_desktop_configuration_environment() {
+    const EXPECTED: &str = "MINIMETRO_TEST_EXPECTED_DIRECTORY";
+    if let Some(expected) = std::env::var_os(EXPECTED) {
+        let directory = (!expected.is_empty()).then(|| PathBuf::from(expected));
+        assert_eq!(
+            crate::platform::preferences::config_path(),
+            directory.as_ref().map(|p| p.join("preferences"))
+        );
+        assert_eq!(
+            SessionPersistencePlugin::default().path,
+            directory.map(|p| p.join("session.ron"))
+        );
+        return;
+    }
+
+    // Only the child reads the test environment. Other tests may resolve paths concurrently.
+    let executable = std::env::current_exe().unwrap();
+    let thread = std::thread::current();
+    for (override_dir, xdg, home, expected) in [
+        ("custom", "xdg", Some("home"), "custom"),
+        ("", "xdg", Some("home"), "xdg/minimetro"),
+        ("", "", Some("home"), "home/.config/minimetro"),
+        ("", "", None, ""),
+    ] {
+        let mut child = std::process::Command::new(&executable);
+        child
+            .args(["--exact", thread.name().unwrap()])
+            .current_dir(std::env::temp_dir())
+            .env("MINIMETRO_CONFIG_DIR", override_dir)
+            .env("XDG_CONFIG_HOME", xdg)
+            .env_remove("HOME")
+            .env(EXPECTED, expected);
+        if let Some(home) = home {
+            child.env("HOME", home);
+        }
+        let output = child.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+    }
+}
