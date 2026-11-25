@@ -8,8 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 
-from minimetro_agent.contracts import SCHEMA_VERSION, plan, rejected
+from minimetro_agent.contracts import SCHEMA_VERSION as SCHEMA_VERSION
+from minimetro_agent.contracts import plan, rejected
 from minimetro_agent.engine.native import NativeBatch
+
+from .episode_records import append_result, decision_record, episode_header
+from .episode_records import recorded_behavior as recorded_behavior
 
 
 def option_safe_prefixes(traces, metrics, *, cap, decision_ticks, model):
@@ -152,25 +156,6 @@ def step_decisions(engine, observations, decisions, limits, decision_ticks):
             return result
 
 
-def recorded_behavior(decision):
-    """Record the likelihood context used to sample the action."""
-    if "grammar_version" not in decision.diagnostics or not decision.training:
-        return None
-    training = decision.training
-    result = {
-        "schema_version": 1,
-        "catalog": training["catalog"],
-        "catalog_hash": decision.diagnostics["catalog_hash"],
-        "action_index": training["action_index"],
-        "log_probability": training["log_probability"],
-        "value": training["value"],
-        "exploration": training["exploration"],
-        "context": training["context"],
-        "hidden": training["hidden"].detach().cpu().tolist(),
-    }
-    return result
-
-
 def record_feedback(policy, before, decision, following, outcomes, executed):
     inner = getattr(policy, "policy", policy)
     if hasattr(inner, "observe_transition"):
@@ -263,16 +248,7 @@ def _play_episode(
     latencies, refused, planning_ticks, decisions, peak_queue = [], 0, 0, 0, 0
     filename = f"episodes/{episode:06d}.jsonl"
     if store:
-        store.append(
-            filename,
-            {
-                "type": "episode",
-                "schema_version": SCHEMA_VERSION,
-                "seed": seed,
-                "map": observation.get("map", "London"),
-                "mode": observation.get("mode", "Normal"),
-            },
-        )
+        store.append(filename, episode_header(seed, observation))
     stalled = 0
     while (
         not observation.get("terminal")
@@ -313,17 +289,14 @@ def _play_episode(
         if store:
             store.append(
                 filename,
-                {
-                    "type": "decision",
-                    "tick": tick,
-                    "plan": decision.plan,
-                    "observation": observation,
-                    "diagnostics": decision.diagnostics,
-                    "outcomes": outcomes,
-                    "executed_ticks": executed,
-                    "reward_segments": result["reward_segments"][0],
-                    "behavior": recorded_behavior(decision),
-                },
+                decision_record(
+                    decision,
+                    tick=tick,
+                    observation=observation,
+                    outcomes=outcomes,
+                    executed_ticks=executed,
+                    reward_segments=result["reward_segments"][0],
+                ),
             )
         planning_ticks += decision.diagnostics.get("simulated_ticks", 0)
         latencies.append(latency)
@@ -365,8 +338,7 @@ def _play_episode(
     if not terminal and getattr(policy, "last_bootstrap", None) is not None:
         metrics["bootstrap_evidence"] = deepcopy(policy.last_bootstrap)
     if store:
-        store.append(filename, {"type": "result", **metrics})
-        store.append("metrics.jsonl", metrics)
+        append_result(store, filename, metrics)
     return metrics, trace
 
 
@@ -478,16 +450,7 @@ def _play_batch(
         if hasattr(policy, "retain_inputs"):
             policy.retain_inputs = retain_inputs
         if store:
-            store.append(
-                files[index],
-                {
-                    "type": "episode",
-                    "schema_version": SCHEMA_VERSION,
-                    "seed": seeds[index],
-                    "map": observations[index].get("map", "London"),
-                    "mode": observations[index].get("mode", "Normal"),
-                },
-            )
+            store.append(files[index], episode_header(seeds[index], observations[index]))
     while True:
         active = [
             not observation.get("terminal")
@@ -573,18 +536,15 @@ def _play_batch(
             if store:
                 store.append(
                     files[index],
-                    {
-                        "type": "decision",
-                        "tick": observations[index].get("tick", 0),
-                        "plan": decision.plan,
-                        "observation": decision.training.get("observation", observations[index]),
-                        "diagnostics": decision.diagnostics,
-                        "outcomes": outcomes[index],
-                        "executed_ticks": executed,
-                        "reward_segments": result["reward_segments"][index],
-                        "behavior": recorded_behavior(decision),
-                        "decision_ms": latencies[index][-1],
-                    },
+                    decision_record(
+                        decision,
+                        tick=observations[index].get("tick", 0),
+                        observation=decision.training.get("observation", observations[index]),
+                        outcomes=outcomes[index],
+                        executed_ticks=executed,
+                        reward_segments=result["reward_segments"][index],
+                        decision_ms=latencies[index][-1],
+                    ),
                 )
             previous_plans[index] = decision.plan
         observations = following
@@ -633,8 +593,7 @@ def _play_batch(
             metric["bootstrap_evidence"] = deepcopy(policies[index].last_bootstrap)
         metrics.append(metric)
         if store:
-            store.append(files[index], {"type": "result", **metric})
-            store.append("metrics.jsonl", metric)
+            append_result(store, files[index], metric)
     return metrics, traces, engine
 
 
