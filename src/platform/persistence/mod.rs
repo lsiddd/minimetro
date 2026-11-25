@@ -41,8 +41,8 @@ pub struct SessionPersistencePlugin {
 impl Default for SessionPersistencePlugin {
     fn default() -> Self {
         Self {
-            path: crate::platform::preferences::config_path()
-                .map(|path| path.with_file_name("session.ron")),
+            path: super::local_files::config_directory()
+                .map(|directory| directory.join("session.ron")),
         }
     }
 }
@@ -108,26 +108,6 @@ fn load(world: &mut World) {
         }
     });
 }
-/// Move the old bytes to a unique sibling. A collision never overwrites an archive.
-/// Recovery is only called through the explicit RecoverPersistence action.
-pub(crate) fn archive_preserving(path: &std::path::Path) -> Result<PathBuf, String> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_millis();
-    for sequence in 0..1000 {
-        let archive = path.with_extension(format!("recovered-{stamp}-{sequence}"));
-        if archive.exists() {
-            continue;
-        }
-        // A hard link atomically refuses an existing destination and preserves
-        // the old contents if removal fails. Both paths are on the same volume.
-        std::fs::hard_link(path, &archive).map_err(|e| e.to_string())?;
-        std::fs::remove_file(path).map_err(|e| e.to_string())?;
-        return Ok(archive);
-    }
-    Err("Não foi possível escolher um nome de arquivo de recuperação".to_owned())
-}
 fn recover(_: On<crate::application::session::RecoverPersistence>, mut commands: Commands) {
     commands.queue(recover_world);
 }
@@ -139,7 +119,7 @@ fn recover_world(world: &mut World) {
         let Some(path) = store.path.clone() else {
             return;
         };
-        match archive_preserving(&path) {
+        match super::local_files::archive_preserving(&path) {
             Ok(archive) => {
                 let mut revision = store.revision.lock().unwrap();
                 *revision = revision.wrapping_add(1);

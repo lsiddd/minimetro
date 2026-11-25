@@ -111,15 +111,8 @@ struct Store {
     reported: bool,
     record_save_at: f64,
 }
-pub(crate) fn config_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("MINIMETRO_CONFIG_DIR").filter(|p| !p.is_empty()) {
-        return Some(PathBuf::from(path).join("preferences"));
-    }
-    let directory = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    Some(directory.join("minimetro").join("preferences"))
+pub(super) fn config_path() -> Option<PathBuf> {
+    super::local_files::config_directory().map(|directory| directory.join("preferences"))
 }
 pub struct PreferencesPlugin;
 impl Plugin for PreferencesPlugin {
@@ -282,7 +275,7 @@ fn recover(
     let Some(path) = store.path.as_ref() else {
         return;
     };
-    match crate::platform::persistence::archive_preserving(path) {
+    match super::local_files::archive_preserving(path) {
         Ok(archive) => {
             store.protected = false;
             store.reload = None;
