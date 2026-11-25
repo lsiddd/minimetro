@@ -2,6 +2,7 @@
 mod intersections;
 use crate::game::{
     geometry::TrackPath,
+    modes::GameMode,
     network::{Line, Network},
     simulation::{RailLeg, Train},
     stations::Station,
@@ -212,6 +213,45 @@ impl Terrain {
 pub struct TunnelBudget {
     pub total: usize,
 }
+impl TunnelBudget {
+    pub(crate) fn validate(
+        &self,
+        network: &Network,
+        index: usize,
+        line: &Line,
+        terrain: &Terrain,
+        positions: &HashMap<Entity, Vec2>,
+        occupied: &[(usize, Entity, Entity, TrackPath)],
+    ) -> Result<(), TunnelError> {
+        if index >= network.lines.len() {
+            return Err(TunnelError {
+                required: usize::MAX,
+                total: self.total,
+            });
+        }
+        if network
+            .validate_line_edit(index, line, GameMode::Normal)
+            .is_err()
+            || !crate::game::tracks::valid_route_geometry(network, index, line, positions)
+        {
+            return Err(TunnelError {
+                required: usize::MAX,
+                total: self.total,
+            });
+        }
+        let required =
+            allocations(terrain, network, Some((index, line)), positions, occupied).len();
+        if required > self.total {
+            Err(TunnelError {
+                required,
+                total: self.total,
+            })
+        } else {
+            Ok(())
+        }
+    }
+}
+
 impl Default for TunnelBudget {
     fn default() -> Self {
         Self { total: 3 }
@@ -355,15 +395,8 @@ impl RouteEnvironment<'_, '_> {
             .iter()
             .map(|(train, leg)| (train.line, leg.from, leg.to, leg.path.clone()))
             .collect::<Vec<_>>();
-        crate::game::commands::validate_tunnel_budget(
-            network,
-            index,
-            line,
-            &self.terrain,
-            &self.budget,
-            &positions,
-            &occupied,
-        )
+        self.budget
+            .validate(network, index, line, &self.terrain, &positions, &occupied)
     }
 }
 pub struct TerrainPlugin;

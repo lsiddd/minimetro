@@ -236,36 +236,7 @@ pub fn validate_tunnel_budget(
     positions: &HashMap<Entity, Vec2>,
     occupied: &[(usize, Entity, Entity, TrackPath)],
 ) -> Result<(), TunnelError> {
-    if index >= network.lines.len() {
-        return Err(TunnelError {
-            required: usize::MAX,
-            total: budget.total,
-        });
-    }
-    if validate_line_edit(network, index, line, GameMode::Normal).is_err()
-        || !crate::game::tracks::valid_route_geometry(network, index, line, positions)
-    {
-        return Err(TunnelError {
-            required: usize::MAX,
-            total: budget.total,
-        });
-    }
-    let required = crate::game::terrain::allocations(
-        terrain,
-        network,
-        Some((index, line)),
-        positions,
-        occupied,
-    )
-    .len();
-    if required > budget.total {
-        Err(TunnelError {
-            required,
-            total: budget.total,
-        })
-    } else {
-        Ok(())
-    }
+    budget.validate(network, index, line, terrain, positions, occupied)
 }
 
 #[derive(Clone)]
