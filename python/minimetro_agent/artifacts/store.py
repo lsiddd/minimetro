@@ -4,41 +4,17 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
 import uuid
-from contextlib import contextmanager
 from pathlib import Path
 
-
-@contextmanager
-def directory_descriptor(path):
-    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(descriptor)
-        yield descriptor
-    finally:
-        os.close(descriptor)
-
+from .atomic import atomic_json
+from .atomic import directory_descriptor as directory_descriptor
 
 SCHEMA_VERSION = 2
 
 
 def utc_now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
-
-
-def atomic_json(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
-    with temporary.open("w", encoding="utf-8") as file:
-        json.dump(value, file, indent=2, allow_nan=False)
-        file.write("\n")
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(temporary, path)
-    with directory_descriptor(path.parent):
-        pass
 
 
 def read_jsonl(path, *, allow_partial_tail=False):

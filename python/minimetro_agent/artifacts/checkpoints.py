@@ -10,7 +10,7 @@ from pathlib import Path
 
 import torch
 
-from .store import atomic_json, directory_descriptor
+from .atomic import atomic_json, directory_descriptor
 
 
 def file_digest(path):
