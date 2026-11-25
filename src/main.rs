@@ -141,3 +141,30 @@ fn seed_app(app: &mut App, seed: u64) {
         .insert_resource(PassengerDemand::seeded(seed))
         .insert_resource(WeeklyProgress::seeded(seed));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_seed_replaces_every_seeded_resource() {
+        let mut app = App::new();
+        for seed in [42, 7] {
+            seed_app(&mut app, seed);
+            let world = app.world();
+            assert_eq!(world.resource::<SessionSeed>().0, Some(seed));
+            assert_eq!(
+                ron::to_string(world.resource::<CityGenerator>()).unwrap(),
+                ron::to_string(&CityGenerator::seeded(seed)).unwrap()
+            );
+            assert_eq!(
+                ron::to_string(world.resource::<PassengerDemand>()).unwrap(),
+                ron::to_string(&PassengerDemand::seeded(seed)).unwrap()
+            );
+            assert_eq!(
+                ron::to_string(world.resource::<WeeklyProgress>()).unwrap(),
+                ron::to_string(&WeeklyProgress::seeded(seed)).unwrap()
+            );
+        }
+    }
+}
