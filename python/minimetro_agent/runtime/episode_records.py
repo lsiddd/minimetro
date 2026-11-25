@@ -1,9 +1,9 @@
 """Records written to accelerated episode JSONL files and their metrics log."""
 
-from minimetro_agent.contracts import SCHEMA_VERSION
+from minimetro_agent.contracts import SCHEMA_VERSION, Decision, Observation
 
 
-def episode_header(seed, observation):
+def episode_header(seed: int, observation: Observation) -> dict[str, object]:
     return {
         "type": "episode",
         "schema_version": SCHEMA_VERSION,
@@ -13,7 +13,7 @@ def episode_header(seed, observation):
     }
 
 
-def recorded_behavior(decision):
+def recorded_behavior(decision: Decision) -> dict[str, object] | None:
     """Record the likelihood context used to sample the action."""
     if "grammar_version" not in decision.diagnostics or not decision.training:
         return None
@@ -33,8 +33,15 @@ def recorded_behavior(decision):
 
 
 def decision_record(
-    decision, *, tick, observation, outcomes, executed_ticks, reward_segments, decision_ms=None
-):
+    decision: Decision,
+    *,
+    tick: int,
+    observation: Observation,
+    outcomes: object,
+    executed_ticks: int,
+    reward_segments: list[dict[str, float]],
+    decision_ms: float | None = None,
+) -> dict[str, object]:
     record = {
         "type": "decision",
         "tick": tick,

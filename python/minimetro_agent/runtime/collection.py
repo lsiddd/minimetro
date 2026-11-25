@@ -177,7 +177,8 @@ def act_policies(policies, observations, *, deterministic=False):
     """Batch shared models while keeping every policy's memory and RNG separate."""
     if len(policies) != len(observations):
         raise ValueError("provide one observation per policy")
-    groups, decisions = {}, [None] * len(policies)
+    groups: dict[tuple[type, int], list[int]] = {}
+    decisions = [None] * len(policies)
     for index, policy in enumerate(policies):
         method = getattr(type(policy), "act_batch", None)
         if callable(method) and hasattr(policy, "model"):
@@ -433,9 +434,9 @@ def _play_batch(
     callbacks = callbacks or [None] * count
     observations = initial_observations if initial_observations is not None else engine.reset(seeds)
     starts = [int(value.get("tick", 0)) for value in observations]
-    traces = [[] for _ in policies]
+    traces: list[list[dict[str, object]]] = [[] for _ in policies]
     previous_plans = [plan() for _ in policies]
-    latencies = [[] for _ in policies]
+    latencies: list[list[float]] = [[] for _ in policies]
     peaks, refused, planning, stalls = [0] * count, [0] * count, [0] * count, [0] * count
     started = time.perf_counter()
     timing = {
@@ -562,13 +563,13 @@ def _play_batch(
             )
 
         terminal = bool(observation.get("terminal"))
-        ticks = int(observation.get("tick", 0)) - starts[index]
+        episode_ticks = int(observation.get("tick", 0)) - starts[index]
         metric = {
             "episode": episodes[index],
             "seed": seeds[index],
             "score": float(observation.get("score", 0)),
             "tick": int(observation.get("tick", 0)),
-            "ticks": ticks,
+            "ticks": episode_ticks,
             "elapsed_seconds": float(observation.get("elapsed_seconds", 0)),
             "terminal": terminal,
             "truncated": not terminal,
@@ -587,7 +588,7 @@ def _play_batch(
             "wall_seconds": duration,
             "collection_timing": {"scope": "whole_collection_batch", **timing},
             "bootstrap_value": bootstrap_value(policies[index], observation),
-            "environment_ticks_per_second": ticks / max(duration, 1e-9),
+            "environment_ticks_per_second": episode_ticks / max(duration, 1e-9),
         }
         if not terminal and getattr(policies[index], "last_bootstrap", None) is not None:
             metric["bootstrap_evidence"] = deepcopy(policies[index].last_bootstrap)

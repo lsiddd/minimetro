@@ -43,7 +43,15 @@ select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.mypy]
 python_version = "3.11"
-files = ["python/minimetro_agent/contracts.py", "python/minimetro_agent/policy/config.py", "python/minimetro_agent/learning/config.py", "python/minimetro_agent/features/prepared.py"]
+files = [
+    "python/minimetro_agent/contracts.py",
+    "python/minimetro_agent/policy/config.py",
+    "python/minimetro_agent/learning/config.py",
+    "python/minimetro_agent/features/prepared.py",
+    "python/minimetro_agent/artifacts/atomic.py",
+    "python/minimetro_agent/runtime/collection.py",
+    "python/minimetro_agent/runtime/episode_records.py",
+]
 follow_imports = "silent"
 check_untyped_defs = true
 warn_unused_ignores = true

@@ -3,12 +3,13 @@
 import json
 import os
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 
 @contextmanager
-def directory_descriptor(path):
+def directory_descriptor(path: str | os.PathLike[str]) -> Iterator[int]:
     descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(descriptor)
@@ -17,7 +18,7 @@ def directory_descriptor(path):
         os.close(descriptor)
 
 
-def atomic_json(path, value):
+def atomic_json(path: str | os.PathLike[str], value: object) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
