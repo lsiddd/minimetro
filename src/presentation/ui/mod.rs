@@ -6,7 +6,8 @@ use crate::{
         state::{GameClock, GameResult, GameState, SessionStatus},
     },
     presentation::{
-        input::{MapInputSet, PointerState},
+        input::PointerState,
+        input_schedule,
         interaction::{UiButton, UiHover},
         scene::MapCamera,
     },
@@ -49,20 +50,19 @@ impl Plugin for GameUiPlugin {
             )
             .add_systems(
                 Update,
-                (
-                    build_ui,
-                    layout_ui,
-                    city_preview::animate,
-                    update_text,
-                    update_agent,
-                    buttons,
-                    fade_text,
-                    localization::localize,
-                )
-                    .chain()
-                    .after(crate::presentation::view::ViewUpdate)
-                    .after(crate::game::statistics::StatisticsSet)
-                    .before(MapInputSet),
+                input_schedule::hud(
+                    (
+                        build_ui,
+                        layout_ui,
+                        city_preview::animate,
+                        update_text,
+                        update_agent,
+                        buttons,
+                        fade_text,
+                        localization::localize,
+                    )
+                        .chain(),
+                ),
             );
     }
 }

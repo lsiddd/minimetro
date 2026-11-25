@@ -2,7 +2,7 @@
 use crate::{
     application::ApplicationPlugin,
     game::GamePlugin,
-    presentation::{PresentationPlugin, config},
+    presentation::{PresentationPlugin, config, input_schedule},
 };
 use bevy::{
     prelude::*,
@@ -37,25 +37,6 @@ pub fn build_app() -> App {
                 .expect("MINIMETRO_SEED must be a u64"),
         );
     }
-    configure_presentation(&mut app);
+    input_schedule::configure_game_commands(&mut app);
     app
-}
-
-fn configure_presentation(app: &mut App) {
-    use crate::{
-        application::session::SessionActionsSet,
-        game::schedule::GameSet,
-        presentation::{input, vehicle_input},
-    };
-    app.configure_sets(
-        Update,
-        (
-            GameSet::FleetCommands
-                .after(vehicle_input::VehicleInputSet)
-                .before(input::MapInputSet),
-            GameSet::EditingCommands.after(input::MapInputSet),
-            GameSet::Transfers.after(input::MapInputSet),
-            SessionActionsSet.before(input::MapInputSet),
-        ),
-    );
 }

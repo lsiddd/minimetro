@@ -18,7 +18,8 @@ minimetro-native (PyO3) ──► metro-sim
 | --- | --- |
 | `crates/metro-core/src/game/` | ECS state and fixed-step rules, route and fleet commands, passenger events, deterministic identities and simulation snapshots |
 | `crates/metro-sim/src/application/` | Session actions, observations, scenarios and stepping a headless world |
-| `src/application/composition.rs` | Desktop plugin assembly and ordering between session, vehicle and map input |
+| `src/application/composition.rs` | Desktop plugin assembly |
+| `src/presentation/input_schedule.rs` | Update ordering for input, camera and HUD systems, and their relationship to fleet and route commands |
 | `src/presentation/` | Pointer and keyboard input, camera, screens, drawing and media capture |
 | `src/platform/` | Desktop preferences, saved sessions, agent sockets, playback and exported media |
 | `bindings/python/src/` | Native Python API, active batch dispatch, per-thread ownership of worlds and public planning features |

@@ -1,4 +1,6 @@
 //! Pointer projection and route editing controls.
+use super::input_schedule;
+pub use super::input_schedule::MapInputSet;
 use crate::{
     game::{
         network::{Draft, Network},
@@ -80,9 +82,6 @@ pub struct PointerState {
     pub error: Option<TunnelError>,
 }
 
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MapInputSet;
-
 #[cfg(test)]
 #[path = "input/route_tests.rs"]
 mod route_tests;
@@ -126,13 +125,7 @@ impl Plugin for MapInputPlugin {
             .init_resource::<crate::presentation::layout::HudLayout>()
             .add_systems(PreUpdate, crate::presentation::layout::update_layout)
             .add_systems(PreUpdate, touch_pointer.after(bevy::input::InputSystems))
-            .add_systems(
-                Update,
-                cancel_inactive_draft
-                    .before(crate::presentation::keyboard::KeyboardActionsSet)
-                    .before(crate::application::session::SessionActionsSet)
-                    .before(MapInputSet),
-            );
+            .add_systems(Update, input_schedule::cancel_draft(cancel_inactive_draft));
         app.add_systems(
             Update,
             edit_routes.in_set(MapInputSet).run_if(

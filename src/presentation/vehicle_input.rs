@@ -1,6 +1,8 @@
 //! Vehicle hit testing, stock drags and reversible placement previews.
+use super::input_schedule;
+pub use super::input_schedule::VehicleInputSet;
 use crate::{
-    application::session::{SessionAction, SessionActionsSet},
+    application::session::SessionAction,
     game::{
         fleet::{FleetCommand, FleetUsage, RollingStock, TrainTrail},
         network::Network,
@@ -53,8 +55,6 @@ impl VehicleDragState {
         )
     }
 }
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct VehicleInputSet;
 pub struct VehicleInputPlugin;
 impl Plugin for VehicleInputPlugin {
     fn build(&self, app: &mut App) {
@@ -62,11 +62,7 @@ impl Plugin for VehicleInputPlugin {
             .init_resource::<VehicleDragState>()
             .add_systems(
                 Update,
-                (drag_vehicles, sync_reservations)
-                    .chain()
-                    .in_set(VehicleInputSet)
-                    .after(SessionActionsSet)
-                    .before(crate::presentation::input::MapInputSet),
+                input_schedule::vehicles((drag_vehicles, sync_reservations).chain()),
             );
     }
 }

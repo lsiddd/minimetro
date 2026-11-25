@@ -1,4 +1,6 @@
 //! Time-driven map expansion; HUD coordinates remain independent of world scale.
+use super::input_schedule;
+pub use super::input_schedule::ViewUpdate;
 use crate::{
     game::{
         expansion::city_scale_for,
@@ -27,19 +29,11 @@ impl MapView {
         (point - self.center) / self.scale
     }
 }
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ViewUpdate;
 pub struct MapViewPlugin;
 impl Plugin for MapViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<MapView>().add_systems(
-            Update,
-            update_view
-                .in_set(ViewUpdate)
-                .after(crate::application::session::SessionActionsSet)
-                .before(crate::presentation::input::MapInputSet)
-                .before(crate::presentation::vehicle_input::VehicleInputSet),
-        );
+        app.init_resource::<MapView>()
+            .add_systems(Update, input_schedule::view(update_view));
     }
 }
 type ViewContext<'w> = (

@@ -27,7 +27,7 @@ impl Plugin for VehicleRenderingPlugin {
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
-                update.after(crate::presentation::vehicle_input::VehicleInputSet),
+                crate::presentation::input_schedule::vehicle_preview(update),
             );
     }
 }

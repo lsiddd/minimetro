@@ -1,6 +1,8 @@
 //! Keyboard adapter for the same commands used by on-screen controls.
+use super::input_schedule;
+pub use super::input_schedule::KeyboardActionsSet;
 use crate::{
-    application::session::{MenuScreen, SessionAction, SessionActionsSet},
+    application::session::{MenuScreen, SessionAction},
     game::{
         progression::WeeklyProgress,
         state::{GameResult, GameState, SessionStatus},
@@ -9,18 +11,10 @@ use crate::{
 };
 use bevy::prelude::*;
 
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct KeyboardActionsSet;
-
 pub struct KeyboardActionsPlugin;
 impl Plugin for KeyboardActionsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            keyboard_actions
-                .in_set(KeyboardActionsSet)
-                .before(SessionActionsSet),
-        );
+        app.add_systems(Update, input_schedule::keyboard(keyboard_actions));
     }
 }
 

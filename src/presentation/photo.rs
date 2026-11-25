@@ -51,12 +51,7 @@ impl Plugin for PhotoPlugin {
             .init_resource::<PhotoRequests>()
             .init_resource::<PhotoExport>()
             .add_systems(Update, poll_export)
-            .add_systems(
-                Update,
-                update
-                    .after(crate::application::session::SessionActionsSet)
-                    .before(crate::presentation::input::MapInputSet),
-            );
+            .add_systems(Update, super::input_schedule::photo(update));
     }
 }
 fn update(world: &mut World) {

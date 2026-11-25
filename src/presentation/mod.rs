@@ -7,6 +7,7 @@ pub mod config;
 pub mod creative_input;
 mod effects;
 pub mod input;
+pub(crate) mod input_schedule;
 pub mod interaction;
 pub mod keyboard;
 pub mod layout;

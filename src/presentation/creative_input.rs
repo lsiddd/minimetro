@@ -24,11 +24,7 @@ struct Scene<'w, 's> {
 pub struct CreativeInputPlugin;
 impl Plugin for CreativeInputPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            edit.after(crate::application::session::SessionActionsSet)
-                .before(crate::presentation::vehicle_input::VehicleInputSet),
-        );
+        app.add_systems(Update, super::input_schedule::creative_tools(edit));
     }
 }
 fn edit(
