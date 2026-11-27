@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     ecs::system::SystemParam,
     input::InputSystems,
     prelude::*,
@@ -24,6 +23,7 @@ use mini_metro::{
     presentation::{interaction::UiButton, scene::MapCamera},
 };
 use std::time::Duration;
+const INTERACTION_STEP: Duration = Duration::from_millis(100);
 #[derive(Resource, Default)]
 struct Scenario {
     captures: usize,
@@ -48,6 +48,7 @@ struct Scene<'w, 's> {
     >,
     clock: ResMut<'w, GameClock>,
     real: Res<'w, Time<Real>>,
+    step: ResMut<'w, TimeUpdateStrategy>,
     network: ResMut<'w, Network>,
     weekly: Res<'w, WeeklyProgress>,
     fleet: Res<'w, Fleet>,
@@ -61,17 +62,19 @@ pub fn scenario_main() {
     let mut demand = PassengerDemand::seeded(1);
     demand.enabled = false;
     mini_metro::build_app()
-        .add_plugins(scenario::SupportPlugin)
+        .add_plugins(scenario::media_support)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(Terrain::default())
         .insert_resource(demand)
         .insert_resource(WeeklyProgress::seeded(1))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1.0 / 60.0,
-        )))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(INTERACTION_STEP))
+        .insert_resource(Time::<Virtual>::from_max_delta(Duration::from_secs(1)))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
+        .add_systems(
+            PreUpdate,
+            drive.after(InputSystems).run_if(scenario::observing_media),
+        )
         .run();
 }
 fn point(scene: &mut Scene, p: Vec2) {
@@ -81,14 +84,18 @@ fn point(scene: &mut Scene, p: Vec2) {
     window.focused = true;
     window.set_cursor_position(Some(cursor));
 }
-fn click(scene: &mut Scene, action: SessionAction) {
-    let (_, transform) = scene
+fn button_point(scene: &Scene, action: SessionAction, offset: Vec2) -> Vec2 {
+    let (button, transform) = scene
         .buttons
         .iter()
         .find(|(b, _)| b.action == action)
         .expect("Visible button");
-    let p = transform.translation().truncate();
-    point(scene, p);
+    transform
+        .transform_point((button.size * offset).extend(0.))
+        .truncate()
+}
+fn click(scene: &mut Scene, action: SessionAction) {
+    point(scene, button_point(scene, action, Vec2::ZERO));
     scene.mouse.press(MouseButton::Left);
 }
 fn capture(commands: &mut Commands, path: &'static str, centers: Vec<Vec2>) {
@@ -131,7 +138,6 @@ fn drive(
     mut flow: ResMut<scenario::Flow>,
     mut scene: Scene,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
 ) {
     scene.window.bypass_change_detection().focused = true;
     let stage = flow.step(&[
@@ -152,7 +158,7 @@ fn drive(
         "attach carriage",
         "release attach",
         "carriage attached",
-        "seed queue during origin service",
+        "queue riders at origin",
         "carriage loaded",
         "deploy second train",
         "release deploy",
@@ -284,13 +290,24 @@ fn drive(
             await_equal!(flow, scene.fleet.locomotives, 4);
             scenario.frozen = scene.clock.elapsed;
         }
-        "capture weekly modal" => capture(
-            &mut commands,
-            "mini-metro-weekly.png",
-            vec![screen(&scene, Vec2::new(0.0, 130.0))],
-        ),
+        "capture weekly modal" => {
+            await_condition!(
+                flow,
+                scene
+                    .buttons
+                    .iter()
+                    .any(|(button, _)| button.action == SessionAction::AcknowledgeLocomotive)
+            );
+            let badge = button_point(&scene, SessionAction::AcknowledgeLocomotive, Vec2::Y * 0.25);
+            capture(
+                &mut commands,
+                "mini-metro-weekly.png",
+                vec![screen(&scene, badge)],
+            );
+        }
         "verify frozen clock" => {
             assert_eq!(scene.clock.elapsed, scenario.frozen);
+            await_equal!(flow, scenario.captures, 1);
             if !flow.observe_for(scene.real.delta(), Duration::from_secs(1)) {
                 return;
             }
@@ -322,24 +339,14 @@ fn drive(
             await_equal!(flow, stock.carriages, 1);
             assert_eq!(onboard.capacity, 12);
         }
-        "seed queue during origin service" => {
+        "queue riders at origin" => {
             let origin = scene
                 .stations
                 .iter()
                 .find(|(_, station, _)| station.position == Vec2::new(-220.0, -80.0))
                 .map(|(id, _, _)| id)
                 .unwrap();
-            let (train, _, onboard, _, transform) = scene.trains.single().unwrap();
-            await_condition!(
-                flow,
-                train.dwell > 0.0
-                    && onboard.passengers.is_empty()
-                    && transform
-                        .translation
-                        .truncate()
-                        .distance(Vec2::new(-220.0, -80.0))
-                        < 0.1
-            );
+            assert!(scene.trains.single().unwrap().2.passengers.is_empty());
             scene
                 .stations
                 .get_mut(origin)
@@ -348,12 +355,15 @@ fn drive(
                 .passengers
                 .extend([Passenger::new(Shape::Triangle); 12]);
             scene.stats.generated = 12;
+            // Run the fixed simulation through the return trip without rendering every tick.
+            *scene.step = TimeUpdateStrategy::ManualDuration(Duration::from_secs(1));
         }
         "carriage loaded" => {
             let (_, stock, onboard, _, _) = scene.trains.single().unwrap();
             await_equal!(flow, stock.carriages, 1);
             await_equal!(flow, onboard.capacity, 12);
             await_equal!(flow, onboard.passengers.len(), 12);
+            *scene.step = TimeUpdateStrategy::ManualDuration(INTERACTION_STEP);
         }
         "deploy second train" => await_scene_click!(flow, scene, SessionAction::DeployTrain),
         "second train available" => await_equal!(flow, scene.trains.iter().count(), 2),
@@ -379,7 +389,10 @@ fn drive(
                 ],
             );
         }
-        "reach second week" => scene.clock.elapsed = WEEK_SECONDS * 2.0 - 0.001,
+        "reach second week" => {
+            await_equal!(flow, scenario.captures, 2);
+            scene.clock.elapsed = WEEK_SECONDS * 2.0 - 0.001;
+        }
         "choose fourth line" => {
             await_equal!(flow, scene.fleet.locomotives, 5);
             let i = scene
@@ -416,7 +429,7 @@ fn drive(
             );
             await_equal!(flow, scene.usage.locomotives_free, 3);
             await_equal!(flow, scenario.captures, 2);
-            exit.write(AppExit::Success);
+            return flow.finish();
         }
         _ => {}
     }
