@@ -28,7 +28,7 @@ pub fn scenario_main() {
         "Use an isolated export directory"
     );
     mini_metro::build_app()
-        .add_plugins(scenario::SupportPlugin)
+        .add_plugins(scenario::media_support)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: false })
         .insert_resource(AudioSettings {
@@ -41,7 +41,7 @@ pub fn scenario_main() {
         .init_resource::<Scenario>()
         .add_systems(
             PreUpdate,
-            drive.after(InputSystems).run_if(scenario::initialized),
+            drive.after(InputSystems).run_if(scenario::observing_media),
         )
         .run();
 }
@@ -268,8 +268,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 assert!(world.resource::<Timelapse>().last_path.is_none());
                 assert!(world.resource::<Timelapse>().frame_count() >= 3);
                 assert!(!world.resource::<Timelapse>().is_exporting());
-                world.write_message(bevy::app::AppExit::Success);
-                return;
+                return flow.finish();
             }
             let Some(path) = world.resource::<Timelapse>().last_path.clone() else {
                 return;
@@ -297,7 +296,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 "Restart was not observed before the first new recording"
             );
             assert_eq!(world.resource::<Timelapse>().frame_count(), 0);
-            world.write_message(bevy::app::AppExit::Success);
+            return flow.finish();
         }
         _ => return,
     }

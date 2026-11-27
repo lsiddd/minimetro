@@ -1,7 +1,6 @@
 //! Export real clean PNGs from playing and paused sessions without advancing them.
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
     prelude::*,
@@ -24,14 +23,14 @@ pub fn scenario_main() {
         "Use an isolated photo directory"
     );
     mini_metro::build_app()
-        .add_plugins(scenario::SupportPlugin)
+        .add_plugins(scenario::media_support)
         .insert_state(GameState::Playing)
         .init_resource::<Scenario>()
         .add_systems(
             Update,
             drive
                 .after(mini_metro::application::session::SessionActionsSet)
-                .run_if(scenario::initialized),
+                .run_if(scenario::observing_media),
         )
         .run();
 }
@@ -181,8 +180,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 );
                 assert!(world.resource::<Photo>().last_path.is_none());
                 await_condition!(flow, world.query::<&UiButton>().iter(world).count() > 0);
-                world.write_message(AppExit::Success);
-                return;
+                return flow.finish();
             }
             let Some(path) = world.resource::<Photo>().last_path.clone() else {
                 return;
@@ -214,7 +212,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "verify restored controls" => {
             await_condition!(flow, world.query::<&UiButton>().iter(world).count() > 0);
-            world.write_message(AppExit::Success);
+            return flow.finish();
         }
         _ => return,
     }

@@ -18,12 +18,37 @@ pub struct RenderReady {
 
 impl Plugin for SupportPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<RenderReady>()
-            .init_resource::<Flow>()
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
-                16_666_667,
-            )))
-            .add_systems(Last, probe_frame);
+        setup(app).add_systems(Last, probe_frame);
+    }
+}
+
+/// Media scenarios observe the game's own captures after the initial rendered frame.
+pub fn media_support(app: &mut App) {
+    setup(app).add_systems(
+        Last,
+        (
+            probe_frame.run_if(|probe: Res<RenderReady>| !probe.usable),
+            exit_after_captures,
+        ),
+    );
+}
+
+fn setup(app: &mut App) -> &mut App {
+    app.init_resource::<RenderReady>()
+        .init_resource::<Flow>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
+            16_666_667,
+        )))
+}
+
+fn exit_after_captures(
+    flow: Res<Flow>,
+    captures: Query<&Screenshot>,
+    recording: Res<mini_metro::presentation::timelapse::Timelapse>,
+    mut exit: MessageWriter<bevy::app::AppExit>,
+) {
+    if flow.finished && captures.is_empty() && recording.pending_work() == 0 {
+        exit.write(bevy::app::AppExit::Success);
     }
 }
 
@@ -90,8 +115,8 @@ pub fn ready(
 }
 
 /// Media scenarios must keep observing while their asynchronous capture is active.
-pub fn initialized(probe: Res<RenderReady>) -> bool {
-    probe.usable
+pub fn observing_media(probe: Res<RenderReady>, flow: Res<Flow>) -> bool {
+    probe.usable && !flow.finished
 }
 
 pub fn focus(world: &mut World) {
@@ -123,6 +148,7 @@ pub fn queue_revealed(world: &mut World, station: Entity) -> bool {
 /// after its own predicate succeeds; bounded polling only determines failure time.
 #[derive(Resource, Debug, Default)]
 pub struct Flow {
+    finished: bool,
     revision: u64,
     index: usize,
     entered: Option<Instant>,
@@ -132,6 +158,11 @@ pub struct Flow {
 }
 
 impl Flow {
+    /// Stop driving a media scenario while outstanding GPU readbacks drain.
+    pub fn finish(&mut self) {
+        self.finished = true;
+    }
+
     pub fn step(&mut self, stages: &[&'static str]) -> &'static str {
         let name = stages.get(self.index).copied().unwrap_or("finished");
         let entered = self.entered.get_or_insert_with(Instant::now);
@@ -222,4 +253,27 @@ macro_rules! await_scene_click {
         );
         click(&mut $scene, action);
     }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finished_media_waits_for_the_renderer_to_release_its_capture() {
+        let mut app = App::new();
+        app.add_plugins(media_support)
+            .init_resource::<mini_metro::presentation::timelapse::Timelapse>();
+        app.world_mut().resource_mut::<RenderReady>().usable = true;
+        app.world_mut().resource_mut::<Flow>().finish();
+        let capture = app.world_mut().spawn(Screenshot::primary_window()).id();
+        app.update();
+        assert!(app.should_exit().is_none());
+        app.world_mut().despawn(capture);
+        app.update();
+        assert!(matches!(
+            app.should_exit(),
+            Some(bevy::app::AppExit::Success)
+        ));
+    }
 }
