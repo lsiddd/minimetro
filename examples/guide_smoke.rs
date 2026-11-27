@@ -7,7 +7,7 @@ use bevy::{
 use mini_metro::{
     application::{guide::Guide, session::SessionAction},
     game::state::{GameClock, GameState},
-    presentation::{interaction::UiButton, scene::MapCamera},
+    presentation::scene::MapCamera,
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -28,26 +28,6 @@ pub fn scenario_main() {
                 .run_if(scenario::ready),
         )
         .run();
-}
-fn click(world: &mut World, action: SessionAction) {
-    let mut buttons = world.query::<(&UiButton, &GlobalTransform)>();
-    let position = buttons
-        .iter(world)
-        .find(|(button, _)| button.action == action)
-        .expect("Visible guide button")
-        .1
-        .translation();
-    let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
-    let (camera, transform) = cameras.single(world).unwrap();
-    let screen = camera.world_to_viewport(transform, position).unwrap();
-    let mut windows = world.query::<&mut Window>();
-    windows
-        .single_mut(world)
-        .unwrap()
-        .set_cursor_position(Some(screen));
-    world
-        .resource_mut::<ButtonInput<MouseButton>>()
-        .press(MouseButton::Left);
 }
 fn drive(world: &mut World) {
     world.resource_scope(|world, mut flow: Mut<scenario::Flow>| advance_scenario(world, &mut flow));

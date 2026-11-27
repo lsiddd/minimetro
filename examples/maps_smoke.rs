@@ -169,27 +169,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             } else {
                 SessionAction::NextMap
             };
-            let position = world
-                .query::<(
-                    &mini_metro::presentation::interaction::UiButton,
-                    &GlobalTransform,
-                )>()
-                .iter(world)
-                .find(|(button, _)| button.action == action)
-                .unwrap()
-                .1
-                .translation();
-            let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<mini_metro::presentation::scene::MapCamera>>();
-            let (camera, transform) = cameras.single(world).unwrap();
-            let screen = camera.world_to_viewport(transform, position).unwrap();
-            world
-                .query::<&mut Window>()
-                .single_mut(world)
-                .unwrap()
-                .set_cursor_position(Some(screen));
-            world
-                .resource_mut::<ButtonInput<MouseButton>>()
-                .press(MouseButton::Left);
+            await_click!(flow, world, action);
         }
         "release previous city click" | "release next city click" => world
             .resource_mut::<ButtonInput<MouseButton>>()

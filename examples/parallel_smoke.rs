@@ -24,7 +24,6 @@ use mini_metro::{
     },
     presentation::{
         input::PointerState,
-        interaction::UiButton,
         scene::MapCamera,
         vehicle_input::{VehicleDragState, VehicleTarget},
     },
@@ -82,17 +81,6 @@ fn press(world: &mut World, position: Vec2) {
     world
         .resource_mut::<ButtonInput<MouseButton>>()
         .press(MouseButton::Left);
-}
-fn press_button(world: &mut World, action: SessionAction) {
-    let position = world
-        .query::<(&UiButton, &GlobalTransform)>()
-        .iter(world)
-        .find(|(button, _)| button.action == action)
-        .expect("The stock button must be present")
-        .1
-        .translation()
-        .truncate();
-    press(world, position);
 }
 fn pixels(world: &mut World, points: &[(Vec2, Option<Color>)]) -> Vec<(Vec2, Option<Color>)> {
     let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
@@ -292,7 +280,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "apply fixture change" => {
             world.resource_mut::<Fleet>().carriages = 1;
         }
-        "apply AttachCarriage" => press_button(world, SessionAction::AttachCarriage),
+        "apply AttachCarriage" => await_click!(flow, world, SessionAction::AttachCarriage),
         "apply fixture change (2)" => {
             let mut trains = world.query::<(&Train, &Transform)>();
             let yellow = trains
@@ -354,7 +342,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "apply fixture change (3)" => {
             world.resource_mut::<Fleet>().locomotives = 4;
         }
-        "apply DeployTrain" => press_button(world, SessionAction::DeployTrain),
+        "apply DeployTrain" => await_click!(flow, world, SessionAction::DeployTrain),
         "apply fixture change (4)" => {
             let lane = path(world, 2, 1, 0);
             point(world, lane.sample(lane.length() * 0.65).0);

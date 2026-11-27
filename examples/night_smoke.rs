@@ -22,7 +22,7 @@ use mini_metro::{
         stations::{STATION_RADIUS, Shape, Station},
         terrain::Terrain,
     },
-    presentation::{interaction::UiButton, layout::HudLayout, scene::MapCamera},
+    presentation::{layout::HudLayout, scene::MapCamera},
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -44,26 +44,6 @@ pub fn scenario_main() {
         .init_resource::<Scenario>()
         .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
         .run();
-}
-fn click_theme(world: &mut World) {
-    let point = world
-        .query::<(&UiButton, &GlobalTransform)>()
-        .iter(world)
-        .find(|(button, _)| button.action == SessionAction::ToggleNight)
-        .unwrap()
-        .1
-        .translation();
-    let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
-    let (camera, global) = cameras.single(world).unwrap();
-    let cursor = camera.world_to_viewport(global, point).unwrap();
-    let mut windows = world.query::<&mut Window>();
-    let mut window = windows.single_mut(world).unwrap();
-    let window = window.bypass_change_detection();
-    window.focused = true;
-    window.set_cursor_position(Some(cursor));
-    world
-        .resource_mut::<ButtonInput<MouseButton>>()
-        .press(MouseButton::Left);
 }
 fn paris_point(x: f32, y: f32) -> Vec2 {
     Vec2::new(x - 600., 337.5 - y) * (800. / 675.)
@@ -227,7 +207,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "open options" => {
             world.write_message(SessionAction::OpenOptions);
         }
-        "click theme" => click_theme(world),
+        "click theme" => await_click!(flow, world, SessionAction::ToggleNight),
         "release Left" => world
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left),

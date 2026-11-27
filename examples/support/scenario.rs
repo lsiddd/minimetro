@@ -4,7 +4,10 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
 };
-use mini_metro::presentation::scene::MapCamera;
+use mini_metro::{
+    application::session::SessionAction,
+    presentation::{interaction::UiButton, scene::MapCamera},
+};
 use std::time::{Duration, Instant};
 
 pub struct SupportPlugin;
@@ -135,6 +138,39 @@ pub fn focus(world: &mut World) {
     }
 }
 
+/// Press the visible control through the same window coordinates as a player.
+pub fn press_button(world: &mut World, action: SessionAction) -> bool {
+    let mut buttons = world.query::<(&UiButton, &GlobalTransform)>();
+    let Some((_, transform)) = buttons
+        .iter(world)
+        .find(|(button, _)| button.action == action)
+    else {
+        return false;
+    };
+    let position = transform.translation();
+    let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
+    let (camera, global) = cameras.single(world).unwrap();
+    let Ok(cursor) = camera.world_to_viewport(global, position) else {
+        return false;
+    };
+    if !camera
+        .logical_viewport_rect()
+        .is_some_and(|rect| rect.contains(cursor))
+    {
+        return false;
+    }
+    world
+        .query::<&mut Window>()
+        .single_mut(world)
+        .unwrap()
+        .bypass_change_detection()
+        .set_cursor_position(Some(cursor));
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    true
+}
+
 pub fn stations_revealed(world: &mut World) -> bool {
     use mini_metro::game::stations::Station;
     let count = world.query::<&Station>().iter(world).count();
@@ -235,17 +271,12 @@ macro_rules! await_equal {
 
 macro_rules! await_click {
     ($flow:expr, $world:expr, $action:expr $(,)?) => {{
-        let action = $action;
-        let available = $world
-            .query::<&mini_metro::presentation::interaction::UiButton>()
-            .iter($world)
-            .any(|button| button.action == action);
-        await_condition!(
-            $flow,
-            available,
-            "Requested button must exist before clicking"
-        );
-        click($world, action);
+        if !$flow.wait(
+            $crate::scenario::press_button($world, $action),
+            concat!("visible button ", stringify!($action)),
+        ) {
+            return;
+        }
     }};
 }
 

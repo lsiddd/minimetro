@@ -23,7 +23,6 @@ use mini_metro::{
     },
     presentation::{
         input::PointerState,
-        interaction::UiButton,
         scene::MapCamera,
         vehicle_input::{VehicleDragState, VehicleTarget},
     },
@@ -84,17 +83,6 @@ fn press(world: &mut World, position: Vec2) {
     world
         .resource_mut::<ButtonInput<MouseButton>>()
         .press(MouseButton::Left);
-}
-fn press_button(world: &mut World, action: SessionAction) {
-    let position = world
-        .query::<(&UiButton, &GlobalTransform)>()
-        .iter(world)
-        .find(|(button, _)| button.action == action)
-        .expect("The stock button must be present")
-        .1
-        .translation()
-        .truncate();
-    press(world, position);
 }
 fn path(
     world: &World,
@@ -284,7 +272,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_equal!(flow, train.dwell, 0.);
             await_condition!(flow, transform.translation.x > -40.);
         }
-        "apply DeployTrain" => press_button(world, SessionAction::DeployTrain),
+        "apply DeployTrain" => await_click!(flow, world, SessionAction::DeployTrain),
         "apply fixture change (2)" => {
             let lane = path(world, 2, 4, 3);
             let distance = lane.project(Vec2::new(40., -86.)).0;
