@@ -10,7 +10,7 @@ use mini_metro::{
     game::{
         network::Network,
         passengers::PassengerDemand,
-        state::{GameClock, GameState, SessionStatus},
+        state::{DAY_SECONDS, GameClock, GameState, SessionStatus},
         stations::Station,
         terrain::Terrain,
     },
@@ -180,7 +180,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .id();
             world.resource_mut::<Scenario>().stations.push(station);
             world.resource_mut::<Network>().lines[0].stops.push(station);
-            world.resource_mut::<GameClock>().elapsed = 13.0;
+            world.resource_mut::<GameClock>().elapsed += DAY_SECONDS;
         }
         "await second map frame" => {
             await_condition!(
@@ -197,7 +197,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .id();
             let circle = world.resource::<Scenario>().stations[0];
             world.resource_mut::<Network>().lines[1].stops = vec![circle, station];
-            world.resource_mut::<GameClock>().elapsed = 26.0;
+            world.resource_mut::<GameClock>().elapsed += DAY_SECONDS;
         }
         "await night map frame" => {
             await_condition!(
