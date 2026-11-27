@@ -119,6 +119,28 @@ fn exported_gif_decodes_with_complete_frames_delays_and_an_infinite_loop() {
     assert_eq!(decoder.repeat(), gif::Repeat::Infinite);
 }
 #[test]
+fn loading_a_headless_save_clears_the_previous_map_recording() {
+    use crate::platform::persistence::{load_session, save_session};
+    let path = std::env::temp_dir().join(format!(
+        "minimetro-media-restore-{}.ron",
+        std::process::id()
+    ));
+    let mut app = crate::build_seeded_headless_app(42);
+    app.update();
+    save_session(app.world_mut(), &path).unwrap();
+    app.init_resource::<Timelapse>()
+        .add_observer(restore_history);
+    let world = app.world_mut();
+    world
+        .resource_mut::<Timelapse>()
+        .history
+        .push(sample(12., 0));
+    assert!(load_session(world, &path).unwrap());
+    assert_eq!(world.resource::<Timelapse>().frame_count(), 0);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn restart_discards_pending_capture_and_history_without_reusing_callback_ids() {
     let mut recording = Timelapse::default();
     recording.history.push(sample(12., 0));

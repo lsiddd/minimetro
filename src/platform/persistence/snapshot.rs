@@ -39,8 +39,6 @@ impl Snapshot {
             }
         }
         world.trigger(InteractionRequest::Reset);
-        if let Some(history) = self.timelapse {
-            world.trigger(RestoreHistory(history));
-        }
+        world.trigger(RestoreHistory(self.timelapse.unwrap_or_default()));
     }
 }
