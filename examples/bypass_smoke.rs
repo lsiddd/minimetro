@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
@@ -255,7 +254,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 world.resource::<Network>().lines[0].stops,
                 vec![s[0], s[1]]
             );
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

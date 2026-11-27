@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
@@ -266,7 +265,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "verify deliveries" => {
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 36);
             await_equal!(flow, world.resource::<Scenario>().captures, 1);
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

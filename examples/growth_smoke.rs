@@ -1,7 +1,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
@@ -235,7 +234,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_equal!(flow, world.resource::<Scenario>().captures, 1);
             let (entity, shape) = world.resource::<Scenario>().replacement.unwrap();
             assert_eq!(world.get::<Station>(entity).unwrap().shape, shape);
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         "pause growth" => {
             world.write_message(SessionAction::Pause);
@@ -281,7 +280,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
             await_equal!(flow, world.resource::<Scenario>().captures, 1);
             verify(world);
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

@@ -1,7 +1,6 @@
 //! Render every new city's actual menu and initial simulation, checking terrain pixels.
 use super::{artifacts, scenario};
 use bevy::{
-    app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
@@ -29,7 +28,7 @@ pub fn advance(world: &mut World, flow: &mut scenario::Flow) {
         "4:select", "4:menu", "4:start", "4:map", "finish",
     ]);
     if stage == "finish" {
-        world.write_message(AppExit::Success);
+        flow.finish();
         flow.advance();
         return;
     }

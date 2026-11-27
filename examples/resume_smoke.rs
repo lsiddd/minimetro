@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     input::InputSystems,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
@@ -224,7 +223,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             let bytes = std::fs::read(directory.join("session.ron")).unwrap();
             await_condition!(flow, !bytes.is_empty());
             std::fs::write(directory.join("expected.txt"), fingerprint(world)).unwrap();
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         "inspect restored menu" => {
             await_condition!(flow, world.resource::<SessionStatus>().started);
@@ -278,7 +277,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "await screenshots" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

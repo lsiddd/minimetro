@@ -2,7 +2,7 @@
 use crate::artifacts;
 use crate::map_catalogue;
 use crate::scenario;
-use bevy::{app::AppExit, prelude::*, render::view::screenshot::Screenshot};
+use bevy::{prelude::*, render::view::screenshot::Screenshot};
 use mini_metro::{
     application::session::SessionAction,
     game::{
@@ -319,7 +319,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
         }
         "finish" => {
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

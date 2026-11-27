@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     ecs::system::SystemParam,
     input::InputSystems,
     prelude::*,
@@ -70,7 +69,6 @@ fn drive(
     scenario: Res<Scenario>,
     mut scene: Scene,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
     mut flow: ResMut<scenario::Flow>,
 ) {
     scene.window.bypass_change_detection().focused = true;
@@ -213,7 +211,7 @@ fn drive(
             await_condition!(flow, scene.pointer.error.is_none());
             await_equal!(flow, scene.usage.used, 1);
             await_equal!(flow, scenario.captures, 1);
-            exit.write(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

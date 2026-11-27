@@ -1,7 +1,7 @@
 //! Run twice with an isolated MINIMETRO_CONFIG_DIR: first `write`, then `read`.
 use crate::artifacts;
 use crate::scenario;
-use bevy::{app::AppExit, prelude::*};
+use bevy::prelude::*;
 use mini_metro::application::{
     session::SessionAction,
     settings::{Appearance, AudioSettings},
@@ -85,7 +85,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             assert!(!world.resource::<AudioSettings>().enabled);
             assert!(world.resource::<Appearance>().night);
             assert!(world.resource::<Appearance>().alternative_lines);
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

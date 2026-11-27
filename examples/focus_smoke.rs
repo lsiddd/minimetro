@@ -1,6 +1,6 @@
 //! Exercise desktop focus policy with synthetic focus flags in a real window.
 use crate::scenario;
-use bevy::{app::AppExit, prelude::*};
+use bevy::prelude::*;
 use mini_metro::{
     application::session::SessionAction,
     game::state::{GameClock, GameState},
@@ -117,7 +117,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 world.resource::<GameClock>().elapsed
                     > world.resource::<Scenario>().frozen.unwrap()
             );
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

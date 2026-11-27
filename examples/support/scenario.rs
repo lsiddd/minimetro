@@ -29,16 +29,14 @@ impl Plugin for SupportPlugin {
 pub fn media_support(app: &mut App) {
     setup(app).add_systems(
         Last,
-        (
-            probe_frame.run_if(|probe: Res<RenderReady>| !probe.usable),
-            exit_after_captures,
-        ),
+        probe_frame.run_if(|probe: Res<RenderReady>| !probe.usable),
     );
 }
 
 fn setup(app: &mut App) -> &mut App {
     app.init_resource::<RenderReady>()
         .init_resource::<Flow>()
+        .add_systems(Last, exit_after_captures)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
             16_666_667,
         )))
@@ -63,7 +61,8 @@ fn probe_frame(
     exits: Res<Messages<bevy::app::AppExit>>,
     mut commands: Commands,
 ) {
-    if (probe.usable && probe.revision == flow.revision)
+    if flow.finished
+        || (probe.usable && probe.revision == flow.revision)
         || probe.pending
         || !captures.is_empty()
         || !exits.is_empty()
@@ -111,7 +110,8 @@ pub fn ready(
     captures: Query<&Screenshot>,
     text: Query<&TextColor>,
 ) -> bool {
-    probe.usable
+    !flow.finished
+        && probe.usable
         && probe.revision == flow.revision
         && captures.is_empty()
         && text.iter().all(|c| c.0.alpha() >= 0.99)
@@ -204,7 +204,7 @@ pub struct Flow {
 }
 
 impl Flow {
-    /// Stop driving a media scenario while outstanding GPU readbacks drain.
+    /// Stop driving the scenario while outstanding GPU readbacks and exports drain.
     pub fn finish(&mut self) {
         self.finished = true;
     }

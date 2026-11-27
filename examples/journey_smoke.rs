@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
@@ -295,7 +294,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 "Completed trip distances differ from the actual tracks"
             );
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

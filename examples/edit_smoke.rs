@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     ecs::system::SystemParam,
     input::InputSystems,
     prelude::*,
@@ -114,7 +113,7 @@ fn drive_pointer(
     flow.advance();
 }
 
-fn verify_map(capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>) {
+fn verify_map(capture: On<ScreenshotCaptured>, mut flow: ResMut<scenario::Flow>) {
     let image = &capture.image;
     let mut route_pixels = 0;
     let mut station_pixels = 0;
@@ -134,5 +133,5 @@ fn verify_map(capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>)
         "Expected a visible red route, got {route_pixels}"
     );
     assert!(station_pixels > 100, "Expected station outlines");
-    exit.write(AppExit::Success);
+    flow.finish();
 }

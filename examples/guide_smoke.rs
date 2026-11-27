@@ -1,9 +1,7 @@
 //! Navigate the guide through the rendered buttons and keyboard in a real window.
 use crate::artifacts;
 use crate::scenario;
-use bevy::{
-    app::AppExit, prelude::*, render::view::screenshot::Screenshot, time::TimeUpdateStrategy,
-};
+use bevy::{prelude::*, render::view::screenshot::Screenshot, time::TimeUpdateStrategy};
 use mini_metro::{
     application::{guide::Guide, session::SessionAction},
     game::state::{GameClock, GameState},
@@ -159,7 +157,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 flow,
                 world.resource::<GameClock>().elapsed > world.resource::<Scenario>().frozen
             );
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

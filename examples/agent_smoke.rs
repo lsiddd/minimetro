@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
@@ -65,7 +64,7 @@ fn verify(
         .spawn(Screenshot::primary_window())
         .observe(artifacts::capture("agent-status.png"))
         .observe(
-            |event: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
+            |event: On<ScreenshotCaptured>, mut flow: ResMut<scenario::Flow>| {
                 let image = &event.image;
                 let mut ink = 0;
                 for y in 75..150.min(image.height()) {
@@ -80,7 +79,7 @@ fn verify(
                     ink > 100,
                     "Agent status text must be present in the rendered frame"
                 );
-                exit.write(AppExit::Success);
+                flow.finish();
             },
         );
     flow.advance();

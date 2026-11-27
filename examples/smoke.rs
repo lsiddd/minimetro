@@ -1,7 +1,6 @@
 //! Check that the home menu exposes Play and renders its transit lines.
-use crate::artifacts;
+use crate::{artifacts, scenario};
 use bevy::{
-    app::AppExit,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
@@ -9,7 +8,8 @@ use mini_metro::{application::session::SessionAction, presentation::interaction:
 
 pub fn scenario_main() {
     mini_metro::build_app()
-        .add_systems(Update, check_menu)
+        .add_plugins(scenario::media_support)
+        .add_systems(Update, check_menu.run_if(scenario::observing_media))
         .run();
 }
 
@@ -22,7 +22,7 @@ fn check_menu(buttons: Query<&UiButton>, captures: Query<&Screenshot>, mut comma
         return;
     }
     commands.spawn(Screenshot::primary_window()).observe(
-        |event: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
+        |event: On<ScreenshotCaptured>, mut flow: ResMut<scenario::Flow>| {
             let image = &event.image;
             let has_colored_line = (0..20).any(|y| {
                 (0..32).any(|x| {
@@ -37,7 +37,7 @@ fn check_menu(buttons: Query<&UiButton>, captures: Query<&Screenshot>, mut comma
             });
             if has_colored_line {
                 artifacts::save(image, "smoke.png");
-                exit.write(AppExit::Success);
+                flow.finish();
             }
         },
     );
