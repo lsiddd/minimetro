@@ -85,6 +85,7 @@ pub(super) fn layout_ui(
         };
         transform.scale = Vec3::new(scale, scale, 1.);
         let p = match *anchor {
+            LayoutAnchor::Center(p) => (tl + br) * 0.5 + p * pixel_scale,
             LayoutAnchor::Fixed(p) => p * scale,
             LayoutAnchor::TopLeft(p) => tl + p * pixel_scale,
             LayoutAnchor::TopRight(p) => Vec2::new(br.x, tl.y) + p * pixel_scale,

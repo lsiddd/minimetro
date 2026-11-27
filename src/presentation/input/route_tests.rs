@@ -172,6 +172,64 @@ impl Fixture {
 }
 
 #[test]
+fn stock_buttons_keep_their_screen_positions_during_planning_pause() {
+    use crate::{application::session::SessionAction, presentation::interaction::UiButton};
+    let mut f = Fixture::new();
+    for size in [UVec2::new(640, 360), UVec2::new(2340, 1080)] {
+        let viewport = size.as_vec2();
+        let mut projection = OrthographicProjection {
+            scaling_mode: bevy::camera::ScalingMode::AutoMin {
+                min_width: 1000.,
+                min_height: 800.,
+            },
+            ..OrthographicProjection::default_2d()
+        };
+        projection.update(viewport.x, viewport.y);
+        let world = f.app.world_mut();
+        world
+            .get_mut::<Window>(f.window)
+            .unwrap()
+            .resolution
+            .set(viewport.x, viewport.y);
+        let mut camera = world.get_mut::<Camera>(f.camera).unwrap();
+        camera.computed.target_info.as_mut().unwrap().physical_size = size;
+        camera.computed.clip_from_view = projection.get_clip_from_view();
+        *world.get_mut::<Projection>(f.camera).unwrap() = Projection::Orthographic(projection);
+        for state in [GameState::Playing, GameState::Paused] {
+            f.app
+                .world_mut()
+                .resource_mut::<NextState<GameState>>()
+                .set(state);
+            f.app.update();
+            let world = f.app.world_mut();
+            let mut buttons = world.query::<(&UiButton, &GlobalTransform)>();
+            let layout = *world.resource::<crate::presentation::layout::HudLayout>();
+            let camera = world.get::<Camera>(f.camera).unwrap();
+            let transform = world.get::<GlobalTransform>(f.camera).unwrap();
+            for (slot, action) in [
+                (0, SessionAction::DeployTrain),
+                (1, SessionAction::AttachCarriage),
+                (2, SessionAction::PlaceInterchange),
+                (4, SessionAction::RecallTrain),
+            ] {
+                let (_, button) = buttons
+                    .iter(world)
+                    .find(|(button, _)| button.action == action)
+                    .unwrap();
+                let actual = camera
+                    .world_to_viewport(transform, button.translation())
+                    .unwrap();
+                let expected = viewport * 0.5 + layout.resource(slot) * Vec2::new(1., -1.);
+                assert!(
+                    actual.distance(expected) < 0.1,
+                    "{action:?} on {size:?} in {state:?}: expected {expected:?}, got {actual:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_click_in_overlapping_touch_targets_uses_only_the_visible_button() {
     use crate::{application::session::SessionAction, presentation::interaction::UiButton};
     let mut f = Fixture::new();

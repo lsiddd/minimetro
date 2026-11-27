@@ -15,6 +15,8 @@ pub(super) struct ScreenFill;
 pub(super) struct FadeText;
 #[derive(Component, Clone, Copy)]
 pub(super) enum LayoutAnchor {
+    /// Logical pixels from the viewport centre, independent of modal canvas scaling.
+    Center(Vec2),
     Fixed(Vec2),
     TopLeft(Vec2),
     TopRight(Vec2),

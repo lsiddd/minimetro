@@ -183,7 +183,7 @@ pub(super) fn draw(
             assets,
             "",
             action,
-            LayoutAnchor::Fixed(point),
+            LayoutAnchor::Center(point),
             Vec2::new(48., 36.),
         );
         if let Some(counter) = counter {
@@ -192,7 +192,7 @@ pub(super) fn draw(
                 "",
                 16.,
                 INK,
-                LayoutAnchor::Fixed(point + Vec2::new(24., 16.)),
+                LayoutAnchor::Center(point + Vec2::new(24., 16.)),
             );
             p.commands().entity(entity).insert(counter);
         }
@@ -202,7 +202,7 @@ pub(super) fn draw(
             text: "Túneis livres · Travessias são usadas ao cruzar a água",
             size: Vec2::new(48., 64.),
         },
-        LayoutAnchor::Fixed(layout.resource(3)),
+        LayoutAnchor::Center(layout.resource(3)),
         Transform::from_xyz(0., 0., 52.),
         Visibility::default(),
     ))
@@ -219,7 +219,7 @@ pub(super) fn draw(
         "",
         16.,
         INK,
-        LayoutAnchor::Fixed(layout.resource(3) + Vec2::new(24., 16.)),
+        LayoutAnchor::Center(layout.resource(3) + Vec2::new(24., 16.)),
     );
     p.commands().entity(tunnels).insert(DynamicText::Tunnels);
     let slots = label(p, "", 12., MUTED, LayoutAnchor::Fixed(Vec2::new(0., -275.)));
