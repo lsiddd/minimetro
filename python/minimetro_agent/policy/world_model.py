@@ -101,9 +101,6 @@ class GraphWorldModel(PlanPolicyValue):
         predictions = [head(belief, actions) for head in self.dynamics]
         return {name: torch.stack([row[name] for row in predictions]) for name in predictions[0]}
 
-    def values(self, belief):
-        return self.value_head(belief).squeeze(-1) * self.return_scale
-
 
 @torch.no_grad()
 def forecast_metrics(model, trace, decision_ticks=60):

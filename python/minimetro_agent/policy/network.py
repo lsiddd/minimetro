@@ -504,9 +504,7 @@ class PlanPolicyValue(nn.Module):
         )
         parent_log = object_log + family_log[hierarchy.object_families]
         scores = local_log + parent_log[hierarchy.candidate_objects]
-        return list(scores.split(hierarchy.sizes)), self.value_head(hidden).squeeze(
-            -1
-        ) * self.return_scale
+        return list(scores.split(hierarchy.sizes)), self.values(hidden)
 
     def selected_log_probabilities(
         self, observations, action_lists, selected_indices, encoded, hidden, *, explorations=None
@@ -637,6 +635,9 @@ class PlanPolicyValue(nn.Module):
 
     def initial_state(self, batch_size=1):
         return self.return_scale.new_zeros((batch_size, self.config.width))
+
+    def values(self, hidden):
+        return self.value_head(hidden).squeeze(-1) * self.return_scale
 
     def potential(self, observation):
         return 0.0

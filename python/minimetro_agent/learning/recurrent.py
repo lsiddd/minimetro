@@ -150,6 +150,6 @@ def selected_sequence_scores(model, chunks, *, diagnostics=None):
     )
     return (
         metadata["log_probability"],
-        model.value_head(memories).squeeze(-1) * model.return_scale,
+        model.values(memories),
         full_routes,
     )

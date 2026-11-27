@@ -119,5 +119,4 @@ def select_hierarchical(
         joint_probability = sampled_parent * mixture[index] / sum(mixture)
         selected_indices.append(selected[graph][index])
         selected_logs.append(math.log(max(joint_probability, 1e-12)))
-    values = model.value_head(hidden).squeeze(-1) * model.return_scale
-    return selected_indices, selected_logs, values, hidden
+    return selected_indices, selected_logs, model.values(hidden), hidden

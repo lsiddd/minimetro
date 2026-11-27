@@ -99,6 +99,22 @@ def test_value_normalization_preserves_predictions_and_adam_moments():
     torch.testing.assert_close(optimizer.state[parameter]["exp_avg_sq"], old_variance * factor ** 2)
 
 
+def test_bootstrap_uses_the_same_critic_without_advancing_memory_or_scoring_actions(monkeypatch):
+    model, trace = trajectory()
+    policy = NeuralPolicy(model)
+    visible = trace[-1]["observation"]
+    hidden = trace[-1]["decision"].training["hidden"].clone()
+    policy.hidden = hidden.clone()
+    _, expected, _ = model(visible, model.candidates(visible), hidden, contexts=[policy.context])
+
+    def unexpected(*args):
+        pytest.fail("value bootstrap should not score candidate actions")
+
+    monkeypatch.setattr(model, "score_batch", unexpected)
+    assert policy.value(visible) == pytest.approx(float(expected.detach()), abs=1e-6)
+    torch.testing.assert_close(policy.hidden, hidden)
+
+
 def test_batch_freezes_behavior_data_and_normalizes_across_games():
     model, trace = trajectory()
     second = deepcopy(trace)
