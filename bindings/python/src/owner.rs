@@ -10,14 +10,12 @@ use std::{
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
-        mpsc::{self, Sender},
+        mpsc::{self, Receiver, Sender},
     },
     thread::JoinHandle,
 };
 static NEXT_CHECKPOINT: AtomicU64 = AtomicU64::new(1);
 
-#[derive(serde::Serialize)]
-#[serde(untagged)]
 pub enum BatchData {
     Observations(Vec<PublicObservation>),
     Steps(Vec<(usize, StepResult, CommandOutcome)>),
@@ -33,11 +31,132 @@ pub enum Operation {
     Checkpoint,
     Restore(Vec<u64>),
     Release(Vec<u64>),
-    Shutdown,
 }
 struct Request {
     operation: Operation,
     reply: Sender<Reply>,
+}
+
+struct Slot {
+    simulator: Simulator,
+    observation: Option<PublicObservation>,
+}
+
+impl Slot {
+    fn new(simulator: Simulator) -> Self {
+        Self {
+            simulator,
+            observation: None,
+        }
+    }
+
+    fn observe(&mut self) -> PublicObservation {
+        self.observation
+            .get_or_insert_with(|| self.simulator.observe())
+            .clone()
+    }
+}
+
+#[derive(Default)]
+struct Partition {
+    slots: Vec<Slot>,
+    checkpoints: HashMap<u64, ExactCheckpoint>,
+}
+
+impl Partition {
+    fn observations(&mut self) -> BatchData {
+        BatchData::Observations(self.slots.iter_mut().map(Slot::observe).collect())
+    }
+
+    fn execute(&mut self, operation: Operation) -> Reply {
+        match operation {
+            Operation::Reset(seeds) => {
+                self.slots = seeds
+                    .into_iter()
+                    .map(Simulator::new)
+                    .map(Slot::new)
+                    .collect();
+                self.checkpoints.clear();
+                Ok(self.observations())
+            }
+            Operation::Observe => Ok(self.observations()),
+            Operation::Step(entries) => {
+                let mut results = Vec::with_capacity(entries.len());
+                for (index, plan, ticks) in entries {
+                    let slot = &mut self.slots[index];
+                    let outcome = slot.simulator.apply_plan(&plan);
+                    let result = slot.simulator.advance_ticks(ticks);
+                    slot.observation = Some(result.observation.clone());
+                    results.push((index, result, outcome));
+                }
+                Ok(BatchData::Steps(results))
+            }
+            Operation::Scenario(observations, seeds) => {
+                let slots = seeds
+                    .into_iter()
+                    .zip(observations.iter().cycle())
+                    .map(|(seed, observation)| {
+                        ScenarioFactory::from_public(observation, seed).map(Slot::new)
+                    })
+                    .collect::<Result<_, _>>()?;
+                self.slots = slots;
+                self.checkpoints.clear();
+                Ok(BatchData::Empty)
+            }
+            Operation::Release(tokens) => {
+                for token in tokens {
+                    self.checkpoints.remove(&token);
+                }
+                Ok(BatchData::Empty)
+            }
+            Operation::Checkpoint => {
+                let mut tokens = Vec::with_capacity(self.slots.len());
+                for slot in &mut self.slots {
+                    let token = NEXT_CHECKPOINT
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                            value.checked_add(1)
+                        })
+                        .map_err(|_| "checkpoint token space exhausted")?;
+                    self.checkpoints
+                        .insert(token, slot.simulator.exact_checkpoint());
+                    slot.observation = None;
+                    tokens.push(token);
+                }
+                Ok(BatchData::Tokens(tokens))
+            }
+            Operation::Restore(tokens) => {
+                for (slot, token) in self.slots.iter_mut().zip(tokens) {
+                    slot.simulator.restore(&self.checkpoints[&token]);
+                    slot.observation = None;
+                }
+                Ok(self.observations())
+            }
+        }
+    }
+}
+
+fn serve(receiver: Receiver<Request>) {
+    let mut partition = Partition::default();
+    for request in receiver {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            partition.execute(request.operation)
+        }));
+        match result {
+            Ok(reply) => {
+                let _ = request.reply.send(reply);
+            }
+            Err(panic) => {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_else(|| "simulator panic".into());
+                let _ = request.reply.send(Err(message));
+                // A panic may have interrupted a world mutation.
+                break;
+            }
+        }
+    }
 }
 
 pub struct Owner {
@@ -46,89 +165,11 @@ pub struct Owner {
 }
 impl Owner {
     pub fn spawn() -> Result<Self, String> {
-        let (sender, receiver) = mpsc::channel::<Request>();
-        let owner = std::thread::Builder::new().name("minimetro-sim-owner".into()).spawn(move || {
-            let mut simulations = Vec::<Simulator>::new();
-            let mut last_observations = Vec::<Option<PublicObservation>>::new();
-            let mut checkpoints = HashMap::<u64,ExactCheckpoint>::new();
-            while let Ok(request) = receiver.recv() {
-                if matches!(request.operation,Operation::Shutdown) { break; }
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Reply {
-                    match request.operation {
-                        Operation::Reset(seeds) => {
-                            if seeds.is_empty() || seeds.len()>256 { return Err("batch needs 1..256 seeds".into()); }
-                            simulations = seeds.into_iter().map(Simulator::new).collect();
-                            checkpoints.clear();
-                            last_observations = simulations.iter_mut().map(|simulator|Some(simulator.observe())).collect();
-                            Ok(BatchData::Observations(last_observations.iter().flatten().cloned().collect()))
-                        },
-                        Operation::Observe => {
-                            for (simulator,observation) in simulations.iter_mut().zip(&mut last_observations) {
-                                if observation.is_none() { *observation=Some(simulator.observe()); }
-                            }
-                            Ok(BatchData::Observations(last_observations.iter().flatten().cloned().collect()))
-                        },
-                        Operation::Step(entries) => {
-                            if entries.iter().any(|(index, _, ticks)| *index >= simulations.len() || *ticks > 1_000_000) {
-                                return Err("invalid active slot or tick budget".into());
-                            }
-                            let mut results = Vec::with_capacity(entries.len());
-                            for (index, plan, ticks) in entries {
-                                let simulator = &mut simulations[index];
-                                let outcome = simulator.apply_plan(&plan);
-                                let result = simulator.advance_ticks(ticks);
-                                last_observations[index] = Some(result.observation.clone());
-                                results.push((index, result, outcome));
-                            }
-                            Ok(BatchData::Steps(results))
-                        },
-                        Operation::Scenario(observations,seeds) => {
-                            if seeds.is_empty() || seeds.len()>256 { return Err("scenario batch needs 1..256 seeds".into()); }
-                            if observations.len()!=1 && observations.len()!=seeds.len() {
-                                return Err("provide one public observation or one per scenario seed".into());
-                            }
-                            let mut next=Vec::with_capacity(seeds.len());
-                            for (index,seed) in seeds.into_iter().enumerate() {
-                                next.push(ScenarioFactory::from_public(&observations[if observations.len()==1 {0}else{index}],seed)?);
-                            }
-                            simulations=next; last_observations=vec![None;simulations.len()]; checkpoints.clear(); Ok(BatchData::Empty)
-                        },
-                        Operation::Release(tokens) => {
-                            if tokens.iter().any(|token| !checkpoints.contains_key(token)) {
-                                return Err("unknown checkpoint token".into());
-                            }
-                            for token in tokens { checkpoints.remove(&token); }
-                            Ok(BatchData::Empty)
-                        },
-                        Operation::Checkpoint => {
-                            last_observations.fill(None);
-                            let mut tokens=Vec::new();
-                            for simulator in &mut simulations {
-                                let token=NEXT_CHECKPOINT.try_update(Ordering::Relaxed, Ordering::Relaxed,
-                                    |value|value.checked_add(1)).map_err(|_|"checkpoint token space exhausted")?;
-                                checkpoints.insert(token,simulator.exact_checkpoint()); tokens.push(token);
-                            }
-                            Ok(BatchData::Tokens(tokens))
-                        },
-                        Operation::Restore(tokens) => {
-                            if tokens.len()!=simulations.len() { return Err("one checkpoint token is required per simulator".into()); }
-                            if tokens.iter().any(|token|!checkpoints.contains_key(token)) { return Err("unknown checkpoint token".into()); }
-                            for (simulator,token) in simulations.iter_mut().zip(tokens) { simulator.restore(&checkpoints[&token]); }
-                            last_observations = simulations.iter_mut().map(|simulator|Some(simulator.observe())).collect();
-                            Ok(BatchData::Observations(last_observations.iter().flatten().cloned().collect()))
-                        },
-                        Operation::Shutdown => unreachable!(),
-                    }
-                }));
-                let panicked = result.is_err();
-                let result = result.unwrap_or_else(|panic| Err(panic.downcast_ref::<String>().cloned()
-                    .or_else(||panic.downcast_ref::<&str>().map(|s|s.to_string())).unwrap_or_else(||"simulator panic".into())));
-                let _=request.reply.send(result);
-                // A panic may have interrupted an App mutation. Do not expose
-                // that partially advanced batch to another caller.
-                if panicked { break; }
-            }
-        }).map_err(|error|format!("start simulator owner thread: {error}"))?;
+        let (sender, receiver) = mpsc::channel();
+        let owner = std::thread::Builder::new()
+            .name("minimetro-sim-owner".into())
+            .spawn(move || serve(receiver))
+            .map_err(|error| format!("start simulator owner thread: {error}"))?;
         Ok(Self {
             sender: Mutex::new(Some(sender)),
             owner: Mutex::new(Some(owner)),
@@ -146,18 +187,10 @@ impl Owner {
         Ok(receiver)
     }
     pub fn shutdown(&self) {
-        if let Some(sender) = self
-            .sender
+        self.sender
             .lock()
             .unwrap_or_else(|lock| lock.into_inner())
-            .take()
-        {
-            let (reply, _) = mpsc::channel();
-            let _ = sender.send(Request {
-                operation: Operation::Shutdown,
-                reply,
-            });
-        }
+            .take();
         if let Some(owner) = self
             .owner
             .lock()

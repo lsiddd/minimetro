@@ -6,6 +6,8 @@ use metro_sim::{application::agent::PublicObservation, game::commands::ActionPla
 use owner::{BatchData, Operation, Owner};
 use pyo3::{exceptions::PyRuntimeError, prelude::*};
 
+use std::{collections::HashSet, sync::Mutex};
+
 const MAX_CHECKPOINTS: usize = 64;
 
 #[pyclass]
@@ -14,7 +16,7 @@ struct SimBatch {
     ranges: Vec<std::ops::Range<usize>>,
     size: usize,
     // Serializes whole-batch operations. None denotes a closed batch.
-    checkpoint_count: std::sync::Mutex<Option<usize>>,
+    checkpoints: Mutex<Option<Vec<HashSet<u64>>>>,
 }
 impl SimBatch {
     fn create(
@@ -41,7 +43,7 @@ impl SimBatch {
             owners: Vec::new(),
             ranges: Vec::new(),
             size: seeds.len(),
-            checkpoint_count: std::sync::Mutex::new(Some(0)),
+            checkpoints: Mutex::new(Some(vec![HashSet::new(); seeds.len()])),
         };
         let mut offset = 0;
         for index in 0..count {
@@ -73,20 +75,44 @@ impl SimBatch {
         Ok(batch)
     }
     fn dispatch(&self, operations: Vec<Operation>) -> Result<Vec<BatchData>, String> {
-        let mut state = self
-            .checkpoint_count
-            .lock()
-            .map_err(|_| "batch lock poisoned")?;
-        let count = state.ok_or("simulator batch is closed")?;
-        let updated_count = match operations.first() {
-            Some(Operation::Checkpoint) if count >= MAX_CHECKPOINTS => {
-                return Err("checkpoint capacity reached; release unused checkpoints".into());
+        let mut state = self.checkpoints.lock().map_err(|_| "batch lock poisoned")?;
+        let registered = state.as_mut().ok_or("simulator batch is closed")?;
+        // Validate every slot before dispatch. An invalid token in one partition
+        // must not release or restore a valid token in another.
+        for (range, op) in self.ranges.iter().zip(&operations) {
+            match op {
+                Operation::Checkpoint if registered[range.start].len() >= MAX_CHECKPOINTS => {
+                    return Err("checkpoint capacity reached; release unused checkpoints".into());
+                }
+                Operation::Restore(tokens) | Operation::Release(tokens) => {
+                    if registered[range.clone()]
+                        .iter()
+                        .zip(tokens)
+                        .any(|(slot, token)| !slot.contains(token))
+                    {
+                        return Err("unknown checkpoint token for simulator".into());
+                    }
+                }
+                _ => {}
             }
-            Some(Operation::Checkpoint) => count + 1,
-            Some(Operation::Release(_)) => count.saturating_sub(1),
-            Some(Operation::Scenario(..) | Operation::Reset(_)) => 0,
-            _ => count,
-        };
+        }
+        // From here a worker failure closes the batch, so there is no registry
+        // to roll back if a sibling has already applied the operation.
+        for (range, op) in self.ranges.iter().zip(&operations) {
+            match op {
+                Operation::Release(tokens) => {
+                    for (slot, token) in registered[range.clone()].iter_mut().zip(tokens) {
+                        slot.remove(token);
+                    }
+                }
+                Operation::Reset(_) | Operation::Scenario(..) => {
+                    for slot in &mut registered[range.clone()] {
+                        slot.clear();
+                    }
+                }
+                _ => {}
+            }
+        }
         // Enqueue every partition before waiting; always drain siblings on error.
         let replies = self
             .owners
@@ -118,7 +144,13 @@ impl SimBatch {
             }
             Err(error)
         } else {
-            *state = Some(updated_count);
+            for (range, value) in self.ranges.iter().zip(&values) {
+                if let BatchData::Tokens(tokens) = value {
+                    for (slot, token) in registered[range.clone()].iter_mut().zip(tokens) {
+                        slot.insert(*token);
+                    }
+                }
+            }
             Ok(values)
         }
     }
@@ -136,15 +168,6 @@ impl SimBatch {
     fn token_ops(&self, tokens: Vec<u64>, release: bool) -> Result<Vec<Operation>, String> {
         if tokens.len() != self.size {
             return Err("one checkpoint token per simulator is required".into());
-        }
-        if release
-            && tokens
-                .iter()
-                .collect::<std::collections::HashSet<_>>()
-                .len()
-                != self.size
-        {
-            return Err("checkpoint release requires distinct tokens".into());
         }
         Ok(self
             .ranges
@@ -314,7 +337,7 @@ impl SimBatch {
     fn close(&self, py: Python<'_>) {
         py.detach(|| {
             let mut state = self
-                .checkpoint_count
+                .checkpoints
                 .lock()
                 .unwrap_or_else(|lock| lock.into_inner());
             *state = None;

@@ -83,3 +83,25 @@ def test_checkpoint_limit_preserves_batch_and_outstanding_handles(seeds, workers
         assert batch.restore(replacement)[0]["tick"] == 3
         batch.reset(seeds)
         assert batch.restore(batch.checkpoint()) == initial
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_invalid_checkpoint_operation_preserves_all_worlds_and_handles(workers):
+    batch = native.native_module().SimBatch([42, 43], workers)
+    try:
+        initial = batch.observe_objects()
+        tokens = batch.checkpoint()
+        batch.step_active([0, 1], [plan(), plan()], [2, 3])
+        advanced = batch.observe_objects()
+        for invalid in [tokens[::-1], [tokens[0], 0]]:
+            for operation in [batch.restore_objects, batch.release]:
+                with pytest.raises(RuntimeError, match="unknown checkpoint"):
+                    operation(invalid)
+                assert batch.observe_objects() == advanced
+        assert batch.restore_objects(tokens) == initial
+        batch.release(tokens)
+        with pytest.raises(RuntimeError, match="unknown checkpoint"):
+            batch.release(tokens)
+        assert batch.observe_objects() == initial
+    finally:
+        batch.close()
