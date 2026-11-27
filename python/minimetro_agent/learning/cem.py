@@ -21,7 +21,7 @@ class CemTrainConfig(RunConfig):
     scenarios_per_candidate: int = 2
     elite_fraction: float = 0.25
     catalog_limit: int = 96
-    route_context: bool = False
+    route_context: bool = True
 
     def __post_init__(self):
         super().__post_init__()

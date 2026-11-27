@@ -59,8 +59,10 @@ Install the optional dashboard with `uv sync --frozen --extra dev --extra dashbo
 `minimetro-agent start` or `minimetro-agent dashboard`. The CLI and Python API resolve
 the same configuration for each algorithm. Use `--print-config` to inspect the defaults
 or the configuration of a resumed run.
-From the checkout, `./treinar` starts continuous training and its dashboard. When `uv` is
-available, the launcher syncs the dashboard dependencies and the compiled simulator first.
+From the checkout, `./treinar --algorithm cem` starts continuous population training
+and opens its dashboard. The CLI and launcher retain recurrent PPO as the default
+when the algorithm is omitted. When `uv` is available, the launcher syncs the
+dashboard dependencies and the compiled simulator first.
 Wheel installations use the `mini-metro` desktop executable on PATH for episode replay.
 
 ## Training and public information
@@ -81,6 +83,13 @@ leaves the search distribution unchanged. A run can resume with a partly scored
 population. This is an application of model-free cross-entropy policy search.
 [Szita and Lőrincz, 2006](https://doi.org/10.1162/neco.2006.18.12.2936)
 
+Fresh CEM runs learn four additional weights from visible route crossings,
+waiting passengers whose destination shape is served on the route, transfer stations
+and estimated tunnel demand above free stock. These are approximate public inputs.
+The engine validates each submitted edit against the actual game state. Pass
+`--no-route-context` for the 123-weight baseline. Resuming an older run preserves
+its original feature set.
+
 **Recurrent PPO** (`--algorithm recurrent_ppo`) learns a hierarchical
 family/object/plan distribution and a score-unit critic. Its GRU receives the
 previous public observation, selected plan and outcome. Gamma is fixed to one.
@@ -91,10 +100,12 @@ evaluate the exact likelihood by encoding only the chosen plan group.
 `--city` selects a Normal-mode training city. London is the default.
 Evaluation inherits both the city and the decision interval from the checkpoint.
 Pass `--city` or `--decision-ticks` to test under different conditions.
-To watch locally, start the desktop game with a checkpoint.
+To watch locally, start the desktop game with a checkpoint. The `export-policy`
+command produces a standalone file with the actor weights and play settings.
 
 ```sh
-cargo run --locked -- --agent-model artifacts/agents/demo/best.pt --agent-city London
+uv run --no-sync minimetro-agent export-policy artifacts/agents/demo/best.pt artifacts/demo-policy.pt
+cargo run --locked -- --agent-model artifacts/demo-policy.pt --agent-city London
 ```
 
 Station observations list the passenger glyphs visible in the viewport, in FIFO order.

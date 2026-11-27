@@ -27,6 +27,25 @@ EXECUTION_FIELDS = frozenset(
 )
 
 
+def stored_config(values):
+    """Recover the training semantics of older checkpoints before applying defaults."""
+    values = dict(values)
+    values.pop("burn_in", None)
+    if values.get("algorithm") == "cem":
+        values.setdefault("route_context", False)
+    elif values.get("algorithm") == "world_model":
+        # Early world-model checkpoints serialized unused PPO optimizer settings.
+        for name in (
+            "ppo_epochs",
+            "minibatch_size",
+            "clip_ratio",
+            "target_kl",
+            "selected_group_likelihood",
+        ):
+            values.pop(name, None)
+    return values
+
+
 @dataclass(frozen=True)
 class RunConfig:
     algorithm: str
@@ -85,7 +104,7 @@ class RunConfig:
             raise ValueError("invalid validation_mode")
 
     def resume_changes(self, previous):
-        previous = {**asdict(type(self)(algorithm=self.algorithm)), **previous}
+        previous = {**asdict(type(self)(algorithm=self.algorithm)), **stored_config(previous)}
         changes = {}
         for key, value in asdict(self).items():
             before = previous[key]

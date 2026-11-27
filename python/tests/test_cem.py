@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 import torch
@@ -7,11 +7,25 @@ from minimetro_agent.engine.native import NativeBatch
 from minimetro_agent.learning.cem import CemLearner, CemTrainConfig
 from minimetro_agent.policy.linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
 from minimetro_agent.policy.loading import export_policy, load_policy, model_payload
+from minimetro_agent.runtime.configuration import resolve_config
 from minimetro_agent.runtime.training import train
 
 
 def population(config):
-    return CemLearner(LinearPlanModel(LinearConfig(catalog_limit=config.catalog_limit)), config)
+    policy_config = LinearConfig(catalog_limit=config.catalog_limit, route_context=config.route_context)
+    return CemLearner(LinearPlanModel(policy_config), config)
+
+
+def test_fresh_runs_use_route_context_and_old_generations_resume_with_their_original_features(monkeypatch):
+    previous = asdict(CemTrainConfig())
+    del previous["route_context"]
+    monkeypatch.setattr(CheckpointStore, "read", lambda _: ({"train_config": previous}, {}))
+    current = resolve_config({"algorithm": "cem"})
+    assert current.route_context
+    old = resolve_config({}, resume="old-run")
+    assert not old.route_context and old.resume_changes(previous) == {}
+    with pytest.raises(ValueError, match="route_context"):
+        current.resume_changes(previous)
 
 
 def test_paired_city_scores_drive_the_update_and_split_elite_ties():

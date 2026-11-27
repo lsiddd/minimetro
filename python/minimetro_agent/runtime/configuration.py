@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 
-from minimetro_agent.learning.config import RunConfig, TrainConfig
+from minimetro_agent.learning.config import RunConfig, TrainConfig, stored_config
 
 
 def resolve_config(overrides=None, *, resume=None, continuous_default=False):
@@ -14,9 +14,7 @@ def resolve_config(overrides=None, *, resume=None, continuous_default=False):
         from minimetro_agent.artifacts.checkpoints import CheckpointStore
 
         payload, _ = CheckpointStore(resume).read()
-        previous = payload["train_config"].copy()
-        # Older checkpoints stored an unused truncation length for recurrent prefixes.
-        previous.pop("burn_in", None)
+        previous = stored_config(payload["train_config"])
     algorithm = overrides.get("algorithm", previous.get("algorithm", "recurrent_ppo"))
     if previous and algorithm != previous.get("algorithm", "recurrent_ppo"):
         raise ValueError("resume config differs at algorithm; start a new run")
@@ -26,15 +24,6 @@ def resolve_config(overrides=None, *, resume=None, continuous_default=False):
 
         config_type = CemTrainConfig
     elif algorithm == "world_model":
-        # Earlier world-model runs serialized inactive PPO optimizer settings.
-        for key in (
-            "ppo_epochs",
-            "minibatch_size",
-            "clip_ratio",
-            "target_kl",
-            "selected_group_likelihood",
-        ):
-            previous.pop(key, None)
         config_type = WorldTrainConfig
     elif algorithm == "recurrent_ppo":
         config_type = TrainConfig
