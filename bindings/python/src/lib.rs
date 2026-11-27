@@ -64,14 +64,13 @@ impl SimBatch {
                 Operation::Checkpoint if registered[range.start].len() >= MAX_CHECKPOINTS => {
                     return Err("checkpoint capacity reached; release unused checkpoints".into());
                 }
-                Operation::Restore(tokens) | Operation::Release(tokens) => {
+                Operation::Restore(tokens) | Operation::Release(tokens)
                     if registered[range.clone()]
                         .iter()
                         .zip(tokens)
-                        .any(|(slot, token)| !slot.contains(token))
-                    {
-                        return Err("unknown checkpoint token for simulator".into());
-                    }
+                        .any(|(slot, token)| !slot.contains(token)) =>
+                {
+                    return Err("unknown checkpoint token for simulator".into());
                 }
                 _ => {}
             }
