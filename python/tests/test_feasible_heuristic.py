@@ -136,3 +136,15 @@ def test_terminal_and_upgrade_do_not_request_geometry(observation, monkeypatch):
     assert policy.act(observation).plan == plan([{"type": "choose_upgrade", "index": 1}])
     observation["terminal"] = True
     assert policy.act(observation).plan == plan()
+
+
+@pytest.mark.parametrize("policy_type", [HeuristicPolicy, FeasibleHeuristicPolicy])
+def test_heuristic_extends_visible_end_without_losing_offscreen_stops(observation, geometry, policy_type):
+    observation["lines"][0]["stops"] = [1, 99]
+    observation["stock"]["locomotives"] = 0
+    policy = policy_type()
+    assert policy.act(observation).plan == plan([
+        {"type": "set_line", "line": 0, "stops": [2, 1, 99], "closed": False},
+    ])
+    observation["lines"][0]["stops"] = [98, 99]
+    assert policy.act(observation).plan == plan()

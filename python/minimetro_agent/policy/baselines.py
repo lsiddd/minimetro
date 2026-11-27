@@ -49,7 +49,6 @@ class HeuristicPolicy:
         available = [line for line in lines if line["index"] < stock.get("unlocked_lines", 3)]
         if not available:
             available = [{"index": 0, "stops": [], "closed": False}]
-        line = min(available, key=lambda value: (len(value.get("stops", [])), value["index"]))
         connected = {station for value in available for station in value.get("stops", [])}
         uncovered = [station for station in stations if station["id"] not in connected]
         for existing in available:
@@ -61,6 +60,16 @@ class HeuristicPolicy:
                 return Decision(plan([{"type": "deploy_train", "line": existing["index"]}]))
         if len(stations) > 1 and uncovered:
             by_id = {station["id"]: station for station in stations}
+            # A line can expose stop IDs beyond the camera. Rank only lines
+            # whose endpoint we can locate before measuring an extension.
+            extendable = [
+                line
+                for line in available
+                if not line.get("stops") or line["stops"][-1] in by_id or line["stops"][0] in by_id
+            ]
+            if not extendable:
+                return Decision(plan())
+            line = min(extendable, key=lambda value: (len(value.get("stops", [])), value["index"]))
             if not line.get("stops"):
                 first = max(stations, key=lambda value: len(value.get("queue", [])))
                 second = min(
@@ -69,12 +78,14 @@ class HeuristicPolicy:
                 )
                 stops = [first["id"], second["id"]]
             else:
-                end = by_id[line["stops"][-1]]
+                route = line["stops"]
+                append = route[-1] in by_id
+                end = by_id[route[-1] if append else route[0]]
                 target = min(
                     uncovered,
                     key=lambda value: math.hypot(value["x"] - end["x"], value["y"] - end["y"]),
                 )
-                stops = line["stops"] + [target["id"]]
+                stops = route + [target["id"]] if append else [target["id"], *route]
             return Decision(
                 plan([{"type": "set_line", "line": line["index"], "stops": stops, "closed": False}])
             )
