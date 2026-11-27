@@ -145,3 +145,28 @@ def test_unresolved_upgrade_ends_realtime_evaluation(monkeypatch):
 
     with pytest.raises(RuntimeError, match="unresolved for 32 decisions"):
         realtime.play_realtime_episode(Policy(), seed=1, max_ticks=6, engine_factory=UpgradeEngine)
+
+
+def test_neural_options_follow_the_episode_decision_interval_and_forks(monkeypatch):
+    from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
+
+    network = build_model(ModelConfig(width=8, graph_layers=0))
+    policy = NeuralPolicy(network)
+    selected_ticks = []
+
+    def candidates(observation):
+        selected_ticks.append(observation["tick"])
+        return [{"type": "plan", "actions": plan()["actions"], "family": "wait", "duration": 2}]
+
+    monkeypatch.setattr(network, "candidates", candidates)
+    setup_clock(monkeypatch)
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", ImmediatePool)
+    realtime.play_realtime_episode(
+        policy, seed=1, decision_ticks=2, max_ticks=7, budget_ms=200, engine_factory=Engine
+    )
+    assert selected_ticks == [0, 4]
+    fork = policy.fork()
+    observation = Engine.instances[0].observe()[0]
+    assert fork.act(observation).diagnostics["holding"]
+    fork.act({**observation, "tick": 8})
+    assert fork.hold_until == 12

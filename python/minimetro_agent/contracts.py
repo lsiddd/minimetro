@@ -51,6 +51,15 @@ class Policy(Protocol):
     def act(self, observation: Observation, *, deterministic: bool = False) -> Decision: ...
 
 
+def reset_episode_policy(policy, decision_ticks):
+    """Start the policy on the host's decision interval, including option holds."""
+    reset_with_interval = getattr(policy, "reset_for_interval", None)
+    if reset_with_interval is None:
+        policy.reset()
+    else:
+        reset_with_interval(decision_ticks)
+
+
 class Engine(Protocol):
     def observe(self) -> list[Observation]: ...
 

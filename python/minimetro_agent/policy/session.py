@@ -43,6 +43,7 @@ class NeuralPolicy:
 
     def __init__(self, model, *, seed=0, exploration=0.0, retain_inputs=False):
         self.model = model
+        self.decision_ticks = 60
         self.retain_inputs = retain_inputs
         self.candidate_executor = None
         self.rng = np.random.default_rng(seed)
@@ -68,11 +69,16 @@ class NeuralPolicy:
         self.last_candidate = None
         self.confirmed_action = None
 
+    def reset_for_interval(self, decision_ticks):
+        self.decision_ticks = decision_ticks
+        self.reset()
+
     def reseed(self, seed):
         self.rng = np.random.default_rng(seed)
 
     def fork(self):
         value = type(self)(self.model, exploration=self.exploration)
+        value.decision_ticks = self.decision_ticks
         value.hidden = self.hidden.detach().clone()
         value.rng.bit_generator.state = copy.deepcopy(self.rng.bit_generator.state)
         value.context = (
@@ -310,7 +316,9 @@ class NeuralPolicy:
                 catalog_hash=catalog_hash(actions),
                 grammar_version=1,
             )
-            policy.hold_until = int(observations[offset].get("tick", 0)) + duration * 60
+            policy.hold_until = (
+                int(observations[offset].get("tick", 0)) + duration * policy.decision_ticks
+            )
             policy.hold_observation = public_observation(observations[offset])
             policy.last_observation = public_observation(observations[offset])
             policy.last_proposal = copy.deepcopy(selected_plan)

@@ -10,7 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from minimetro_agent.contracts import SCHEMA_VERSION as SCHEMA_VERSION
-from minimetro_agent.contracts import plan, rejected, validate_episode_horizon
+from minimetro_agent.contracts import plan, rejected, reset_episode_policy, validate_episode_horizon
 from minimetro_agent.engine.native import NativeBatch
 
 from .episode_records import append_result, decision_record, episode_header
@@ -428,7 +428,7 @@ def _collect_episodes(
         ("policy_seconds", "callback_seconds", "simulation_seconds", "record_seconds"), 0.0
     )
     for slot, policy, observation in zip(slots, policies, observations):
-        policy.reset()
+        reset_episode_policy(policy, decision_ticks)
         if batched and hasattr(policy, "retain_inputs"):
             policy.retain_inputs = retain_inputs
         if store:

@@ -12,7 +12,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
-from minimetro_agent.contracts import plan, public_observation, rejected, validate_episode_horizon
+from minimetro_agent.contracts import (
+    plan,
+    public_observation,
+    rejected,
+    reset_episode_policy,
+    validate_episode_horizon,
+)
 from minimetro_agent.engine.native import NativeBatch
 
 
@@ -59,7 +65,7 @@ def play_realtime_episode(
             resources.callback(engine.close)
         observation = engine.observe()[0]
         initial_tick = int(observation.get("tick", 0))
-        policy.reset()
+        reset_episode_policy(policy, decision_ticks)
         if hasattr(policy, "budget_ms"):
             policy.budget_ms = max(0, budget_ms - 10)
         filename = f"episodes/{episode:06d}.jsonl"

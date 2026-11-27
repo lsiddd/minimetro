@@ -7,9 +7,16 @@ import math
 import random
 import statistics
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
-from minimetro_agent.contracts import Decision, normalize_plan, plan, public_observation, rejected
+from minimetro_agent.contracts import (
+    Decision,
+    normalize_plan,
+    plan,
+    public_observation,
+    rejected,
+    reset_episode_policy,
+)
 from minimetro_agent.engine.native import ScenarioPool
 from minimetro_agent.features.actions import action_key, catalog, preview
 from minimetro_agent.runtime.belief import PublicBelief
@@ -94,8 +101,12 @@ class SampledPlanner:
         self._tick_cost_ewma = None
         self._last_budget_guard = None
 
+    def reset_for_interval(self, decision_ticks):
+        self.config = replace(self.config, decision_ticks=decision_ticks)
+        self.reset()
+
     def reset(self):
-        self.policy.reset()
+        reset_episode_policy(self.policy, self.config.decision_ticks)
         if self._custom_belief:
             self.belief.reset()
         else:
