@@ -119,6 +119,16 @@ pub fn observing_media(probe: Res<RenderReady>, flow: Res<Flow>) -> bool {
     probe.usable && !flow.finished
 }
 
+/// After the last gesture or capture, run every fixed tick of long passenger trips
+/// without requiring a hardware-rendered frame for each fraction of a second.
+pub fn advance_journeys(world: &mut World) {
+    let interval = Duration::from_secs(1);
+    world
+        .resource_mut::<Time<Virtual>>()
+        .set_max_delta(interval);
+    world.insert_resource(TimeUpdateStrategy::ManualDuration(interval));
+}
+
 pub fn focus(world: &mut World) {
     if let Some(mut window) = world.query::<&mut Window>().iter_mut(world).next() {
         window.bypass_change_detection().focused = true;

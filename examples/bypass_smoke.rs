@@ -227,6 +227,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .set(GameState::Playing);
         }
         "verify conserved bypass journey" => {
+            scenario::advance_journeys(world);
             let s = world.resource::<Scenario>().stations.clone();
             await_equal!(flow, world.resource::<Scenario>().captures, 3);
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 1);

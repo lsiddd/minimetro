@@ -253,6 +253,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             capture(world, "mini-metro-traffic-curve.png");
         }
         "verify deliveries" => {
+            scenario::advance_journeys(world);
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 8);
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
             world.write_message(AppExit::Success);

@@ -271,6 +271,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
         }
         "verify all deliveries and distance" => {
+            scenario::advance_journeys(world);
             await_equal!(flow, world.resource::<PassengerStats>().delivered, total());
             await_condition!(
                 flow,

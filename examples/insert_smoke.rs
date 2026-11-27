@@ -289,6 +289,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             point(world, Some(Vec2::new(0., 70.)));
         }
         "capture insert" => {
+            scenario::advance_journeys(world);
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 9);
             let mut cameras =
                 world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();

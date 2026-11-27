@@ -183,6 +183,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             capture(world);
         }
         "verify deliveries" => {
+            scenario::advance_journeys(world);
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 3);
             await_condition!(flow, world.resource::<Scenario>().captured);
             world.write_message(AppExit::Success);
