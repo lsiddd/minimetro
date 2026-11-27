@@ -157,3 +157,14 @@ def test_compare_runs_checks_horizon_and_rules(tmp_path, second_horizon, same_ru
     report = evaluation.compare_runs(*directories, objective="score_at_horizon")
     assert report["conclusion"] == ("inconclusive" if issues else "improved")
     assert report["compatibility_issues"] == issues
+
+
+@pytest.mark.parametrize("options", [
+    {"decision_ticks": True}, {"decision_ticks": 1.5}, {"decision_ticks": 0},
+    {"decision_ticks": 1_000_001, "max_ticks": 1_000_001}, {"realtime": True, "budget_ms": -1}, {"budget_ms": float("nan")},
+])
+def test_evaluation_validates_decision_parameters_before_creating_run(tmp_path, options):
+    run = tmp_path / "run"
+    with pytest.raises(ValueError):
+        evaluation.evaluate(agent="random", seeds=[1], directory=run, **options)
+    assert not run.exists()

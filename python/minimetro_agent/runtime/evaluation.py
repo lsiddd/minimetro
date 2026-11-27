@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import random
 import statistics
 import time
@@ -12,7 +13,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from minimetro_agent.artifacts.store import RunStore, atomic_json, read_jsonl
-from minimetro_agent.contracts import plan
+from minimetro_agent.contracts import plan, validate_episode_horizon
 from minimetro_agent.engine.native import (
     RULES_VERSION,
     NativeBatch,
@@ -42,19 +43,22 @@ def evaluate(
         budget_ms = 200
     from minimetro_agent.artifacts.checkpoints import checkpoint_bytes as read_checkpoint
 
-    if type(max_ticks) is not int or max_ticks < 1:
-        raise ValueError("max_ticks must be a positive integer")
+    validate_episode_horizon(decision_ticks, max_ticks)
+    if budget_ms is not None and (
+        type(budget_ms) not in (float, int) or not math.isfinite(budget_ms) or budget_ms <= 0
+    ):
+        raise ValueError("budget_ms must be finite and positive")
     seeds = list(seeds)
     if (
         not seeds
-        or len(seeds) != len(set(seeds))
         or any(type(seed) is not int or not 0 <= seed < 2**64 for seed in seeds)
+        or len(seeds) != len(set(seeds))
     ):
         raise ValueError("evaluation requires distinct unsigned 64-bit seeds")
     checkpoint_bytes = read_checkpoint(checkpoint) if checkpoint else None
     policy = None
     value_calibration = {"validated": False}
-    if checkpoint and agent in {"policy", "planner"}:
+    if checkpoint_bytes is not None and agent in {"policy", "planner"}:
         from minimetro_agent.policy.loading import load_policy
 
         policy, payload = load_policy(io.BytesIO(checkpoint_bytes))
@@ -88,11 +92,9 @@ def evaluate(
         "lazy_inference": effective_lazy,
         "evaluation_mode": "realtime" if realtime else "headless_fixed_ticks",
     }
-    if checkpoint:
+    if checkpoint_bytes is not None:
         config["checkpoint_sha256"] = hashlib.sha256(checkpoint_bytes).hexdigest()
     store = RunStore(directory, kind="evaluate", config=config)
-    if checkpoint:
-        (store.path / "model.pt").write_bytes(checkpoint_bytes)
     results = []
     forecasts = []
     episode_runner = play_episode
@@ -103,6 +105,8 @@ def evaluate(
         episode_runner = play_realtime_episode
         extra["budget_ms"] = budget_ms if budget_ms is not None else 200
     try:
+        if checkpoint_bytes is not None:
+            (store.path / "model.pt").write_bytes(checkpoint_bytes)
         for episode, seed in enumerate(seeds):
             inner = getattr(policy, "policy", policy)
             if hasattr(inner, "reseed"):
@@ -118,17 +122,11 @@ def evaluate(
                 **extra,
             )
             results.append(metrics)
-            if (
-                getattr(
-                    getattr(getattr(policy, "model", None), "config", None),
-                    "architecture_version",
-                    0,
-                )
-                == 8
-            ):
+            model = getattr(policy, "model", None)
+            if trace and getattr(getattr(model, "config", None), "architecture_version", 0) == 8:
                 from minimetro_agent.policy.world_model import forecast_metrics
 
-                forecast = forecast_metrics(policy.model, trace, decision_ticks)
+                forecast = forecast_metrics(model, trace, decision_ticks)
                 forecasts.append(forecast)
                 store.append("forecasts.jsonl", {"seed": seed, **forecast})
             print(

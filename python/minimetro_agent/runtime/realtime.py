@@ -12,9 +12,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
-from minimetro_agent.contracts import plan, public_observation, rejected
+from minimetro_agent.contracts import plan, public_observation, rejected, validate_episode_horizon
 from minimetro_agent.engine.native import NativeBatch
-from minimetro_agent.runtime.budget import validate_episode_horizon
 
 
 def _decide(policy, observation, history, previous_plan, background, deterministic=True):

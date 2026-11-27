@@ -5,8 +5,9 @@ from __future__ import annotations
 import importlib
 import os
 from dataclasses import dataclass
+from typing import Any
 
-from minimetro_agent.contracts import plan, public_observation
+from minimetro_agent.contracts import MAX_STEP_TICKS, plan, public_observation
 
 API_VERSION = 2
 RULES_VERSION = 2
@@ -114,20 +115,21 @@ class NativeBatch:
             raise ValueError("one plan per simulator is required")
         ticks = n_ticks if isinstance(n_ticks, list) else [n_ticks] * self.size
         if len(ticks) != self.size or any(
-            type(n) is not int or not 0 <= n <= 1_000_000 for n in ticks
+            type(n) is not int or not 0 <= n <= MAX_STEP_TICKS for n in ticks
         ):
             raise ValueError("one integer tick budget in 0..1000000 per simulator is required")
-        if self._observed is None:
-            self.observe()
+        observed = self._observed
+        if observed is None:
+            observed = self.observe()
         active = [
             index
             for index, (proposal, count) in enumerate(zip(plans, ticks))
             if count or proposal != plan()
         ]
-        result = {
-            "observations": [public_observation(row) for row in self._observed],
+        result: dict[str, list[Any]] = {
+            "observations": [public_observation(row) for row in observed],
             "rewards": [0.0] * self.size,
-            "terminals": [row["terminal"] for row in self._observed],
+            "terminals": [row["terminal"] for row in observed],
             "truncated": [False] * self.size,
             "executed_ticks": [0] * self.size,
             "outcomes": [{"accepted": True, "applied": 1, "reason": None} for _ in ticks],

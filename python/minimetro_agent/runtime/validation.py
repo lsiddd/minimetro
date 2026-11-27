@@ -67,16 +67,20 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
             zero_errors.append(running**2)
             constant_errors.append((float(model.return_scale) - running) ** 2)
             targets.append(running)
-    rmse = statistics.fmean(errors) ** 0.5 if errors else None
-    zero_rmse = statistics.fmean(zero_errors) ** 0.5 if zero_errors else None
-    constant_rmse = statistics.fmean(constant_errors) ** 0.5 if constant_errors else None
+    better_than_baselines = False
+    rmse = zero_rmse = constant_rmse = None
+    if errors:
+        rmse = statistics.fmean(errors) ** 0.5
+        zero_rmse = statistics.fmean(zero_errors) ** 0.5
+        constant_rmse = statistics.fmean(constant_errors) ** 0.5
+        better_than_baselines = rmse < 0.8 * min(zero_rmse, constant_rmse)
     # A game that reaches the technical horizon completed its score@H
     # evaluation, but supplies no uncensored return for value calibration.
     evaluation_complete = bool(seeds) and len(scores) == len(seeds)
     all_terminal = evaluation_complete and completed == len(seeds)
     return {
         **({"world_forecast": combine_forecasts(forecasts)} if forecasts else {}),
-        "validated": all_terminal and bool(errors) and rmse < 0.8 * min(zero_rmse, constant_rmse),
+        "validated": all_terminal and better_than_baselines,
         "completed_episodes": completed,
         "seeds": list(seeds),
         "samples": len(errors),
