@@ -164,9 +164,12 @@ impl Plugin for TransfersPlugin {
             )
             .add_systems(
                 FixedUpdate,
+                // The last unloading event releases the stock at this platform.
+                // Another fixed tick may depart before the next rendered frame.
                 resolve_transfers
                     .after(SimulationSet::Move)
-                    .before(PassengerService),
+                    .after(PassengerService)
+                    .before(crate::game::state::LifecycleSet),
             );
     }
 }

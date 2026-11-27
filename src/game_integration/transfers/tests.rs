@@ -166,6 +166,15 @@ fn loaded_locomotive_moves_only_after_unloading_and_keeps_its_carriage() {
 }
 #[test]
 fn moving_carriage_unloads_its_six_riders_and_resizes_both_vehicles() {
+    assert_carriage_transferred_at_first_stop(1);
+}
+
+#[test]
+fn carriage_transfer_finishes_before_the_next_fixed_tick_can_depart() {
+    assert_carriage_transferred_at_first_stop(10);
+}
+
+fn assert_carriage_transferred_at_first_stop(ticks_per_frame: u32) {
     let (mut app, ids, source, target) = fixture();
     load(&mut app, ids[0]);
     app.world_mut().write_message(VehicleCommand::MoveCarriage {
@@ -173,8 +182,13 @@ fn moving_carriage_unloads_its_six_riders_and_resizes_both_vehicles() {
         index: 1,
         target: Some(target),
     });
-    run(&mut app, 1);
+    app.update();
+    assert!(app.world().get::<PendingTransfer>(source).is_some());
+    let tick = app.world().resource::<Time<Fixed>>().timestep();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(tick * ticks_per_frame));
     finish(&mut app, source);
+    assert_eq!(app.world().get::<RailLeg>(source).unwrap().from, ids[1]);
+    assert_eq!(app.world().resource::<PassengerStats>().delivered, 0);
     assert_eq!(
         app.world().get::<RollingStock>(source).unwrap().carriages,
         0
