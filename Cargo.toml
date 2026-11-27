@@ -2,26 +2,39 @@
 members = [".", "crates/metro-core", "crates/metro-sim", "bindings/python"]
 resolver = "3"
 
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT"
+
+[workspace.dependencies]
+metro-core = { version = "0.1.0", path = "crates/metro-core" }
+metro-sim = { version = "0.1.0", path = "crates/metro-sim" }
+bevy = { version = "0.20.0", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_state", "bevy_log"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ron = "0.12"
+
 [package]
 include = ["/src/**", "/assets/**", "/README.md"]
 autoexamples = false
 name = "mini-metro"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.97.1"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "A minimalist metro simulation built with Rust and Bevy"
-license = "MIT"
+license.workspace = true
 
 [dependencies]
-metro-core = { version = "0.1.0", path = "crates/metro-core" }
-metro-sim = { version = "0.1.0", path = "crates/metro-sim" }
-bevy = { version = "0.20.0", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_log", "bevy_state", "bevy_window", "bevy_winit", "bevy_camera", "bevy_render", "bevy_core_pipeline", "bevy_sprite", "bevy_sprite_render", "x11", "wayland", "png", "bevy_text", "default_font"] }
+metro-core.workspace = true
+metro-sim.workspace = true
+bevy = { workspace = true, features = ["bevy_asset", "bevy_window", "bevy_winit", "bevy_camera", "bevy_render", "bevy_core_pipeline", "bevy_sprite", "bevy_sprite_render", "x11", "wayland", "png", "bevy_text", "default_font"] }
 gif = "0.14.2"
-
 rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
-ron = "0.12"
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+ron.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [profile.dev]
 debug = 0
@@ -45,7 +58,7 @@ all = "warn"
 workspace = true
 
 [dev-dependencies]
-metro-core = { version = "0.1.0", path = "crates/metro-core", features = ["test-support"] }
+metro-core = { workspace = true, features = ["test-support"] }
 
 [[example]]
 name = "runner"

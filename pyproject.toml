@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "minimetro-agent"
 version = "0.1.0"
 description = "Recurrent PPO and deterministic simulation for Mini Metro"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = ["numpy>=1.26,<3", "torch>=2.6"]
 
 [project.optional-dependencies]
@@ -18,6 +18,7 @@ minimetro-agent = "minimetro_agent.cli:main"
 
 [tool.maturin]
 manifest-path = "bindings/python/Cargo.toml"
+include = [{ path = "rust-toolchain.toml", format = "sdist" }]
 python-source = "python"
 module-name = "minimetro_agent.minimetro_native"
 features = ["pyo3/extension-module"]
@@ -25,6 +26,21 @@ features = ["pyo3/extension-module"]
 [tool.pytest.ini_options]
 testpaths = ["python/tests"]
 pythonpath = ["python"]
+
+# The editable Python package also contains compiled Rust code. Rebuild it when
+# any of its workspace dependencies changes during local development.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "rust-toolchain.toml" },
+    { file = ".cargo/config.toml" },
+    { file = "bindings/python/Cargo.toml" },
+    { file = "bindings/python/**/*.rs" },
+    { file = "crates/*/Cargo.toml" },
+    { file = "crates/*/src/**/*.rs" },
+]
 
 [tool.uv.sources]
 torch = {index = "pytorch-cpu"}
@@ -43,15 +59,7 @@ select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.mypy]
 python_version = "3.11"
-files = [
-    "python/minimetro_agent/contracts.py",
-    "python/minimetro_agent/policy/config.py",
-    "python/minimetro_agent/learning/config.py",
-    "python/minimetro_agent/features/prepared.py",
-    "python/minimetro_agent/artifacts/atomic.py",
-    "python/minimetro_agent/runtime/collection.py",
-    "python/minimetro_agent/runtime/episode_records.py",
-]
+files = ["python/minimetro_agent"]
 follow_imports = "silent"
 check_untyped_defs = true
 warn_unused_ignores = true
