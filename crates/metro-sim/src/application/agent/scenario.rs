@@ -33,21 +33,16 @@ pub struct ScenarioFactory;
 impl ScenarioFactory {
     /// Validate all public input before a batch sends replacements to owners.
     pub fn validate_public(observation: &PublicObservation) -> Result<(), String> {
-        if observation.rules_version != crate::game::RULES_VERSION {
-            return Err(
-                "public scenario rules mismatch; reconstruct from a current observation".into(),
-            );
-        }
-        validate(observation)
+        validate(observation).map(|_| ())
     }
     /// Own seed controls all latent assumptions. No live World or checkpoint is accepted.
     pub fn from_public(
         observation: &PublicObservation,
         own_seed: u64,
     ) -> Result<Simulator, String> {
-        Self::validate_public(observation)?;
+        let offers = validate(observation)?;
         let mut simulator = Simulator::with_map_mode(own_seed, observation.map, observation.mode);
-        simulator.tick = observation.tick;
+        simulator.set_tick(observation.tick);
         let world = simulator.app.world_mut();
         let old = world
             .query_filtered::<Entity, Or<(With<Station>, With<Train>)>>()
@@ -203,8 +198,11 @@ impl ScenarioFactory {
             }
         };
         world.insert_resource(Fleet {
-            shinkansens: observation.stock.shinkansens
-                + observation.trains.iter().filter(|t| t.shinkansen).count(),
+            shinkansens: observation
+                .stock
+                .shinkansens
+                .checked_add(observation.trains.iter().filter(|t| t.shinkansen).count())
+                .ok_or("scenario shinkansen total overflow")?,
             locomotives: total_stock(observation.stock.locomotives, used_trains)?,
             carriages: total_stock(observation.stock.carriages, carriages)?,
             serviced: observation
@@ -258,7 +256,10 @@ impl ScenarioFactory {
             .sum::<usize>();
         world.insert_resource(PassengerStats {
             delivered: observation.score,
-            generated: observation.score + (waiting + riding) as u64,
+            generated: observation
+                .score
+                .checked_add((waiting + riding) as u64)
+                .ok_or("scenario passenger total overflow")?,
             ..default()
         });
         let elapsed = f64::from(observation.elapsed_seconds);
@@ -280,23 +281,7 @@ impl ScenarioFactory {
         ));
         let mut weekly = WeeklyProgress::seeded(own_seed ^ 0x589965cc75374cc3);
         weekly.week = (f64::from(observation.elapsed_seconds) / WEEK_SECONDS).floor() as u32 + 1;
-        if observation.upgrade_offers.len() == 2 {
-            let parse = |s: &str| -> Result<Upgrade, String> {
-                match s {
-                    "Locomotives" => Ok(Upgrade::Locomotives),
-                    "Shinkansen" => Ok(Upgrade::Shinkansen),
-                    "Line" => Ok(Upgrade::Line),
-                    "Carriage" => Ok(Upgrade::Carriage),
-                    "Tunnels" => Ok(Upgrade::Tunnels),
-                    "Interchange" => Ok(Upgrade::Interchange),
-                    _ => Err(format!("unknown public upgrade {s}")),
-                }
-            };
-            weekly.offers = Some([
-                parse(&observation.upgrade_offers[0])?,
-                parse(&observation.upgrade_offers[1])?,
-            ]);
-        }
+        weekly.offers = offers;
         if weekly.offers == Some([Upgrade::Locomotives, Upgrade::Shinkansen]) {
             // An independent scenario prior; the hidden upgrade draw is not observed.
             weekly.pending_upgrades = Some([Upgrade::Carriage, Upgrade::Tunnels]);
@@ -379,7 +364,12 @@ fn add_offscreen_stops(
     Ok(())
 }
 
-fn validate(obs: &PublicObservation) -> Result<(), String> {
+fn validate(obs: &PublicObservation) -> Result<Option<[Upgrade; 2]>, String> {
+    if obs.rules_version != crate::game::RULES_VERSION {
+        return Err(
+            "public scenario rules mismatch; reconstruct from a current observation".into(),
+        );
+    }
     let fail = || Err("invalid public scenario observation".to_owned());
     if obs.schema_version != 2
         || !obs.elapsed_seconds.is_finite()
@@ -388,17 +378,20 @@ fn validate(obs: &PublicObservation) -> Result<(), String> {
         || obs.stations.len() > MAX_STATIONS
         || obs.trains.len() > 10_000
         || obs.lines.len() > 7
-        || !(1..=7).contains(&obs.stock.unlocked_lines)
+        || !(1..=obs.map.rules().maximum_lines).contains(&obs.stock.unlocked_lines)
         || !matches!(obs.upgrade_offers.len(), 0 | 2)
     {
         return fail();
     }
+    // Track geometry in saved worlds supports finite coordinates within this range.
+    let valid_position = |x: f32, y: f32| x.abs() <= 1e6 && y.abs() <= 1e6;
+    // Leave room for the allocator beyond every ID already exposed by the sensor.
+    let valid_id = |id: u64| id != 0 && id < u64::MAX - 1;
     let mut all_ids = HashSet::new();
     for s in &obs.stations {
-        if s.id == 0
+        if !valid_id(s.id)
             || !all_ids.insert(s.id)
-            || !s.x.is_finite()
-            || !s.y.is_finite()
+            || !valid_position(s.x, s.y)
             || !s.pressure.is_finite()
             || !(0. ..=1.).contains(&s.pressure)
             || s.queue.len() > 1_000_000
@@ -411,7 +404,7 @@ fn validate(obs: &PublicObservation) -> Result<(), String> {
         if line.index >= obs.stock.unlocked_lines
             || !lines.insert(line.index)
             || line.stops.len() > MAX_STATIONS
-            || line.stops.contains(&0)
+            || line.stops.iter().any(|id| !valid_id(*id))
             || line.stops.iter().collect::<HashSet<_>>().len() != line.stops.len()
             || (line.closed && line.stops.len() < 3)
         {
@@ -423,17 +416,30 @@ fn validate(obs: &PublicObservation) -> Result<(), String> {
         }
     }
     for t in &obs.trains {
-        if t.id == 0
+        if !valid_id(t.id)
             || !all_ids.insert(t.id)
             || t.line >= obs.stock.unlocked_lines
-            || !t.x.is_finite()
-            || !t.y.is_finite()
+            || !valid_position(t.x, t.y)
             || !t.angle.is_finite()
             || t.carriages.checked_add(1) != Some(t.passengers.len())
-            || t.passengers.iter().any(|unit| unit.len() > 6)
+            || t.passengers.iter().any(|unit| unit.len() > TRAIN_CAPACITY)
         {
             return fail();
         }
     }
-    Ok(())
+    match obs.upgrade_offers.as_slice() {
+        [] => Ok(None),
+        [first, second] if !obs.terminal && obs.mode != GameMode::Creative => {
+            use serde::{
+                Deserialize,
+                de::value::{Error, StrDeserializer},
+            };
+            let parse = |name: &str| {
+                Upgrade::deserialize(StrDeserializer::<Error>::new(name))
+                    .map_err(|error| error.to_string())
+            };
+            Ok(Some([parse(first)?, parse(second)?]))
+        }
+        _ => fail(),
+    }
 }

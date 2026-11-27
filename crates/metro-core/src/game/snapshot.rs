@@ -43,6 +43,10 @@ struct SavedTrain {
     train: Train,
     motion: TrainMotion,
     leg: RailLeg,
+    // A public scenario can initially show the observed train slightly off its
+    // inferred track. Exact in-memory forks preserve this unstepped pose.
+    #[serde(skip)]
+    pose: Option<Transform>,
     onboard: Onboard,
     stock: RollingStock,
     trail: TrainTrail,
@@ -128,6 +132,7 @@ impl Snapshot {
                         train: train.clone(),
                         motion: *motion,
                         leg: leg.clone(),
+                        pose: world.get::<Transform>(id).copied(),
                         onboard: onboard.clone(),
                         stock: stock.clone(),
                         trail: trail.clone(),
@@ -430,8 +435,10 @@ impl Snapshot {
                     t.stock,
                     t.trail,
                     t.service,
-                    Transform::from_translation(position.extend(4.))
-                        .with_rotation(Quat::from_rotation_z(angle)),
+                    t.pose.unwrap_or_else(|| {
+                        Transform::from_translation(position.extend(4.))
+                            .with_rotation(Quat::from_rotation_z(angle))
+                    }),
                 ));
                 if let Some(retiring) = t.retiring {
                     entity.insert(retiring);

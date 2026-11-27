@@ -48,7 +48,6 @@ pub struct StepResult {
 
 pub struct Simulator {
     pub(crate) app: App,
-    pub(crate) tick: u64,
     observation_cache: ObservationTunnels,
 }
 impl Simulator {
@@ -76,12 +75,18 @@ impl Simulator {
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
         Self {
             app,
-            tick: 0,
             observation_cache: ObservationTunnels::default(),
         }
     }
+    fn tick(&self) -> u64 {
+        self.app.world().resource::<TickCounter>().0
+    }
+    pub(super) fn set_tick(&mut self, tick: u64) {
+        self.app.world_mut().resource_mut::<TickCounter>().0 = tick;
+    }
     pub fn observe(&mut self) -> PublicObservation {
-        observe_world_cached(self.app.world_mut(), self.tick, &mut self.observation_cache)
+        let tick = self.tick();
+        observe_world_cached(self.app.world_mut(), tick, &mut self.observation_cache)
     }
     /// Commands execute synchronously at the boundary before the next fixed tick.
     pub fn apply_plan(&mut self, plan: &ActionPlan) -> CommandOutcome {
@@ -93,9 +98,11 @@ impl Simulator {
     }
     pub fn advance_ticks(&mut self, count: u64) -> StepResult {
         let before = self.app.world().resource::<PassengerStats>().delivered;
-        let started = self.tick;
-        for _ in 0..count {
-            if self.app.world().resource::<GameResult>().station.is_some()
+        let started = self.tick();
+        let remaining_ticks = u64::MAX - started;
+        for _ in 0..count.min(remaining_ticks) {
+            if *self.app.world().resource::<State<GameState>>().get() == GameState::GameOver
+                || self.app.world().resource::<GameResult>().station.is_some()
                 || self
                     .app
                     .world()
@@ -110,9 +117,9 @@ impl Simulator {
                 .world_mut()
                 .resource_mut::<Time<Virtual>>()
                 .set_relative_speed(1.);
-            let previous = self.app.world().resource::<TickCounter>().0;
+            let previous = self.tick();
             self.app.update();
-            let advanced = self.app.world().resource::<TickCounter>().0 - previous;
+            let advanced = self.tick() - previous;
             assert_eq!(
                 advanced, 1,
                 "headless update must execute exactly one fixed tick"
@@ -123,7 +130,6 @@ impl Simulator {
             if *self.app.world().resource::<State<GameState>>().get() == GameState::Upgrade {
                 crate::application::session::acknowledge_locomotive(self.app.world_mut());
             }
-            self.tick += advanced;
             commands::sync_object_ids(self.app.world_mut());
         }
         let reward = self
@@ -137,8 +143,8 @@ impl Simulator {
             terminal: observation.terminal,
             observation,
             reward,
-            truncated: false,
-            executed_ticks: self.tick - started,
+            truncated: self.tick() == u64::MAX && count > remaining_ticks,
+            executed_ticks: self.tick() - started,
         }
     }
     pub fn exact_checkpoint(&mut self) -> ExactCheckpoint {
@@ -147,7 +153,7 @@ impl Simulator {
         let result = world.resource::<GameResult>();
         ExactCheckpoint {
             snapshot,
-            tick: self.tick,
+            tick: self.tick(),
             state: crate::game::state::command_state(
                 world.resource::<State<GameState>>(),
                 world.resource::<NextState<GameState>>(),
@@ -192,7 +198,6 @@ impl Simulator {
         world.insert_resource(checkpoint.generic);
         world.resource_mut::<TickCounter>().0 = checkpoint.tick;
         world.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
-        restored.tick = checkpoint.tick;
         *self = restored;
     }
 }
@@ -438,6 +443,47 @@ mod tests {
     }
 
     #[test]
+    fn an_offscreen_defeat_cannot_advance_without_a_visible_station() {
+        use crate::application::agent::ScenarioFactory;
+        let mut observation = Simulator::new(42).observe();
+        observation.stations.clear();
+        observation.terminal = true;
+        observation.tick = 120;
+        let mut scenario = ScenarioFactory::from_public(&observation, 7).unwrap();
+        let result = scenario.advance_ticks(60);
+        assert!(result.terminal);
+        assert_eq!(result.executed_ticks, 0);
+        assert_eq!(result.observation.tick, 120);
+    }
+
+    #[test]
+    fn a_scenario_stops_at_the_last_representable_tick() {
+        use crate::application::agent::ScenarioFactory;
+        let mut observation = Simulator::new(42).observe();
+        observation.tick = u64::MAX - 1;
+        let mut scenario = ScenarioFactory::from_public(&observation, 7).unwrap();
+        let result = scenario.advance_ticks(2);
+        assert!(result.truncated);
+        assert_eq!(result.executed_ticks, 1);
+        assert_eq!(result.observation.tick, u64::MAX);
+    }
+
+    #[test]
+    fn scenario_preflight_checks_offer_names_city_line_limits_and_finite_geometry() {
+        use crate::application::agent::ScenarioFactory;
+        let original = Simulator::with_map_mode(42, CityMap::Lisbon, GameMode::Normal).observe();
+        let mut obs = original.clone();
+        obs.upgrade_offers = vec!["Carriage".into(), "Unknown".into()];
+        assert!(ScenarioFactory::validate_public(&obs).is_err());
+        let mut obs = original.clone();
+        obs.stock.unlocked_lines = CityMap::Lisbon.rules().maximum_lines + 1;
+        assert!(ScenarioFactory::validate_public(&obs).is_err());
+        let mut obs = original;
+        obs.stations[0].x = f32::MAX;
+        assert!(ScenarioFactory::validate_public(&obs).is_err());
+    }
+
+    #[test]
     fn endless_scenario_counts_only_deliveries_after_reconstruction() {
         use crate::application::agent::ScenarioFactory;
         use crate::game::modes::Efficiency;
@@ -485,7 +531,7 @@ mod tests {
         }
         let train = &mut public.trains[0];
         train.x = 0.;
-        train.y = 0.;
+        train.y = 12.;
         train.angle = 0.;
         train.carriages = 2;
         let seats = vec![
@@ -496,6 +542,15 @@ mod tests {
         train.passengers = seats.clone();
         let id = train.id;
         let mut rebuilt = super::super::ScenarioFactory::from_public(&public, 909).unwrap();
+        let before = rebuilt.observe();
+        let checkpoint = rebuilt.exact_checkpoint();
+        rebuilt.advance_ticks(1);
+        rebuilt.restore(&checkpoint);
+        assert_eq!(
+            rebuilt.observe(),
+            before,
+            "restore the unstepped sensor pose"
+        );
         let train = rebuilt
             .observe()
             .trains
