@@ -18,7 +18,7 @@ def directory_descriptor(path: str | os.PathLike[str]) -> Iterator[int]:
         os.close(descriptor)
 
 
-def atomic_json(path: str | os.PathLike[str], value: object) -> None:
+def atomic_json(path: str | os.PathLike[str], value: object, *, replace: bool = True) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
@@ -28,7 +28,11 @@ def atomic_json(path: str | os.PathLike[str], value: object) -> None:
             file.write("\n")
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temporary, path)
+        if replace:
+            os.replace(temporary, path)
+        else:
+            # Publish complete bytes only if this writer wins the destination.
+            os.link(temporary, path)
         with directory_descriptor(path.parent):
             pass
     finally:

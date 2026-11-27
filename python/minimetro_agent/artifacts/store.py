@@ -56,8 +56,6 @@ class RunStore:
                 raise ValueError("unsupported run schema")
             self.manifest.setdefault("resumed_at", []).append(utc_now())
         else:
-            if manifest_path.exists():
-                raise ValueError(f"run already exists: {self.path}; use --resume")
             self.manifest = {
                 "schema_version": SCHEMA_VERSION,
                 "run_id": self.path.name,
@@ -67,7 +65,10 @@ class RunStore:
                 "status": "running",
             }
         self.manifest.update(status="running", updated_at=utc_now())
-        atomic_json(manifest_path, self.manifest)
+        try:
+            atomic_json(manifest_path, self.manifest, replace=resume)
+        except FileExistsError as error:
+            raise ValueError(f"run already exists: {self.path}; use --resume") from error
 
     def append(self, filename, value):
         path = self.path / filename

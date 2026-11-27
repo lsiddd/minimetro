@@ -1,9 +1,10 @@
 """Faults around publication cannot mix checkpoint and log generations."""
 import json
+
 import pytest
 import torch
-from minimetro_agent.artifacts.checkpoints import CheckpointStore
 from minimetro_agent.artifacts import checkpoints
+from minimetro_agent.artifacts.checkpoints import CheckpointStore
 
 
 def state(episode):
@@ -72,3 +73,41 @@ def test_failed_atomic_json_keeps_committed_file_and_removes_draft(tmp_path):
         checkpoints.atomic_json(path, {"incomplete": float("nan")})
     assert json.loads(path.read_text()) == {"id": 1}
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_concurrent_run_creation_has_exactly_one_manifest_owner(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from minimetro_agent.artifacts import store
+
+    barrier = Barrier(2)
+    publish = store.atomic_json
+
+    def publish_together(*args, **kwargs):
+        barrier.wait(timeout=5)
+        publish(*args, **kwargs)
+
+    def start(writer):
+        try:
+            store.RunStore(tmp_path, config={"writer": writer})
+        except ValueError as error:
+            assert "already exists" in str(error)
+            return None
+        return writer
+
+    monkeypatch.setattr(store, "atomic_json", publish_together)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(start, [1, 2]))
+    winner = json.loads((tmp_path / "manifest.json").read_text())["config"]["writer"]
+    assert sorted(result for result in results if result is not None) == [winner]
+    assert list(tmp_path.iterdir()) == [tmp_path / "manifest.json"]
+
+
+def test_bounded_reader_keeps_record_at_exact_byte_boundary(tmp_path):
+    from minimetro_agent.artifacts.reader import read_jsonl_tail
+
+    path = tmp_path / "metrics.jsonl"
+    path.write_bytes(b'{"id":0}\n{"id":1}\n{"id":2}\n')
+    assert read_jsonl_tail(path, max_bytes=18) == ([{"id": 1}, {"id": 2}], True)
+    assert read_jsonl_tail(path, max_bytes=17) == ([{"id": 2}], True)

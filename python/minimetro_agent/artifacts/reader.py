@@ -15,11 +15,12 @@ def read_jsonl_tail(path, *, limit=METRIC_LIMIT, max_bytes=TAIL_BYTES):
         with Path(path).open("rb") as file:
             size = file.seek(0, 2)
             start = max(0, size - max_bytes)
-            file.seek(start)
+            file.seek(max(0, start - 1))
+            partial_first = start > 0 and file.read(1) != b"\n"
             source = file.read(max_bytes)
     except OSError:
         return [], False
-    if start:
+    if partial_first:
         # The first bytes may start inside either JSON or a UTF-8 character.
         source = source.partition(b"\n")[2]
     records = []
