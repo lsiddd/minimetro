@@ -130,12 +130,20 @@ def test_failed_scenario_replacement_preserves_all_worlds_and_checkpoints(worker
         with pytest.raises(ValueError, match="earlier reset"):
             batch.restore(checkpoint)
 
-def test_batch_stops_reading_seed_iterator_at_capacity():
-    from minimetro_agent.engine.native import NativeBatch
 
+def test_batch_stops_reading_seed_iterator_at_capacity():
     def oversized():
         yield from range(257)
         pytest.fail("read beyond the native batch capacity")
 
     with pytest.raises(ValueError, match="1..256"):
-        NativeBatch(oversized())
+        native.NativeBatch(oversized())
+
+
+def test_scenario_input_stops_after_the_first_excess_observation():
+    def oversized():
+        yield from ({}, {}, {})
+        pytest.fail("read beyond the required observation count")
+
+    with pytest.raises(ValueError, match="one public observation or one per scenario seed"):
+        native.NativeBatch.scenarios(oversized(), [1, 2])

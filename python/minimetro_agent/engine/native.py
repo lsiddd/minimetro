@@ -47,7 +47,7 @@ def _seeds(values):
 
 
 def _observations(values, count):
-    values = [values] if isinstance(values, dict) else list(values)
+    values = [values] if isinstance(values, dict) else list(islice(values, count + 1))
     if len(values) not in (1, count):
         raise ValueError("provide one public observation or one per scenario seed")
     return [public_observation(value) for value in values]
