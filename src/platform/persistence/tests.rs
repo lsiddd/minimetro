@@ -633,6 +633,27 @@ fn exit_flushes_latest_state_defeat_clears_it_and_endless_can_be_saved_again() {
 }
 
 #[test]
+fn an_invalid_new_session_keeps_the_last_published_save() {
+    let directory = directory("failed-replacement");
+    let path = directory.join("session.ron");
+    let mut app = fixture();
+    app.add_plugins(SessionPersistencePlugin::at(path.clone()));
+    app.update();
+    action(&mut app, SessionAction::NewGame);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    let before = std::fs::read(&path).unwrap();
+
+    let world = app.world_mut();
+    world.trigger(SessionReset);
+    world.resource_mut::<GameClock>().elapsed = f64::NAN;
+    world.write_message(AppExit::Success);
+    world.run_schedule(Last);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn a_restart_rejected_by_a_modal_never_invalidates_the_saved_session() {
     let directory = directory("rejected-restart");
     let path = directory.join("session.ron");

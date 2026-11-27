@@ -1,17 +1,13 @@
 //! Versioned bounded reads and atomic publication protected against stale writers.
 use super::snapshot::Snapshot;
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    fs::{self, File},
+    io::Read,
     path::Path,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
 };
 const HEADER: &str = "minimetro-session-v2\n";
 const LIMIT: u64 = 128 * 1024 * 1024;
-static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn load(path: &Path) -> Result<Option<Snapshot>, String> {
     let file = match File::open(path) {
@@ -53,36 +49,15 @@ pub(super) fn write(
     if HEADER.len() + text.len() > LIMIT as usize {
         return Err("A partida excede o tamanho permitido".into());
     }
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let staged = crate::platform::local_files::StagedFile::write(
+        path,
+        &[HEADER.as_bytes(), text.as_bytes()],
+    )
+    .map_err(|e| e.to_string())?;
+    let current = gate.lock().unwrap();
+    if *current != revision {
+        return Ok(false);
     }
-    let temporary = path.with_extension(format!(
-        "{}.{}.tmp",
-        std::process::id(),
-        TEMPORARY.fetch_add(1, Ordering::Relaxed)
-    ));
-    // Failure to acquire a unique temporary must never remove somebody else's file.
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|e| e.to_string())?;
-    let result = (|| -> Result<bool, String> {
-        output
-            .write_all(HEADER.as_bytes())
-            .and_then(|_| output.write_all(text.as_bytes()))
-            .and_then(|_| output.sync_all())
-            .map_err(|e| e.to_string())?;
-        drop(output);
-        let current = gate.lock().unwrap();
-        if *current != revision {
-            return Ok(false);
-        }
-        fs::rename(&temporary, path).map_err(|e| e.to_string())?;
-        Ok(true)
-    })();
-    if !matches!(result, Ok(true)) {
-        let _ = fs::remove_file(&temporary);
-    }
-    result
+    staged.publish().map_err(|e| e.to_string())?;
+    Ok(true)
 }

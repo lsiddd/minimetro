@@ -65,6 +65,8 @@ impl Plugin for SessionPersistencePlugin {
             .add_systems(Last, update);
     }
 }
+const AUTOSAVE_SECONDS: f64 = 15.;
+
 #[derive(Resource, Default)]
 struct Store {
     path: Option<PathBuf>,
@@ -73,7 +75,7 @@ struct Store {
     actions: MessageCursor<SessionAction>,
     exits: MessageCursor<AppExit>,
     last_save: f64,
-    last_elapsed: f64,
+    last_elapsed: Option<f64>,
     blocked: bool,
     reported: bool,
     defeated: bool,
@@ -91,7 +93,7 @@ fn load(world: &mut World) {
         match file::load(path) {
             Ok(Some(snapshot)) => {
                 snapshot.restore(world);
-                store.last_elapsed = world.resource::<GameClock>().elapsed;
+                store.last_elapsed = Some(world.resource::<GameClock>().elapsed);
                 info!("Saved session restored; waiting for Continue");
             }
             Ok(None) => {}
@@ -157,18 +159,31 @@ fn update(world: &mut World) {
         }
         if let Some(result) = store.task.as_mut().and_then(check_ready) {
             store.task = None;
-            if let Err(error) = result
-                && !store.reported
-            {
-                store.reported = true;
-                notice(world, format!("Não foi possível salvar a partida: {error}"));
+            match result {
+                Ok(true) => store.reported = false,
+                Ok(false) => {}
+                Err(error) => {
+                    store.last_elapsed = None;
+                    if !store.reported {
+                        store.reported = true;
+                        notice(world, format!("Não foi possível salvar a partida: {error}"));
+                    }
+                }
             }
         }
-        let actions = store
+        let mut boundary = false;
+        for action in store
             .actions
             .read(world.resource::<Messages<SessionAction>>())
-            .copied()
-            .collect::<Vec<_>>();
+        {
+            boundary |= matches!(
+                action,
+                SessionAction::Menu
+                    | SessionAction::Pause
+                    | SessionAction::ChooseUpgrade(_)
+                    | SessionAction::ContinueEndless
+            );
+        }
         let exiting = store
             .exits
             .read(world.resource::<Messages<AppExit>>())
@@ -179,38 +194,39 @@ fn update(world: &mut World) {
         }
         let defeated = world.resource::<GameResult>().station.is_some();
         let new_game = std::mem::take(&mut store.new_game);
-        if new_game || (defeated && !store.defeated) {
-            // The shared gate makes invalidation and publishing indivisible.
-            let removal = file::invalidate(&path, &store.revision);
-            store.task = None;
-            if let Err(error) = removal {
-                notice(
-                    world,
-                    format!("Não foi possível substituir a partida salva: {error}"),
-                );
-            }
-        }
-        store.defeated = defeated;
+        let now = world.resource::<Time<Real>>().elapsed_secs_f64();
         if defeated {
+            if !store.defeated
+                || (store.reported && (exiting || now - store.last_save >= AUTOSAVE_SECONDS))
+            {
+                store.last_save = now;
+                store.task = None;
+                // A defeat has no replacement snapshot. Invalidate any pending
+                // writer under the same lock that removes the defeated session.
+                match file::invalidate(&path, &store.revision) {
+                    Ok(()) => store.reported = false,
+                    Err(error) => {
+                        if !store.defeated || !store.reported {
+                            notice(
+                                world,
+                                format!("Não foi possível remover a partida salva: {error}"),
+                            );
+                        }
+                        store.reported = true;
+                    }
+                }
+            }
+            store.defeated = true;
             return;
         }
-        let boundary = new_game
-            || actions.iter().any(|action| {
-                matches!(
-                    action,
-                    SessionAction::Menu
-                        | SessionAction::Pause
-                        | SessionAction::ChooseUpgrade(_)
-                        | SessionAction::ContinueEndless
-                )
-            });
-        let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+        store.defeated = false;
         let elapsed = world.resource::<GameClock>().elapsed;
         if !exiting
+            && !new_game
             && !boundary
             && (store.task.is_some()
-                || now - store.last_save < 15.
-                || elapsed == store.last_elapsed)
+                || now - store.last_save < AUTOSAVE_SECONDS
+                || Some(elapsed) == store.last_elapsed)
         {
             return;
         }
@@ -221,7 +237,7 @@ fn update(world: &mut World) {
             *current
         };
         store.last_save = now;
-        store.last_elapsed = elapsed;
+        store.last_elapsed = Some(elapsed);
         let gate = store.revision.clone();
         if exiting {
             store.task = None;

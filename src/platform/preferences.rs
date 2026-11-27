@@ -189,8 +189,23 @@ impl Settings<'_> {
         {
             self.audio.mode = values.audio_mode;
         }
-        if baseline.as_ref().is_none_or(|old| *self.user == old.user) {
-            *self.user = values.user;
+        if baseline
+            .as_ref()
+            .is_none_or(|old| self.user.language == old.user.language)
+        {
+            self.user.language = values.user.language;
+        }
+        if baseline
+            .as_ref()
+            .is_none_or(|old| self.user.reduced_motion == old.user.reduced_motion)
+        {
+            self.user.reduced_motion = values.user.reduced_motion;
+        }
+        if baseline
+            .as_ref()
+            .is_none_or(|old| self.user.vibration == old.user.vibration)
+        {
+            self.user.vibration = values.user.vibration;
         }
         self.achievement.london_one_tunnel |= values.achievement.london_one_tunnel;
         for (date, score) in values.daily {
@@ -293,14 +308,7 @@ fn recover(
     }
 }
 fn write(path: &std::path::Path, values: &Values) -> std::io::Result<()> {
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-    let result = std::fs::write(&temporary, values.encode())
-        .and_then(|()| std::fs::rename(&temporary, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result
+    super::local_files::StagedFile::write(path, &[values.encode().as_bytes()])?.publish()
 }
 fn save(
     mut store: ResMut<Store>,
@@ -447,6 +455,7 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         let mut app = fixture(path.clone());
         app.update();
+        app.world_mut().resource_mut::<UserPreferences>().language = Language::English;
         app.world_mut().resource_mut::<AudioSettings>().enabled = false;
         app.world_mut()
             .resource_mut::<crate::game::records::Records>()
@@ -455,7 +464,11 @@ mod tests {
         let old = Values {
             volume: 55,
             audio_mode: AudioMode::Music,
-            user: default(),
+            user: UserPreferences {
+                reduced_motion: true,
+                vibration: true,
+                ..default()
+            },
             achievement: default(),
             daily: default(),
             sound: true,
@@ -472,6 +485,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), old.encode());
         advance(&mut app, 5);
         let saved = Values::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.user.language, Language::English);
+        assert!(saved.user.reduced_motion && saved.user.vibration);
         assert!(!saved.sound);
         assert!(saved.night && saved.alternative_lines);
         assert_eq!(&saved.records.0[..2], &[123, 456]);
