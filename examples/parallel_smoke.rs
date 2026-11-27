@@ -117,6 +117,7 @@ fn capture(world: &mut World, path: &'static str, probes: Vec<(Vec2, Option<Colo
     let probes = pixels(world, &probes);
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
+            artifacts::save(&event.image, path);
             for (point, expected) in &probes {
                 let actual = event
                     .image
@@ -139,7 +140,6 @@ fn capture(world: &mut World, path: &'static str, probes: Vec<(Vec2, Option<Colo
                     );
                 }
             }
-            artifacts::save(&event.image, path);
             scenario.captures += 1;
         },
     );
@@ -278,7 +278,13 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             let probes = (0..3)
                 .map(|line| {
                     let lane = path(world, line, 0, 1);
-                    (lane.sample(lane.length() * 0.4).0, Some(LINE_COLORS[line]))
+                    // Tunnel portals deliberately interrupt the stroke at each bank.
+                    let point = [0.25, 0.5, 0.75]
+                        .into_iter()
+                        .map(|fraction| lane.sample(lane.length() * fraction).0)
+                        .find(|point| world.resource::<Terrain>().is_land(*point, 20.))
+                        .expect("Uninterrupted section of the parallel lane");
+                    (point, Some(LINE_COLORS[line]))
                 })
                 .collect();
             capture(world, "mini-metro-parallel.png", probes);
@@ -420,6 +426,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
         }
         "capture parallel edited" => {
+            scenario::advance_journeys(world);
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 8);
             await_equal!(flow, world.resource::<TunnelUsage>().used, 3);
             let old = world

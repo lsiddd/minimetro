@@ -273,6 +273,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             capture(world, "mini-metro-paris.png");
         }
         "capture fidgeting queue" => {
+            // Wait for eight seconds of actual pressure before inspecting the animation.
+            world.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(200),
+            ));
             await_condition!(
                 flow,
                 world
