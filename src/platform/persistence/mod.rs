@@ -6,7 +6,7 @@ use crate::{
 mod file;
 mod snapshot;
 use bevy::{
-    app::AppExit,
+    app::{AppExit, OnAppExitSystems},
     ecs::message::MessageCursor,
     prelude::*,
     tasks::{IoTaskPool, Task, futures::check_ready},
@@ -62,7 +62,7 @@ impl Plugin for SessionPersistencePlugin {
             .add_systems(PostStartup, load)
             .add_observer(recover)
             .add_observer(|_: On<SessionReset>, mut store: ResMut<Store>| store.new_game = true)
-            .add_systems(Last, update);
+            .add_systems(Last, update.in_set(OnAppExitSystems));
     }
 }
 const AUTOSAVE_SECONDS: f64 = 15.;

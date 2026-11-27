@@ -2,7 +2,11 @@
 use crate::application::settings::{
     Appearance, AudioMode, AudioSettings, Language, UserPreferences,
 };
-use bevy::{app::AppExit, ecs::system::SystemParam, prelude::*};
+use bevy::{
+    app::{AppExit, OnAppExitSystems},
+    ecs::system::SystemParam,
+    prelude::*,
+};
 use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Values {
@@ -128,7 +132,9 @@ impl Plugin for PreferencesPlugin {
             })
             .add_observer(recover)
             .add_systems(PreStartup, load)
-            .add_systems(PostUpdate, save.after(crate::game::records::RecordsUpdate));
+            // The final score is available after PostUpdate. The window plugin
+            // publishes its exit in Last when the last window is removed.
+            .add_systems(Last, save.in_set(OnAppExitSystems));
     }
 }
 const RETRY_SECONDS: f64 = 5.;
@@ -390,19 +396,9 @@ mod tests {
         app.add_plugins(crate::test_support::minimal_plugins())
             .init_resource::<AudioSettings>()
             .init_resource::<Appearance>()
-            .init_resource::<crate::game::records::Records>()
-            .init_resource::<crate::game::records::AchievementProgress>()
-            .init_resource::<UserPreferences>()
-            .init_resource::<crate::application::session::daily::DailyChallenge>()
-            .init_resource::<crate::application::session::PersistenceRecovery>()
-            .insert_resource(Store {
-                path: Some(path),
-                ..default()
-            })
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)))
-            .add_systems(PreStartup, load)
-            .add_systems(PostUpdate, save)
-            .add_observer(recover);
+            .add_plugins(PreferencesPlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)));
+        app.world_mut().resource_mut::<Store>().path = Some(path);
         app
     }
     fn directory(name: &str) -> PathBuf {
@@ -560,6 +556,70 @@ mod tests {
                 .records
                 .0[0],
             11
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn closing_the_window_flushes_the_current_session_and_debounced_score() {
+        use crate::{
+            application::session::SessionAction,
+            game::{maps::MapSelection, modes::ModeSelection, passengers::PassengerStats},
+            platform::persistence::{SessionPersistencePlugin, load_session},
+        };
+        use bevy::window::{PrimaryWindow, WindowCloseRequested};
+
+        let directory = directory("window-close");
+        let preferences = directory.join("preferences");
+        let session = directory.join("session.ron");
+        let mut app = crate::build_seeded_headless_app(42);
+        app.add_plugins((
+            PreferencesPlugin,
+            SessionPersistencePlugin::at(session.clone()),
+            WindowPlugin::default(),
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            10,
+        )));
+        app.world_mut().resource_mut::<Store>().path = Some(preferences.clone());
+        app.update();
+        app.world_mut().write_message(SessionAction::NewGame);
+        app.update();
+
+        let world = app.world_mut();
+        let window = world
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(world)
+            .unwrap();
+        world.write_message(WindowCloseRequested { window });
+        app.update();
+        assert!(app.should_exit().is_none());
+
+        let world = app.world_mut();
+        let city = world.resource::<MapSelection>().active;
+        let mode = world.resource::<ModeSelection>().active;
+        let mut stats = world.resource_mut::<PassengerStats>();
+        stats.generated += 1;
+        stats.delivered += 1;
+        let expected = stats.delivered;
+        assert!(
+            Values::parse(&std::fs::read_to_string(&preferences).unwrap())
+                .unwrap()
+                .records
+                .best(city, mode)
+                .unwrap()
+                < expected
+        );
+        app.update();
+        assert!(matches!(app.should_exit(), Some(AppExit::Success)));
+
+        let saved = Values::parse(&std::fs::read_to_string(preferences).unwrap()).unwrap();
+        assert_eq!(saved.records.best(city, mode), Some(expected));
+        let mut reopened = crate::build_seeded_headless_app(42);
+        reopened.update();
+        assert!(load_session(reopened.world_mut(), &session).unwrap());
+        assert_eq!(
+            reopened.world().resource::<PassengerStats>().delivered,
+            expected
         );
         std::fs::remove_dir_all(directory).unwrap();
     }

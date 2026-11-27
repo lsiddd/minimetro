@@ -9,6 +9,7 @@ use crate::{
     presentation::photo::Photo,
 };
 use bevy::{
+    app::OnAppExitSystems,
     camera::{RenderTarget, visibility::RenderLayers},
     prelude::*,
     render::{
@@ -86,7 +87,7 @@ impl Plugin for TimelapsePlugin {
             .add_observer(capture_history)
             .add_observer(restore_history)
             .add_systems(Startup, setup)
-            .add_systems(Last, update);
+            .add_systems(Last, update.in_set(OnAppExitSystems));
     }
 }
 fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {

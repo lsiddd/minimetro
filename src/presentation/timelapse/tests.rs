@@ -5,26 +5,12 @@ fn recording_app() -> App {
     let mut app = crate::build_headless_app();
     app.add_plugins(crate::presentation::interaction::InteractionPlugin)
         .init_resource::<Photo>()
-        .init_resource::<Timelapse>();
-    let camera = app
-        .world_mut()
-        .spawn(Camera {
-            is_active: false,
-            ..default()
-        })
-        .id();
-    app.insert_resource(Target {
-        camera,
-        image: default(),
-    })
-    .add_systems(Last, update);
+        .init_resource::<Assets<Image>>()
+        .add_plugins(TimelapsePlugin);
     app
 }
 
-#[test]
-fn exiting_does_not_submit_a_new_gpu_readback() {
-    let mut app = recording_app();
-    app.update();
+fn assert_exit_skips_ready_readback(app: &mut App) {
     app.world_mut().resource_mut::<Timelapse>().capture = Some(Capture {
         id: 1,
         elapsed: 0.,
@@ -32,10 +18,39 @@ fn exiting_does_not_submit_a_new_gpu_readback() {
         final_frame: false,
         warmup: 1,
     });
-    app.world_mut().write_message(bevy::app::AppExit::Success);
     app.update();
+    assert!(matches!(
+        app.should_exit(),
+        Some(bevy::app::AppExit::Success)
+    ));
     let world = app.world_mut();
     assert_eq!(world.query::<&Screenshot>().iter(world).count(), 0);
+}
+
+#[test]
+fn exiting_does_not_submit_a_new_gpu_readback() {
+    let mut app = recording_app();
+    app.update();
+    app.world_mut().write_message(bevy::app::AppExit::Success);
+    assert_exit_skips_ready_readback(&mut app);
+}
+
+#[test]
+fn closing_the_window_skips_a_readback_due_on_the_exit_frame() {
+    use bevy::window::{PrimaryWindow, WindowCloseRequested};
+
+    let mut app = recording_app();
+    app.add_plugins(WindowPlugin::default());
+    app.update();
+    let world = app.world_mut();
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    world.write_message(WindowCloseRequested { window });
+    app.update();
+    assert!(app.should_exit().is_none());
+    assert_exit_skips_ready_readback(&mut app);
 }
 
 #[test]
