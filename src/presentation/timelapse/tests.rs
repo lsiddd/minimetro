@@ -1,8 +1,7 @@
 use super::*;
 use crate::application::media::{MAX_FRAMES, encode};
 
-#[test]
-fn a_rejected_export_is_not_replayed_when_the_modal_closes_in_the_same_batch() {
+fn recording_app() -> App {
     let mut app = crate::build_headless_app();
     app.add_plugins(crate::presentation::interaction::InteractionPlugin)
         .init_resource::<Photo>()
@@ -19,6 +18,29 @@ fn a_rejected_export_is_not_replayed_when_the_modal_closes_in_the_same_batch() {
         image: default(),
     })
     .add_systems(Last, update);
+    app
+}
+
+#[test]
+fn exiting_does_not_submit_a_new_gpu_readback() {
+    let mut app = recording_app();
+    app.update();
+    app.world_mut().resource_mut::<Timelapse>().capture = Some(Capture {
+        id: 1,
+        elapsed: 0.,
+        started: 0.,
+        final_frame: false,
+        warmup: 1,
+    });
+    app.world_mut().write_message(bevy::app::AppExit::Success);
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.query::<&Screenshot>().iter(world).count(), 0);
+}
+
+#[test]
+fn a_rejected_export_is_not_replayed_when_the_modal_closes_in_the_same_batch() {
+    let mut app = recording_app();
     app.update();
     app.world_mut().write_message(SessionAction::NewGame);
     app.update();

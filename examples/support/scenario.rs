@@ -36,7 +36,8 @@ pub fn media_support(app: &mut App) {
 fn setup(app: &mut App) -> &mut App {
     app.init_resource::<RenderReady>()
         .init_resource::<Flow>()
-        .add_systems(Last, exit_after_captures)
+        // Preferences and session persistence consume the exit in PostUpdate and Last.
+        .add_systems(PreUpdate, exit_after_captures)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
             16_666_667,
         )))

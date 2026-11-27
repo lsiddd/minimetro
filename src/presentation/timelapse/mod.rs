@@ -118,6 +118,9 @@ fn camera_active(world: &mut World, camera: Entity, active: bool) {
     }
 }
 fn update(world: &mut World) {
+    if !world.resource::<Messages<bevy::app::AppExit>>().is_empty() {
+        return;
+    }
     let requested = world.resource_scope(|world, mut recording: Mut<Timelapse>| {
         recording
             .requests
