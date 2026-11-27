@@ -117,7 +117,7 @@ fn update(
     let Some(size) = camera.physical_viewport_size() else {
         return;
     };
-    let Some(logical) = camera.logical_viewport_size() else {
+    let Some((_, a, b)) = crate::presentation::scene::visible_map(camera, global) else {
         return;
     };
     if resources.size != size {
@@ -134,12 +134,6 @@ fn update(
     pass.0.clear_color = camera.clear_color;
     *pass.1 = global.compute_transform();
     *pass.2 = projection.clone();
-    let (Ok(a), Ok(b)) = (
-        camera.viewport_to_world_2d(global, Vec2::ZERO),
-        camera.viewport_to_world_2d(global, logical),
-    ) else {
-        return;
-    };
     backdrop.translation = ((a + b) * 0.5).extend(-10.);
     backdrop.scale = Vec3::new(b.x - a.x, a.y - b.y, 1.);
     let modal = matches!(state.get(), GameState::Upgrade | GameState::GameOver);

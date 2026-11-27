@@ -14,9 +14,7 @@ pub(super) fn buttons(
     let (mut actions, mut hint) = feedback;
     let (buttons, tooltips) = areas;
     let (camera, global) = *camera;
-    let pointer = window
-        .cursor_position()
-        .and_then(|p| camera.viewport_to_world_2d(global, p).ok());
+    let pointer = crate::presentation::scene::map_cursor(&window, camera, global);
     let minimum = crate::presentation::input::world_units_per_pixel(camera, global);
     let hovered = pointer.and_then(|p| button_at(&buttons, p, minimum));
     let mut hovered_hint = hovered.and_then(|(_, action)| stock_icons::hint(action));

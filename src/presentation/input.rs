@@ -191,9 +191,7 @@ fn edit_routes(
     let (camera, transform) = *camera;
     let previous = pointer.position;
     let units_per_pixel = world_units_per_pixel(camera, transform);
-    let position = window
-        .cursor_position()
-        .and_then(|p| camera.viewport_to_world_2d(transform, p).ok());
+    let position = crate::presentation::scene::map_cursor(&window, camera, transform);
     let hovered = position.and_then(|p| {
         environment
             .stations

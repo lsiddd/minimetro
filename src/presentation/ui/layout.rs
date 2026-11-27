@@ -32,15 +32,10 @@ pub(super) fn layout_ui(
     mut fills: ScreenFills,
 ) {
     let (camera, global) = *camera;
-    let Some(size) = camera.logical_viewport_size() else {
+    let Some((viewport, tl, br)) = crate::presentation::scene::visible_map(camera, global) else {
         return;
     };
-    let (Ok(tl), Ok(br)) = (
-        camera.viewport_to_world_2d(global, Vec2::ZERO),
-        camera.viewport_to_world_2d(global, size),
-    ) else {
-        return;
-    };
+    let size = viewport.size();
     let (tl, br) = (view.to_ui(tl), view.to_ui(br));
     let pixel_scale = (br.x - tl.x) / size.x;
     for mut root in &mut roots {

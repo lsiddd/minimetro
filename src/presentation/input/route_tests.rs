@@ -175,7 +175,15 @@ impl Fixture {
 fn stock_buttons_keep_their_screen_positions_during_planning_pause() {
     use crate::{application::session::SessionAction, presentation::interaction::UiButton};
     let mut f = Fixture::new();
-    for size in [UVec2::new(640, 360), UVec2::new(2340, 1080)] {
+    for (size, origin) in [
+        (UVec2::new(640, 360), UVec2::new(120, 80)),
+        (UVec2::new(2340, 1080), UVec2::ZERO),
+    ] {
+        let window_size = if origin == UVec2::ZERO {
+            size
+        } else {
+            UVec2::new(1280, 800)
+        };
         let viewport = size.as_vec2();
         let mut projection = OrthographicProjection {
             scaling_mode: bevy::camera::ScalingMode::AutoMin {
@@ -190,9 +198,14 @@ fn stock_buttons_keep_their_screen_positions_during_planning_pause() {
             .get_mut::<Window>(f.window)
             .unwrap()
             .resolution
-            .set(viewport.x, viewport.y);
+            .set(window_size.x as f32, window_size.y as f32);
         let mut camera = world.get_mut::<Camera>(f.camera).unwrap();
-        camera.computed.target_info.as_mut().unwrap().physical_size = size;
+        camera.computed.target_info.as_mut().unwrap().physical_size = window_size;
+        camera.viewport = (origin != UVec2::ZERO).then_some(bevy::camera::Viewport {
+            physical_position: origin,
+            physical_size: size,
+            ..default()
+        });
         camera.computed.clip_from_view = projection.get_clip_from_view();
         *world.get_mut::<Projection>(f.camera).unwrap() = Projection::Orthographic(projection);
         for state in [GameState::Playing, GameState::Paused] {
@@ -204,6 +217,7 @@ fn stock_buttons_keep_their_screen_positions_during_planning_pause() {
             let world = f.app.world_mut();
             let mut buttons = world.query::<(&UiButton, &GlobalTransform)>();
             let layout = *world.resource::<crate::presentation::layout::HudLayout>();
+            assert_eq!(layout.half_size, viewport * 0.5);
             let camera = world.get::<Camera>(f.camera).unwrap();
             let transform = world.get::<GlobalTransform>(f.camera).unwrap();
             for (slot, action) in [
@@ -219,12 +233,22 @@ fn stock_buttons_keep_their_screen_positions_during_planning_pause() {
                 let actual = camera
                     .world_to_viewport(transform, button.translation())
                     .unwrap();
-                let expected = viewport * 0.5 + layout.resource(slot) * Vec2::new(1., -1.);
+                let expected =
+                    origin.as_vec2() + viewport * 0.5 + layout.resource(slot) * Vec2::new(1., -1.);
                 assert!(
                     actual.distance(expected) < 0.1,
                     "{action:?} on {size:?} in {state:?}: expected {expected:?}, got {actual:?}"
                 );
             }
+        }
+        if origin != UVec2::ZERO {
+            let world = f.app.world_mut();
+            world
+                .get_mut::<Window>(f.window)
+                .unwrap()
+                .set_cursor_position(Some(Vec2::splat(10.)));
+            world.run_schedule(Update);
+            assert!(world.resource::<PointerState>().position.is_none());
         }
     }
 }

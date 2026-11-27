@@ -52,10 +52,7 @@ fn edit(
     }
     let (camera, global) = *scene.camera;
     let units = crate::presentation::input::world_units_per_pixel(camera, global);
-    let position = scene
-        .window
-        .cursor_position()
-        .and_then(|p| camera.viewport_to_world_2d(global, p).ok());
+    let position = crate::presentation::scene::map_cursor(&scene.window, camera, global);
     let over_ui = position.is_some_and(|position| {
         scene
             .buttons

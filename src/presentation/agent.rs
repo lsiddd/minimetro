@@ -32,12 +32,7 @@ fn public_viewport(
     viewport.mobile = layout.mobile;
     if let Some(camera) = camera {
         let (camera, global) = *camera;
-        if let Some(size) = camera.logical_viewport_size()
-            && let (Ok(first), Ok(last)) = (
-                camera.viewport_to_world_2d(global, Vec2::ZERO),
-                camera.viewport_to_world_2d(global, size),
-            )
-        {
+        if let Some((_, first, last)) = crate::presentation::scene::visible_map(camera, global) {
             viewport.width = (last.x - first.x).abs() / view.scale;
             viewport.height = (last.y - first.y).abs() / view.scale;
         }

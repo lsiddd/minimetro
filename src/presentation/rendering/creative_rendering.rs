@@ -37,9 +37,7 @@ pub(super) fn preview(
 ) {
     let (mode, editor, state, terrain) = context;
     let (camera, global) = *camera;
-    let position = window
-        .cursor_position()
-        .and_then(|p| camera.viewport_to_world_2d(global, p).ok());
+    let position = crate::presentation::scene::map_cursor(&window, camera, global);
     if preview.is_empty() {
         commands.spawn((
             EditorPreview,

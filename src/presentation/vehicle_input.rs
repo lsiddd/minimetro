@@ -277,10 +277,8 @@ fn drag_vehicles(
         && scene.result.station.is_none()
         && !(scene.mode.active == crate::game::modes::GameMode::Creative
             && scene.editor.tool != crate::game::creative::EditorTool::Routes);
-    let position = scene.window.cursor_position().and_then(|p| {
-        let (c, g) = *scene.camera;
-        c.viewport_to_world_2d(g, p).ok()
-    });
+    let position =
+        crate::presentation::scene::map_cursor(&scene.window, scene.camera.0, scene.camera.1);
     let Some(position) = position.filter(|_| {
         allowed
             && scene.window.focused

@@ -55,14 +55,20 @@ pub fn palette_position(index: usize, count: usize) -> Vec2 {
     HudLayout::default().palette(index, count)
 }
 pub(crate) fn update_layout(
-    window: Single<&Window>,
+    camera: Single<&Camera, With<super::scene::MapCamera>>,
     mut layout: ResMut<HudLayout>,
     maps: Option<Res<crate::game::maps::MapSelection>>,
 ) {
     let min_width = crate::game::expansion::projection_min_width(
         maps.map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active),
     );
-    let next = HudLayout::for_width(Vec2::new(window.width(), window.height()), min_width);
+    let Some(size) = camera
+        .logical_viewport_size()
+        .filter(|size| size.min_element() > 0.)
+    else {
+        return;
+    };
+    let next = HudLayout::for_width(size, min_width);
     if *layout != next {
         *layout = next;
     }
