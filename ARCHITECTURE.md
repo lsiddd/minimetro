@@ -44,6 +44,14 @@ minimetro-native (PyO3) ──► metro-sim
    Both hosts use `metro_sim::configure_seed` to initialize the city generator, passenger
    demand, weekly progress and session seed.
 
+## Planning pause
+
+The map remains editable when the clock is paused. Tracks, station queues and direction
+markers use the same sharp world pass as normal play. Session actions sit along the
+bottom edge. Stock and line selectors keep their play positions, and secondary actions
+wrap across the top on small screens. Drawing and pointer hit tests use the same
+logical-pixel anchors and button dimensions.
+
 ## A training decision
 
 1. `runtime` obtains public observations through `engine.native`. PyO3 dispatches

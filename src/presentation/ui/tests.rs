@@ -45,6 +45,70 @@ fn paused_and_game_over_buttons_restart_the_current_session() {
 }
 
 #[test]
+fn planning_controls_stay_on_screen_and_leave_the_centre_editable() {
+    use crate::presentation::layout::HudLayout;
+    let mut app = fixture();
+    app.world_mut().write_message(SessionAction::NewGame);
+    app.update();
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Paused);
+    for size in [
+        Vec2::new(320., 568.),
+        Vec2::new(640., 360.),
+        Vec2::new(1280., 800.),
+    ] {
+        let layout = HudLayout::from_viewport(size);
+        app.world_mut().insert_resource(layout);
+        app.update();
+        let world = app.world_mut();
+        let mut primary = Vec::new();
+        let mut bounds = Vec::new();
+        for (button, anchor) in world.query::<(&UiButton, &LayoutAnchor)>().iter(world) {
+            let half = layout.half_size;
+            let center = match *anchor {
+                LayoutAnchor::Bottom(offset) => {
+                    primary.push(button.action);
+                    Vec2::new(half.x, 0.) + offset
+                }
+                LayoutAnchor::TopRight(offset) => size + offset,
+                LayoutAnchor::TopLeft(offset) => Vec2::new(0., size.y) + offset,
+                LayoutAnchor::Center(offset) => half + offset,
+                LayoutAnchor::Fixed(_) => panic!("Unexpected centred planning control"),
+            };
+            let rect = Rect::from_center_size(center, button.size);
+            assert!(
+                rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(size).all(),
+                "{:?} outside {size:?}: {rect:?}",
+                button.action
+            );
+            assert!(
+                !rect.contains(half),
+                "{:?} covers the map centre",
+                button.action
+            );
+            for (other, other_rect) in &bounds {
+                assert!(
+                    rect.intersect(*other_rect).is_empty(),
+                    "{:?} overlaps {other:?} on {size:?}",
+                    button.action
+                );
+            }
+            bounds.push((button.action, rect));
+        }
+        assert_eq!(primary.len(), 4);
+        for action in [
+            SessionAction::Resume,
+            SessionAction::RestartCurrent,
+            SessionAction::OpenOptions,
+            SessionAction::Menu,
+        ] {
+            assert!(primary.contains(&action));
+        }
+    }
+}
+
+#[test]
 fn home_city_modes_and_options_are_distinct_navigable_surfaces() {
     let mut app = fixture();
     let home = actions(&mut app);

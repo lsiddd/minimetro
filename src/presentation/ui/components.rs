@@ -112,10 +112,6 @@ pub(super) fn button(
                 Transform::from_xyz(0.0, -size.y * 0.5, 0.1)
                     .with_scale(Vec3::new(size.x, 1.0, 1.0)),
             ));
-            if stock_icons::hint(action).is_some() {
-                stock_icons::draw(p, assets, action);
-                return;
-            }
             p.spawn((
                 Text2d::new(text),
                 TextFont {

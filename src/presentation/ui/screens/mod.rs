@@ -114,82 +114,61 @@ pub(super) fn build_ui(
                 state.get(),
                 GameState::Paused | GameState::GameOver | GameState::Guide | GameState::Statistics
             ) {
-                button(
-                    p,
-                    &assets,
-                    if audio.enabled { "SOM" } else { "MUDO" },
-                    SessionAction::ToggleAudio,
-                    LayoutAnchor::TopRight(Vec2::new(-62., -100.)),
-                    Vec2::new(104., 36.),
-                );
-                button(
-                    p,
-                    &assets,
-                    if appearance.night { "DIA" } else { "NOITE" },
-                    SessionAction::ToggleNight,
-                    LayoutAnchor::TopRight(Vec2::new(-62., -145.)),
-                    Vec2::new(104., 36.),
-                );
-                button(
-                    p,
-                    &assets,
-                    if appearance.alternative_lines {
-                        "CORES II"
+                // The narrow play HUD uses the sides for stock and line selection.
+                let compact = *state.get() == GameState::Paused
+                    && (hud_layout.mobile || hud_layout.half_size.y < 220.);
+                let slot = (hud_layout.half_size.x * 0.5).min(96.);
+                let tool_anchor = |index: usize| {
+                    if compact {
+                        LayoutAnchor::TopLeft(Vec2::new(
+                            hud_layout.half_size.x + ((index % 4) as f32 - 1.5) * slot,
+                            -68. - (index / 4) as f32 * 40.,
+                        ))
                     } else {
-                        "CORES I"
-                    },
-                    SessionAction::ToggleLineColors,
-                    LayoutAnchor::TopRight(Vec2::new(-62., -235.)),
-                    Vec2::new(104., 36.),
-                );
-                if weekly.offers.is_none()
-                    && !matches!(state.get(), GameState::Guide | GameState::Statistics)
-                {
-                    button(
-                        p,
-                        &assets,
+                        LayoutAnchor::TopRight(Vec2::new(-62., -100. - index as f32 * 45.))
+                    }
+                };
+                let tool_size = Vec2::new(if compact { slot - 4. } else { 104. }, 36.);
+                let session = matches!(state.get(), GameState::Paused | GameState::GameOver);
+                for (index, (text, action, visible)) in [
+                    (
+                        if audio.enabled { "SOM" } else { "MUDO" },
+                        SessionAction::ToggleAudio,
+                        true,
+                    ),
+                    (
+                        if appearance.night { "DIA" } else { "NOITE" },
+                        SessionAction::ToggleNight,
+                        true,
+                    ),
+                    (
                         "GUIA",
                         SessionAction::OpenGuide,
-                        LayoutAnchor::TopRight(Vec2::new(-62., -190.)),
-                        Vec2::new(104., 36.),
-                    );
-                }
-                if matches!(
-                    state.get(),
-                    GameState::Playing | GameState::Paused | GameState::GameOver
-                ) {
-                    button(
-                        p,
-                        &assets,
-                        "FOTO",
-                        SessionAction::TakePhoto,
-                        LayoutAnchor::TopRight(Vec2::new(-62., -280.)),
-                        Vec2::new(104., 36.),
-                    );
-                    button(
-                        p,
-                        &assets,
-                        "GIF",
-                        SessionAction::ExportTimelapse,
-                        LayoutAnchor::TopRight(Vec2::new(-62., -370.)),
-                        Vec2::new(104., 36.),
-                    );
-                }
-                if status.started
-                    && weekly.offers.is_none()
-                    && matches!(
-                        state.get(),
-                        GameState::Playing | GameState::Paused | GameState::GameOver
-                    )
-                {
-                    button(
-                        p,
-                        &assets,
+                        session && weekly.offers.is_none(),
+                    ),
+                    (
+                        if appearance.alternative_lines {
+                            "CORES II"
+                        } else {
+                            "CORES I"
+                        },
+                        SessionAction::ToggleLineColors,
+                        true,
+                    ),
+                    ("FOTO", SessionAction::TakePhoto, session),
+                    (
                         "DADOS",
                         SessionAction::OpenStatistics,
-                        LayoutAnchor::TopRight(Vec2::new(-62., -325.)),
-                        Vec2::new(104., 36.),
-                    );
+                        session && status.started && weekly.offers.is_none(),
+                    ),
+                    ("GIF", SessionAction::ExportTimelapse, session),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if visible {
+                        button(p, &assets, text, action, tool_anchor(index), tool_size);
+                    }
                 }
             }
             if !matches!(state.get(), GameState::Playing | GameState::Paused) {

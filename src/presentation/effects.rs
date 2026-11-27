@@ -142,10 +142,7 @@ fn update(
     };
     backdrop.translation = ((a + b) * 0.5).extend(-10.);
     backdrop.scale = Vec3::new(b.x - a.x, a.y - b.y, 1.);
-    let modal = matches!(
-        state.get(),
-        GameState::Upgrade | GameState::Paused | GameState::GameOver
-    );
+    let modal = matches!(state.get(), GameState::Upgrade | GameState::GameOver);
     let mut material = materials.get_mut(&resources.material).unwrap();
     let vignette = if *state.get() == GameState::Photo {
         0.

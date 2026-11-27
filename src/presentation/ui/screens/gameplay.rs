@@ -48,62 +48,30 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, data: Data) 
             Vec2::new(170., 30.),
         );
     }
-    if *state.get() == GameState::Paused {
-        p.spawn((
-            Mesh2d(assets.square.clone()),
-            MeshMaterial2d(assets.veil.clone()),
-            Transform::from_xyz(0., 0., 40.).with_scale(Vec3::new(10000., 10000., 1.)),
-        ));
-        vignette(p, assets);
-        for (text, action, y, angle) in [
-            (
-                preferences.language.text("Continuar", "Continue"),
-                SessionAction::Resume,
-                91.,
-                0.,
-            ),
-            (
-                preferences.language.text("Reiniciar", "Restart"),
-                SessionAction::RestartCurrent,
-                -1.,
-                -std::f32::consts::FRAC_PI_4,
-            ),
-            (
-                preferences.language.text("Sair", "Exit"),
-                SessionAction::Menu,
-                -93.,
-                -std::f32::consts::FRAC_PI_2,
-            ),
-        ] {
-            block_button(
+    let paused = *state.get() == GameState::Paused;
+    if paused {
+        let tr = |pt, en| preferences.language.text(pt, en);
+        let slot = (layout.half_size.x * 0.5).min(92.);
+        for (index, (text, action)) in [
+            (tr("Continuar", "Continue"), SessionAction::Resume),
+            (tr("Reiniciar", "Restart"), SessionAction::RestartCurrent),
+            (tr("Opções", "Options"), SessionAction::OpenOptions),
+            (tr("Sair", "Exit"), SessionAction::Menu),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            button(
                 p,
                 assets,
                 text,
                 action,
-                Vec2::new(-184. + block_width(text, 84.) * 0.5, y),
-                BlockStyle {
-                    size: 84.,
-                    selected: false,
-                    arrow: angle,
-                },
+                LayoutAnchor::Bottom(Vec2::new((index as f32 - 1.5) * slot, 24.)),
+                Vec2::new(slot - 4., 40.),
             );
         }
-        button(
-            p,
-            assets,
-            preferences.language.text("OPÇÕES", "OPTIONS"),
-            SessionAction::OpenOptions,
-            LayoutAnchor::Bottom(Vec2::new(0., 75.)),
-            Vec2::new(150., 44.),
-        );
     }
-    hud::draw(
-        p,
-        assets,
-        *state.get() == GameState::Paused,
-        modes.active,
-        layout,
-    );
+    hud::draw(p, assets, paused, modes.active, layout);
     let agent = label(
         p,
         "",
@@ -116,8 +84,17 @@ pub(super) fn draw(p: &mut ChildSpawnerCommands, assets: &UiAssets, data: Data) 
         p,
         "",
         12.0,
-        MUTED,
-        LayoutAnchor::Bottom(Vec2::new(0.0, 38.0)),
+        INK,
+        LayoutAnchor::Bottom(Vec2::new(
+            0.,
+            if !paused {
+                38.
+            } else if layout.mobile {
+                83.
+            } else {
+                126.
+            },
+        )),
     );
     p.commands().entity(hint).insert(DynamicText::Hint);
 }

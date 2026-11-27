@@ -222,15 +222,21 @@ pub(super) fn draw(
         LayoutAnchor::Center(layout.resource(3) + Vec2::new(24., 16.)),
     );
     p.commands().entity(tunnels).insert(DynamicText::Tunnels);
-    let slots = label(p, "", 12., MUTED, LayoutAnchor::Fixed(Vec2::new(0., -275.)));
+    let slots = label(
+        p,
+        "",
+        12.,
+        INK,
+        LayoutAnchor::Bottom(Vec2::new(0., if layout.mobile { 60. } else { 105. })),
+    );
     p.commands().entity(slots).insert(DynamicText::LineSlots);
     if paused {
         label(
             p,
             "PAUSA",
-            22.,
+            16.,
             INK,
-            LayoutAnchor::Fixed(Vec2::new(0., 325.)),
+            LayoutAnchor::TopLeft(Vec2::new(81., -30.)),
         );
     }
 }

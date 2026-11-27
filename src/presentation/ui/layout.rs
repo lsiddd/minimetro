@@ -60,12 +60,10 @@ pub(super) fn layout_ui(
             | GameState::GameOver
             | GameState::Statistics
             | GameState::Upgrade
-            | GameState::Paused
     ) {
         let (width, height) = match state.get() {
             GameState::Menu => (1000., 660.),
             GameState::Upgrade => (1100., 760.),
-            GameState::Paused => (900., 660.),
             GameState::Guide => (760., 540.),
             _ => (880., 540.),
         };
