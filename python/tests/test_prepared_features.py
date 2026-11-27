@@ -2,6 +2,7 @@ from copy import deepcopy
 import gc
 import pytest
 import torch
+from minimetro_agent.features.plan_features import reference_plan_features
 from minimetro_agent.features.prepared import freeze, PreparedFeatures
 from minimetro_agent.features.graph import encode_objects
 from minimetro_agent.policy.loading import build_model, ModelConfig
@@ -40,7 +41,7 @@ def test_offscreen_station_is_a_gap_in_observation_and_plan_edges():
     model = build_model(ModelConfig(width=8, graph_layers=0))
     candidates = [{"type": "plan", "family": "extend", "actions": [
         {"type": "set_line", "line": 0, "stops": [1, 99, 2], "closed": False}]}]
-    for prepare in (model._reference_plan_features, model._plan_features):
+    for prepare in (reference_plan_features, model._plan_features):
         features = prepare(visible, candidates, identities)
         assert features["segment_starts"].numel() == 0
         gc.collect()

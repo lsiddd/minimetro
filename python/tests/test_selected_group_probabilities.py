@@ -6,6 +6,7 @@ import math
 import pytest
 import torch
 
+from minimetro_agent.features.plan_features import reference_plan_features
 from minimetro_agent.engine import native as native
 from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
 from minimetro_agent.features.plans import FAMILIES, family, object_key
@@ -23,7 +24,7 @@ def reference_features_only(monkeypatch):
 
     monkeypatch.setattr(native, "native_module", forbidden)
     monkeypatch.setattr(PlanPolicyValue, "_plan_features",
-                        staticmethod(PlanPolicyValue._reference_plan_features))
+                        staticmethod(reference_plan_features))
 
 
 def scene(tick=60):

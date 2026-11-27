@@ -84,7 +84,7 @@ def reachable_shapes(observation):
         stops = [stop for stop in line.get("stops", []) if stop in parent]
         for stop in stops[1:]:
             parent[find(stop)] = find(stops[0])
-    shapes = {}
+    shapes: dict[int, set[str]] = {}
     for identity, station in stations.items():
         shapes.setdefault(find(identity), set()).add(str(station.get("shape", "")).lower())
     return {identity: shapes[find(identity)] for identity in stations}

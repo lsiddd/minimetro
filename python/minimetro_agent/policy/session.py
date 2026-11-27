@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+from typing import Any
 
 import numpy as np
 import torch
@@ -47,7 +48,7 @@ class NeuralPolicy:
         self.rng = np.random.default_rng(seed)
         self.exploration = exploration
         self.hidden = model.initial_state()
-        self.context = [0.0] * 32
+        self.context: list[float] | dict[str, Any] = [0.0] * 32
         self.last_observation = None
         self.last_proposal = plan()
         self.hold_until = -1
@@ -158,9 +159,7 @@ class NeuralPolicy:
 
         if rejected(outcomes):
             self.remember_rejection(before, decision.plan)
-        self.context = transition_context(
-            before, decision.plan, following, outcomes, executed_ticks
-        )
+        transition = transition_context(before, decision.plan, following, outcomes, executed_ticks)
         training = decision.training or {}
         candidate = (
             training["catalog"][training["action_index"]]
@@ -178,7 +177,7 @@ class NeuralPolicy:
         self.confirmed_action = not rejected(outcomes) if outcomes is not None else None
         self.context = {
             "schema_version": 2,
-            "transition": self.context,
+            "transition": transition,
             "previous_observation": public_observation(before),
             "previous_candidate": copy.deepcopy(candidate),
         }
@@ -274,7 +273,6 @@ class NeuralPolicy:
                     ],
                     deterministic=deterministic,
                 )
-                logits = [None] * len(policies)
             else:
                 logits, values, next_hidden = model.forward_batch(
                     observations, choices, hidden, contexts=[policy.context for policy in policies]
@@ -285,12 +283,12 @@ class NeuralPolicy:
                     [observations[i] for i in retained], [choices[i] for i in retained]
                 )
         decisions = []
-        for offset, (policy, actions, scores) in enumerate(zip(policies, choices, logits)):
+        for offset, (policy, actions) in enumerate(zip(policies, choices)):
             policy.hidden = next_hidden[offset : offset + 1].detach()
             if lazy:
                 index, log_probability = indices[offset], log_probabilities[offset]
             else:
-                probabilities = torch.softmax(scores, dim=0).cpu().numpy()
+                probabilities = torch.softmax(logits[offset], dim=0).cpu().numpy()
                 prior = model.exploration_prior(actions).cpu().numpy()
                 mixture = (1 - policy.exploration) * probabilities + policy.exploration * prior
                 if deterministic:

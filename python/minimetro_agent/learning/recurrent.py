@@ -1,6 +1,7 @@
 """Recurrent sequence execution and update-scoped prefix state."""
 
 from contextlib import contextmanager
+from typing import Any
 
 import torch
 
@@ -51,7 +52,7 @@ def current_prefix_memories(model, requests):
     An optional workspace shares prefixes across objectives, but never across
     parameter mutations. Episode rows remain immutable throughout an update.
     """
-    groups = {}
+    groups: dict[int, tuple[list[dict[str, Any]], set[int]]] = {}
     for trace, end in requests:
         if not 0 <= end <= len(trace):
             raise ValueError("prefix boundary is outside the episode")
@@ -79,7 +80,8 @@ def current_prefix_memories(model, requests):
         for index, (identity, _, _) in enumerate(entries):
             result[(identity, 0)] = hidden[index]
         for start in range(0, max(ends, default=0), 64):
-            rows, offsets, lengths = [], [], []
+            rows: list[dict[str, Any]] = []
+            offsets, lengths = [], []
             for (_, trace, _), end in zip(entries, ends):
                 offsets.append(len(rows))
                 segment = trace[start : min(end, start + 64)]

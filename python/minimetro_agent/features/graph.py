@@ -33,7 +33,8 @@ def queue_shapes(values):
 
 
 def encode_objects(observation):
-    rows, identities, edges = [], {}, []
+    rows: list[list[float]] = []
+    identities, edges = {}, []
 
     def node(identity, kind, x=0.0, y=0.0):
         row = [0.0] * TOKEN_DIM
@@ -110,10 +111,10 @@ def encode_objects(observation):
         line_index = identities[("line", line["index"])]
         raw_stops = line.get("stops", [])
         for offset, station in enumerate(raw_stops):
-            index = identities.get(("station", station))
-            if index is not None:
-                edge(index, line_index, 1, offset / max(1, len(raw_stops) - 1))
-                edge(line_index, index, 1, offset / max(1, len(raw_stops) - 1))
+            station_index = identities.get(("station", station))
+            if station_index is not None:
+                edge(station_index, line_index, 1, offset / max(1, len(raw_stops) - 1))
+                edge(line_index, station_index, 1, offset / max(1, len(raw_stops) - 1))
         pairs = [
             (identities[("station", a)], identities[("station", b)])
             for a, b in adjacent_stops(raw_stops, line.get("closed", False))
@@ -123,11 +124,11 @@ def encode_objects(observation):
             edge(first, second, 2, 1.0)
             edge(second, first, 2, -1.0)
     for train in observation.get("trains", []):
-        line_index = identities.get(("line", train.get("line")))
-        if line_index is not None:
+        train_line = identities.get(("line", train.get("line")))
+        if train_line is not None:
             train_index = identities[("train", train["id"])]
-            edge(train_index, line_index, 3)
-            edge(line_index, train_index, 3)
+            edge(train_index, train_line, 3)
+            edge(train_line, train_index, 3)
     return rows, identities, edges
 
 

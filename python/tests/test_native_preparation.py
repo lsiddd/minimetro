@@ -6,6 +6,7 @@ import random
 import pytest
 import torch
 
+from minimetro_agent.features.plan_features import reference_plan_features
 from minimetro_agent.contracts import public_observation
 from minimetro_agent.policy.loading import ModelConfig, build_model
 from minimetro_agent.engine.native import NativeBatch, native_module
@@ -38,7 +39,7 @@ def test_native_catalog_matches_reference_sampling_and_features(count, seed):
     model = build_model(ModelConfig(width=8, graph_layers=0, architecture_version=7))
     _, identity, _ = model._graph_features(raw)
     actual_features = model._plan_features(raw, actual, identity)
-    reference = model._reference_plan_features(raw, actual, identity)
+    reference = reference_plan_features(raw, actual, identity)
     assert actual_features.keys() == reference.keys()
     for name in reference:
         torch.testing.assert_close(actual_features[name], reference[name], atol=1e-7, rtol=1e-6)
@@ -56,7 +57,7 @@ def test_special_catalogs_and_multi_command_previews():
                             {"type": "deploy_train", "line": 0}, {"type": "attach_carriage", "line": 0}]}]
     _, identities, _ = model._graph_features(raw)
     actual = model._plan_features(raw, actions, identities)
-    expected = model._reference_plan_features(raw, actions, identities)
+    expected = reference_plan_features(raw, actions, identities)
     for name in expected:
         torch.testing.assert_close(actual[name], expected[name])
 

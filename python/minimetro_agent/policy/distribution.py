@@ -92,10 +92,10 @@ def select_hierarchical(
         .cpu()
         .tolist()
     )
-    families = [[] for _ in action_lists]
+    families: list[list[int]] = [[] for _ in action_lists]
     # There is one object group per representative; several can share a node.
-    objects = [[] for _ in graph_rows]
-    plans = [[] for _ in representative_rows]
+    objects: list[list[int]] = [[] for _ in graph_rows]
+    plans: list[list[int]] = [[] for _ in representative_rows]
     for index, graph in enumerate(graph_rows):
         families[graph].append(index)
     for index, parent in enumerate(family_rows):

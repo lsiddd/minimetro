@@ -163,7 +163,8 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
         chunk["advantages"] = [(value - mean) / std for value in chunk["advantages"]]
     update_return_scale(model, optimizer, all_targets)
     losses, kls, clips, entropies, exploration_bonuses, steps = [], [], [], [], [], 0
-    health, gradient_norms, policy_losses, value_losses = {}, [], [], []
+    health: dict[str, float | str | None] = {}
+    gradient_norms, policy_losses, value_losses = [], [], []
     entropy_levels = {
         name: 0.0
         for name in ("family_entropy", "object_conditional_entropy", "plan_conditional_entropy")

@@ -26,7 +26,8 @@ def hierarchical_entropy(probabilities, actions):
     """Chain-rule entropies in nats for a supplied joint distribution."""
     from minimetro_agent.features.plans import family, object_key
 
-    families, objects = defaultdict(float), defaultdict(float)
+    families: defaultdict[str, float] = defaultdict(float)
+    objects: defaultdict[tuple[str, tuple[str, int]], float] = defaultdict(float)
     joint = 0.0
     for probability, action in zip(probabilities.detach().cpu().tolist(), actions):
         if probability > 0:

@@ -16,20 +16,14 @@ from torch import nn
 from torch.nn import functional as F
 
 from minimetro_agent.contracts import public_observation
-from minimetro_agent.features.actions import (
-    action_aggregates,
-    action_context,
-    action_features,
-    preview,
-)
 from minimetro_agent.features.graph import (
     EDGE_DIM,
     SHAPES,
     TOKEN_DIM,
-    adjacent_stops,
     encode_objects,
 )
 from minimetro_agent.features.history import CONTEXT_DIM, reachable_shapes
+from minimetro_agent.features.plan_features import plan_features
 from minimetro_agent.features.plans import (
     FAMILIES,
     as_plan,
@@ -52,7 +46,18 @@ def grouped_log_softmax(values, groups, count):
     return shifted - totals[groups].log()
 
 
+def action_groups(actions):
+    groups: dict[str, dict[tuple[str, int], list[int]]] = {}
+    for index, action in enumerate(actions):
+        objects = groups.setdefault(family(action), {})
+        objects.setdefault(object_key(action), []).append(index)
+    return groups
+
+
 class PlanPolicyValue(nn.Module):
+    return_scale: torch.Tensor
+    _plan_features = staticmethod(plan_features)
+
     def __init__(self, config=None):
         super().__init__()
         self.config = config = config or ModelConfig()
@@ -96,7 +101,7 @@ class PlanPolicyValue(nn.Module):
         self.operand_project = nn.Sequential(nn.Linear(4 * width + 4, width), nn.SiLU())
         self.previous_action_project = nn.Sequential(nn.Linear(width, width), nn.Tanh())
         self.lazy_inference = config.actor_distribution == "hierarchical"
-        self._feature_caches = None
+        self._feature_caches: PreparedFeatures | None = None
         self._collected_features = PreparedFeatures(max_bytes=32 * 1024 * 1024, max_entries=2048)
 
     def remember_inputs(self, observations, actions):
@@ -106,6 +111,8 @@ class PlanPolicyValue(nn.Module):
             )
 
     def reuse_collected_inputs(self):
+        if self._feature_caches is None:
+            raise RuntimeError("reuse_collected_inputs requires an active cached_features scope")
         self._feature_caches.transfer_from(self._collected_features)
         self._collected_features.clear()
 
@@ -156,9 +163,7 @@ class PlanPolicyValue(nn.Module):
         return as_plan(action)
 
     def exploration_prior(self, actions):
-        groups = defaultdict(lambda: defaultdict(list))
-        for index, action in enumerate(actions):
-            groups[family(action)][object_key(action)].append(index)
+        groups = action_groups(actions)
         result = self.return_scale.new_zeros(len(actions))
         for objects in groups.values():
             for indices in objects.values():
@@ -166,9 +171,7 @@ class PlanPolicyValue(nn.Module):
         return result
 
     def select_deterministic(self, actions, probabilities):
-        groups = defaultdict(lambda: defaultdict(list))
-        for index, action in enumerate(actions):
-            groups[family(action)][object_key(action)].append(index)
+        groups = action_groups(actions)
         selected_family = max(
             groups.values(),
             key=lambda objects: sum(
@@ -311,23 +314,23 @@ class PlanPolicyValue(nn.Module):
         return nodes, pooled
 
     def _pack_graphs(self, observations):
-        rows, sources, targets, edge_values, graph_ids = [], [], [], [], []
+        row_blocks, sources, targets, edge_blocks, graph_ids = [], [], [], [], []
         identities, globals_, sizes, offset = [], [], [], 0
         for index, raw in enumerate(observations):
             values, identity, source, target, features = self._prepared(
                 "graphs", (raw,), lambda: self._graph_tensors(raw)
             )
-            rows.append(values)
+            row_blocks.append(values)
             sources.append(source + offset)
             targets.append(target + offset)
-            edge_values.append(features)
+            edge_blocks.append(features)
             graph_ids.append(torch.full((len(values),), index, dtype=torch.long))
             identities.append({key: value + offset for key, value in identity.items()})
             globals_.append(identity[("global", 0)] + offset)
             sizes.append([math.log1p(len(identity)) / 5])
             offset += len(values)
         rows, source, target, edge_values, graph_index = (
-            torch.cat(parts) for parts in (rows, sources, targets, edge_values, graph_ids)
+            torch.cat(parts) for parts in (row_blocks, sources, targets, edge_blocks, graph_ids)
         )
         count = (
             torch.bincount(target, minlength=len(rows)).to(torch.float32).unsqueeze(1).clamp_min(1)
@@ -357,128 +360,6 @@ class PlanPolicyValue(nn.Module):
             torch.tensor([item[2] for item in edges], dtype=torch.float32).reshape(-1, EDGE_DIM),
         )
 
-    @staticmethod
-    def _plan_features(observation, actions, identity):
-        from minimetro_agent.engine.native import native_module
-
-        native = native_module()
-        if hasattr(native, "plan_features") and all(item.get("type") == "plan" for item in actions):
-            buffers = native.plan_features(observation, actions, identity)
-            columns = {"descriptors": 36, "segment_positions": 2, "durations": 3, "costs": 4}
-            result = {}
-            for name, buffer in buffers.items():
-                dtype = torch.float32 if name in columns else torch.long
-                value = (
-                    torch.frombuffer(buffer, dtype=dtype) if buffer else torch.empty(0, dtype=dtype)
-                )
-                result[name] = value.reshape(-1, columns[name]) if name in columns else value
-            return result
-        return PlanPolicyValue._reference_plan_features(observation, actions, identity)
-
-    @staticmethod
-    def _reference_plan_features(observation, actions, identity):
-        command_sources, source_commands, descriptors, command_plan, command_position = (
-            [],
-            [],
-            [],
-            [],
-            [],
-        )
-        segment_starts, segment_ends, segment_positions, segment_commands = [], [], [], []
-        durations, costs, objects = [], [], []
-        count = 0
-        root_context = action_context(observation)
-        root_stations = {station["id"]: station for station in observation.get("stations", [])}
-        feature_cache, preview_cache = {}, {}
-        contexts = {(): root_context}
-        aggregates = {(): action_aggregates(root_stations, root_context)}
-        for candidate in actions:
-            current = observation
-            prefix = ()
-            objects.append(identity.get(object_key(candidate), identity[("global", 0)]))
-            duration = candidate.get("duration", 1)
-            durations.append([float(duration == value) for value in (1, 2, 4)])
-            cost = candidate.get("public_cost", {})
-            costs.append(
-                [
-                    cost.get("estimated_additional_tunnels", cost.get("estimated_tunnels", 0)) / 8,
-                    cost.get("tunnel_budget", 0) / 8,
-                    float(cost.get("complete_geometry", False)),
-                    float(bool(cost)),
-                ]
-            )
-            plan_commands = commands(candidate)
-            for position, action in enumerate(plan_commands):
-                if position >= 3:
-                    raise ValueError("a plan may contain at most three commands")
-                keys = [
-                    ("line", action.get("line")),
-                    ("station", action.get("station")),
-                    ("train", action.get("train")),
-                    ("train", action.get("target")),
-                ]
-                keys += [("station", stop) for stop in action.get("stops", [])]
-                indices = [identity[key] for key in keys if key in identity]
-                indices = indices or [identity[("global", 0)]]
-                command_sources.extend(indices)
-                source_commands.extend([len(descriptors)] * len(indices))
-                pairs = [
-                    (identity[("station", a)], identity[("station", b)])
-                    for a, b in adjacent_stops(action.get("stops", []), action.get("closed", False))
-                    if ("station", a) in identity and ("station", b) in identity
-                ]
-                if pairs:
-                    starts, ends = zip(*pairs)
-                    segment_starts.extend(starts)
-                    segment_ends.extend(ends)
-                    segment_positions.extend(
-                        (i / len(pairs), (i + 1) / len(pairs)) for i in range(len(pairs))
-                    )
-                    segment_commands.extend([len(descriptors)] * len(pairs))
-                path = (*prefix, id(action))
-                if path not in feature_cache:
-                    if prefix not in contexts:
-                        contexts[prefix] = action_context(current)
-                        aggregates[prefix] = action_aggregates(root_stations, contexts[prefix])
-                    feature_cache[path] = action_features(
-                        current,
-                        action,
-                        stations=root_stations,
-                        context=contexts[prefix],
-                        aggregates=aggregates[prefix],
-                    )
-                descriptors.append(feature_cache[path])
-                command_plan.append(count)
-                command_position.append(position)
-                if position + 1 < len(plan_commands):
-                    if path not in preview_cache:
-                        preview_cache[path] = preview(current, action, isolate=False)
-                    current = preview_cache[path]
-                prefix = path
-            count += 1
-        floats = {
-            "descriptors": descriptors,
-            "segment_positions": segment_positions,
-            "durations": durations,
-            "costs": costs,
-        }
-        integers = {
-            "command_sources": command_sources,
-            "source_commands": source_commands,
-            "command_plan": command_plan,
-            "command_position": command_position,
-            "segment_starts": segment_starts,
-            "segment_ends": segment_ends,
-            "segment_commands": segment_commands,
-            "objects": objects,
-        }
-        result = {
-            **{name: torch.tensor(values, dtype=torch.long) for name, values in integers.items()},
-            **{name: torch.tensor(values, dtype=torch.float32) for name, values in floats.items()},
-        }
-        result["segment_positions"] = result["segment_positions"].reshape(-1, 2)
-        return result
-
     def _route_embeddings(self, nodes, starts, ends, positions):
         if len(starts) <= 2 * len(nodes):
             return self.route_segments(
@@ -490,6 +371,7 @@ class PlanPolicyValue(nn.Module):
         # once, rather than repeating the large linear transform for every leg.
         # Keep the existing parameters/checkpoint names and the final SiLU.
         linear = self.route_segments[0]
+        assert isinstance(linear, nn.Linear)
         width = self.config.width
         first = F.linear(nodes, linear.weight[:, :width])
         second = F.linear(nodes, linear.weight[:, width : 2 * width])
@@ -719,7 +601,7 @@ class PlanPolicyValue(nn.Module):
         def catalog_groups():
             # Stable sublist identities let existing CPU plan-feature caches be
             # reused across epochs; these contain only input references/indices.
-            indices = [[] for _ in range(len(representatives))]
+            indices: list[list[int]] = [[] for _ in range(len(representatives))]
             for graph, (start, size) in enumerate(zip(offsets, sizes)):
                 for index, group in enumerate(hierarchy[3][start : start + size].tolist()):
                     indices[group].append(index)
@@ -792,15 +674,15 @@ class PlanPolicyValue(nn.Module):
 
     @staticmethod
     def _hierarchy(action_lists):
-        family_graphs, family_indices = [], []
-        object_families, object_representatives, candidate_objects = [], [], []
+        family_graphs: list[int] = []
+        family_indices = []
+        object_families: list[int] = []
+        object_representatives, candidate_objects = [], []
         sizes, offset = [], 0
         for graph_index, actions in enumerate(action_lists):
             if not actions:
                 raise ValueError("each observation needs at least one candidate action")
-            groups = defaultdict(lambda: defaultdict(list))
-            for index, action in enumerate(actions):
-                groups[family(action)][object_key(action)].append(index)
+            groups = action_groups(actions)
             local_objects = [0] * len(actions)
             for kind, grouped_objects in groups.items():
                 family_index = len(family_graphs)
@@ -815,16 +697,12 @@ class PlanPolicyValue(nn.Module):
             candidate_objects.extend(local_objects)
             sizes.append(len(actions))
             offset += len(actions)
-        family_graphs = torch.tensor(family_graphs, dtype=torch.long)
-        object_families = torch.tensor(object_families, dtype=torch.long, device="cpu")
-        candidate_objects = torch.tensor(candidate_objects, dtype=torch.long, device="cpu")
-        representatives = torch.tensor(object_representatives, dtype=torch.long)
         return (
-            family_graphs,
-            torch.tensor(family_indices),
-            object_families,
-            candidate_objects,
-            representatives,
+            torch.tensor(family_graphs, dtype=torch.long),
+            torch.tensor(family_indices, dtype=torch.long),
+            torch.tensor(object_families, dtype=torch.long),
+            torch.tensor(candidate_objects, dtype=torch.long),
+            torch.tensor(object_representatives, dtype=torch.long),
             sizes,
         )
 

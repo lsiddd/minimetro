@@ -9,6 +9,7 @@ import json
 import random
 import zlib
 from collections import deque
+from typing import TypedDict
 
 from minimetro_agent.contracts import public_observation, rejected
 from minimetro_agent.features.history import transition_context
@@ -23,11 +24,17 @@ def following_context(before, candidate, after, outcomes, ticks):
     }
 
 
+class CompressedEpisode(TypedDict):
+    data: bytes
+    count: int
+    raw_bytes: int
+
+
 class EpisodeReplay:
     def __init__(self, *, capacity=50000, max_bytes=1024**3, ensemble_size=3, seed=0):
         self.capacity, self.max_bytes, self.ensemble_size = capacity, max_bytes, ensemble_size
         self.rng = random.Random(seed)
-        self.episodes = deque()
+        self.episodes: deque[CompressedEpisode] = deque()
         self.transitions = self.bytes = self.seen = self.dropped = 0
 
     def append(self, trace, metric):

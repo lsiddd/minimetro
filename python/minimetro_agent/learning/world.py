@@ -34,14 +34,14 @@ def vtrace(rewards, values, next_values, log_ratios, terminals, durations, trace
         discounts = (~terminals).to(values.dtype)
         coefficients = ratios * trace_lambda**durations
         residual = values.new_zeros(())
-        targets = []
+        reversed_targets = []
         for index in range(len(rewards) - 1, -1, -1):
             delta = ratios[index] * (
                 rewards[index] + discounts[index] * next_values[index] - values[index]
             )
             residual = delta + discounts[index] * coefficients[index] * residual
-            targets.append(values[index] + residual)
-        targets = torch.stack(targets[::-1])
+            reversed_targets.append(values[index] + residual)
+        targets = torch.stack(reversed_targets[::-1])
         following = torch.cat((targets[1:], next_values[-1:]))
         advantages = ratios * (rewards + discounts * following - values)
         return targets, advantages, discounts * following
@@ -171,7 +171,7 @@ class WorldLearner:
             [row["executed_ticks"] / config.decision_ticks for row in rows]
         )
         behavior = values.new_tensor([row["log_probability"] for row in rows])
-        targets, advantages, next_targets = [], [], []
+        chunk_targets, chunk_advantages, chunk_next_targets = [], [], []
         offset = 0
         for chunk in chunks:
             end = offset + len(chunk["items"])
@@ -184,11 +184,13 @@ class WorldLearner:
                 durations[offset:end],
                 config.gae_lambda,
             )
-            targets.append(result[0])
-            advantages.append(result[1])
-            next_targets.append(result[2])
+            chunk_targets.append(result[0])
+            chunk_advantages.append(result[1])
+            chunk_next_targets.append(result[2])
             offset = end
-        targets, advantages, next_targets = map(torch.cat, (targets, advantages, next_targets))
+        targets = torch.cat(chunk_targets)
+        advantages = torch.cat(chunk_advantages)
+        next_targets = torch.cat(chunk_next_targets)
         spread = float(advantages.square().mean().sqrt())
         self.advantage_scale = 0.99 * self.advantage_scale + 0.01 * max(1.0, spread)
         actor_loss = -(logp * advantages / self.advantage_scale).mean()

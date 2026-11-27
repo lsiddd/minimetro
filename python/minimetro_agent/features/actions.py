@@ -50,7 +50,7 @@ def catalog(observation: Observation, *, limit: int = 128, seed: int | None = No
         lines = [{"index": index, "stops": [], "closed": False} for index in range(unlocked)]
     trains = observation.get("trains", [])
     groups: dict[str, list[Action]] = {}
-    seen = {}
+    seen: dict[str, int] = {}
 
     def add(action):
         kind = action["type"]
@@ -296,7 +296,7 @@ def action_aggregates(stations, context):
 def action_context(observation):
     """Public relational counts shared by every proposal in one catalog."""
     lines = {line["index"]: line for line in observation.get("lines", [])}
-    fleets = {}
+    fleets: dict[int, int] = {}
     for train in observation.get("trains", []):
         fleets[train["line"]] = fleets.get(train["line"], 0) + 1
     covered = {stop for line in lines.values() for stop in line.get("stops", [])}

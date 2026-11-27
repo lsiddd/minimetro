@@ -95,7 +95,7 @@ class GraphWorldModel(PlanPolicyValue):
         self.return_scale.fill_(100.0)
 
     def initial_state(self, batch_size=1):
-        return self.return_scale.new_zeros((batch_size, self.config.memory_width))
+        return self.return_scale.new_zeros((batch_size, self.memory.hidden_size))
 
     def predict(self, belief, actions):
         predictions = [head(belief, actions) for head in self.dynamics]
@@ -112,7 +112,7 @@ def forecast_metrics(model, trace, decision_ticks=60):
     Recorded pre-action memories are valid here because evaluation never updates
     weights. Next observations are targets only, never prediction inputs.
     """
-    totals = {}
+    totals: dict[str, float] = {}
     count = known_count = 0
     for start in range(0, len(trace), 32):
         rows = trace[start : start + 32]
