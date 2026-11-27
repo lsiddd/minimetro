@@ -220,29 +220,6 @@ def test_sequence_gru_preserves_parameters_rng_outputs_and_gradients():
     assert set(cell.state_dict()) == set(reference.state_dict())
 
 
-def test_prefix_workspace_reuses_intermediate_states_and_invalidates_weights(monkeypatch):
-    from minimetro_agent.learning.recurrent import recurrent_workspace
-    model = network()
-    trace = [{"observation": visible(index * 60), "context": [0.] * 32} for index in range(12)]
-    calls = []
-    encode = model.encode_batch
-    def counted(observations, **kwargs):
-        calls.append(len(observations))
-        return encode(observations, **kwargs)
-    monkeypatch.setattr(model, "encode_batch", counted)
-    with recurrent_workspace(model):
-        first = current_prefix_memories(model, [(trace, 10)])[0]
-        current_prefix_memories(model, [(trace, 4), (trace, 8)])
-        assert calls == [10]
-        with torch.no_grad():
-            model.memory.bias_ih.add_(.3)
-            model.parameter_version += 1
-        changed = current_prefix_memories(model, [(trace, 10)])[0]
-        assert calls == [10, 10]
-        assert not torch.allclose(first, changed)
-    assert model._prefix_workspace is None
-
-
 @pytest.mark.parametrize("lazy_inference", [False, True])
 def test_collected_features_are_reused_without_retaining_weight_dependent_tensors(monkeypatch, lazy_inference):
     model = network()

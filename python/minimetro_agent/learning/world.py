@@ -18,7 +18,6 @@ from minimetro_agent.learning.ppo import exploration_entropy
 from minimetro_agent.learning.recurrent import (
     current_prefix_memories,
     recurrent_sequences,
-    recurrent_workspace,
 )
 from minimetro_agent.learning.replay import EpisodeReplay
 
@@ -118,12 +117,7 @@ class WorldLearner:
         for trace, metric in zip(traces, metrics):
             self.credit += self.replay.append(trace, metric)
         reports = []
-        with (
-            self.model.cached_features(),
-            self.target.cached_features(),
-            recurrent_workspace(self.model),
-            recurrent_workspace(self.target),
-        ):
+        with self.model.cached_features(), self.target.cached_features():
             while self.credit >= self.config.update_every and self.replay.transitions:
                 if (self.deadline is not None and time.monotonic() >= self.deadline) or (
                     self.stop_event is not None and self.stop_event.is_set()

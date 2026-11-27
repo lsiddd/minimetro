@@ -6,7 +6,6 @@ import torch
 from minimetro_agent.contracts import Decision, plan, public_observation
 from minimetro_agent.learning.recurrent import (
     current_prefix_memories,
-    recurrent_workspace,
     sequence_scores,
 )
 from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
@@ -214,7 +213,7 @@ def test_frozen_collection_likelihood_matches_ppo_with_causal_context(network, m
 def test_prefix_memory_rebuilds_after_weight_mutation_inside_the_same_cache_scope(network, monkeypatch):
     trace = collected_trace(network, monkeypatch)
     end = 4
-    with network.cached_features(), recurrent_workspace(network):
+    with network.cached_features():
         before = current_prefix_memories(network, [(trace, end)])[0].clone()
         torch.testing.assert_close(before, unroll_prefix(network, trace, end), atol=2e-6, rtol=2e-6)
         with torch.no_grad():

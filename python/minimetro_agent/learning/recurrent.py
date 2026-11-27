@@ -1,6 +1,5 @@
-"""Recurrent sequence execution and update-scoped prefix state."""
+"""Recurrent sequence execution with exact, current-weight prefix states."""
 
-from contextlib import contextmanager
 from typing import Any
 
 import torch
@@ -34,43 +33,19 @@ def recurrent_sequences(cell, sequences, hidden):
     return [output[index, : len(sequence)] for index, sequence in enumerate(sequences)]
 
 
-@contextmanager
-def recurrent_workspace(model):
-    """Bounded, update-local states, invalidated by any parameter mutation."""
-    previous = getattr(model, "_prefix_workspace", None)
-    model._prefix_workspace = {"version": None, "states": {}, "traces": {}}
-    try:
-        yield
-    finally:
-        model._prefix_workspace = previous
-
-
 def current_prefix_memories(model, requests):
     """Rebuild overlapping prefixes once per episode, under the current weights.
 
     Requests can use fresh collector rows or archived public replay rows.
-    An optional workspace shares prefixes across objectives, but never across
-    parameter mutations. Episode rows remain immutable throughout an update.
+    Requests for the same episode share one forward unroll. Returned states
+    are detached from that prefix and no hidden state survives in the model.
     """
     groups: dict[int, tuple[list[dict[str, Any]], set[int]]] = {}
     for trace, end in requests:
         if not 0 <= end <= len(trace):
             raise ValueError("prefix boundary is outside the episode")
         groups.setdefault(id(trace), (trace, set()))[1].add(end)
-    cache = getattr(model, "_prefix_workspace", None)
-    if cache is not None:
-        version = model.parameter_version
-        if cache["version"] != version:
-            cache.update(version=version, states={}, traces={})
-        result = cache["states"]
-        groups = {
-            identity: (trace, ends)
-            for identity, (trace, ends) in groups.items()
-            if any((identity, end) not in result for end in ends)
-        }
-        cache["traces"].update({identity: trace for identity, (trace, _) in groups.items()})
-    else:
-        result = {}
+    result = {}
     with torch.no_grad():
         entries = [
             (identity, trace, boundaries) for identity, (trace, boundaries) in groups.items()
@@ -102,17 +77,12 @@ def current_prefix_memories(model, requests):
             for index, output in zip(active, outputs):
                 hidden[index] = output[-1:]
                 identity, _, boundaries = entries[index]
-                for boundary in (
-                    range(start + 1, start + len(output) + 1) if cache is not None else boundaries
-                ):
+                for boundary in boundaries:
                     if start < boundary <= start + len(output):
                         result[(identity, boundary)] = output[
                             boundary - start - 1 : boundary - start
                         ].detach()
-    memories = [result[(id(trace), end)] for trace, end in requests]
-    if cache is not None and len(result) > 4096:
-        cache.update(states={}, traces={})
-    return memories
+    return [result[(id(trace), end)] for trace, end in requests]
 
 
 def sequence_scores(model, chunks, *, diagnostics=None):

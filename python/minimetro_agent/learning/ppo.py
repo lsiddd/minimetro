@@ -12,7 +12,7 @@ import statistics
 import torch
 from torch.nn import functional as F
 
-from .recurrent import recurrent_workspace, selected_sequence_scores, sequence_scores
+from .recurrent import selected_sequence_scores, sequence_scores
 
 
 def transition_reward(item, config):
@@ -162,9 +162,7 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
     # the frozen critic. Centering would erase its entire actor gradient.
     center, advantage_scale = (mean, std) if std > 1e-8 else (0.0, max(1.0, abs(mean)))
     for chunk in chunks:
-        chunk["advantages"] = [
-            (value - center) / advantage_scale for value in chunk["advantages"]
-        ]
+        chunk["advantages"] = [(value - center) / advantage_scale for value in chunk["advantages"]]
     update_return_scale(model, optimizer, all_targets)
     losses, kls, clips, entropies, exploration_bonuses, steps = [], [], [], [], [], 0
     health: dict[str, float | str | None] = {}
@@ -308,7 +306,7 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
 
 
 def fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
-    with model.cached_features(), recurrent_workspace(model):
+    with model.cached_features():
         model.reuse_collected_inputs()
         try:
             return _fit_batch(model, optimizer, traces, metrics, config, diagnostics=diagnostics)
