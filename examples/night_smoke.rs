@@ -19,10 +19,10 @@ use mini_metro::{
         network::Network,
         passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
         state::{GameState, SessionStatus},
-        stations::{Shape, Station},
+        stations::{STATION_RADIUS, Shape, Station},
         terrain::Terrain,
     },
-    presentation::{interaction::UiButton, layout::palette_position, scene::MapCamera},
+    presentation::{interaction::UiButton, layout::HudLayout, scene::MapCamera},
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -72,7 +72,8 @@ fn capture(world: &mut World, output: &'static str, map: bool, stroke: bool) {
     let appearance = *world.resource::<Appearance>();
     let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
     let (camera, global) = cameras.single(world).unwrap();
-    let mut probes = vec![(Vec2::new(2., 2.), appearance.background())];
+    let size = camera.logical_viewport_size().unwrap();
+    let mut probes = Vec::new();
     if map {
         for (point, color) in [
             (
@@ -80,32 +81,40 @@ fn capture(world: &mut World, output: &'static str, map: bool, stroke: bool) {
                 ThemeRole::Water.color(appearance.night, CityMap::Paris),
             ),
             (paris_point(620., 390.), appearance.background()),
-            (
-                palette_position(0, 3),
-                mini_metro::presentation::palette::standard(CityMap::Paris)[0],
-            ),
         ] {
             probes.push((
                 camera.world_to_viewport(global, point.extend(0.)).unwrap(),
                 color,
             ));
         }
+        let palette = world.resource::<HudLayout>().palette(0, 3);
+        probes.push((
+            size * 0.5 + palette * Vec2::new(1., -1.),
+            mini_metro::presentation::palette::standard(CityMap::Paris)[0],
+        ));
         if stroke {
             probes.push((
                 camera
                     .world_to_viewport(
                         global,
-                        (paris_point(670., 510.) + Vec2::new(12.5, 0.)).extend(3.),
+                        (paris_point(670., 510.) + Vec2::X * (STATION_RADIUS * 0.85)).extend(3.),
                     )
                     .unwrap(),
                 ThemeRole::Ink.color(appearance.night, CityMap::Paris),
             ));
         }
+    } else {
+        // Empty space below the options rows, inside the unshaded menu surface.
+        probes.push((
+            size * Vec2::new(0.56, 0.8),
+            ThemeRole::MenuBackground.color(appearance.night, CityMap::Paris),
+        ));
     }
     let mut windows = world.query::<&Window>();
     let scale = windows.single(world).unwrap().scale_factor();
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
+            artifacts::save(&event.image, output);
             for (point, color) in &probes {
                 let point = *point * scale;
                 let actual = event
@@ -119,10 +128,9 @@ fn capture(world: &mut World, output: &'static str, map: bool, stroke: bool) {
                         + (actual.green - expected.green).abs()
                         + (actual.blue - expected.blue).abs()
                         < 0.25,
-                    "Wrong theme pixel: {actual:?} vs {expected:?}"
+                    "{output} at {point:?}: {actual:?} vs {expected:?}"
                 );
             }
-            artifacts::save(&event.image, output);
             scenario.captures += 1;
         },
     );
@@ -139,7 +147,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "release KeyN",
         "capture night",
         "apply Menu",
-        "apply fixture change",
+        "open options",
+        "click theme",
         "release Left",
         "capture day menu",
         "apply Resume",
@@ -215,7 +224,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "apply Menu" => {
             world.write_message(SessionAction::Menu);
         }
-        "apply fixture change" => click_theme(world),
+        "open options" => {
+            world.write_message(SessionAction::OpenOptions);
+        }
+        "click theme" => click_theme(world),
         "release Left" => world
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left),

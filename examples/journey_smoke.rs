@@ -10,9 +10,10 @@ use bevy::{
 use mini_metro::{
     application::settings::AudioSettings,
     game::{
+        motion::{DECELERATION, braking_distance},
         network::Network,
         passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-        simulation::{RailLeg, STATION_DWELL, TRAIN_SPEED, Train},
+        simulation::{RailLeg, STATION_DWELL, Train, TrainMotion},
         state::{GameState, SessionStatus},
         stations::{Shape, Station},
         terrain::Terrain,
@@ -158,10 +159,21 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     world.get::<Station>(entity).map(|station| station.position)
                 })
                 .unwrap();
-                let distance = if line == 0 || overflow() {
-                    0.
+                // The approaching express is one second from stopping at the origin.
+                let approaching = line == 1 && !overflow();
+                let motion = if approaching {
+                    TrainMotion {
+                        speed: DECELERATION,
+                        stop_at_next: true,
+                        ..default()
+                    }
                 } else {
-                    path.length() - TRAIN_SPEED * 1.0
+                    TrainMotion::default()
+                };
+                let distance = if approaching {
+                    path.length() - braking_distance(motion.speed)
+                } else {
+                    0.
                 };
                 let (point, angle) = path.sample(distance);
                 trains.push(
@@ -177,6 +189,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                                     0.
                                 },
                             },
+                            motion,
                             RailLeg { from, to, path },
                             Transform::from_translation(point.extend(4.))
                                 .with_rotation(Quat::from_rotation_z(angle)),
