@@ -37,6 +37,7 @@ jobs:
       - name: Architecture and formatting
         run: |
           cargo fmt --all --check
+          rustfmt --edition 2024 --check examples/*.rs
           uv run --no-sync ruff check python scripts
           uv run --no-sync ruff format --check python/minimetro_agent
           uv run --no-sync mypy

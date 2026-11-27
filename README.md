@@ -157,6 +157,7 @@ uv sync --python 3.11 --frozen --extra dev --extra dashboard
 uv run --no-sync cargo build --workspace --locked
 uv run --no-sync cargo check --workspace --locked --all-targets
 cargo fmt --all --check
+rustfmt --edition 2024 --check examples/*.rs
 uv run --no-sync cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --exclude minimetro-native --locked --lib --tests
 cargo test --workspace --exclude minimetro-native --locked --doc
