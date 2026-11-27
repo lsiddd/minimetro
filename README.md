@@ -57,6 +57,8 @@ shows the remaining stock. Removed crossings remain reserved while a train is us
 Install the optional dashboard with `uv sync --frozen --extra dev --extra dashboard`, then use
 `minimetro-agent start` or `minimetro-agent dashboard`. The CLI and Python API resolve the same
 `TrainConfig`; use `--print-config` to inspect defaults or the configuration of a resumed run.
+From the checkout, `./treinar` starts continuous training and its dashboard. When `uv` is
+available, the launcher syncs the dashboard dependencies and the compiled simulator first.
 Wheel installations use the `mini-metro` desktop executable on PATH for episode replay.
 
 ## Training and public information
