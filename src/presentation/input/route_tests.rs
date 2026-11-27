@@ -172,6 +172,30 @@ impl Fixture {
 }
 
 #[test]
+fn rebuilding_the_hud_does_not_place_click_targets_at_the_map_origin() {
+    use crate::application::{session::SessionAction, settings::Appearance};
+    let mut f = Fixture::new();
+    f.app.world_mut().resource_mut::<Appearance>().night = true;
+    let mut cursor = f
+        .app
+        .world()
+        .resource::<Messages<SessionAction>>()
+        .get_cursor_current();
+    f.pointer(Vec2::ZERO, Some(true));
+    let actions: Vec<_> = cursor
+        .read(f.app.world().resource::<Messages<SessionAction>>())
+        .collect();
+    assert!(actions.is_empty(), "unexpected actions {actions:?}");
+    assert!(
+        f.app
+            .world()
+            .resource::<crate::presentation::vehicle_input::VehicleDragState>()
+            .drag
+            .is_none()
+    );
+}
+
+#[test]
 fn releasing_inside_the_station_hit_area_finishes_a_route() {
     for interchange in [false, true] {
         let mut f = Fixture::new();

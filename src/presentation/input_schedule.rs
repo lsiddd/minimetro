@@ -55,10 +55,16 @@ pub(super) fn vehicle_preview<M>(systems: impl IntoScheduleConfigs<ScheduleSyste
 }
 
 pub(super) fn hud<M>(systems: impl IntoScheduleConfigs<ScheduleSystem, M>) -> Systems {
+    // Input uses the same propagated transforms as the frame the player saw.
+    // Newly spawned controls acquire their world positions in PostUpdate.
     systems
         .after(ViewUpdate)
         .after(StatisticsSet)
-        .before(MapInputSet)
+        .after(MapInputSet)
+}
+
+pub(super) fn hud_input<M>(systems: impl IntoScheduleConfigs<ScheduleSystem, M>) -> Systems {
+    systems.after(ViewUpdate).before(MapInputSet)
 }
 
 pub(super) fn photo<M>(systems: impl IntoScheduleConfigs<ScheduleSystem, M>) -> Systems {

@@ -48,6 +48,7 @@ impl Plugin for GameUiPlugin {
                 PostUpdate,
                 assign_layers.before(bevy::transform::TransformSystems::Propagate),
             )
+            .add_systems(Update, input_schedule::hud_input(buttons))
             .add_systems(
                 Update,
                 input_schedule::hud(
@@ -57,7 +58,6 @@ impl Plugin for GameUiPlugin {
                         city_preview::animate,
                         update_text,
                         update_agent,
-                        buttons,
                         fade_text,
                         localization::localize,
                     )
