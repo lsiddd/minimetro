@@ -66,6 +66,28 @@ def test_checkpoint_hash_is_checked_before_deserialization(tmp_path, monkeypatch
         store.read()
 
 
+@pytest.mark.parametrize("alias", ["checkpoint.pt", "best.pt"])
+def test_model_alias_follows_verified_record_when_symlink_lags_publication(tmp_path, alias):
+    from minimetro_agent.artifacts.checkpoints import checkpoint_bytes
+    from minimetro_agent.policy.loading import ModelConfig, build_model, load_policy, model_payload
+
+    store = CheckpointStore(tmp_path)
+    payload = model_payload(build_model(ModelConfig(width=8, graph_layers=0)))
+    stale = store.commit({**state(0), **payload})
+    current = store.commit({**state(2), **payload})
+    if alias == "best.pt":
+        checkpoints.atomic_json(tmp_path / "best.json", current)
+    link = tmp_path / alias
+    link.unlink(missing_ok=True)
+    link.symlink_to(stale["checkpoint"])
+    assert checkpoint_bytes(link) == (tmp_path / current["checkpoint"]).read_bytes()
+    _, loaded = load_policy(link)
+    assert loaded["completed_episodes"] == 2
+    (tmp_path / current["checkpoint"]).write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="digest"):
+        load_policy(link)
+
+
 def test_failed_atomic_json_keeps_committed_file_and_removes_draft(tmp_path):
     path = tmp_path / "commit.json"
     checkpoints.atomic_json(path, {"id": 1})

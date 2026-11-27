@@ -31,19 +31,22 @@ def evaluate(
     seeds,
     checkpoint=None,
     directory=None,
-    decision_ticks=60,
+    decision_ticks=None,
     max_ticks=36000,
     budget_ms=None,
     use_value=True,
     realtime=False,
     deterministic=True,
     lazy_inference=True,
+    record_behavior=False,
 ):
     if realtime and budget_ms is None:
         budget_ms = 200
+    if realtime and record_behavior:
+        raise ValueError("full behavior recording requires accelerated evaluation")
     from minimetro_agent.artifacts.checkpoints import checkpoint_bytes as read_checkpoint
 
-    validate_episode_horizon(decision_ticks, max_ticks)
+    validate_episode_horizon(60 if decision_ticks is None else decision_ticks, max_ticks)
     if budget_ms is not None and (
         type(budget_ms) not in (float, int) or not math.isfinite(budget_ms) or budget_ms <= 0
     ):
@@ -63,8 +66,12 @@ def evaluate(
 
         policy, payload = load_policy(io.BytesIO(checkpoint_bytes))
         value_calibration = payload.get("value_calibration", value_calibration)
+        del payload  # optimizer and replay can be much larger than the actor
     else:
         policy = make_policy(agent, checkpoint=checkpoint)
+    if decision_ticks is None:
+        decision_ticks = getattr(policy, "decision_ticks", 60)
+        validate_episode_horizon(decision_ticks, max_ticks)
     if (
         hasattr(policy, "model")
         and hasattr(policy.model, "lazy_inference")
@@ -90,6 +97,7 @@ def evaluate(
         "value_calibration": value_calibration,
         "deterministic": deterministic,
         "lazy_inference": effective_lazy,
+        "record_behavior": record_behavior,
         "evaluation_mode": "realtime" if realtime else "headless_fixed_ticks",
     }
     if checkpoint_bytes is not None:
@@ -104,9 +112,12 @@ def evaluate(
 
         episode_runner = play_realtime_episode
         extra["budget_ms"] = budget_ms if budget_ms is not None else 200
+    else:
+        extra["record_behavior"] = record_behavior
     try:
         if checkpoint_bytes is not None:
             (store.path / "model.pt").write_bytes(checkpoint_bytes)
+            del checkpoint_bytes
         for episode, seed in enumerate(seeds):
             inner = getattr(policy, "policy", policy)
             if hasattr(inner, "reseed"):
@@ -184,6 +195,8 @@ def paired_comparison(
         for row in rows:
             if row["seed"] in result:
                 raise ValueError(f"duplicate evaluation seed: {row['seed']}")
+            if not math.isfinite(float(row["score"])):
+                raise ValueError(f"non-finite score for seed: {row['seed']}")
             result[row["seed"]] = row
         return result
 
@@ -201,7 +214,11 @@ def paired_comparison(
     )
     lower = samples[int(0.025 * (len(samples) - 1))]
     upper = samples[int(0.975 * (len(samples) - 1))]
-    truncated = any(a[key].get("truncated") or b[key].get("truncated") for key in seeds)
+    truncated = any(
+        row.get("truncated", row.get("terminal") is not True) or row.get("terminal") is False
+        for key in seeds
+        for row in (a[key], b[key])
+    )
 
     def reached_horizon(row):
         ticks = row.get("ticks")
@@ -249,6 +266,16 @@ def compare_runs(first, second, *, output=None, objective="score_until_terminal"
     b_manifest = json.loads((second / "manifest.json").read_text())
     a_config, b_config = a_manifest["config"], b_manifest["config"]
     compatibility = []
+    a_rows = read_jsonl(first / "metrics.jsonl")
+    b_rows = read_jsonl(second / "metrics.jsonl")
+    for name, manifest, rows in (("first", a_manifest, a_rows), ("second", b_manifest, b_rows)):
+        if manifest.get("kind", "evaluate") != "evaluate":
+            compatibility.append(f"{name}_is_not_an_evaluation")
+        declared = manifest["config"].get("seeds")
+        if manifest.get("status", "completed") != "completed" or (
+            declared is not None and {row["seed"] for row in rows} != set(declared)
+        ):
+            compatibility.append(f"incomplete_{name}_evaluation")
     for key in (
         "rules_version",
         "decision_ticks",
@@ -265,8 +292,8 @@ def compare_runs(first, second, *, output=None, objective="score_until_terminal"
             if a_planner.get(key) != b_planner.get(key):
                 compatibility.append(f"different_planner_{key}")
     report = paired_comparison(
-        read_jsonl(first / "metrics.jsonl"),
-        read_jsonl(second / "metrics.jsonl"),
+        a_rows,
+        b_rows,
         objective=objective,
         horizon_ticks=a_config.get("max_ticks") if objective == "score_at_horizon" else None,
     )

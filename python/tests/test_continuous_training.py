@@ -210,6 +210,19 @@ def test_best_validation_survives_regression_and_checkpoint_retention(tmp_path, 
     assert read(directory / "manifest.json")["best_checkpoint"] == "best.pt"
 
 
+@pytest.mark.parametrize("limit", [{"episodes": 2}, {"training_tick_budget": 2}])
+def test_last_finite_batch_competes_with_initial_checkpoint(tmp_path, harness, monkeypatch, limit):
+    scores = iter([0, 3])
+    monkeypatch.setattr(training, "calibrate_value",
+                        lambda *a, **kw: {"selection_score": next(scores)})
+    finite = replace(config(), forever=False, validation_every=128, **limit)
+    train(finite, directory=tmp_path, stop_event=harness.stop_event)
+    winner = torch.load(tmp_path / "best.pt", weights_only=True)
+    assert winner["completed_episodes"] == 2
+    assert winner["best_validation"]["selection_score"] == 3
+    assert len(runs.read_jsonl(tmp_path / "validation.jsonl")) == 2
+
+
 def test_new_run_can_start_from_validated_weights_with_fresh_optimizer_and_rng(tmp_path, harness):
     source = tmp_path / "source"
     train(replace(config(), forever=False, episodes=2), directory=source, stop_event=harness.stop_event)

@@ -209,6 +209,7 @@ def play_episode(
     on_decision=None,
     deterministic=False,
     engine_factory=NativeBatch,
+    record_behavior=False,
 ):
     validate_episode_horizon(decision_ticks, max_ticks)
     engine = engine_factory([seed])
@@ -225,6 +226,7 @@ def play_episode(
             store=store,
             deterministic=deterministic,
             batched=False,
+            record_behavior=record_behavior,
         )
         return results[0], traces[0]
     finally:
@@ -246,6 +248,7 @@ def play_batch(
     deterministic=False,
     retain_inputs=True,
     catalog_workers=1,
+    record_behavior=False,
 ):
     from minimetro_agent.engine.native import ParallelBatch
 
@@ -278,6 +281,7 @@ def play_batch(
                 deterministic=deterministic,
                 retain_inputs=retain_inputs,
                 batched=True,
+                record_behavior=record_behavior,
             )
             return metrics, traces, engine
     except BaseException:
@@ -309,6 +313,7 @@ class _Episode:
     number: int
     seed: int
     start_tick: int
+    record_behavior: bool
     previous_plan: dict = field(default_factory=plan)
     trace: list[dict] = field(default_factory=list)
     latencies: list[float] = field(default_factory=list)
@@ -366,6 +371,7 @@ class _Episode:
                     executed_ticks=executed,
                     reward_segments=segments,
                     decision_ms=latency if batched else None,
+                    include_behavior=self.record_behavior,
                 ),
             )
 
@@ -417,10 +423,11 @@ def _collect_episodes(
     deterministic,
     batched,
     retain_inputs=True,
+    record_behavior=False,
 ):
     """Advance all active slots, keeping each episode's feedback and records together."""
     slots = [
-        _Episode(number, seed, int(observation.get("tick", 0)))
+        _Episode(number, seed, int(observation.get("tick", 0)), record_behavior)
         for number, seed, observation in zip(episodes, seeds, observations, strict=True)
     ]
     started = time.perf_counter()
@@ -529,6 +536,7 @@ class Collector:
             engine=self.engine,
             simulation_workers=self.config.simulation_workers,
             catalog_workers=self.config.catalog_workers,
+            record_behavior=self.config.record_behavior,
         )
         self.size = len(episodes)
         if version != self.model.parameter_version:

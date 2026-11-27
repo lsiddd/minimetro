@@ -20,6 +20,7 @@ EXECUTION_FIELDS = frozenset(
         "forever",
         "checkpoint_retention",
         "episode_retention",
+        "record_behavior",
         "validation_every",
         "wall_seconds",
         "device",
@@ -51,6 +52,7 @@ class TrainConfig:
     validation_mode: str = "deterministic"
     checkpoint_retention: int = 5
     episode_retention: int = 100
+    record_behavior: bool = False
     ppo_epochs: int = 4
     sequence_length: int = 32
     minibatch_size: int = 128

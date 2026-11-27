@@ -158,6 +158,43 @@ def test_compare_runs_checks_horizon_and_rules(tmp_path, second_horizon, same_ru
     assert report["compatibility_issues"] == issues
 
 
+def test_partial_evaluation_cannot_win_by_omitting_requested_games(tmp_path):
+    first, second = paired_rows()
+    directories = [tmp_path / "first", tmp_path / "second"]
+    for directory, rows in zip(directories, (first, second)):
+        directory.mkdir()
+        manifest = {"kind": "evaluate", "status": "completed", "config": {
+            "max_ticks": 600, "seeds": list(range(11 if directory == directories[1] else 10)),
+        }}
+        (directory / "manifest.json").write_text(json.dumps(manifest))
+        (directory / "metrics.jsonl").write_text("\n".join(json.dumps(row) for row in rows))
+    report = evaluation.compare_runs(*directories, objective="score_at_horizon")
+    assert report["paired_seeds"] == 10 and report["ci95"] == [90, 90]
+    assert report["conclusion"] == "inconclusive"
+    assert report["compatibility_issues"] == ["incomplete_second_evaluation"]
+
+
+@pytest.mark.parametrize(("override", "expected"), [(None, 300), (60, 60)])
+def test_checkpoint_evaluation_inherits_or_overrides_training_interval(
+    tmp_path, monkeypatch, override, expected
+):
+    from minimetro_agent.policy.loading import ModelConfig, build_model, model_payload
+
+    checkpoint = tmp_path / "trained.pt"
+    torch.save({"schema_version": 2, "train_config": {"decision_ticks": 300},
+                **model_payload(build_model(ModelConfig(width=8, graph_layers=0)))}, checkpoint)
+
+    def play(policy, *, decision_ticks, **kwargs):
+        assert decision_ticks == expected
+        return {"score": 4, "truncated": False, "terminal": True,
+                "planning_ticks": 0, "decision_ms_p95": 1}, []
+
+    monkeypatch.setattr(evaluation, "play_episode", play)
+    directory = evaluation.evaluate(agent="policy", checkpoint=checkpoint, seeds=[8],
+                                    directory=tmp_path / "run", decision_ticks=override)
+    assert json.loads((directory / "manifest.json").read_text())["config"]["decision_ticks"] == expected
+
+
 @pytest.mark.parametrize("options", [
     {"decision_ticks": True}, {"decision_ticks": 1.5}, {"decision_ticks": 0},
     {"decision_ticks": 1_000_001, "max_ticks": 1_000_001}, {"realtime": True, "budget_ms": -1}, {"budget_ms": float("nan")},

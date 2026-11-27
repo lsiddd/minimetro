@@ -121,7 +121,11 @@ def parser():
     evaluate.add_argument("--checkpoint")
     evaluate.add_argument("--seeds", type=seed_list, default=list(range(10001, 10011)))
     evaluate.add_argument("--run-dir")
-    evaluate.add_argument("--decision-ticks", type=positive, default=60)
+    evaluate.add_argument(
+        "--decision-ticks",
+        type=positive,
+        help="override the checkpoint interval (baselines use 60)",
+    )
     evaluate.add_argument("--max-ticks", type=positive, default=36000)
     evaluate.add_argument(
         "--budget-ms",
@@ -136,6 +140,11 @@ def parser():
         help="use value only when its checkpoint passed held-out calibration",
     )
     evaluate.add_argument("--threads", type=positive, default=1)
+    evaluate.add_argument(
+        "--record-behavior",
+        action="store_true",
+        help="include full policy inputs and action catalogs in accelerated recordings",
+    )
     evaluate.add_argument(
         "--realtime",
         action="store_true",

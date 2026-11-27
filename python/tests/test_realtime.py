@@ -170,3 +170,30 @@ def test_neural_options_follow_the_episode_decision_interval_and_forks(monkeypat
     assert fork.act(observation).diagnostics["holding"]
     fork.act({**observation, "tick": 8})
     assert fork.hold_until == 12
+
+
+def test_restored_policy_holds_for_its_training_interval_and_reacts_to_new_station(
+    tmp_path, monkeypatch
+):
+    import torch
+    from minimetro_agent.policy.loading import ModelConfig, build_model, load_policy, model_payload
+
+    model = build_model(ModelConfig(width=8, graph_layers=0))
+    checkpoint = tmp_path / "trained.pt"
+    torch.save({"schema_version": 2, "train_config": {"decision_ticks": 300},
+                **model_payload(model)}, checkpoint)
+    policy, _ = load_policy(checkpoint)
+    policy.reset()  # the desktop service starts a new session
+    choices = [{"type": "plan", "actions": plan()["actions"], "family": "wait", "duration": 1}]
+    monkeypatch.setattr(policy.model, "candidates", lambda obs: choices)
+    start = Engine([1]).observe()[0]
+    policy.act(start)
+    assert policy.hold_until == 300
+    before = {**start, "tick": 60}
+    policy.confirm_previous(before, plan())
+    assert policy.act(before).diagnostics["holding"]
+    station = {"id": 1, "x": 10, "y": 5, "shape": "Square", "queue": [], "pressure": 0}
+    changed = {**start, "tick": 120, "stations": [station]}
+    policy.confirm_previous(changed, plan())
+    assert not policy.act(changed).diagnostics.get("holding")
+    assert policy.hold_until == 420

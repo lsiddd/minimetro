@@ -174,6 +174,7 @@ def serve(
 
         policy, metadata = load_policy(checkpoint)
         validated_value = continuation_value_valid(metadata.get("value_calibration", {}))
+        del metadata
     else:
         policy = make_policy(agent, checkpoint=checkpoint)
     if (

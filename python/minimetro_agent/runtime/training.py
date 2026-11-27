@@ -159,11 +159,14 @@ class RunController:
     def elapsed_seconds(self):
         return self.elapsed_before + time.monotonic() - self.started_monotonic
 
-    def has_work(self):
-        if (
+    def wall_budget_exhausted(self):
+        return (
             self.config.wall_seconds is not None
             and self.elapsed_seconds() >= self.config.wall_seconds
-        ):
+        )
+
+    def has_work(self):
+        if self.wall_budget_exhausted():
             return False
         if self.config.training_tick_budget is not None:
             return self.ledger["consumed_ticks"] < self.config.training_tick_budget
@@ -302,10 +305,12 @@ class RunController:
             self.calibration = {"validated": False, "reason": "weights_updated_since_validation"}
         if (
             config.validation_every
-            and self.completed // config.validation_every > start // config.validation_every
             and not self.stop_event.is_set()
+            and not self.wall_budget_exhausted()
         ):
-            self.validate()
+            periodic = self.completed // config.validation_every > start // config.validation_every
+            if periodic or not self.has_work():
+                self.validate()
         for index, (metric, allocation) in enumerate(zip(metrics, usage["episodes"])):
             self.store.append(
                 "learning.jsonl",
@@ -347,7 +352,13 @@ class RunController:
     def run(self):
         try:
             self.checkpoint()
-            if not self.completed and self.config.validation_every and not self.stop_event.is_set():
+            if (
+                not self.completed
+                and self.config.validation_every
+                and not self.calibration.get("evaluation_complete")
+                and not self.stop_event.is_set()
+                and self.has_work()
+            ):
                 self.validate()
                 self.checkpoint()
             while self.has_work() and not self.stop_event.is_set():

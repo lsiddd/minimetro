@@ -85,3 +85,20 @@ def test_episode_records_preserve_each_collectors_observation_and_timing(
     assert read_jsonl(tmp_path / "metrics.jsonl") == [metrics]
     assert ("collection_timing" in metrics) == batched
     assert metrics["decisions"] == 1 and metrics["score"] == 5
+
+
+def test_compact_records_keep_replay_and_full_behavior_is_opt_in():
+    import torch
+    from minimetro_agent.runtime.episode_records import decision_record
+
+    behavior = {"catalog": [{"type": "wait"}], "action_index": 0, "log_probability": 0,
+                "value": 1.5, "exploration": 0.0, "context": [], "hidden": torch.zeros(1, 8)}
+    decision = Decision(plan(), {"grammar_version": 1, "catalog_hash": "hash"}, behavior)
+    args = dict(tick=10, observation={"tick": 10}, outcomes={"accepted": True},
+                executed_ticks=60, reward_segments=[{"offset_ticks": 0, "reward": 2}])
+    compact = decision_record(decision, **args)
+    full = decision_record(decision, **args, include_behavior=True)
+    assert compact["behavior"] is None
+    assert full["behavior"]["catalog"] == behavior["catalog"]
+    assert compact == {**full, "behavior": None}
+    assert decision.training == behavior

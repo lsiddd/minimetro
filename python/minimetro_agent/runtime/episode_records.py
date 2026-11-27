@@ -41,6 +41,7 @@ def decision_record(
     executed_ticks: int,
     reward_segments: list[dict[str, float]],
     decision_ms: float | None = None,
+    include_behavior: bool = False,
 ) -> dict[str, object]:
     record = {
         "type": "decision",
@@ -51,7 +52,7 @@ def decision_record(
         "outcomes": outcomes,
         "executed_ticks": executed_ticks,
         "reward_segments": reward_segments,
-        "behavior": recorded_behavior(decision),
+        "behavior": recorded_behavior(decision) if include_behavior else None,
     }
     if decision_ms is not None:
         record["decision_ms"] = decision_ms

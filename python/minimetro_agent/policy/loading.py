@@ -57,13 +57,14 @@ def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
 def load_policy(checkpoint, *, seed=0):
     from pathlib import Path
 
-    from minimetro_agent.artifacts.checkpoints import CheckpointStore
+    from minimetro_agent.artifacts.checkpoints import checkpoint_reference
 
-    payload = (
-        CheckpointStore(checkpoint).read()[0]
-        if isinstance(checkpoint, (str, Path)) and Path(checkpoint).is_dir()
-        else torch.load(checkpoint, map_location="cpu", weights_only=True)
-    )
+    reference = checkpoint_reference(checkpoint) if isinstance(checkpoint, (str, Path)) else None
+    if reference:
+        store, best = reference
+        payload, _ = store.read(best=best)
+    else:
+        payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
     if payload.get("schema_version") != CHECKPOINT_SCHEMA or "model_state" not in payload:
         raise ValueError(f"policy checkpoint requires schema {CHECKPOINT_SCHEMA} and model weights")
     if payload.get("rules_version") != RULES_VERSION:
@@ -71,4 +72,11 @@ def load_policy(checkpoint, *, seed=0):
     model = build_model(model_config(payload["model_config"]))
     model.load_state_dict(payload["model_state"])
     model.eval()
-    return policy_for_model(model, seed=seed), payload
+    policy = policy_for_model(model, seed=seed)
+    # A duration in the action catalog counts policy intervals, even when a
+    # desktop host polls more frequently. Model-only exports retain 60 ticks.
+    interval = payload.get("train_config", {}).get("decision_ticks", policy.decision_ticks)
+    if type(interval) is not int or interval < 1:
+        raise ValueError("checkpoint decision_ticks must be a positive integer")
+    policy.reset_for_interval(interval)
+    return policy, payload

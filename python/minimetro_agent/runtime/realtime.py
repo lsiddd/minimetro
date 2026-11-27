@@ -94,7 +94,11 @@ def play_realtime_episode(
         submitted = 0.0
         expired = False
         stalled_upgrades = 0
-        last_request_tick = -decision_ticks
+        # The desktop asks at least once per simulated second. A slow learned
+        # option still sees public interruptions between its regular decisions.
+        poll_ticks = min(60, decision_ticks)
+        last_request_tick = -poll_ticks
+        last_request_revision = None
         last_plan = plan()
         history = []
         latencies = []
@@ -130,7 +134,8 @@ def play_realtime_episode(
                     default=0,
                 ),
             )
-            if now - last_sensor >= 0.1:
+            sensor_due = now - last_sensor >= min(0.1, poll_ticks / 60)
+            if sensor_due:
                 history.append(public_observation(observation))
                 history = history[-32:]
                 last_sensor = now
@@ -184,8 +189,12 @@ def play_realtime_episode(
                     stalled_upgrades = 0
                 pending = None
             tick = int(observation.get("tick", 0))
-            due = tick - last_request_tick >= decision_ticks or bool(
-                observation.get("upgrade_offers")
+            due = tick - last_request_tick >= poll_ticks or (
+                sensor_due
+                and (
+                    observation.get("revision") != last_request_revision
+                    or bool(observation.get("upgrade_offers"))
+                )
             )
             if (
                 pending is None
@@ -194,6 +203,7 @@ def play_realtime_episode(
                 and tick - initial_tick < max_ticks
             ):
                 source = public_observation(observation)
+                submitted = time.perf_counter()
                 future = pool.submit(
                     _decide,
                     policy,
@@ -204,9 +214,9 @@ def play_realtime_episode(
                     deterministic,
                 )
                 pending = (future, source)
-                submitted = time.perf_counter()
                 expired = False
                 last_request_tick = tick
+                last_request_revision = observation.get("revision")
                 history.clear()
                 last_plan = plan()
             # A short cooperative wait limits CPU spin; transport/physics are

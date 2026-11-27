@@ -64,8 +64,8 @@ class CheckpointStore:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def committed_bytes(self):
-        record = json.loads((self.path / "commit.json").read_text())
+    def committed_bytes(self, *, best=False):
+        record = json.loads((self.path / ("best.json" if best else "commit.json")).read_text())
         if record.get("schema_version") != 2:
             raise ValueError("unsupported checkpoint commit schema")
         path = (self.path / record["checkpoint"]).resolve()
@@ -76,8 +76,8 @@ class CheckpointStore:
             raise ValueError("checkpoint digest mismatch")
         return raw, record
 
-    def read(self):
-        raw, record = self.committed_bytes()
+    def read(self, *, best=False):
+        raw, record = self.committed_bytes(best=best)
         payload = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
         if (
             payload.get("schema_version") != 2
@@ -137,9 +137,20 @@ class CheckpointStore:
                 path.unlink()
 
 
-def checkpoint_bytes(path):
+def checkpoint_reference(path):
+    """Resolve a training run or viewer alias to its authoritative record."""
     path = Path(path)
-    if not path.is_dir():
-        return path.read_bytes()
-    raw, _ = CheckpointStore(path).committed_bytes()
-    return raw
+    if path.is_dir():
+        return CheckpointStore(path), False
+    if path.name == "checkpoint.pt" and (path.parent / "commit.json").is_file():
+        return CheckpointStore(path.parent), False
+    if path.name == "best.pt" and (path.parent / "best.json").is_file():
+        return CheckpointStore(path.parent), True
+    return None
+
+
+def checkpoint_bytes(path):
+    if reference := checkpoint_reference(path):
+        store, best = reference
+        return store.committed_bytes(best=best)[0]
+    return Path(path).read_bytes()
