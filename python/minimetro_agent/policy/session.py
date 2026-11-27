@@ -95,9 +95,9 @@ class NeuralPolicy(PlanSession):
             previous, freeze(candidate), following, outcomes, executed_ticks
         )
 
-    def confirm_previous(self, observation, previous_plan):
+    def confirm_previous(self, observation, previous_plan, previous_outcome=None):
         """Deployment feedback contains accepted commands, never assumed proposals."""
-        super().confirm_previous(observation, previous_plan)
+        super().confirm_previous(observation, previous_plan, previous_outcome)
         if self.last_observation is None:
             return
         tick = int(observation.get("tick", 0))
@@ -105,7 +105,7 @@ class NeuralPolicy(PlanSession):
             self.last_observation,
             self.last_candidate,
             observation,
-            {"accepted": self.confirmed_action},
+            {"accepted": self.confirmed_action} if self.confirmed_action is not None else None,
             max(0, tick - self.last_observation.get("tick", 0)),
         )
 

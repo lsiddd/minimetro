@@ -105,6 +105,29 @@ def test_long_interval_rejection_mask_matches_live_and_native_feedback(monkeypat
     assert live.available_candidates(observation(1200)) == [move, wait]
 
 
+@pytest.mark.parametrize("outcome", ["rejected", "discarded"])
+def test_live_sensor_feedback_distinguishes_untried_and_refused_plans(monkeypatch, outcome):
+    model = network()
+    move = candidate([{"type": "move_train", "train": 17, "line": 1}], duration=4)
+    wait = candidate()
+    monkeypatch.setattr(model, "candidates", lambda _: [move])
+    policy = NeuralPolicy(model)
+    policy.reset_for_interval(300)
+    policy.act(observation())
+    monkeypatch.setattr(model, "candidates", lambda _: [move, wait])
+    frame = observation(6)
+    policy.confirm_previous(frame, plan(), outcome)
+    if outcome == "discarded":
+        assert policy.context["transition"][9:12] == [0, 0, 0]
+        assert not policy.holding(frame)
+        assert policy.available_candidates(frame) == [move, wait]
+    else:
+        assert policy.context["transition"][9:12] == [0, 1, 1]
+        assert policy.holding(frame)
+        assert not policy.holding(observation(300))
+        assert policy.available_candidates(observation(300)) == [wait]
+
+
 def test_full_checkpoint_resume_matches_uninterrupted_updates(tmp_path):
     config = TrainConfig(
 

@@ -51,17 +51,30 @@ class PlanSession:
         if self.confirmed_action is False:
             self.remember_rejection(before, decision.plan, int(following.get("tick", 0)))
 
-    def confirm_previous(self, observation, previous_plan):
-        if self.last_observation is None:
+    def confirm_previous(self, observation, previous_plan, previous_outcome=None):
+        if previous_outcome not in (None, "accepted", "rejected", "discarded"):
+            raise ValueError("unknown previous_outcome")
+        if self.last_observation is None or self.confirmed_action is not None:
             return
         tick = int(observation.get("tick", 0))
-        if self.confirmed_action is None:
-            self.confirmed_action = self.plan_identity(previous_plan) == self.plan_identity(
-                self.last_proposal
+        matches = self.plan_identity(previous_plan) == self.plan_identity(self.last_proposal)
+        if previous_outcome == "discarded" or (previous_outcome == "accepted" and not matches):
+            # The engine never tried this proposal. Retry from the current
+            # observation without treating transport loss as evidence of illegality.
+            self.hold_until = min(self.hold_until, tick)
+            return
+        self.confirmed_action = previous_outcome != "rejected" and matches
+        if not self.confirmed_action:
+            # A host can report a real refusal on a sensor frame well before
+            # the next trained decision. Honor the first collection interval.
+            # Older hosts only reported a previous plan and expected immediate retry.
+            retry = (
+                int(self.last_observation.get("tick", 0)) + self.decision_ticks
+                if previous_outcome == "rejected"
+                else tick
             )
-            if not self.confirmed_action:
-                self.hold_until = min(self.hold_until, tick)
-                self.remember_rejection(self.last_observation, self.last_proposal, tick)
+            self.hold_until = min(self.hold_until, retry)
+            self.remember_rejection(self.last_observation, self.last_proposal, tick)
 
     @staticmethod
     def rejection_state(observation):
