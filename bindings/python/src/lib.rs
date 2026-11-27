@@ -393,7 +393,7 @@ fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(planning::plan_catalog, module)?)?;
     module.add_function(wrap_pyfunction!(planning::plan_features, module)?)?;
     module.add_function(wrap_pyfunction!(public_plan_costs, module)?)?;
-    module.add("API_VERSION", 3)?;
+    module.add("API_VERSION", 4)?;
     module.add("RULES_VERSION", metro_sim::game::RULES_VERSION)?;
     Ok(())
 }

@@ -148,6 +148,7 @@ pub fn prepare(
     obs: &Observation,
     plans: &[Candidate],
     identity: &BTreeMap<(String, u64), i64>,
+    route_context: bool,
 ) -> Result<BTreeMap<&'static str, Vec<u8>>, String> {
     let global = *identity
         .get(&("global".into(), 0))
@@ -176,6 +177,12 @@ pub fn prepare(
             .map(|k| (k, Vec::new()))
             .collect();
     let mut command_count = 0;
+    if route_context {
+        floats.insert(
+            "route_context",
+            super::route_context::prepare(obs, plans, &stations),
+        );
+    }
     for (plan_index, plan) in plans.iter().enumerate() {
         if plan.actions.is_empty() || plan.actions.len() > 3 {
             return Err("a plan must contain one to three commands".into());

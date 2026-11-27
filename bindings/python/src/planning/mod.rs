@@ -2,6 +2,7 @@
 mod catalog;
 mod features;
 mod random;
+mod route_context;
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
@@ -42,6 +43,7 @@ pub struct Stock {
     locomotives: usize,
     carriages: usize,
     interchanges: usize,
+    tunnels: usize,
     unlocked_lines: usize,
 }
 impl Default for Stock {
@@ -50,6 +52,7 @@ impl Default for Stock {
             locomotives: 0,
             carriages: 0,
             interchanges: 0,
+            tunnels: 0,
             unlocked_lines: 3,
         }
     }
@@ -225,12 +228,13 @@ pub fn plan_catalog(
     Ok(crate::objects::convert(py, result)?.unbind())
 }
 
-#[pyfunction]
+#[pyfunction(signature = (observation, candidates, identities, *, route_context = false))]
 pub fn plan_features(
     py: Python<'_>,
     observation: &Bound<'_, PyAny>,
     candidates: &Bound<'_, PyAny>,
     identities: BTreeMap<(String, u64), i64>,
+    route_context: bool,
 ) -> PyResult<Py<PyDict>> {
     let source = crate::objects::extract(observation)?;
     let actions = crate::objects::extract(candidates)?;
@@ -239,7 +243,7 @@ pub fn plan_features(
             let obs = serde_json::from_value(source).map_err(|e| e.to_string())?;
             let plans: Vec<Candidate> =
                 serde_json::from_value(actions).map_err(|e| e.to_string())?;
-            features::prepare(&obs, &plans, &identities)
+            features::prepare(&obs, &plans, &identities, route_context)
         })
         .map_err(PyValueError::new_err)?;
     let dict = PyDict::new(py);
