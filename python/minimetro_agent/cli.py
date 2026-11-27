@@ -137,13 +137,7 @@ def parser():
         "--budget-ms",
         type=float,
         default=None,
-        help="wall-clock planner cap; omit for fixed simulated-compute comparisons",
-    )
-    evaluate.add_argument(
-        "--value",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="use value only when its checkpoint passed held-out calibration",
+        help="response deadline in milliseconds for --realtime (default 200)",
     )
     evaluate.add_argument("--threads", type=positive, default=1)
     evaluate.add_argument(
@@ -180,6 +174,11 @@ def parser():
         default="score_until_terminal",
         help="choose lifetime score or an explicit common evaluation horizon",
     )
+    export = sub.add_parser(
+        "export-policy", help="save a standalone checkpoint for playing the game"
+    )
+    export.add_argument("checkpoint", help="training run, best.pt or checkpoint file")
+    export.add_argument("output", help="new .pt file")
     replay = sub.add_parser("replay", help="open a recorded episode in the Bevy game")
     replay.add_argument("episode")
     replay.add_argument(
@@ -261,19 +260,22 @@ def main(argv=None):
         elif command == "evaluate":
             from minimetro_agent.runtime.evaluation import evaluate
 
-            if arguments["agent"] in {"policy", "planner"}:
+            if arguments["agent"] == "policy":
                 import torch
 
                 torch.set_num_threads(arguments.pop("threads"))
             else:
                 arguments.pop("threads")
             arguments["directory"] = arguments.pop("run_dir")
-            arguments["use_value"] = arguments.pop("value")
             print(evaluate(**arguments))
         elif command == "compare":
             from minimetro_agent.runtime.evaluation import compare_runs
 
             print(json.dumps(compare_runs(**arguments), indent=2))
+        elif command == "export-policy":
+            from minimetro_agent.policy.loading import export_policy
+
+            print(export_policy(arguments["checkpoint"], arguments["output"]))
         elif command == "replay":
             episode = Path(arguments["episode"]).resolve()
             with episode.open(encoding="utf-8") as stream:

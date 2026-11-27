@@ -13,7 +13,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from minimetro_agent.artifacts.store import RunStore, atomic_json, read_jsonl
-from minimetro_agent.contracts import plan, validate_episode_horizon
+from minimetro_agent.contracts import CITIES, plan, validate_episode_horizon
 from minimetro_agent.engine.native import (
     RULES_VERSION,
     NativeBatch,
@@ -39,6 +39,7 @@ def evaluate(
     deterministic=True,
     lazy_inference=True,
     record_behavior=False,
+    city=None,
 ):
     if realtime and budget_ms is None:
         budget_ms = 200
@@ -51,6 +52,8 @@ def evaluate(
         type(budget_ms) not in (float, int) or not math.isfinite(budget_ms) or budget_ms <= 0
     ):
         raise ValueError("budget_ms must be finite and positive")
+    if budget_ms is not None and not realtime and agent != "planner":
+        raise ValueError("budget_ms requires realtime evaluation or a search planner")
     seeds = list(seeds)
     if (
         not seeds
@@ -66,9 +69,15 @@ def evaluate(
 
         policy, payload = load_policy(io.BytesIO(checkpoint_bytes))
         value_calibration = payload.get("value_calibration", value_calibration)
+        if city is None:
+            city = payload.get("train_config", {}).get("city", "London")
         del payload  # optimizer and replay can be much larger than the actor
     else:
         policy = make_policy(agent, checkpoint=checkpoint)
+    if city is None:
+        city = "London"
+    if city not in CITIES:
+        raise ValueError(f"unknown city: {city}")
     if decision_ticks is None:
         decision_ticks = getattr(policy, "decision_ticks", 60)
         validate_episode_horizon(decision_ticks, max_ticks)
@@ -81,21 +90,23 @@ def evaluate(
     model = getattr(policy, "model", None)
     effective_lazy = bool(getattr(model, "lazy_inference", False))
     forecast_enabled = getattr(getattr(model, "config", None), "architecture_version", 0) == 8
-    planner_config = PlannerConfig(
-        decision_ticks=decision_ticks,
-        use_value=use_value and continuation_value_valid(value_calibration),
-    )
+    planner_config = None
     if agent == "planner":
+        planner_config = PlannerConfig(
+            decision_ticks=decision_ticks,
+            use_value=use_value and continuation_value_valid(value_calibration),
+        )
         policy = SampledPlanner(policy, config=planner_config, budget_ms=budget_ms)
     config = {
         "rules_version": RULES_VERSION,
         "agent": agent,
+        "city": city,
         "seeds": list(seeds),
         "checkpoint": str(Path(checkpoint).resolve()) if checkpoint else None,
         "decision_ticks": decision_ticks,
         "max_ticks": max_ticks,
         "budget_ms": budget_ms,
-        "planner": asdict(planner_config) if agent == "planner" else None,
+        "planner": asdict(planner_config) if planner_config is not None else None,
         "value_calibration": value_calibration,
         "deterministic": deterministic,
         "lazy_inference": effective_lazy,
@@ -133,6 +144,7 @@ def evaluate(
                 store=store,
                 episode=episode,
                 deterministic=deterministic,
+                city=city,
                 **extra,
             )
             results.append(metrics)
@@ -270,9 +282,14 @@ def compare_runs(first, second, *, output=None, objective="score_until_terminal"
     compatibility = []
     a_rows = read_jsonl(first / "metrics.jsonl")
     b_rows = read_jsonl(second / "metrics.jsonl")
+    if a_config.get("city", "London") != b_config.get("city", "London"):
+        compatibility.append("different_city")
     for name, manifest, rows in (("first", a_manifest, a_rows), ("second", b_manifest, b_rows)):
         if manifest.get("kind", "evaluate") != "evaluate":
             compatibility.append(f"{name}_is_not_an_evaluation")
+        city = manifest["config"].get("city", "London")
+        if any(row.get("map", city) != city for row in rows):
+            compatibility.append(f"{name}_recorded_city_differs")
         declared = manifest["config"].get("seeds")
         if manifest.get("status", "completed") != "completed" or (
             declared is not None and {row["seed"] for row in rows} != set(declared)

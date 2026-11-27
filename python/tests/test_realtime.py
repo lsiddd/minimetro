@@ -103,6 +103,23 @@ def test_current_completed_response_is_applied_at_its_actual_tick(monkeypatch):
     assert Engine.instances[0].commits == [(0, plan())]
 
 
+def test_realtime_requests_the_selected_city(monkeypatch):
+    setup_clock(monkeypatch)
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", ImmediatePool)
+
+    class CityEngine(Engine):
+        def __init__(self, seeds, *, city):
+            super().__init__(seeds)
+            self.city = city
+
+        def observe(self):
+            return [{**super().observe()[0], "map": self.city}]
+
+    metrics, _ = realtime.play_realtime_episode(Policy(), seed=1, city="Lagos",
+                                                max_ticks=2, engine_factory=CityEngine)
+    assert metrics["map"] == "Lagos"
+
+
 def test_geometry_changed_during_inference_discards_the_response(monkeypatch):
     clock = setup_clock(monkeypatch)
     Engine.change_revision = True

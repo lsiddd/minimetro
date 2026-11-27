@@ -9,8 +9,14 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 
+from minimetro_agent.contracts import (
+    CITIES,
+    plan,
+    rejected,
+    reset_episode_policy,
+    validate_episode_horizon,
+)
 from minimetro_agent.contracts import SCHEMA_VERSION as SCHEMA_VERSION
-from minimetro_agent.contracts import plan, rejected, reset_episode_policy, validate_episode_horizon
 from minimetro_agent.engine.native import NativeBatch
 
 from .episode_records import append_result, decision_record, episode_header
@@ -214,9 +220,10 @@ def play_episode(
     engine_factory=NativeBatch,
     record_behavior=False,
     score_only=False,
+    city="London",
 ):
     validate_episode_horizon(decision_ticks, max_ticks)
-    engine = engine_factory([seed])
+    engine = open_episode_engine(engine_factory, [seed], city)
     try:
         results, traces = _collect_episodes(
             [policy],
@@ -239,6 +246,15 @@ def play_episode(
             engine.close()
 
 
+def open_episode_engine(factory, seeds, city, **options):
+    # Hosts have historically supplied single-city factories taking only seeds.
+    if city not in CITIES:
+        raise ValueError(f"unknown city: {city}")
+    if city != "London":
+        options["city"] = city
+    return factory(seeds, **options)
+
+
 def play_batch(
     policies,
     *,
@@ -255,6 +271,7 @@ def play_batch(
     catalog_workers=1,
     record_behavior=False,
     score_only=False,
+    city="London",
 ):
     from minimetro_agent.engine.native import ParallelBatch
 
@@ -270,8 +287,10 @@ def play_batch(
     if type(catalog_workers) is not int or catalog_workers < 1:
         raise ValueError("catalog workers must be a positive integer")
     created = engine is None
+    if not created and city not in CITIES:
+        raise ValueError(f"unknown city: {city}")
     if created:
-        engine = ParallelBatch(seeds, workers=simulation_workers)
+        engine = open_episode_engine(ParallelBatch, seeds, city, workers=simulation_workers)
     try:
         with _catalog_workers(policies, catalog_workers):
             metrics, traces = _collect_episodes(
@@ -400,6 +419,7 @@ class _Episode:
         metric = {
             "episode": self.number,
             "seed": self.seed,
+            "map": observation.get("map", "London"),
             "score": float(observation.get("score", 0)),
             "tick": tick,
             "ticks": ticks,
@@ -562,6 +582,7 @@ class Collector:
             record_behavior=self.config.record_behavior,
             retain_inputs=retain_inputs,
             score_only=self.config.algorithm == "cem",
+            city=self.config.city,
         )
         self.size = len(episodes)
         return metrics, traces

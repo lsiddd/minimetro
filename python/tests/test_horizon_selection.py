@@ -151,6 +151,8 @@ def test_compare_runs_checks_horizon_and_rules(tmp_path, second_horizon, same_ru
     ):
         directory.mkdir()
         manifest = {"config": {"max_ticks": horizon, "rules_version": rules_version}}
+        if directory == directories[1]:
+            manifest["config"]["city"] = "London"  # The older first manifest omitted its city.
         (directory / "manifest.json").write_text(json.dumps(manifest))
         (directory / "metrics.jsonl").write_text("\n".join(json.dumps(row) for row in rows))
     report = evaluation.compare_runs(*directories, objective="score_at_horizon")
@@ -198,6 +200,7 @@ def test_checkpoint_evaluation_inherits_or_overrides_training_interval(
 @pytest.mark.parametrize("options", [
     {"decision_ticks": True}, {"decision_ticks": 1.5}, {"decision_ticks": 0},
     {"decision_ticks": 1_000_001, "max_ticks": 1_000_001}, {"realtime": True, "budget_ms": -1}, {"budget_ms": float("nan")},
+    {"budget_ms": 10},
 ])
 def test_evaluation_validates_decision_parameters_before_creating_run(tmp_path, options):
     run = tmp_path / "run"

@@ -32,6 +32,7 @@ def _calibration_episodes(model, config, seeds, stop_event, deterministic):
                 simulation_workers=config.simulation_workers,
                 retain_inputs=False,
                 score_only=config.algorithm == "cem",
+                city=config.city,
                 catalog_workers=config.catalog_workers,
             )
             size = len(selected)
@@ -83,6 +84,7 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
     evaluation_complete = bool(seeds) and len(scores) == len(seeds)
     all_terminal = evaluation_complete and completed == len(seeds)
     report = {
+        "city": config.city,
         "completed_episodes": completed,
         "seeds": list(seeds),
         "evaluated_episodes": len(scores),

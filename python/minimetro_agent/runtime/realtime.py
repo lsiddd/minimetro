@@ -20,6 +20,7 @@ from minimetro_agent.contracts import (
     validate_episode_horizon,
 )
 from minimetro_agent.engine.native import NativeBatch
+from minimetro_agent.runtime.collection import open_episode_engine
 
 
 def _decide(policy, observation, history, previous_plan, background, deterministic=True):
@@ -52,6 +53,7 @@ def play_realtime_episode(
     episode=0,
     deterministic=True,
     engine_factory=NativeBatch,
+    city="London",
     **_,
 ):
     validate_episode_horizon(decision_ticks, max_ticks)
@@ -60,7 +62,7 @@ def play_realtime_episode(
     if not math.isfinite(budget_ms) or budget_ms <= 0:
         raise ValueError("realtime budget_ms must be finite and positive")
     with ExitStack() as resources:
-        engine = engine_factory([seed])
+        engine = open_episode_engine(engine_factory, [seed], city)
         if hasattr(engine, "close"):
             resources.callback(engine.close)
         observation = engine.observe()[0]
@@ -234,6 +236,7 @@ def play_realtime_episode(
     metrics = {
         "episode": episode,
         "seed": seed,
+        "map": observation.get("map", "London"),
         "score": float(observation.get("score", 0)),
         "tick": int(observation.get("tick", 0)),
         "ticks": int(observation.get("tick", 0)) - initial_tick,

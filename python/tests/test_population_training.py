@@ -2,9 +2,11 @@
 
 from dataclasses import replace
 
+import pytest
 from minimetro_agent.artifacts.checkpoints import CheckpointStore
 from minimetro_agent.artifacts.store import read_jsonl
 from minimetro_agent.learning.cem import CemTrainConfig
+from minimetro_agent.runtime.evaluation import compare_runs, evaluate
 from minimetro_agent.runtime.training import train
 
 
@@ -56,3 +58,24 @@ def test_horizon_extension_restarts_incomplete_population_and_validates_scores(t
     assert updated["completed_episodes"] == 2
     assert updated["value_calibration"]["reason"] == "evaluation_horizon_changed"
     assert updated["protected_checkpoints"]
+
+
+def test_city_follows_training_validation_and_checkpoint_evaluation(tmp_path):
+    cfg = config(episodes=2, city="Paris", max_ticks=1, validation_every=100,
+                 validation_episodes=1)
+    run = train(cfg, directory=tmp_path / "train")
+    assert all(row["map"] == "Paris" for row in read_jsonl(run / "metrics.jsonl"))
+    assert read_jsonl(run / "episodes" / "000001.jsonl")[0]["map"] == "Paris"
+    assert read_jsonl(run / "validation.jsonl")[-1]["city"] == "Paris"
+    with pytest.raises(ValueError, match="resume config differs at city"):
+        train(replace(cfg, city="London"), resume=run)
+
+    def evaluated(name, **kwargs):
+        return evaluate(agent="policy", checkpoint=run / "best.pt", max_ticks=1, seeds=[12],
+                        directory=tmp_path / name, **kwargs)
+
+    inherited = evaluated("inherited")
+    overridden = evaluated("overridden", city="Osaka")
+    assert read_jsonl(inherited / "metrics.jsonl")[0]["map"] == "Paris"
+    assert read_jsonl(overridden / "metrics.jsonl")[0]["map"] == "Osaka"
+    assert compare_runs(inherited, overridden)["compatibility_issues"] == ["different_city"]
