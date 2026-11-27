@@ -6,7 +6,7 @@ from minimetro_agent.artifacts.checkpoints import CheckpointStore
 from minimetro_agent.engine.native import NativeBatch
 from minimetro_agent.learning.cem import CemLearner, CemTrainConfig
 from minimetro_agent.policy.linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
-from minimetro_agent.policy.loading import load_policy
+from minimetro_agent.policy.loading import export_policy, load_policy
 from minimetro_agent.runtime.training import train
 
 
@@ -84,3 +84,27 @@ def test_interrupted_generation_resumes_through_training_and_deployment(tmp_path
         policy.reset()
         assert policy.act({**frame, "private_rng": object()}).plan == first.plan
         assert len(first.plan["actions"]) >= 1
+
+
+def test_inference_export_reloads_only_actor_and_deployment_conditions(tmp_path):
+    model = LinearPlanModel(LinearConfig())
+    model.weights.fill_(2.0)
+    from minimetro_agent.policy.loading import model_payload
+
+    raw = {
+        "schema_version": 2,
+        **model_payload(model),
+        "train_config": {"decision_ticks": 300, "city": "Paris"},
+        "optimizer_state": {"unrelated": torch.zeros(10000)},
+        "completed_episodes": 40,
+    }
+    source, output = tmp_path / "training.pt", tmp_path / "policy.pt"
+    torch.save(raw, source)
+    export_policy(source, output)
+    policy, metadata = load_policy(output)
+    torch.testing.assert_close(policy.model.weights, model.weights)
+    assert policy.decision_ticks == 300 and metadata["train_config"]["city"] == "Paris"
+    assert metadata["completed_episodes"] == 40 and "optimizer_state" not in metadata
+    assert output.stat().st_size < source.stat().st_size
+    with pytest.raises(FileExistsError):
+        export_policy(source, output)

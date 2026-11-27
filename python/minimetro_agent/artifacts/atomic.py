@@ -1,4 +1,4 @@
-"""Atomic JSON publication and directory durability for run artifacts."""
+"""Atomic publication and directory durability for run artifacts."""
 
 import json
 import os
@@ -19,13 +19,17 @@ def directory_descriptor(path: str | os.PathLike[str]) -> Iterator[int]:
 
 
 def atomic_json(path: str | os.PathLike[str], value: object, *, replace: bool = True) -> None:
+    data = (json.dumps(value, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    atomic_bytes(path, data, replace=replace)
+
+
+def atomic_bytes(path: str | os.PathLike[str], data: bytes, *, replace: bool) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
     try:
-        with temporary.open("x", encoding="utf-8") as file:
-            json.dump(value, file, indent=2, allow_nan=False)
-            file.write("\n")
+        with temporary.open("xb") as file:
+            file.write(data)
             file.flush()
             os.fsync(file.fileno())
         if replace:

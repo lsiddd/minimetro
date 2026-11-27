@@ -1,6 +1,9 @@
 """Construct the model and episode policy declared by each checkpoint."""
 
+import hashlib
+import io
 from dataclasses import asdict
+from pathlib import Path
 
 import torch
 
@@ -64,8 +67,6 @@ def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
 
 
 def load_policy(checkpoint, *, seed=0):
-    from pathlib import Path
-
     from minimetro_agent.artifacts.checkpoints import checkpoint_reference
 
     reference = checkpoint_reference(checkpoint) if isinstance(checkpoint, (str, Path)) else None
@@ -89,3 +90,28 @@ def load_policy(checkpoint, *, seed=0):
         raise ValueError("checkpoint decision_ticks must be a positive integer")
     policy.reset_for_interval(interval)
     return policy, payload
+
+
+def export_policy(source, destination):
+    """Publish a standalone inference checkpoint with its evaluation conditions."""
+    from minimetro_agent.artifacts.atomic import atomic_bytes
+    from minimetro_agent.artifacts.checkpoints import checkpoint_bytes
+
+    raw = checkpoint_bytes(source)
+    policy, payload = load_policy(io.BytesIO(raw))
+    exported = {
+        "schema_version": CHECKPOINT_SCHEMA,
+        **model_payload(policy.model),
+        "train_config": {
+            "city": payload.get("train_config", {}).get("city", "London"),
+            "decision_ticks": policy.decision_ticks,
+        },
+        "source_checkpoint_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    for key in ("completed_episodes", "value_calibration"):
+        if key in payload:
+            exported[key] = payload[key]
+    buffer = io.BytesIO()
+    torch.save(exported, buffer)
+    atomic_bytes(destination, buffer.getvalue(), replace=False)
+    return Path(destination)
