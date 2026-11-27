@@ -193,6 +193,20 @@ impl Onboard {
             .map(|(_, passenger)| passenger)
     }
 
+    /// Historical passengers without a unit use their original six-seat block.
+    pub(crate) fn valid_seating(&self) -> bool {
+        let mut loads = HashMap::new();
+        self.passengers
+            .iter()
+            .enumerate()
+            .all(|(index, passenger)| {
+                let unit = passenger.unit.unwrap_or(index / TRAIN_CAPACITY);
+                let count = loads.entry(unit).or_insert(0);
+                *count += 1;
+                unit < self.unit_count() && *count <= TRAIN_CAPACITY
+            })
+    }
+
     /// Assign unseated passengers to the first available railcar and preserve occupied seats.
     pub fn assign_units(&mut self) {
         let mut loads = vec![0usize; self.unit_count()];
@@ -206,13 +220,12 @@ impl Onboard {
                 passenger.unit = None;
             }
         }
-        for passenger in &mut self.passengers {
-            if passenger.unit.is_none()
-                && let Some(unit) = loads.iter().position(|load| *load < TRAIN_CAPACITY)
-            {
-                passenger.unit = Some(unit);
-                loads[unit] += 1;
-            }
+        let mut seats = loads
+            .iter()
+            .enumerate()
+            .flat_map(|(unit, load)| std::iter::repeat_n(unit, TRAIN_CAPACITY - load));
+        for passenger in self.passengers.iter_mut().filter(|p| p.unit.is_none()) {
+            passenger.unit = seats.next();
         }
     }
 }

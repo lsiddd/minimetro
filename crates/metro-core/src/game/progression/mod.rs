@@ -82,6 +82,15 @@ impl WeeklyProgress {
             ..default()
         }
     }
+    pub(crate) fn save_valid(&self) -> bool {
+        (1..=10_000_000).contains(&self.week)
+            && (0. ..=WEEKLY_GRACE_SECONDS).contains(&self.grace_remaining)
+            && (!self.locomotive_pending || self.offers.is_some())
+            && (self.pending_upgrades.is_none()
+                || self.offers == Some([Upgrade::Locomotives, Upgrade::Shinkansen]))
+            && self.chosen.iter().all(|count| *count <= 10_000_000)
+    }
+
     pub fn visible_offers(&self) -> Option<[Upgrade; 2]> {
         if self.locomotive_pending {
             None

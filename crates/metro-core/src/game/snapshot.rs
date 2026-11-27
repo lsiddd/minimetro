@@ -146,11 +146,10 @@ impl Snapshot {
         // Stable allocation order also preserves the simulation's deterministic tie breaks.
         stations.sort_by_key(|station| station.id.to_bits());
         trains.sort_by_key(|train| train.id.to_bits());
+        let station_ids: HashSet<_> = stations.iter().map(|station| station.id).collect();
         let mut demand = world.resource::<PassengerDemand>().clone();
-        demand
-            .clocks
-            .retain(|(id, _), _| stations.iter().any(|station| station.id == *id));
-        demand.retain_calendar_entities(|id| stations.iter().any(|s| s.id == id));
+        demand.clocks.retain(|(id, _), _| station_ids.contains(id));
+        demand.retain_calendar_entities(|id| station_ids.contains(&id));
         Self {
             rules_version: crate::game::RULES_VERSION,
             achievements: *world.resource::<crate::game::records::AchievementProgress>(),
@@ -229,8 +228,13 @@ impl Snapshot {
                 .count()
                 > self.fleet.shinkansens
             || self.fleet.serviced.iter().any(|line| *line >= 7)
-            || self.weekly.week == 0
-            || self.weekly.week > 10_000_000
+            || self.trains.len() > self.fleet.locomotives
+            || self
+                .trains
+                .iter()
+                .try_fold(0usize, |total, t| total.checked_add(t.stock.carriages))
+                .is_none_or(|total| total > self.fleet.carriages)
+            || !self.weekly.save_valid()
             || !self.generator.save_valid()
             || !self.demand.save_valid()
             || !self.efficiency.save_valid()
@@ -296,22 +300,14 @@ impl Snapshot {
                 || !finite(t.train.dwell as f64)
                 || !station_ids.contains(&t.leg.from)
                 || !station_ids.contains(&t.leg.to)
-                || t.stock.carriages > self.fleet.carriages
+                || t.stock.carriages > 1_000_000
                 || t.stock
                     .carriages
                     .checked_add(1)
                     .and_then(|units| units.checked_mul(crate::game::passengers::TRAIN_CAPACITY))
                     != Some(t.onboard.capacity)
-                || t.onboard.passengers.len() > t.onboard.capacity
                 || !t.onboard.passengers.iter().all(passenger)
-                || t.onboard
-                    .passengers
-                    .iter()
-                    .any(|p| p.unit.is_some_and(|unit| unit >= t.onboard.unit_count()))
-                || (0..t.onboard.unit_count()).any(|unit| {
-                    t.onboard.unit_passengers(unit).count()
-                        > crate::game::passengers::TRAIN_CAPACITY
-                })
+                || !t.onboard.valid_seating()
                 || !t.trail.save_valid()
             {
                 return invalid();
