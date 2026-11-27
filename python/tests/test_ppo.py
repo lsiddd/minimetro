@@ -118,6 +118,24 @@ def test_batch_freezes_behavior_data_and_normalizes_across_games():
                       for item in trace + second]
 
 
+@pytest.mark.parametrize("advantage", [-1.0, 1.0])
+def test_single_retained_decision_keeps_its_actor_gradient(advantage):
+    model, trace = trajectory()
+    item = trace[0]
+    training = item["decision"].training
+    item["reward"] = training["value"] + advantage
+    result = fit_batch(
+        model, torch.optim.AdamW(model.parameters(), lr=.001, weight_decay=0),
+        [[item]], [{"terminal": True}],
+        TrainConfig(ppo_epochs=1, entropy_coefficient=0, value_coefficient=0),
+    )
+    (scores,), _ = sequence_scores(model, [{"trace": [item], "start": 0, "items": [item]}])
+    mixture = .8 * scores.softmax(0) + .2 * model.exploration_prior(training["catalog"])
+    new_logp = float(mixture[training["action_index"]].log().detach())
+    assert (new_logp - training["log_probability"]) * advantage > 0
+    assert result["advantage_std"] == 0
+    assert result["entropy"] is None and result["exploration_bonus"] is None
+
 
 
 def test_entropy_bonus_does_not_push_balanced_policy_into_largest_family():

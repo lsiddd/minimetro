@@ -84,8 +84,7 @@ def update_return_scale(model, optimizer, targets):
     new = 0.95 * old + 0.05 * rms
     factor = old / new
     with torch.no_grad():
-        heads = [model.value_head]
-        for parameter in (parameter for head in heads for parameter in head[-1].parameters()):
+        for parameter in model.value_head[-1].parameters():
             parameter.mul_(factor)
             state = optimizer.state.get(parameter, {})
             for key in ("exp_avg", "momentum_buffer"):
@@ -135,7 +134,7 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
         advantages, returns = targets
         if diagnostics:
             frozen_values.extend(values)
-            raw_reward_abs += sum(abs(transition_reward(item, config)) for item in trace)
+            raw_reward_abs += sum(map(abs, rewards))
         all_advantages.extend(advantages)
         all_targets.extend(returns)
         value_samples += len(trace)
@@ -158,9 +157,14 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
         }
     # One normalization over the collection batch preserves between-game signal.
     mean = statistics.fmean(all_advantages)
-    std = max(statistics.pstdev(all_advantages), 1e-8)
+    std = statistics.pstdev(all_advantages)
+    # A singleton or constant batch still supplies a signed advantage against
+    # the frozen critic. Centering would erase its entire actor gradient.
+    center, advantage_scale = (mean, std) if std > 1e-8 else (0.0, max(1.0, abs(mean)))
     for chunk in chunks:
-        chunk["advantages"] = [(value - mean) / std for value in chunk["advantages"]]
+        chunk["advantages"] = [
+            (value - center) / advantage_scale for value in chunk["advantages"]
+        ]
     update_return_scale(model, optimizer, all_targets)
     losses, kls, clips, entropies, exploration_bonuses, steps = [], [], [], [], [], 0
     health: dict[str, float | str | None] = {}
@@ -170,7 +174,7 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
         for name in ("family_entropy", "object_conditional_entropy", "plan_conditional_entropy")
     }
     entropy_count = 0
-    stopped = False
+    early_stop_kl = None
     model.train()
     for epoch in range(config.ppo_epochs):
         order = torch.randperm(len(chunks)).tolist()
@@ -185,9 +189,7 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
                 logp, values, full_routes = selected_sequence_scores(
                     model, selected, diagnostics=health if record_health else None
                 )
-                log_probabilities = list(logp.unbind())
-                entropy_terms = [values.new_zeros(())]
-                bonus_terms = [values.new_zeros(())]
+                entropy = exploration_bonus = None
             else:
                 logits, values = sequence_scores(
                     model, selected, diagnostics=health if record_health else None
@@ -213,6 +215,9 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
                         ).items():
                             entropy_levels[name] += value
                         entropy_count += 1
+                logp = torch.stack(log_probabilities)
+                entropy = torch.stack(entropy_terms).mean()
+                exploration_bonus = torch.stack(bonus_terms).mean()
             old_log = values.new_tensor(
                 [item["decision"].training["log_probability"] for item in items]
             )
@@ -221,21 +226,17 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
             )
             targets = values.new_tensor([value for chunk in selected for value in chunk["returns"]])
             policy_loss, kl, clipped = clipped_policy_loss(
-                torch.stack(log_probabilities), old_log, advantages, config.clip_ratio
+                logp, old_log, advantages, config.clip_ratio
             )
             # Stop before applying another update once the frozen policy is too far away.
             if float(kl) > config.target_kl:
-                stopped = True
+                early_stop_kl = float(kl)
                 break
             scale = model.return_scale.detach()
             value_loss = F.smooth_l1_loss(values / scale, targets / scale)
-            entropy = torch.stack(entropy_terms).mean()
-            exploration_bonus = torch.stack(bonus_terms).mean()
-            loss = (
-                policy_loss
-                + config.value_coefficient * value_loss
-                - config.entropy_coefficient * exploration_bonus
-            )
+            loss = policy_loss + config.value_coefficient * value_loss
+            if exploration_bonus is not None:
+                loss = loss - config.entropy_coefficient * exploration_bonus
             if not torch.isfinite(loss):
                 raise RuntimeError("non-finite PPO loss; refusing to update the model")
             optimizer.zero_grad(set_to_none=True)
@@ -259,10 +260,11 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
             losses.append(float(loss.detach()))
             kls.append(float(kl))
             clips.append(float(clipped))
-            entropies.append(float(entropy.detach()))
-            exploration_bonuses.append(float(exploration_bonus.detach()))
+            if entropy is not None and exploration_bonus is not None:
+                entropies.append(float(entropy.detach()))
+                exploration_bonuses.append(float(exploration_bonus.detach()))
             steps += 1
-        if stopped:
+        if early_stop_kl is not None:
             break
     model.eval()
     if diagnostics:
@@ -295,8 +297,9 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
         "clip_fraction": statistics.fmean(clips) if clips else None,
         "entropy": statistics.fmean(entropies) if entropies else None,
         "exploration_bonus": statistics.fmean(exploration_bonuses) if exploration_bonuses else None,
-        "epochs_completed": epoch if stopped else config.ppo_epochs,
-        "kl_early_stop": stopped,
+        "epochs_completed": epoch if early_stop_kl is not None else config.ppo_epochs,
+        "kl_early_stop": early_stop_kl is not None,
+        "early_stop_kl": early_stop_kl,
         "advantage_std": std,
         "return_target_mean": statistics.fmean(all_targets),
         "return_scale": float(model.return_scale),
