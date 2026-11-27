@@ -52,26 +52,45 @@ class CheckpointStore:
                 "log_sha256": {name: file_digest(self.path / name) for name in offsets},
             }
             atomic_json(self.path / "commit.json", record)
-            # A convenience link for external viewers. Readers in this package
-            # resolve commit.json, including if publication stopped before here.
-            link = self.path / f".latest-{uuid.uuid4().hex}"
-            try:
-                link.symlink_to(record["checkpoint"])
-                os.replace(link, self.path / "checkpoint.pt")
-            finally:
-                link.unlink(missing_ok=True)
+            self.link("checkpoint.pt", record)
             return record
         finally:
             temporary.unlink(missing_ok=True)
 
-    def committed_bytes(self, *, best=False):
+    def link(self, name, record):
+        destination = self.path / name
+        target = Path(record["checkpoint"])
+        if destination.is_symlink() and destination.readlink() == target:
+            return
+        temporary = self.path / f".{name}-{uuid.uuid4().hex}"
+        try:
+            temporary.symlink_to(target)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def record(self, *, best=False):
         record = json.loads((self.path / ("best.json" if best else "commit.json")).read_text())
         if record.get("schema_version") != 2:
             raise ValueError("unsupported checkpoint commit schema")
         path = (self.path / record["checkpoint"]).resolve()
         if not path.is_relative_to(self.path.resolve() / "checkpoints"):
             raise ValueError("checkpoint path escapes its store")
-        raw = path.read_bytes()
+        return record
+
+    def committed_bytes(self, *, best=False):
+        record = self.record(best=best)
+        while True:
+            try:
+                raw = (self.path / record["checkpoint"]).read_bytes()
+                break
+            except FileNotFoundError:
+                # A live trainer may publish and prune this generation between
+                # reading its record and opening its immutable file.
+                latest = self.record(best=best)
+                if latest["checkpoint"] == record["checkpoint"]:
+                    raise
+                record = latest
         if hashlib.sha256(raw).hexdigest() != record["sha256"]:
             raise ValueError("checkpoint digest mismatch")
         return raw, record
@@ -117,8 +136,14 @@ class CheckpointStore:
             if path.stat().st_size != offset:
                 archive = self.path / "incomplete" / f"{path.name}-{uuid.uuid4().hex}"
                 archive.parent.mkdir(exist_ok=True)
-                shutil.copyfile(path, archive)
                 with path.open("r+b") as stream:
+                    stream.seek(offset)
+                    with archive.open("xb") as tail:
+                        shutil.copyfileobj(stream, tail)
+                        tail.flush()
+                        os.fsync(tail.fileno())
+                    with directory_descriptor(archive.parent), directory_descriptor(self.path):
+                        pass
                     stream.truncate(offset)
                     stream.flush()
                     os.fsync(stream.fileno())

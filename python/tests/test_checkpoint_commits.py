@@ -22,6 +22,8 @@ def test_uncommitted_tail_is_archived_and_committed_prefix_preserved(tmp_path):
     assert log.read_text() == '{"episode":0}\n'
     assert (tmp_path / "performance.jsonl").read_bytes() == b""
     assert len(list((tmp_path / "incomplete").iterdir())) == 2
+    archived = next((tmp_path / "incomplete").glob("metrics.jsonl-*"))
+    assert archived.read_bytes() == b'{"episode":1}\n{"par'
     assert store.read()[0]["completed_episodes"] == 1
 
 
@@ -64,6 +66,17 @@ def test_checkpoint_hash_is_checked_before_deserialization(tmp_path, monkeypatch
     monkeypatch.setattr(torch, "load", lambda *_args, **_kwargs: pytest.fail("unverified checkpoint was deserialized"))
     with pytest.raises(ValueError, match="digest"):
         store.read()
+
+
+def test_reader_retries_if_retention_prunes_a_just_superseded_generation(tmp_path, monkeypatch):
+    store = CheckpointStore(tmp_path)
+    stale = store.commit(state(1))
+    current = store.commit(state(2))
+    (tmp_path / stale["checkpoint"]).unlink()
+    records = iter([stale, current])
+    monkeypatch.setattr(store, "record", lambda **kw: next(records))
+    payload, record = store.read()
+    assert record == current and payload["completed_episodes"] == 2
 
 
 @pytest.mark.parametrize("alias", ["checkpoint.pt", "best.pt"])

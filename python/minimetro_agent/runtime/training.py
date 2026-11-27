@@ -59,6 +59,7 @@ class RunController:
         if payload and payload.get("rules_version") != RULES_VERSION:
             raise ValueError(f"checkpoint requires simulation rules {RULES_VERSION}")
         changes = config.resume_changes(payload["train_config"]) if payload else {}
+        self.restored_record = record if not changes else None
         torch.set_num_threads(config.threads)
         random.seed(config.seed)
         torch.manual_seed(config.seed)
@@ -147,9 +148,9 @@ class RunController:
             for name in ("config_changes", "execution_changes"):
                 self.store.manifest.setdefault(name, []).append(event)
         if "max_ticks" in changes:
-            best_path = self.store.path / "best.pt"
-            if best_path.exists():
-                self.protected.append(str(best_path.resolve().relative_to(self.store.path)))
+            if self.best:
+                old_best = self.winner_record(record, self.best["completed_episodes"])
+                self.protected.append(old_best["checkpoint"])
             self.store.manifest.setdefault("horizon_changes", []).append(
                 {"at": utc_now(), "completed_episodes": self.completed, **changes["max_ticks"]}
             )
@@ -224,7 +225,19 @@ class RunController:
                 state["world_learner"] = self.learner.state_dict()
                 if self.config.device == "mps":
                     state["mps_rng"] = torch.mps.get_rng_state()
-        record = self.checkpoints.commit(state)
+        self.publish(self.checkpoints.commit(state))
+
+    def winner_record(self, current, best_episode):
+        if current["completed_episodes"] == best_episode:
+            return current
+        winner = self.checkpoints.record(best=True)
+        if winner["completed_episodes"] != best_episode:
+            raise ValueError("best checkpoint disagrees with committed validation")
+        if not (self.store.path / winner["checkpoint"]).is_file():
+            raise ValueError("committed validation checkpoint is missing")
+        return winner
+
+    def publish(self, record):
         self.store.manifest.update(
             completed_episodes=self.completed,
             learning_ledger=dict(self.ledger),
@@ -232,21 +245,19 @@ class RunController:
             checkpoint_sha256=record["sha256"],
             best_validation=self.best,
         )
-        if self.best and self.best["completed_episodes"] == self.completed:
-            atomic_json(self.store.path / "best.json", record)
-            link = self.store.path / f".best-{uuid.uuid4().hex}"
-            link.symlink_to(record["checkpoint"])
-            link.replace(self.store.path / "best.pt")
+        protected = list(self.protected)
+        if self.best:
+            best_record = self.winner_record(record, self.best["completed_episodes"])
+            if best_record is record:
+                atomic_json(self.store.path / "best.json", best_record)
+            self.checkpoints.link("best.pt", best_record)
+            protected.append(best_record["checkpoint"])
             self.store.manifest["best_checkpoint"] = "best.pt"
-        if self.best is None:
+        else:
             (self.store.path / "best.pt").unlink(missing_ok=True)
             (self.store.path / "best.json").unlink(missing_ok=True)
             self.store.manifest.pop("best_checkpoint", None)
         atomic_json(self.store.path / "manifest.json", self.store.manifest)
-        protected = list(self.protected)
-        best_path = self.store.path / "best.pt"
-        if best_path.exists():
-            protected.append(str(best_path.resolve().relative_to(self.store.path)))
         self.checkpoints.retain(
             self.config.checkpoint_retention, current=record["checkpoint"], protected=protected
         )
@@ -406,7 +417,13 @@ class RunController:
 
     def run(self):
         try:
-            self.checkpoint()
+            if self.restored_record:
+                # Repair interrupted viewer publication without minting another
+                # copy of the same weights, optimizer and partial generation.
+                self.checkpoints.link("checkpoint.pt", self.restored_record)
+                self.publish(self.restored_record)
+            else:
+                self.checkpoint()
             if (
                 not self.completed
                 and self.config.validation_every

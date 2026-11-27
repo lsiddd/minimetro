@@ -210,6 +210,25 @@ def test_best_validation_survives_regression_and_checkpoint_retention(tmp_path, 
     assert read(directory / "manifest.json")["best_checkpoint"] == "best.pt"
 
 
+def test_unchanged_resume_repairs_viewer_links_without_evicting_checkpoints(tmp_path, harness, monkeypatch):
+    scores = iter([0, 10, 3])
+    monkeypatch.setattr(training, "calibrate_value",
+                        lambda *a, **kw: {"selection_score": next(scores)})
+    finite = replace(config(), forever=False, episodes=4, validation_every=2)
+    train(finite, directory=tmp_path, stop_event=harness.stop_event)
+    versions = set((tmp_path / "checkpoints").iterdir())
+    commit = read(tmp_path / "commit.json")
+    best = read(tmp_path / "best.json")
+    assert commit["completed_episodes"] == 4 and best["completed_episodes"] == 2
+    (tmp_path / "checkpoint.pt").unlink()
+    (tmp_path / "best.pt").unlink()
+    train(finite, resume=tmp_path, stop_event=harness.stop_event)
+    assert read(tmp_path / "commit.json") == commit
+    assert set((tmp_path / "checkpoints").iterdir()) == versions
+    assert (tmp_path / "checkpoint.pt").readlink() == Path(commit["checkpoint"])
+    assert (tmp_path / "best.pt").readlink() == Path(best["checkpoint"])
+
+
 @pytest.mark.parametrize("limit", [{"episodes": 2}, {"training_tick_budget": 2}])
 def test_last_finite_batch_competes_with_initial_checkpoint(tmp_path, harness, monkeypatch, limit):
     scores = iter([0, 3])
