@@ -190,7 +190,7 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
                 bonus_terms = [values.new_zeros(())]
             else:
                 logits, values = sequence_scores(
-                    model, selected, config.burn_in, diagnostics=health if record_health else None
+                    model, selected, diagnostics=health if record_health else None
                 )
                 log_probabilities, entropy_terms, bonus_terms = [], [], []
                 for scores, item in zip(logits, items):

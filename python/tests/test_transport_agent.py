@@ -77,7 +77,7 @@ def test_likelihoods_replay_with_action_outcome_context():
         policy.observe_transition(before, decision, after, {"accepted": index % 2 == 0}, 60)
         trace.append({"observation": before, "next_observation": after, "decision": decision,
                       "reward": 1, "executed_ticks": 60, "teacher": None})
-    logits, values = sequence_scores(network, [{"trace": trace, "start": 2, "items": trace[2:]}], 2)
+    logits, values = sequence_scores(network, [{"trace": trace, "start": 2, "items": trace[2:]}])
     for score, value, item in zip(logits, values, trace[2:]):
         frozen = item["decision"].training
         mixture = .95 * score.softmax(0) + .05 * network.exploration_prior(frozen["catalog"])
@@ -170,7 +170,7 @@ def test_rebuilds_prefix_after_weights_change():
     with torch.no_grad():
         network.context_project[0].bias.add_(.2)
     chunks = [{"trace": trace, "start": len(trace) - 1, "items": trace[-1:]}]
-    scores, _ = sequence_scores(network, chunks, 0)
+    scores, _ = sequence_scores(network, chunks)
     hidden = network.initial_state()
     with torch.no_grad():
         for item in trace:

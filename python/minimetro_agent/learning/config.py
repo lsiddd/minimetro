@@ -54,7 +54,6 @@ class TrainConfig:
     ppo_epochs: int = 4
     sequence_length: int = 32
     minibatch_size: int = 128
-    burn_in: int = 8
     gamma: float = 1.0
     gae_lambda: float = 0.97
     clip_ratio: float = 0.2
@@ -87,7 +86,7 @@ class TrainConfig:
             "sequence_length",
             "minibatch_size",
         )
-        nonnegative = ("seed", "graph_layers", "burn_in", "validation_every")
+        nonnegative = ("seed", "graph_layers", "validation_every")
         for key in positive + nonnegative:
             value = getattr(self, key)
             if type(value) is not int or value < (1 if key in positive else 0):

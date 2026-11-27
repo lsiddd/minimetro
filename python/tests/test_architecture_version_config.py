@@ -87,3 +87,11 @@ def test_policy_requires_current_simulation_rules(tmp_path, rules_version):
     torch.save(payload, path)
     with pytest.raises(ValueError, match="simulation rules"):
         load_policy(path)
+
+def test_resume_accepts_checkpoints_with_obsolete_burn_in(monkeypatch, tmp_path):
+    previous = {**asdict(TrainConfig()), "burn_in": 16}
+    monkeypatch.setattr(CheckpointStore, "read", lambda self: ({"train_config": previous}, {}))
+    restored = resolve_config(resume=tmp_path)
+    assert restored == TrainConfig()
+    assert restored.resume_changes(previous) == {}
+    assert "burn_in" not in asdict(restored)

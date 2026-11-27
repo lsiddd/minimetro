@@ -115,18 +115,10 @@ def current_prefix_memories(model, requests):
     return memories
 
 
-def sequence_scores(model, chunks, burn_in, *, diagnostics=None, selected_only=False):
+def sequence_scores(model, chunks, *, diagnostics=None):
     """Batch graphs, unroll each game independently, and refresh prefix memory."""
     observations = [observed(item) for chunk in chunks for item in chunk["items"]]
-    actions = [
-        (
-            [item["decision"].training["catalog"][item["decision"].training["action_index"]]]
-            if selected_only
-            else item["decision"].training["catalog"]
-        )
-        for chunk in chunks
-        for item in chunk["items"]
-    ]
+    actions = [item["decision"].training["catalog"] for chunk in chunks for item in chunk["items"]]
     encoded = model.encode_batch(
         observations,
         contexts=[
@@ -139,22 +131,20 @@ def sequence_scores(model, chunks, burn_in, *, diagnostics=None, selected_only=F
         from minimetro_agent.learning.diagnostics import representation_health
 
         diagnostics.update(representation_health(encoded[2]))
-    hidden_states, offsets, offset = [], [], 0
+    memories = _sequence_memories(model, chunks, encoded[2])
+    return model.score_batch(observations, actions, encoded, memories)
+
+
+def _sequence_memories(model, chunks, pooled):
     prefixes = current_prefix_memories(
         model, [(chunk["trace"], chunk["start"]) for chunk in chunks]
     )
-    for chunk_index, chunk in enumerate(chunks):
-        hidden = prefixes[chunk_index]
-        hidden_states.append(hidden)
-        offsets.append(offset)
-        offset += len(chunk["items"])
-    # Each slot is one independent truncated-BPTT sequence. Batching the GRU
-    # across slots preserves the detach boundary and never crosses episodes.
-    sequences = [
-        encoded[2][offset : offset + len(chunk["items"])] for offset, chunk in zip(offsets, chunks)
-    ]
-    memories = recurrent_sequences(model.memory, sequences, torch.cat(hidden_states))
-    return model.score_batch(observations, actions, encoded, torch.cat(memories))
+    sequences, offset = [], 0
+    for chunk in chunks:
+        end = offset + len(chunk["items"])
+        sequences.append(pooled[offset:end])
+        offset = end
+    return torch.cat(recurrent_sequences(model.memory, sequences, torch.cat(prefixes)))
 
 
 def selected_sequence_scores(model, chunks, *, diagnostics=None):
@@ -179,14 +169,7 @@ def selected_sequence_scores(model, chunks, *, diagnostics=None):
         for action in commands(candidate)
         for a, b in adjacent_stops(action.get("stops", []), action.get("closed", False))
     )
-    prefixes = current_prefix_memories(
-        model, [(chunk["trace"], chunk["start"]) for chunk in chunks]
-    )
-    sequences, offset = [], 0
-    for chunk in chunks:
-        sequences.append(encoded[2][offset : offset + len(chunk["items"])])
-        offset += len(chunk["items"])
-    memories = torch.cat(recurrent_sequences(model.memory, sequences, torch.cat(prefixes)))
+    memories = _sequence_memories(model, chunks, encoded[2])
     metadata = model.selected_log_probabilities(
         observations,
         [row["catalog"] for row in training],

@@ -195,7 +195,7 @@ def test_frozen_collection_likelihood_matches_ppo_with_causal_context(network, m
     trace = collected_trace(network, monkeypatch)
     chunks = [{"trace": trace, "start": start, "items": trace[start:]}]
     with network.cached_features():
-        logits, values = sequence_scores(network, chunks, burn_in=0)
+        logits, values = sequence_scores(network, chunks)
     for scores, value, row in zip(logits, values, trace[start:]):
         frozen = row["decision"].training
         epsilon = frozen["exploration"]

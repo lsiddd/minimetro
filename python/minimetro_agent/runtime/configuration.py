@@ -15,6 +15,8 @@ def resolve_config(overrides=None, *, resume=None, continuous_default=False):
 
         payload, _ = CheckpointStore(resume).read()
         previous = payload["train_config"].copy()
+        # Older checkpoints stored an unused truncation length for recurrent prefixes.
+        previous.pop("burn_in", None)
     algorithm = overrides.get("algorithm", previous.get("algorithm", "recurrent_ppo"))
     if algorithm not in {"recurrent_ppo", "world_model"}:
         raise ValueError("unknown training algorithm")

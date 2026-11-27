@@ -58,7 +58,7 @@ def test_ppo_clips_both_positive_and_negative_advantages():
 def test_recorded_likelihoods_match_recurrent_unroll_before_any_updates():
     model, trace = trajectory()
     chunk = {"trace": trace, "items": trace[2:], "start": 2}
-    logits, values = sequence_scores(model, [chunk], burn_in=2)
+    logits, values = sequence_scores(model, [chunk])
     for scores, value, item in zip(logits, values, trace[2:]):
         training = item["decision"].training
         mixture = .8 * scores.softmax(0) + .2 * model.exploration_prior(training["catalog"])
