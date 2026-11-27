@@ -2,9 +2,8 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
+    app::RunFixedMainLoopSystems,
     ecs::system::SystemParam,
-    input::InputSystems,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
@@ -24,6 +23,10 @@ use mini_metro::{
     presentation::{interaction::UiButton, scene::MapCamera, vehicle_input::VehicleDragState},
 };
 use std::time::Duration;
+
+// The simulation still runs at its native fixed rate between observations.
+const TRAVEL_OBSERVATION_INTERVAL: Duration = Duration::from_millis(500);
+
 #[derive(Resource, Default)]
 struct Scenario {
     source: Option<Entity>,
@@ -45,6 +48,8 @@ type Actors<'w, 's> = Query<
 >;
 #[derive(SystemParam)]
 struct Scene<'w, 's> {
+    frame_time: ResMut<'w, TimeUpdateStrategy>,
+    fixed: Res<'w, Time<Fixed>>,
     window: Single<'w, 's, &'static mut Window>,
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<MapCamera>>,
     buttons: Query<'w, 's, (&'static UiButton, &'static GlobalTransform)>,
@@ -63,16 +68,19 @@ pub fn scenario_main() {
     let mut demand = PassengerDemand::seeded(1);
     demand.enabled = false;
     mini_metro::build_app()
-        .add_plugins(scenario::SupportPlugin)
+        .add_plugins(scenario::media_support)
         .insert_state(GameState::Playing)
         .insert_resource(SessionStatus { started: true })
         .insert_resource(Terrain::default())
         .insert_resource(demand)
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1.0 / 60.0,
-        )))
+        .insert_resource(Time::<Virtual>::from_max_delta(TRAVEL_OBSERVATION_INTERVAL))
         .init_resource::<Scenario>()
-        .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
+        .add_systems(
+            RunFixedMainLoop,
+            drive
+                .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop)
+                .run_if(scenario::observing_media),
+        )
         .run();
 }
 fn point(scene: &mut Scene, p: Vec2) {
@@ -119,7 +127,6 @@ fn drive(
     mut flow: ResMut<scenario::Flow>,
     mut scene: Scene,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
 ) {
     scene.window.bypass_change_detection().focused = true;
     let stage = flow.step(&[
@@ -156,6 +163,20 @@ fn drive(
         "carriage recall deferred",
         "verify returned inventory",
     ]);
+    // Poll travel after motion has finished for this frame. Pointer hits then
+    // use the same train poses as the game's subsequent input adapter.
+    let tick = scene.fixed.timestep();
+    if matches!(
+        stage,
+        "take loaded source carriage"
+            | "carriage transferred at station"
+            | "take loaded locomotive"
+            | "locomotive transferred at station"
+            | "take target carriage"
+            | "verify returned inventory"
+    ) {
+        *scene.frame_time = TimeUpdateStrategy::ManualDuration(TRAVEL_OBSERVATION_INTERVAL);
+    }
     if !match stage {
         "build routes" => scene.stations.iter().count() == 4,
         "trains available" => {
@@ -167,6 +188,8 @@ fn drive(
             .get(scenario.source.unwrap())
             .is_ok_and(|a| a.2.carriages == 1),
         "capture blue preview" => scene.drag.drag.is_some(),
+        "cancel preview" => scenario.captures == 1,
+        "take final locomotive stock" => scenario.captures == 2,
         "verify cancellation" => scene.drag.drag.is_none(),
         "take loaded source carriage" => scene
             .actors
@@ -325,21 +348,22 @@ fn drive(
                 scenario.target.unwrap()
             };
             let (_, _, stock, trail, transform, _, _) = scene.actors.get(entity).unwrap();
+            let locomotive = transform.translation.truncate();
             let p = trail
                 .pose(
                     31.0,
-                    transform.translation.truncate(),
+                    locomotive,
                     transform.rotation.to_euler(EulerRot::XYZ).2,
                 )
                 .0;
             await_condition!(
                 flow,
                 stock.carriages == 1
-                    && p.distance(transform.translation.truncate()) > 25.0
-                    && scene
-                        .stations
-                        .iter()
-                        .all(|(_, station, _)| p.distance(station.position) > 30.0)
+                    && p.distance(locomotive) > 25.0
+                    && scene.stations.iter().all(|(_, station, _)| {
+                        p.distance(station.position) > 30.0
+                            && locomotive.distance(station.position) > 15.0
+                    })
             );
             await_condition!(
                 flow,
@@ -489,10 +513,11 @@ fn drive(
                 0
             );
             await_equal!(flow, scenario.captures, 2);
-            exit.write(AppExit::Success);
+            flow.finish();
         }
         _ => {}
     }
+    *scene.frame_time = TimeUpdateStrategy::ManualDuration(tick);
     flow.advance();
     let waiting: usize = scene
         .stations
