@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "minimetro-agent"
 version = "0.1.0"
-description = "Recurrent PPO and deterministic simulation for Mini Metro"
+description = "Deterministic Mini Metro simulation and reinforcement learning from public gameplay"
 requires-python = ">=3.11,<3.15"
 dependencies = ["numpy>=1.26,<3", "torch>=2.6"]
 

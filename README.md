@@ -1,7 +1,8 @@
 # Mini Metro
 
-A Rust/Bevy metro simulation with a desktop application, recurrent PPO and a local
-model-based reinforcement learning agent.
+A Rust/Bevy metro simulation with a desktop game and a headless reinforcement
+learning environment. Train a policy from scratch using population search,
+recurrent PPO or a recurrent world model.
 The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lock`.
 
 ## Layout and boundaries
@@ -14,8 +15,8 @@ The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lo
 | `bindings/python` | PyO3 API, Rust simulation owners, batch dispatch and public planning features |
 | `python/minimetro_agent/contracts.py` | Shared public contracts and private-field filtering |
 | `features` | Public graph/action/history features and bounded immutable input preparation |
-| `policy` | Hierarchical recurrent model, per-episode memory and checkpoint loading |
-| `learning` | PPO, recurrent unrolling, diagnostics and validated training configuration |
+| `policy` | Learned plan scores, recurrent models, episode state and checkpoint loading |
+| `learning` | Population search, PPO, world-model updates, diagnostics and training configuration |
 | `runtime` | Collection, training coordination, evaluation, service and session lifecycle |
 | `engine` | Typed native adapter and checkpoint ownership |
 | `artifacts` | Durable commits, run metadata, strict JSONL and bounded dashboard readers |
@@ -36,9 +37,9 @@ boundaries checked in CI.
 cargo run --locked
 uv sync --python 3.11 --frozen --extra dev
 uv run --no-sync minimetro-agent train --print-config
-uv run --no-sync minimetro-agent train --run-dir artifacts/agents/demo --episodes 50
-uv run --no-sync minimetro-agent train --resume artifacts/agents/demo --episodes 100
-uv run --no-sync minimetro-agent evaluate --checkpoint artifacts/agents/demo --seeds 10001:10011
+uv run --no-sync minimetro-agent train --algorithm cem --run-dir artifacts/agents/demo
+uv run --no-sync minimetro-agent train --resume artifacts/agents/demo --episodes 2000
+uv run --no-sync minimetro-agent evaluate --checkpoint artifacts/agents/demo/best.pt --seeds 10001:10033
 ```
 
 `uv sync` builds the native extension and rebuilds it after changes to its Rust sources.
@@ -55,18 +56,46 @@ Crossing water consumes one tunnel per colour and station-to-station connection;
 shows the remaining stock. Removed crossings remain reserved while a train is using the old track.
 
 Install the optional dashboard with `uv sync --frozen --extra dev --extra dashboard`, then use
-`minimetro-agent start` or `minimetro-agent dashboard`. The CLI and Python API resolve the same
-`TrainConfig`; use `--print-config` to inspect defaults or the configuration of a resumed run.
+`minimetro-agent start` or `minimetro-agent dashboard`. The CLI and Python API resolve
+the same configuration for each algorithm. Use `--print-config` to inspect the defaults
+or the configuration of a resumed run.
 From the checkout, `./treinar` starts continuous training and its dashboard. When `uv` is
 available, the launcher syncs the dashboard dependencies and the compiled simulator first.
 Wheel installations use the `mini-metro` desktop executable on PATH for episode replay.
 
 ## Training and public information
 
-The default model uses recurrent PPO with a hierarchical family/object/plan
-actor and causal memory of the previous observation and complete action. Rewards are raw
-passenger score, with gamma fixed to 1. The default entropy coefficient is 0.005.
-The selected-group likelihood optimization runs only when that coefficient is explicitly zero.
+All three learners use passenger deliveries as their reward. Each starts from
+untrained weights unless a PPO warm start or an existing run is explicitly selected.
+The random, heuristic and feasible-heuristic agents are independent evaluation
+references. Training uses public observations, public command outcomes and scores.
+
+**Population search** (`--algorithm cem`) learns a linear score for each candidate
+plan. Inputs describe the commands, public network, visible demand, resources
+and requested duration. At each decision the actor chooses the highest learned
+score among the available plans. A generation samples 20 weight vectors in
+opposite perturbation pairs. Each vector plays the same two newly seeded games.
+The top quarter by mean passenger score updates the search distribution.
+A tied cutoff splits weight equally, and a generation with identical returns
+leaves the search distribution unchanged. A run can resume with a partly scored
+population. This is an application of model-free cross-entropy policy search.
+[Szita and Lőrincz, 2006](https://doi.org/10.1162/neco.2006.18.12.2936)
+
+**Recurrent PPO** (`--algorithm recurrent_ppo`) learns a hierarchical
+family/object/plan distribution and a score-unit critic. Its GRU receives the
+previous public observation, selected plan and outcome. Gamma is fixed to one.
+The default entropy coefficient is 0.005. With a zero coefficient, PPO can
+evaluate the exact likelihood by encoding only the chosen plan group.
+[Schulman et al., 2017](https://arxiv.org/abs/1707.06347)
+
+`--city` selects a Normal-mode training city. London is the default.
+Evaluation inherits both the city and the decision interval from the checkpoint.
+Pass `--city` or `--decision-ticks` to test under different conditions.
+To watch locally, start the desktop game with a checkpoint.
+
+```sh
+cargo run --locked -- --agent-model artifacts/agents/demo/best.pt --agent-city London
+```
 
 Station observations list the passenger glyphs visible in the viewport, in FIFO order.
 The queue length excludes passengers hidden by the display cutoff or clipped by the viewport.
@@ -75,8 +104,8 @@ creating fictitious track segments. Public geometry participates in the revision
 stale decisions. Policy inputs contain only public fields, and cached feature inputs are frozen.
 The recurrent learner reconstructs each prefix from the episode boundary. Older checkpoints
 with the retired `burn_in` setting resume using the same calculation.
-Preparation caches have byte and entry limits; learned recurrent prefixes are invalidated by an
-explicit parameter version after updates.
+Preparation caches have byte and entry limits. The optimizer batches overlapping
+prefixes within each minibatch and reconstructs them with the current weights.
 
 ## World-model agent
 
@@ -131,14 +160,18 @@ finishes its current bounded batch before committing.
 ## Saved games and training runs
 
 `commit.json` is the authority for a training run. It points to immutable checkpoint bytes with
-a SHA-256 digest and records committed log prefixes. A checkpoint includes model, optimizer,
-configuration, RNG, tick accounting and validation state. Resume verifies that state and the
-committed logs before changing run metadata. Uncommitted JSONL tails and episode files are
+a SHA-256 digest and records committed log prefixes. A checkpoint includes the model,
+learner state, configuration, RNG, tick accounting and validation state. Resume verifies
+that state and the committed logs before changing run metadata. Uncommitted JSONL tails and episode files are
 preserved under `incomplete/` before recovery. Strict JSONL readers reject corrupt complete
 records; partial final records require an explicit opt-in.
 
 Retention keeps the initial checkpoint, the current checkpoint, the configured recent set and
-protected validation winners. Increasing an episode horizon invalidates prior calibration and
+protected validation winners. Finite episode and tick runs with validation enabled also
+evaluate the final batch. Compact episode logs keep public observations, decisions and
+outcomes for playback. Use `--record-behavior` to retain full behavior catalogs
+and, for recurrent policies, the inputs and likelihood used for learning.
+Increasing an episode horizon invalidates prior calibration and
 best-model selection while preserving the old winner. Other learning-configuration changes
 require a new run. Evaluation loads immutable bytes once and rejects duplicate seeds.
 

@@ -58,14 +58,18 @@ logical-pixel anchors and button dimensions.
    active slots to Rust threads. Each thread owns and drops its Bevy worlds. A scenario
    replacement is staged on every owning thread before the batch publishes new worlds
    and invalidates earlier checkpoints.
-2. `features` prepares public inputs, `policy` chooses a plan and `learning` updates
-   the model from collected transitions. The runtime controls decision budgets and
-   training, evaluation and resume. Real-time evaluation joins its inference worker
+2. `features` prepares public inputs and `policy` chooses a plan. Recurrent learners
+   update from transitions. CEM keeps weights fixed throughout each game and ranks
+   candidates by their scores at game over or a shared simulation horizon. All candidates
+   see the same city seeds within a generation. The desktop service uses the same public
+   action catalog and option state. The runtime controls decision budgets, training,
+   evaluation and resume. Real-time evaluation joins its inference worker
    before releasing background belief and the engine.
 3. Individual and batched accelerated collection share the episode loop in
-   `runtime.collection` and use `runtime.episode_records` to construct records. Individual collection records the live observation. Batched
-   collection uses the retained training observation when available and includes
-   decision latency. Real-time evaluation uses its own timing and record format.
+   `runtime.collection` and use `runtime.episode_records` to construct records. Individual
+   collection records the live observation. Batched collection uses the retained training
+   observation when available and includes decision latency. Real-time evaluation uses its
+   own timing and record format.
 4. `artifacts.store` appends JSONL and publishes run metadata. `artifacts.checkpoints`
    publishes immutable checkpoint bytes, their digest and committed log prefixes in
    `commit.json`. Resume verifies this authority before recovering a run.
