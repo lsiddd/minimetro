@@ -12,16 +12,7 @@ from collections import deque
 from typing import TypedDict
 
 from minimetro_agent.contracts import public_observation, rejected
-from minimetro_agent.features.history import transition_context
-
-
-def following_context(before, candidate, after, outcomes, ticks):
-    return {
-        "schema_version": 2,
-        "transition": transition_context(before, candidate, after, outcomes, ticks),
-        "previous_observation": before,
-        "previous_candidate": candidate,
-    }
+from minimetro_agent.features.history import CONTEXT_DIM, following_context
 
 
 class CompressedEpisode(TypedDict):
@@ -82,7 +73,7 @@ class EpisodeReplay:
         self.seen += count
         if count > self.capacity or len(blob) > self.max_bytes:
             self.dropped += count
-            return count
+            return 0
         self.episodes.append({"data": blob, "count": count, "raw_bytes": len(raw)})
         self.transitions += count
         self.bytes += len(blob)
@@ -96,7 +87,7 @@ class EpisodeReplay:
     def decode(episode):
         data = json.loads(zlib.decompress(episode["data"]))
         observations = data["observations"]
-        rows, context = [], [0.0] * 32
+        rows, context = [], [0.0] * CONTEXT_DIM
         for index, record in enumerate(data["records"]):
             before, after = observations[index : index + 2]
             candidate = record["catalog"][record["action_index"]]

@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 from collections import Counter
 
+from minimetro_agent.contracts import rejected
 from minimetro_agent.features.actions import ACTION_TYPES
 from minimetro_agent.features.graph import SHAPES, queue_shapes
+from minimetro_agent.features.plans import as_plan
 
 CONTEXT_DIM = 32
 SUMMARY_DIM = 32
@@ -49,8 +51,7 @@ def transition_context(before, executed_plan, after, outcomes, ticks):
         if action.get("type") in ACTION_TYPES:
             result[ACTION_TYPES.index(action["type"])] += 1 / 3
     if outcomes is not None:
-        values = outcomes if isinstance(outcomes, list) else [outcomes]
-        refused = any(value.get("accepted") is False for value in values if isinstance(value, dict))
+        refused = rejected(outcomes)
         result[9:12] = [float(not refused), float(refused), 1.0]
     result[12:15] = [
         min(ticks / 240, 4),
@@ -67,6 +68,16 @@ def transition_context(before, executed_plan, after, outcomes, ticks):
     result[30] = float(bool(after.get("terminal")))
     result[31] = float(ticks > 0)
     return result
+
+
+def following_context(before, candidate, after, outcomes, ticks):
+    """Build the same causal input in collection, deployment and replay."""
+    return {
+        "schema_version": 2,
+        "transition": transition_context(before, as_plan(candidate), after, outcomes, ticks),
+        "previous_observation": before,
+        "previous_candidate": candidate,
+    }
 
 
 def reachable_shapes(observation):

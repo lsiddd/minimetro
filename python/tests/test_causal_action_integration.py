@@ -85,8 +85,23 @@ def test_unapplied_live_proposal_is_recorded_and_releases_its_hold(monkeypatch):
     assert not policy.act(observation(30)).diagnostics.get("holding")
 
 
+def test_long_interval_rejection_mask_matches_live_and_native_feedback(monkeypatch):
+    model = network()
+    move = candidate([{"type": "move_train", "train": 17, "line": 1}])
+    wait = candidate()
+    monkeypatch.setattr(model, "candidates", lambda _: [move])
+    native = NeuralPolicy(model)
+    native.reset_for_interval(300)
+    before, after = observation(0), observation(300)
+    decision = native.act(before)
+    live = native.fork()
+    monkeypatch.setattr(model, "candidates", lambda _: [move, wait])
 
-
+    record_feedback(native, before, decision, after, {"accepted": False}, 300)
+    live.confirm_previous(after, plan())
+    assert native.context == live.context
+    assert native.available_candidates(after) == live.available_candidates(after) == [wait]
+    assert live.available_candidates(observation(600)) == [move, wait]
 
 
 def test_full_checkpoint_resume_matches_uninterrupted_updates(tmp_path):

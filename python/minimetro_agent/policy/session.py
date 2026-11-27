@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from minimetro_agent.contracts import Decision, plan, public_observation, rejected
+from minimetro_agent.features.history import CONTEXT_DIM, following_context
 from minimetro_agent.features.prepared import freeze
 
 
@@ -48,23 +49,16 @@ class NeuralPolicy:
         self.candidate_executor = None
         self.rng = np.random.default_rng(seed)
         self.exploration = exploration
-        self.hidden = model.initial_state()
-        self.context: list[float] | dict[str, Any] = [0.0] * 32
-        self.last_observation = None
-        self.last_proposal = plan()
-        self.hold_until = -1
-        self.hold_observation = None
-        self.rejected_plans = {}
-        self.last_candidate = None
-        self.confirmed_action = None
+        self.rejected_plans: dict[tuple, int] = {}
+        self.context: list[float] | dict[str, Any]
+        self.reset()
 
     def reset(self):
         self.hidden = self.model.initial_state()
-        self.context = [0.0] * 32
+        self.context = [0.0] * CONTEXT_DIM
         self.last_observation = None
         self.last_proposal = plan()
         self.hold_until = -1
-        self.hold_observation = None
         self.rejected_plans.clear()
         self.last_candidate = None
         self.confirmed_action = None
@@ -87,7 +81,6 @@ class NeuralPolicy:
         value.last_observation = copy.deepcopy(self.last_observation)
         value.last_proposal = copy.deepcopy(self.last_proposal)
         value.hold_until = self.hold_until
-        value.hold_observation = copy.deepcopy(self.hold_observation)
         value.rejected_plans = dict(self.rejected_plans)
         value.last_candidate = copy.deepcopy(self.last_candidate)
         value.confirmed_action = self.confirmed_action
@@ -104,6 +97,7 @@ class NeuralPolicy:
         return (
             observation.get("map"),
             observation.get("mode"),
+            tuple(observation.get("upgrade_offers") or ()),
             tuple(sorted(observation.get("stock", {}).items())),
             tuple(
                 sorted(
@@ -130,11 +124,14 @@ class NeuralPolicy:
         # Option duration cannot make a rejected command valid.
         return json.dumps(proposal["actions"], sort_keys=True, separators=(",", ":"))
 
-    def remember_rejection(self, observation, proposal):
+    def remember_rejection(self, observation, proposal, feedback_tick):
         identity = (self.rejection_state(observation), self.plan_identity(proposal))
         # Occupied old rails can free resources without a topology change;
         # retry after four simulated seconds rather than masking forever.
-        self.rejected_plans[identity] = int(observation.get("tick", 0)) + 240
+        # Long decision intervals still get one chance to choose another plan.
+        self.rejected_plans[identity] = max(
+            int(observation.get("tick", 0)) + 240, feedback_tick + 1
+        )
 
     def available_candidates(self, observation):
         actions = self.model.candidates(observation)
@@ -161,11 +158,8 @@ class NeuralPolicy:
         ]
 
     def observe_transition(self, before, decision, following, outcomes, executed_ticks):
-        from minimetro_agent.features.history import transition_context
-
         if rejected(outcomes):
-            self.remember_rejection(before, decision.plan)
-        transition = transition_context(before, decision.plan, following, outcomes, executed_ticks)
+            self.remember_rejection(before, decision.plan, int(following.get("tick", 0)))
         training = decision.training or {}
         candidate = (
             training["catalog"][training["action_index"]]
@@ -181,37 +175,32 @@ class NeuralPolicy:
             }
         )
         self.confirmed_action = not rejected(outcomes) if outcomes is not None else None
-        self.context = {
-            "schema_version": 2,
-            "transition": transition,
-            "previous_observation": public_observation(before),
-            "previous_candidate": copy.deepcopy(candidate),
-        }
+        previous = training.get("observation")
+        if previous is None:
+            previous = freeze(public_observation(before, copy=False))
+        self.context = following_context(
+            previous, freeze(candidate), following, outcomes, executed_ticks
+        )
 
     def confirm_previous(self, observation, previous_plan):
         """Deployment feedback contains accepted commands, never assumed proposals."""
-        if self.last_observation is not None:
-            from minimetro_agent.features.history import transition_context
-
-            if self.confirmed_action is None:
-                self.confirmed_action = self.plan_identity(previous_plan) == self.plan_identity(
-                    self.last_proposal
-                )
+        if self.last_observation is None:
+            return
+        tick = int(observation.get("tick", 0))
+        if self.confirmed_action is None:
+            self.confirmed_action = self.plan_identity(previous_plan) == self.plan_identity(
+                self.last_proposal
+            )
             if not self.confirmed_action:
-                self.hold_until = min(self.hold_until, int(observation.get("tick", 0)))
-            outcome = {"accepted": self.confirmed_action}
-            self.context = {
-                "schema_version": 2,
-                "transition": transition_context(
-                    self.last_observation,
-                    self.last_proposal,
-                    observation,
-                    outcome,
-                    max(0, observation.get("tick", 0) - self.last_observation.get("tick", 0)),
-                ),
-                "previous_observation": public_observation(self.last_observation),
-                "previous_candidate": copy.deepcopy(self.last_candidate),
-            }
+                self.hold_until = min(self.hold_until, tick)
+                self.remember_rejection(self.last_observation, self.last_proposal, tick)
+        self.context = following_context(
+            self.last_observation,
+            self.last_candidate,
+            observation,
+            {"accepted": self.confirmed_action},
+            max(0, tick - self.last_observation.get("tick", 0)),
+        )
 
     def consume(self, observation):
         """Sensor-only frames do not advance decision-time recurrent memory."""
@@ -237,8 +226,8 @@ class NeuralPolicy:
         for index, (policy, observation) in enumerate(zip(policies, observations)):
             if (
                 int(observation.get("tick", 0)) < policy.hold_until
-                and policy.hold_observation
-                and not interrupt_hold(policy.hold_observation, observation)
+                and policy.last_observation
+                and not interrupt_hold(policy.last_observation, observation)
             ):
                 held[index] = Decision(plan(), {"holding": True, "hold_until": policy.hold_until})
             else:
@@ -255,7 +244,7 @@ class NeuralPolicy:
             )
             held.update(zip(active, fresh))
             return [held[i] for i in range(len(policies))]
-        observations = [freeze(public_observation(value)) for value in observations]
+        observations = [freeze(public_observation(value, copy=False)) for value in observations]
         choices = [freeze(value) for value in candidate_catalogs(policies, observations)]
         hidden = torch.cat([policy.hidden.detach() for policy in policies], dim=0)
         from contextlib import nullcontext
@@ -319,10 +308,9 @@ class NeuralPolicy:
             policy.hold_until = (
                 int(observations[offset].get("tick", 0)) + duration * policy.decision_ticks
             )
-            policy.hold_observation = public_observation(observations[offset])
-            policy.last_observation = public_observation(observations[offset])
-            policy.last_proposal = copy.deepcopy(selected_plan)
-            policy.last_candidate = copy.deepcopy(actions[index])
+            policy.last_observation = observations[offset]
+            policy.last_proposal = freeze(selected_plan)
+            policy.last_candidate = actions[index]
             policy.confirmed_action = None
             decisions.append(
                 Decision(

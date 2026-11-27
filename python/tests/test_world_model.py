@@ -140,7 +140,7 @@ def test_replay_evicts_whole_episodes_and_counts_oversized_input(real_data):
     assert len(replay.episodes) == 1 and replay.transitions == length
     assert replay.seen == 2 * length
     small = EpisodeReplay(capacity=length, max_bytes=1)
-    small.append(traces[0], metrics[0])
+    assert small.append(traces[0], metrics[0]) == 0
     assert small.transitions == 0 and small.dropped == length
 
 

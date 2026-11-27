@@ -218,7 +218,10 @@ class WorldLearner:
         imagination_weight = 0.0
         imagined_loss = values.new_zeros(())
         disagreement = 0.0
-        if self.replay.seen >= config.imagination_warmup and config.imagination_weight:
+        if (
+            self.replay.seen - self.replay.dropped >= config.imagination_warmup
+            and config.imagination_weight
+        ):
             self.imagination_updates += 1
             imagination_weight = config.imagination_weight * min(
                 1.0, self.imagination_updates / config.imagination_ramp
