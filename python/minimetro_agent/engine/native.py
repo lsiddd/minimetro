@@ -12,7 +12,7 @@ from typing import Any
 
 from minimetro_agent.contracts import CITIES, MAX_STEP_TICKS, plan, public_observation
 
-API_VERSION = 4
+API_VERSION = 5
 RULES_VERSION = 2
 
 
@@ -30,6 +30,16 @@ def native_module():
     if getattr(module, "RULES_VERSION", None) != RULES_VERSION:
         raise RuntimeError(f"native extension must use simulation rules {RULES_VERSION}")
     return module
+
+
+def public_structure_compatible(before, after):
+    """Compare visible command-relevant structure across two sensor samples."""
+    if any("unlocked_lines" not in item.get("stock", {}) for item in (before, after)):
+        # Minimal external engines may expose only an opaque structural revision.
+        if "revision" in before and "revision" in after:
+            return before["revision"] == after["revision"]
+        return before == after
+    return native_module().public_structure_compatible(before, after)
 
 
 def default_worker_count():

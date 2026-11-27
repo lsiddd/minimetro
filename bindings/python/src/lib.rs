@@ -369,6 +369,18 @@ impl SimBatch {
     }
 }
 #[pyfunction]
+fn public_structure_compatible(
+    before: &Bound<'_, PyAny>,
+    after: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let observation = |value| -> PyResult<PublicObservation> {
+        serde_json::from_value(objects::extract(value)?)
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    };
+    Ok(observation(before)?.structure_compatible(&observation(after)?))
+}
+
+#[pyfunction]
 fn public_plan_costs(
     py: Python<'_>,
     observation_json: String,
@@ -393,7 +405,8 @@ fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(planning::plan_catalog, module)?)?;
     module.add_function(wrap_pyfunction!(planning::plan_features, module)?)?;
     module.add_function(wrap_pyfunction!(public_plan_costs, module)?)?;
-    module.add("API_VERSION", 4)?;
+    module.add_function(wrap_pyfunction!(public_structure_compatible, module)?)?;
+    module.add("API_VERSION", 5)?;
     module.add("RULES_VERSION", metro_sim::game::RULES_VERSION)?;
     Ok(())
 }

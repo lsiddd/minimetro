@@ -50,6 +50,8 @@ struct Request {
     structural_revision: u64,
     budget_ms: u64,
     previous_plan: ActionPlan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_outcome: Option<PreviousOutcome>,
     observation: PublicObservation,
     history: Vec<PublicObservation>,
 }
@@ -62,6 +64,14 @@ struct Response {
     observation_tick: u64,
     structural_revision: u64,
     plan: ActionPlan,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum PreviousOutcome {
+    Accepted,
+    Rejected,
+    Discarded,
 }
 
 struct TransportResult {
@@ -88,8 +98,9 @@ struct Runtime {
     epoch: u64,
     tick: u64,
     last_observation: Option<Instant>,
-    last_decision: f32,
-    last_revision: Option<u64>,
+    next_heartbeat: Option<u64>,
+    last_request: Option<PublicObservation>,
+    previous_outcome: Option<PreviousOutcome>,
     previous_plan: ActionPlan,
     last_enabled: bool,
 }
@@ -116,8 +127,9 @@ impl Plugin for AgentPlugin {
             epoch: 0,
             tick: 0,
             last_observation: None,
-            last_decision: -1.,
-            last_revision: None,
+            next_heartbeat: None,
+            last_request: None,
+            previous_outcome: None,
             previous_plan: wait_plan(),
             last_enabled: true,
         })
@@ -148,8 +160,9 @@ fn reset(_: On<SessionReset>, mut runtime: ResMut<Runtime>) {
     runtime.pending = None;
     runtime.history.clear();
     runtime.last_observation = None;
-    runtime.last_decision = -1.;
-    runtime.last_revision = None;
+    runtime.next_heartbeat = None;
+    runtime.previous_outcome = None;
+    runtime.last_request = None;
     runtime.previous_plan = wait_plan();
 }
 
@@ -172,8 +185,9 @@ fn receive(world: &mut World) {
             runtime.pending = None;
             runtime.history.clear();
             runtime.last_observation = None;
-            runtime.last_decision = -1.;
-            runtime.last_revision = None;
+            runtime.next_heartbeat = None;
+            runtime.previous_outcome = None;
+            runtime.last_request = None;
             runtime.previous_plan = wait_plan();
         }
         let response = runtime.responses.lock().unwrap().try_recv();
@@ -187,6 +201,7 @@ fn receive(world: &mut World) {
             match response.result {
                 Err(error) => {
                     runtime.pending = None;
+                    runtime.previous_outcome = Some(PreviousOutcome::Discarded);
                     let mut status = world.resource_mut::<AgentStatus>();
                     status.connected = false;
                     status.message = error;
@@ -210,14 +225,21 @@ fn receive(world: &mut World) {
                         Some("resposta fora do prazo")
                     } else if response.observation_tick != pending.tick
                         || response.structural_revision != pending.revision
-                        || observation.revision != pending.revision
                     {
+                        Some("resposta pertence a outra observação")
+                    } else if !runtime
+                        .last_request
+                        .as_ref()
+                        .is_some_and(|source| source.structure_compatible(&observation))
+                    {
+                        runtime.last_request = None;
                         Some("a cidade mudou durante a decisão")
                     } else {
                         None
                     };
                     runtime.pending = None;
                     if let Some(reason) = reason {
+                        runtime.previous_outcome = Some(PreviousOutcome::Discarded);
                         let mut status = world.resource_mut::<AgentStatus>();
                         status.rejected += 1;
                         status.message = reason.into();
@@ -229,12 +251,14 @@ fn receive(world: &mut World) {
                     status.latency_ms = elapsed.as_secs_f64() * 1000.;
                     if outcome.accepted {
                         runtime.previous_plan = response.plan;
+                        runtime.previous_outcome = Some(PreviousOutcome::Accepted);
                         status.decisions += 1;
                         status.message = format!(
                             "{} ações aceitas · A assume/libera o controle",
                             outcome.applied
                         );
                     } else {
+                        runtime.previous_outcome = Some(PreviousOutcome::Rejected);
                         status.rejected += 1;
                         status.message = outcome.reason.unwrap_or_else(|| "plano recusado".into());
                     }
@@ -247,6 +271,7 @@ fn receive(world: &mut World) {
             .is_some_and(|p| p.sent.elapsed() > runtime.config.budget)
         {
             runtime.pending = None;
+            runtime.previous_outcome = Some(PreviousOutcome::Discarded);
             let mut status = world.resource_mut::<AgentStatus>();
             status.timeouts += 1;
             status.message = "Prazo excedido; mantendo a rede atual".into();
@@ -268,21 +293,27 @@ fn send_observation(world: &mut World) {
             return;
         }
         let now = Instant::now();
-        if runtime
+        let sensor_due = runtime
             .last_observation
-            .is_some_and(|last| now.duration_since(last) < runtime.config.observation_period)
-        {
+            .is_none_or(|last| now.duration_since(last) >= runtime.config.observation_period);
+        let due = runtime
+            .next_heartbeat
+            .is_none_or(|next| runtime.tick >= next);
+        if !(sensor_due || (due && runtime.pending.is_none())) {
             return;
         }
-        runtime.last_observation = Some(now);
         let observation = observe_world(world, runtime.tick);
-        runtime.history.push_back(observation.clone());
-        while runtime.history.len() > 32 {
-            runtime.history.pop_front();
+        if sensor_due {
+            runtime.last_observation = Some(now);
+            runtime.history.push_back(observation.clone());
+            while runtime.history.len() > 32 {
+                runtime.history.pop_front();
+            }
         }
-        let changed = runtime.last_revision != Some(observation.revision);
-        let due =
-            observation.elapsed_seconds - runtime.last_decision >= runtime.config.decision_seconds;
+        let changed = !runtime
+            .last_request
+            .as_ref()
+            .is_some_and(|source| source.structure_compatible(&observation));
         if runtime.pending.is_some() || (!changed && !due && observation.upgrade_offers.is_empty())
         {
             return;
@@ -297,6 +328,7 @@ fn send_observation(world: &mut World) {
             structural_revision: observation.revision,
             budget_ms: runtime.config.budget.as_millis().min(u128::from(u64::MAX)) as u64,
             previous_plan: runtime.previous_plan.clone(),
+            previous_outcome: runtime.previous_outcome,
             observation: observation.clone(),
             history: runtime.history.iter().cloned().collect(),
         };
@@ -307,8 +339,15 @@ fn send_observation(world: &mut World) {
                 revision: observation.revision,
                 sent: now,
             });
-            runtime.last_decision = observation.elapsed_seconds;
-            runtime.last_revision = Some(observation.revision);
+            if due {
+                // Structural wakeups do not shift the normal decision grid.
+                let period = ((runtime.config.decision_seconds * 60.).round() as u64).max(1);
+                let anchor = runtime.next_heartbeat.unwrap_or(observation.tick);
+                let remaining = period - (observation.tick - anchor) % period;
+                runtime.next_heartbeat = Some(observation.tick.saturating_add(remaining));
+            }
+            runtime.last_request = Some(observation);
+            runtime.previous_outcome = None;
             runtime.history.clear();
             runtime.previous_plan = wait_plan();
         }
@@ -447,8 +486,9 @@ mod tests {
             epoch: 3,
             tick: 0,
             last_observation: None,
-            last_decision: -1.,
-            last_revision: None,
+            next_heartbeat: None,
+            last_request: None,
+            previous_outcome: None,
             previous_plan: wait_plan(),
             last_enabled: true,
         })
@@ -487,6 +527,7 @@ mod tests {
         let observation = observe_world(app.world_mut(), 80);
         let mut runtime = app.world_mut().resource_mut::<Runtime>();
         runtime.tick = 80;
+        runtime.last_request = Some(observation.clone());
         runtime.pending = Some(Pending {
             request_id: 12,
             tick: 80,
@@ -552,7 +593,9 @@ mod tests {
             accepted_plan
         );
         send_observation(app.world_mut());
-        assert_eq!(requests.try_recv().unwrap().previous_plan, accepted_plan);
+        let next = requests.try_recv().unwrap();
+        assert_eq!(next.previous_outcome, Some(PreviousOutcome::Accepted));
+        assert_eq!(next.previous_plan, accepted_plan);
         assert_eq!(app.world().resource::<Runtime>().previous_plan, wait_plan());
     }
 
@@ -568,6 +611,10 @@ mod tests {
         assert!(status.message.contains("fora do prazo"));
         assert!(app.world().resource::<Runtime>().pending.is_none());
         assert_eq!(app.world().resource::<Runtime>().previous_plan, wait_plan());
+        assert_eq!(
+            app.world().resource::<Runtime>().previous_outcome,
+            Some(PreviousOutcome::Discarded)
+        );
     }
 
     #[test]
@@ -603,6 +650,23 @@ mod tests {
         assert_eq!(status.decisions, 0);
         assert_eq!(status.rejected, 1);
         assert!(status.message.contains("cidade mudou"));
+        assert_eq!(
+            app.world().resource::<Runtime>().previous_outcome,
+            Some(PreviousOutcome::Discarded)
+        );
+    }
+
+    #[test]
+    fn refused_plan_is_reported_separately_from_discarded_inference() {
+        let (mut app, requests, responses) = fixture();
+        let mut response = arm(&mut app, Instant::now());
+        response.plan.actions = vec![GameCommand::DeployTrain { line: 123 }];
+        deliver(&responses, response);
+        receive(app.world_mut());
+        send_observation(app.world_mut());
+        let next = requests.try_recv().unwrap();
+        assert_eq!(next.previous_plan, wait_plan());
+        assert_eq!(next.previous_outcome, Some(PreviousOutcome::Rejected));
     }
 
     #[test]
@@ -614,6 +678,16 @@ mod tests {
         receive(app.world_mut());
         assert_eq!(app.world().resource::<AgentStatus>().rejected, 1);
         assert_eq!(app.world().resource::<AgentStatus>().decisions, 0);
+    }
+
+    #[test]
+    fn response_must_echo_exact_revision_even_when_the_layout_is_compatible() {
+        let (mut app, _requests, responses) = fixture();
+        let mut response = arm(&mut app, Instant::now());
+        response.structural_revision ^= 1;
+        deliver(&responses, response);
+        receive(app.world_mut());
+        assert_eq!(app.world().resource::<AgentStatus>().rejected, 1);
     }
 
     #[test]
@@ -748,20 +822,77 @@ mod tests {
     }
 
     #[test]
-    fn changed_public_geometry_invalidates_a_pending_decision() {
+    fn camera_zoom_preserves_a_pending_edit_but_moving_a_visible_station_invalidates_it() {
         let (mut app, _requests, responses) = fixture();
         app.world_mut().resource_mut::<GameClock>().elapsed = 180.;
-        let response = arm(&mut app, Instant::now());
+        let mut response = arm(&mut app, Instant::now());
         let before = observe_world(app.world_mut(), 80);
+        response.plan.actions = vec![GameCommand::SetLine {
+            line: 0,
+            closed: false,
+            stops: before.stations.iter().take(2).map(|s| s.id).collect(),
+        }];
         app.world_mut().resource_mut::<GameClock>().elapsed += 0.1;
+        app.world_mut().resource_mut::<Runtime>().tick = 86;
         let after = observe_world(app.world_mut(), 86);
-        assert_ne!(
-            before.revision, after.revision,
-            "public pixel geometry is an input to route costs and policy features"
-        );
+        assert_ne!(before.revision, after.revision);
+        assert!(before.structure_compatible(&after));
         deliver(&responses, response);
         receive(app.world_mut());
-        assert_eq!(app.world().resource::<AgentStatus>().decisions, 0);
+        assert_eq!(app.world().resource::<AgentStatus>().decisions, 1);
+        let response = arm(&mut app, Instant::now());
+        let world = app.world_mut();
+        let mut stations = world.query::<&mut crate::game::stations::Station>();
+        stations.iter_mut(world).next().unwrap().position.x += 4.;
+        deliver(&responses, response);
+        receive(app.world_mut());
+        assert_eq!(app.world().resource::<AgentStatus>().decisions, 1);
+        assert_eq!(app.world().resource::<AgentStatus>().rejected, 1);
+    }
+
+    #[test]
+    fn visible_identity_resources_and_upgrade_changes_are_always_incompatible() {
+        let (mut app, _, _) = fixture();
+        let public = observe_world(app.world_mut(), 0);
+        for edit in [
+            (|o: &mut PublicObservation| o.stations[0].id += 50) as fn(&mut PublicObservation),
+            |o| o.stations[0].interchange = !o.stations[0].interchange,
+            |o| o.stations.truncate(1),
+            |o| o.stations[0].x += 0.4, // One pixel on London's stationary opening grid.
+            |o| o.lines[0].stops = vec![o.stations[0].id],
+            |o| o.stock.tunnels += 1,
+            |o| o.upgrade_offers.push("Carriage".into()),
+            |o| o.terminal = true,
+        ] {
+            let mut after = public.clone();
+            after.tick += 1;
+            edit(&mut after);
+            assert!(!public.structure_compatible(&after));
+        }
+    }
+
+    #[test]
+    fn zoom_does_not_wake_the_policy_and_structural_wakeups_preserve_the_next_heartbeat() {
+        let (mut app, requests, _) = fixture();
+        app.world_mut().resource_mut::<GameClock>().elapsed = 180.;
+        send_observation(app.world_mut());
+        let first = requests.try_recv().unwrap();
+        assert_eq!(first.observation_tick, 0);
+        assert_eq!(first.previous_outcome, None);
+        app.world_mut().resource_mut::<Runtime>().pending = None;
+        app.world_mut().resource_mut::<Runtime>().tick = 6;
+        app.world_mut().resource_mut::<GameClock>().elapsed += 0.1;
+        send_observation(app.world_mut());
+        assert!(requests.try_recv().is_err());
+        app.world_mut().resource_mut::<Network>().lines[0].closed = true;
+        send_observation(app.world_mut());
+        assert_eq!(requests.try_recv().unwrap().observation_tick, 6);
+        let mut runtime = app.world_mut().resource_mut::<Runtime>();
+        runtime.pending = None;
+        runtime.tick = 60;
+        runtime.config.observation_period = Duration::from_secs(10);
+        send_observation(app.world_mut());
+        assert_eq!(requests.try_recv().unwrap().observation_tick, 60);
     }
 
     #[test]
@@ -784,10 +915,10 @@ mod tests {
         // Leave a queued request while permitting another attempt. try_send must
         // retain a single item and return without waiting for a receiver.
         app.world_mut().resource_mut::<Runtime>().pending = None;
-        app.world_mut().resource_mut::<Runtime>().last_revision = None;
+        app.world_mut().resource_mut::<Runtime>().last_request = None;
         send_observation(app.world_mut());
         app.world_mut().resource_mut::<Runtime>().pending = None;
-        app.world_mut().resource_mut::<Runtime>().last_revision = None;
+        app.world_mut().resource_mut::<Runtime>().last_request = None;
         send_observation(app.world_mut());
         assert!(app.world().resource::<Runtime>().pending.is_none());
         assert!(requests.try_recv().is_ok());
@@ -827,16 +958,20 @@ mod tests {
         {
             let mut runtime = app.world_mut().resource_mut::<Runtime>();
             runtime.pending = None;
-            runtime.last_revision = None;
+            runtime.last_request = None;
             runtime.previous_plan = remembered.clone();
+            runtime.previous_outcome = Some(PreviousOutcome::Accepted);
         }
         send_observation(app.world_mut());
         assert_eq!(app.world().resource::<Runtime>().previous_plan, remembered);
         assert!(app.world().resource::<Runtime>().pending.is_none());
         let old = requests.try_recv().unwrap();
         assert_eq!(old.previous_plan, wait_plan());
+        assert_eq!(old.previous_outcome, None);
         send_observation(app.world_mut());
-        assert_eq!(requests.try_recv().unwrap().previous_plan, remembered);
+        let next = requests.try_recv().unwrap();
+        assert_eq!(next.previous_plan, remembered);
+        assert_eq!(next.previous_outcome, Some(PreviousOutcome::Accepted));
         assert_eq!(app.world().resource::<Runtime>().previous_plan, wait_plan());
     }
 

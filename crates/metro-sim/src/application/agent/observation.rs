@@ -236,6 +236,59 @@ pub struct PublicObservation {
     pub mode: GameMode,
     pub revision: u64,
 }
+
+impl PublicObservation {
+    /// Can the same public layout have produced both observations? Queue, pose
+    /// and score may advance while the policy decides. A camera zoom can also
+    /// round a stationary point onto a different world-space pixel grid.
+    pub fn structure_compatible(&self, next: &Self) -> bool {
+        if self.schema_version != next.schema_version
+            || self.rules_version != next.rules_version
+            || self.map != next.map
+            || self.mode != next.mode
+            || self.terminal != next.terminal
+            || self.upgrade_offers != next.upgrade_offers
+            || self.lines != next.lines
+            || self.stock != next.stock
+            || self.stations.len() != next.stations.len()
+            || !self
+                .trains
+                .iter()
+                .map(train_structure)
+                .eq(next.trains.iter().map(train_structure))
+        {
+            return false;
+        }
+
+        // The public clock rounds to 0.1 seconds. Use the upper pixel size in
+        // each observation's time interval; the normal camera zoom is monotone.
+        let times = [
+            f64::from(self.elapsed_seconds),
+            f64::from(next.elapsed_seconds),
+        ];
+        let scale = |t| view_scale(self.map, self.mode, t);
+        let first_scale = scale(times[0].min(times[1]) - 0.05);
+        let last_scale = scale(times[0].max(times[1]) + 0.05);
+        let moving_grid = first_scale != last_scale && self.tick != next.tick;
+        let tolerance = (scale(times[0] + 0.05) + scale(times[1] + 0.05)) * 0.5;
+        let compatible = |a: f32, b: f32| {
+            a == b
+                || (moving_grid && (a - b).abs() <= tolerance + f32::EPSILON * a.abs().max(b.abs()))
+        };
+        self.stations.iter().zip(&next.stations).all(|(a, b)| {
+            a.id == b.id
+                && a.shape == b.shape
+                && a.interchange == b.interchange
+                && compatible(a.x, b.x)
+                && compatible(a.y, b.y)
+        })
+    }
+}
+
+fn train_structure(train: &PublicTrain) -> (u64, usize, usize, bool) {
+    (train.id, train.line, train.carriages, train.shinkansen)
+}
+
 fn quantize(value: f32, unit: f32) -> f32 {
     (value / unit).round() * unit
 }
