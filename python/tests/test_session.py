@@ -108,6 +108,26 @@ def test_no_browser_option_still_runs_training_and_closes_dashboard(tmp_path):
     assert dashboard.closed == 1
 
 
+@pytest.mark.parametrize(
+    ("settings", "description"),
+    [
+        ({"training_tick_budget": 75, "wall_seconds": 9}, "75 ticks simulados ou 9 s de treino acumulado"),
+        ({"forever": True, "wall_seconds": 9}, "9 s de treino acumulado"),
+    ],
+)
+def test_launcher_reports_the_configured_stopping_limits(tmp_path, capsys, settings, description):
+    from dataclasses import replace
+
+    from minimetro_agent.runtime.session import launch
+
+    launch(
+        replace(config(), **settings), directory=tmp_path, open_browser=False,
+        dashboard_factory=lambda *args, **kwargs: FakeDashboard(),
+        trainer=lambda *args, **kwargs: tmp_path,
+    )
+    assert f"Treinamento até {description}." in capsys.readouterr().out
+
+
 def test_resume_resolves_checkpoint_settings_before_cli_defaults(tmp_path):
     from minimetro_agent.cli import resolve_training_config
     from minimetro_agent.runtime.training import TrainConfig

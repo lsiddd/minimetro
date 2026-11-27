@@ -165,10 +165,17 @@ def launch(
                 f"{dashboard.url.rstrip('/')}/?{urllib.parse.urlencode({'run': run.name})}"
             )
             print(f"\nPainel: {dashboard.url}\nRun: {run}", flush=True)
+            limits = []
+            if config.training_tick_budget is not None:
+                limits.append(f"{config.training_tick_budget} ticks simulados")
+            elif not config.forever:
+                limits.append(f"{config.episodes} episódio{'s' if config.episodes != 1 else ''}")
+            if config.wall_seconds is not None:
+                limits.append(f"{config.wall_seconds:g} s de treino acumulado")
             print(
-                "Treinamento contínuo até você parar."
-                if config.forever
-                else f"Treinamento até {config.episodes} episódio{'s' if config.episodes != 1 else ''}.",
+                f"Treinamento até {' ou '.join(limits)}."
+                if limits
+                else "Treinamento contínuo até você parar.",
                 flush=True,
             )
             if config.forever:
