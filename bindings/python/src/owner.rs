@@ -20,6 +20,7 @@ pub enum BatchData {
     Observations(Vec<PublicObservation>),
     Steps(Vec<(usize, StepResult, CommandOutcome)>),
     Tokens(Vec<u64>),
+    InvalidScenario(String),
     Empty,
 }
 pub type Reply = Result<BatchData, String>;
@@ -27,7 +28,8 @@ pub enum Operation {
     Reset(Vec<u64>),
     Observe,
     Step(Vec<(usize, ActionPlan, u64)>),
-    Scenario(Vec<PublicObservation>, Vec<u64>),
+    StageScenario(Vec<PublicObservation>, Vec<u64>),
+    FinishScenario { commit: bool },
     Checkpoint,
     Restore(Vec<u64>),
     Release(Vec<u64>),
@@ -60,6 +62,7 @@ impl Slot {
 #[derive(Default)]
 struct Partition {
     slots: Vec<Slot>,
+    staged: Option<Vec<Slot>>,
     checkpoints: HashMap<u64, ExactCheckpoint>,
 }
 
@@ -91,16 +94,28 @@ impl Partition {
                 }
                 Ok(BatchData::Steps(results))
             }
-            Operation::Scenario(observations, seeds) => {
+            Operation::StageScenario(observations, seeds) => {
                 let slots = seeds
                     .into_iter()
                     .zip(observations.iter().cycle())
                     .map(|(seed, observation)| {
                         ScenarioFactory::from_public(observation, seed).map(Slot::new)
                     })
-                    .collect::<Result<_, _>>()?;
-                self.slots = slots;
-                self.checkpoints.clear();
+                    .collect::<Result<_, _>>();
+                match slots {
+                    Ok(slots) => {
+                        self.staged = Some(slots);
+                        Ok(BatchData::Empty)
+                    }
+                    Err(error) => Ok(BatchData::InvalidScenario(error)),
+                }
+            }
+            Operation::FinishScenario { commit } => {
+                let staged = self.staged.take();
+                if commit {
+                    self.slots = staged.ok_or("scenario partition was not staged")?;
+                    self.checkpoints.clear();
+                }
                 Ok(BatchData::Empty)
             }
             Operation::Release(tokens) => {

@@ -105,3 +105,26 @@ def test_invalid_checkpoint_operation_preserves_all_worlds_and_handles(workers):
         assert batch.observe_objects() == initial
     finally:
         batch.close()
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_failed_scenario_replacement_preserves_all_worlds_and_checkpoints(workers):
+    with native.NativeBatch([1, 2], workers=workers) as batch:
+        initial = batch.observe()
+        checkpoint = batch.checkpoint()
+        advanced = batch.step([plan(), plan()], [10, 20])["observations"]
+        # The train is allocated after validation, while the world is built.
+        broken = {**initial[1], "stock": {**initial[1]["stock"], "locomotives": 2**64 - 1}}
+        route = [station["id"] for station in broken["stations"][:2]]
+        broken["lines"] = [{"index": 0, "closed": False, "stops": route}]
+        broken["trains"] = [{
+            "id": max(route) + 100, "line": 0, "x": 0., "y": 0., "angle": 0.,
+            "carriages": 0, "shinkansen": False, "passengers": [[]],
+        }]
+        with pytest.raises(RuntimeError):
+            batch.replace_scenarios([initial[0], broken], [3, 4])
+        assert batch.observe() == advanced
+        assert batch.restore(checkpoint) == initial
+        batch.replace_scenarios(initial, [3, 4])
+        with pytest.raises(ValueError, match="earlier reset"):
+            batch.restore(checkpoint)

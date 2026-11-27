@@ -33,11 +33,6 @@ impl SimBatch {
         {
             return Err("provide one observation or one per seed".into());
         }
-        if let Some(values) = &observations {
-            for value in values {
-                metro_sim::application::agent::ScenarioFactory::validate_public(value)?;
-            }
-        }
         let count = workers.min(seeds.len());
         let mut batch = Self {
             owners: Vec::new(),
@@ -52,26 +47,11 @@ impl SimBatch {
             batch.ranges.push(offset..offset + size);
             offset += size;
         }
-        let operations = batch
-            .ranges
-            .iter()
-            .map(|range| {
-                let chunk = seeds[range.clone()].to_vec();
-                if let Some(values) = &observations {
-                    Operation::Scenario(
-                        if values.len() == 1 {
-                            values.clone()
-                        } else {
-                            values[range.clone()].to_vec()
-                        },
-                        chunk,
-                    )
-                } else {
-                    Operation::Reset(chunk)
-                }
-            })
-            .collect();
-        batch.dispatch(operations)?;
+        if let Some(values) = observations {
+            batch.replace_scenarios(&values, &seeds)?;
+        } else {
+            batch.dispatch(batch.reset_ops(&seeds))?;
+        }
         Ok(batch)
     }
     fn dispatch(&self, operations: Vec<Operation>) -> Result<Vec<BatchData>, String> {
@@ -105,7 +85,7 @@ impl SimBatch {
                         slot.remove(token);
                     }
                 }
-                Operation::Reset(_) | Operation::Scenario(..) => {
+                Operation::Reset(_) => {
                     for slot in &mut registered[range.clone()] {
                         slot.clear();
                     }
@@ -113,6 +93,22 @@ impl SimBatch {
                 _ => {}
             }
         }
+        let values = self.exchange(operations, &mut state)?;
+        let registered = state.as_mut().ok_or("simulator batch is closed")?;
+        for (range, value) in self.ranges.iter().zip(&values) {
+            if let BatchData::Tokens(tokens) = value {
+                for (slot, token) in registered[range.clone()].iter_mut().zip(tokens) {
+                    slot.insert(*token);
+                }
+            }
+        }
+        Ok(values)
+    }
+    fn exchange(
+        &self,
+        operations: Vec<Operation>,
+        state: &mut Option<Vec<HashSet<u64>>>,
+    ) -> Result<Vec<BatchData>, String> {
         // Enqueue every partition before waiting; always drain siblings on error.
         let replies = self
             .owners
@@ -142,17 +138,57 @@ impl SimBatch {
             for owner in &self.owners {
                 owner.shutdown();
             }
-            Err(error)
-        } else {
-            for (range, value) in self.ranges.iter().zip(&values) {
-                if let BatchData::Tokens(tokens) = value {
-                    for (slot, token) in registered[range.clone()].iter_mut().zip(tokens) {
-                        slot.insert(*token);
-                    }
-                }
-            }
-            Ok(values)
+            return Err(error);
         }
+        Ok(values)
+    }
+    fn replace_scenarios(&self, values: &[PublicObservation], seeds: &[u64]) -> Result<(), String> {
+        let mut state = self.checkpoints.lock().map_err(|_| "batch lock poisoned")?;
+        if state.is_none() {
+            return Err("simulator batch is closed".into());
+        }
+        // Offscreen placement and inferred fleet totals can fail while building
+        // a world. Keep every old world and snapshot until all owners are ready.
+        let ops = self
+            .ranges
+            .iter()
+            .map(|range| {
+                Operation::StageScenario(
+                    if values.len() == 1 {
+                        values.to_vec()
+                    } else {
+                        values[range.clone()].to_vec()
+                    },
+                    seeds[range.clone()].to_vec(),
+                )
+            })
+            .collect();
+        let replies = self.exchange(ops, &mut state)?;
+        let rejected = replies.into_iter().find_map(|reply| match reply {
+            BatchData::InvalidScenario(reason) => Some(reason),
+            _ => None,
+        });
+        let commit = rejected.is_none();
+        self.exchange(
+            self.owners
+                .iter()
+                .map(|_| Operation::FinishScenario { commit })
+                .collect(),
+            &mut state,
+        )?;
+        if let Some(reason) = rejected {
+            return Err(reason);
+        }
+        for slot in state.as_mut().ok_or("simulator batch is closed")? {
+            slot.clear();
+        }
+        Ok(())
+    }
+    fn reset_ops(&self, seeds: &[u64]) -> Vec<Operation> {
+        self.ranges
+            .iter()
+            .map(|range| Operation::Reset(seeds[range.clone()].to_vec()))
+            .collect()
     }
     fn observations(&self, operations: Vec<Operation>) -> Result<Vec<PublicObservation>, String> {
         let mut result = Vec::new();
@@ -200,13 +236,8 @@ impl SimBatch {
         if seeds.len() != self.size {
             return Err(PyRuntimeError::new_err("reset must preserve batch size"));
         }
-        let ops = self
-            .ranges
-            .iter()
-            .map(|range| Operation::Reset(seeds[range.clone()].to_vec()))
-            .collect();
         let rows = py
-            .detach(|| self.observations(ops))
+            .detach(|| self.observations(self.reset_ops(&seeds)))
             .map_err(PyRuntimeError::new_err)?;
         objects::observations(py, &rows)
     }
@@ -282,25 +313,7 @@ impl SimBatch {
                 "scenario replacement must preserve batch size",
             ));
         }
-        for value in &values {
-            metro_sim::application::agent::ScenarioFactory::validate_public(value)
-                .map_err(PyRuntimeError::new_err)?;
-        }
-        let ops = self
-            .ranges
-            .iter()
-            .map(|range| {
-                Operation::Scenario(
-                    if values.len() == 1 {
-                        values.clone()
-                    } else {
-                        values[range.clone()].to_vec()
-                    },
-                    seeds[range.clone()].to_vec(),
-                )
-            })
-            .collect();
-        py.detach(|| self.dispatch(ops).map(|_| ()))
+        py.detach(|| self.replace_scenarios(&values, &seeds))
             .map_err(PyRuntimeError::new_err)
     }
     fn checkpoint(&self, py: Python<'_>) -> PyResult<Vec<u64>> {
