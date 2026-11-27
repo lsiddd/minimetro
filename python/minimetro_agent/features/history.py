@@ -32,7 +32,7 @@ def state_summary(observation):
         symlog(len(trains)) / 3,
         max(pressure, default=0),
         sum(pressure) / max(1, len(pressure)),
-        len(covered) / max(1, len(stations)),
+        sum(station["id"] in covered for station in stations) / max(1, len(stations)),
         sum(bool(row.get("interchange")) for row in stations) / max(1, len(stations)),
     ]
     result += [
@@ -81,7 +81,11 @@ def reachable_shapes(observation):
         return identity
 
     for line in observation.get("lines", []):
-        stops = [stop for stop in line.get("stops", []) if stop in parent]
+        # The route exposes offscreen IDs. They can join two lines even when
+        # the shape or coordinates of their shared station are unavailable.
+        stops = line.get("stops", [])
+        for stop in stops:
+            parent.setdefault(stop, stop)
         for stop in stops[1:]:
             parent[find(stop)] = find(stops[0])
     shapes: dict[int, set[str]] = {}

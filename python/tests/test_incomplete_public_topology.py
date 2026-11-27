@@ -1,12 +1,11 @@
-from copy import deepcopy
 import json
+from copy import deepcopy
 
 import pytest
-
 from minimetro_agent.contracts import plan
 from minimetro_agent.engine.native import native_module
-from reference_catalog import _attach_public_costs, reference_plan_catalog
 from minimetro_agent.features.plans import plan_catalog
+from reference_catalog import _attach_public_costs, reference_plan_catalog
 
 
 def public_observation(routes):
@@ -70,3 +69,15 @@ def test_uncertain_crossing_geometry_is_not_a_new_hard_mask():
     cost = result[0]["public_cost"]
     assert cost["structural_valid"] and cost["complete_geometry"] and not cost["exact"]
     assert cost["estimated_additional_tunnels"] > cost["tunnel_budget"] == 0
+
+
+def test_public_features_follow_transfers_at_offscreen_station_ids():
+    from minimetro_agent.features.history import reachable_shapes, state_summary
+
+    visible = public_observation([[1, 99], [99, 2, 100]])
+    assert reachable_shapes(visible) == {
+        1: {"circle", "triangle"},
+        2: {"circle", "triangle"},
+    }
+    # All visible stations are covered, even though the routes list four IDs.
+    assert state_summary(visible)[24] == 1.0
