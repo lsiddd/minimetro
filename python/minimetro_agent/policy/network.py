@@ -28,30 +28,11 @@ from minimetro_agent.features.plans import (
     FAMILIES,
     as_plan,
     commands,
-    family,
-    object_key,
     plan_catalog,
 )
 from minimetro_agent.features.prepared import PreparedFeatures, freeze
 from minimetro_agent.policy.config import ModelConfig
-
-
-def grouped_log_softmax(values, groups, count):
-    """Independent stable normalizations without one autograd graph per group."""
-    maxima = values.new_full((count,), -torch.inf).scatter_reduce_(
-        0, groups, values.detach(), reduce="amax", include_self=True
-    )
-    shifted = values - maxima[groups]
-    totals = values.new_zeros(count).index_add(0, groups, shifted.exp())
-    return shifted - totals[groups].log()
-
-
-def action_groups(actions):
-    groups: dict[str, dict[tuple[str, int], list[int]]] = {}
-    for index, action in enumerate(actions):
-        objects = groups.setdefault(family(action), {})
-        objects.setdefault(object_key(action), []).append(index)
-    return groups
+from minimetro_agent.policy.hierarchy import action_groups, catalog_hierarchy, grouped_log_softmax
 
 
 class PlanPolicyValue(nn.Module):
@@ -107,7 +88,7 @@ class PlanPolicyValue(nn.Module):
     def remember_inputs(self, observations, actions):
         if self._feature_caches is not None:
             self._collected_features.transfer_from(
-                self._feature_caches, {"graphs", "plans", "operands"}
+                self._feature_caches, {"graphs", "plans", "operands", "candidate_group"}
             )
 
     def reuse_collected_inputs(self):
@@ -478,6 +459,35 @@ class PlanPolicyValue(nn.Module):
             "operand_masks": torch.tensor(masks, dtype=torch.float32),
         }
 
+    def hierarchy(self, action_lists):
+        hierarchy = self._prepared(
+            "hierarchies", tuple(action_lists), lambda: catalog_hierarchy(action_lists)
+        )
+        return hierarchy.to(self.return_scale.device)
+
+    def candidate_group(self, actions, indices):
+        # A selected group's public support is stable even when its episode
+        # moves to a different minibatch or other groups are selected.
+        return self._prepared(
+            "candidate_group",
+            (actions, actions[indices[0]]),
+            lambda: freeze([actions[index] for index in indices]),
+        )
+
+    def parent_log_probabilities(self, hierarchy, hidden, objects):
+        family_scores = self.family_head(hidden)
+        family_log = grouped_log_softmax(
+            family_scores[hierarchy.family_graphs, hierarchy.family_indices],
+            hierarchy.family_graphs,
+            len(hierarchy.sizes),
+        )
+        object_inputs = torch.cat((hidden[hierarchy.object_graphs], objects), 1)
+        object_scores = self.object_head(object_inputs).squeeze(-1)
+        object_log = grouped_log_softmax(
+            object_scores, hierarchy.object_families, len(hierarchy.family_indices)
+        )
+        return family_log, object_log
+
     def score_batch(self, observations, action_lists, encoded, hidden):
         embeddings, graph_ids, objects = self.plan_embeddings(observations, action_lists, encoded)
         return self.score_embeddings(action_lists, embeddings, graph_ids, objects, hidden)
@@ -485,25 +495,18 @@ class PlanPolicyValue(nn.Module):
     def score_embeddings(self, action_lists, embeddings, graph_ids, objects, hidden):
         """Score prepared plan vectors; v8 can freeze representations in imagination."""
         raw = self.action_head(torch.cat((hidden[graph_ids], embeddings), 1)).squeeze(-1)
-        family_scores = self.family_head(hidden)
-        hierarchy = self._prepared(
-            "hierarchies", tuple(action_lists), lambda: self._hierarchy(action_lists)
+        hierarchy = self.hierarchy(action_lists)
+        family_log, object_log = self.parent_log_probabilities(
+            hierarchy, hidden, objects[hierarchy.representatives]
         )
-        family_graphs, family_indices, object_families, candidate_objects, representatives = (
-            value.to(raw.device) for value in hierarchy[:-1]
+        local_log = grouped_log_softmax(
+            raw, hierarchy.candidate_objects, len(hierarchy.object_keys)
         )
-        sizes = hierarchy[-1]
-        # The object head is identical for every candidate targeting that object.
-        object_scores = self.object_head(
-            torch.cat((hidden[graph_ids[representatives]], objects[representatives]), 1)
-        ).squeeze(-1)
-        family_log = grouped_log_softmax(
-            family_scores[family_graphs, family_indices], family_graphs, len(action_lists)
-        )
-        object_log = grouped_log_softmax(object_scores, object_families, len(family_indices))
-        local_log = grouped_log_softmax(raw, candidate_objects, len(representatives))
-        scores = local_log + (object_log + family_log[object_families])[candidate_objects]
-        return list(scores.split(sizes)), self.value_head(hidden).squeeze(-1) * self.return_scale
+        parent_log = object_log + family_log[hierarchy.object_families]
+        scores = local_log + parent_log[hierarchy.candidate_objects]
+        return list(scores.split(hierarchy.sizes)), self.value_head(hidden).squeeze(
+            -1
+        ) * self.return_scale
 
     def selected_log_probabilities(
         self, observations, action_lists, selected_indices, encoded, hidden, *, explorations=None
@@ -562,68 +565,30 @@ class PlanPolicyValue(nn.Module):
                 "one finite exploration probability in [0, 1] is required per observation"
             )
 
-        hierarchy = self._prepared(
-            "hierarchies", tuple(action_lists), lambda: self._hierarchy(action_lists)
+        hierarchy = self.hierarchy(action_lists)
+        object_families = hierarchy.object_families
+        candidate_objects = hierarchy.candidate_objects
+        object_graphs = hierarchy.object_graphs
+        family_log, object_log = self.parent_log_probabilities(
+            hierarchy, hidden, hierarchy.object_embeddings(encoded)
         )
-        family_graphs, family_indices, object_families, candidate_objects, representatives = (
-            value.to(nodes.device) for value in hierarchy[:-1]
-        )
-        sizes = hierarchy[-1]
-        offsets, offset = [], 0
-        for size in sizes:
-            offsets.append(offset)
-            offset += size
-        object_graphs = family_graphs[object_families]
-        object_keys = tuple(
-            object_key(action_lists[graph][representative - offsets[graph]])
-            for graph, representative in zip(object_graphs.tolist(), representatives.tolist())
-        )
-        object_nodes = torch.tensor(
-            [
-                identity.get(key, identity[("global", 0)])
-                for identity, key in zip(
-                    (identities[graph] for graph in object_graphs.tolist()), object_keys
-                )
-            ],
-            device=nodes.device,
-            dtype=torch.long,
-        )
-        family_scores = self.family_head(hidden)
-        object_scores = self.object_head(
-            torch.cat((hidden[object_graphs], nodes[object_nodes]), 1)
-        ).squeeze(-1)
-        family_log = grouped_log_softmax(
-            family_scores[family_graphs, family_indices], family_graphs, count
-        )
-        object_log = grouped_log_softmax(object_scores, object_families, len(family_indices))
         group_log = object_log + family_log[object_families]
 
-        def catalog_groups():
-            # Stable sublist identities let existing CPU plan-feature caches be
-            # reused across epochs; these contain only input references/indices.
-            indices: list[list[int]] = [[] for _ in range(len(representatives))]
-            for graph, (start, size) in enumerate(zip(offsets, sizes)):
-                for index, group in enumerate(hierarchy[3][start : start + size].tolist()):
-                    indices[group].append(index)
-            actions = [
-                [action_lists[graph][index] for index in indices[group]]
-                for group, graph in enumerate(object_graphs.tolist())
-            ]
-            return indices, [freeze(group) for group in actions]
-
-        grouped_indices, grouped_actions = self._prepared(
-            "catalog_groups", tuple(action_lists), catalog_groups
-        )
         flat_selected = torch.tensor(
-            [start + index for start, index in zip(offsets, selected)],
+            [start + index for start, index in zip(hierarchy.offsets, selected)],
             device=nodes.device,
             dtype=torch.long,
         )
         selected_groups = candidate_objects[flat_selected]
-        local_actions = [grouped_actions[group] for group in selected_groups.tolist()]
+        selected_indices_by_group = [
+            hierarchy.plan_indices[group] for group in selected_groups.tolist()
+        ]
+        local_actions = [
+            self.candidate_group(actions, indices)
+            for actions, indices in zip(action_lists, selected_indices_by_group)
+        ]
         local_indices = [
-            grouped_indices[group].index(index)
-            for group, index in zip(selected_groups.tolist(), selected)
+            indices.index(index) for indices, index in zip(selected_indices_by_group, selected)
         ]
         embeddings, graph_ids, _ = self.plan_embeddings(observations, local_actions, encoded)
         raw = self.action_head(torch.cat((hidden[graph_ids], embeddings), 1)).squeeze(-1)
@@ -637,9 +602,9 @@ class PlanPolicyValue(nn.Module):
         parent_log = group_log[selected_groups]
         policy_log = parent_log + conditional_log
 
-        family_counts = torch.bincount(family_graphs, minlength=count)
-        object_counts = torch.bincount(object_families, minlength=len(family_indices))
-        group_sizes = torch.bincount(candidate_objects, minlength=len(representatives))
+        family_counts = torch.bincount(hierarchy.family_graphs, minlength=count)
+        object_counts = torch.bincount(object_families, minlength=len(hierarchy.family_indices))
+        group_sizes = torch.bincount(candidate_objects, minlength=len(hierarchy.object_keys))
         parent_denominators = family_counts[object_graphs] * object_counts[object_families]
         group_prior = parent_denominators.to(hidden.dtype).reciprocal()
         prior = (
@@ -659,52 +624,16 @@ class PlanPolicyValue(nn.Module):
             "group_policy_log_probabilities": group_log,
             "group_log_priors": group_prior.log(),
             "group_graph_indices": object_graphs,
-            "group_family_indices": family_indices[object_families],
-            "group_object_keys": object_keys,
+            "group_family_indices": hierarchy.family_indices[object_families],
+            "group_object_keys": hierarchy.object_keys,
             "group_sizes": group_sizes,
             "selected_group_indices": selected_groups,
             "conditional_log_probabilities": conditional_logs,
             "selected_local_indices": torch.tensor(
                 local_indices, device=nodes.device, dtype=torch.long
             ),
-            "selected_candidate_indices": tuple(
-                tuple(grouped_indices[group]) for group in selected_groups.tolist()
-            ),
+            "selected_candidate_indices": tuple(map(tuple, selected_indices_by_group)),
         }
-
-    @staticmethod
-    def _hierarchy(action_lists):
-        family_graphs: list[int] = []
-        family_indices = []
-        object_families: list[int] = []
-        object_representatives, candidate_objects = [], []
-        sizes, offset = [], 0
-        for graph_index, actions in enumerate(action_lists):
-            if not actions:
-                raise ValueError("each observation needs at least one candidate action")
-            groups = action_groups(actions)
-            local_objects = [0] * len(actions)
-            for kind, grouped_objects in groups.items():
-                family_index = len(family_graphs)
-                family_graphs.append(graph_index)
-                family_indices.append(FAMILIES.index(kind))
-                for indices in grouped_objects.values():
-                    object_index = len(object_families)
-                    object_families.append(family_index)
-                    object_representatives.append(offset + indices[0])
-                    for index in indices:
-                        local_objects[index] = object_index
-            candidate_objects.extend(local_objects)
-            sizes.append(len(actions))
-            offset += len(actions)
-        return (
-            torch.tensor(family_graphs, dtype=torch.long),
-            torch.tensor(family_indices, dtype=torch.long),
-            torch.tensor(object_families, dtype=torch.long),
-            torch.tensor(candidate_objects, dtype=torch.long),
-            torch.tensor(object_representatives, dtype=torch.long),
-            sizes,
-        )
 
     def initial_state(self, batch_size=1):
         return self.return_scale.new_zeros((batch_size, self.config.width))

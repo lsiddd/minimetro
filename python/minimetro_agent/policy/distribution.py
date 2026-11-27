@@ -6,9 +6,6 @@ import math
 
 import torch
 
-from minimetro_agent.features.plans import object_key
-from minimetro_agent.policy.network import grouped_log_softmax
-
 
 def choose_interval(weights, uniform):
     """Use one uniform through nested CDFs, retaining its conditional remainder."""
@@ -49,59 +46,21 @@ def select_hierarchical(
         )
     encoded = model.encode_batch(observations, contexts=contexts)
     hidden = model.memory(encoded[2], hidden)
-    nodes, identities, _ = encoded
-    hierarchy = model._prepared(
-        "hierarchies", tuple(action_lists), lambda: model._hierarchy(action_lists)
+    hierarchy = model.hierarchy(action_lists)
+    family_log, object_log = model.parent_log_probabilities(
+        hierarchy, hidden, hierarchy.object_embeddings(encoded)
     )
-    family_graphs, family_indices, object_families, candidate_objects, representatives, sizes = (
-        hierarchy
-    )
-    graph_rows = family_graphs.tolist()
-    family_rows = object_families.tolist()
-    candidate_rows = candidate_objects.tolist()
-    representative_rows = representatives.tolist()
-    offsets, offset = [], 0
-    for size in sizes:
-        offsets.append(offset)
-        offset += size
-    object_graphs = [graph_rows[index] for index in family_rows]
-    object_nodes = []
-    for graph, representative in zip(object_graphs, representative_rows):
-        action = action_lists[graph][representative - offsets[graph]]
-        identity = identities[graph]
-        object_nodes.append(identity.get(object_key(action), identity[("global", 0)]))
-    device = nodes.device
-    object_graph_tensor = torch.tensor(object_graphs, dtype=torch.long, device=device)
-    object_node_tensor = torch.tensor(object_nodes, dtype=torch.long, device=device)
-    family_scores = model.family_head(hidden)
-    object_inputs = torch.cat((hidden[object_graph_tensor], nodes[object_node_tensor]), 1)
-    object_scores = model.object_head(object_inputs).squeeze(-1)
-    family_probabilities = (
-        grouped_log_softmax(
-            family_scores[family_graphs.to(device), family_indices.to(device)],
-            family_graphs.to(device),
-            len(action_lists),
-        )
-        .exp()
-        .cpu()
-        .tolist()
-    )
-    object_probabilities = (
-        grouped_log_softmax(object_scores, object_families.to(device), len(family_indices))
-        .exp()
-        .cpu()
-        .tolist()
-    )
+    family_probabilities = family_log.exp().cpu().tolist()
+    object_probabilities = object_log.exp().cpu().tolist()
+    graph_rows = hierarchy.family_graphs.tolist()
+    family_rows = hierarchy.object_families.tolist()
     families: list[list[int]] = [[] for _ in action_lists]
     # There is one object group per representative; several can share a node.
     objects: list[list[int]] = [[] for _ in graph_rows]
-    plans: list[list[int]] = [[] for _ in representative_rows]
     for index, graph in enumerate(graph_rows):
         families[graph].append(index)
     for index, parent in enumerate(family_rows):
         objects[parent].append(index)
-    for index, parent in enumerate(candidate_rows):
-        plans[parent].append(index)
     selected, parent_masses, local_uniforms, local_actions = [], [], [], []
     for graph, (epsilon, uniform) in enumerate(zip(explorations, uniforms)):
         available_families = families[graph]
@@ -127,8 +86,8 @@ def select_hierarchical(
         else:
             object_index, uniform = choose_interval(object_mixture, uniform)
         selected_object = available_objects[object_index]
-        indices = [index - offsets[graph] for index in plans[selected_object]]
-        local_actions.append([action_lists[graph][index] for index in indices])
+        indices = hierarchy.plan_indices[selected_object]
+        local_actions.append(model.candidate_group(action_lists[graph], indices))
         selected.append(indices)
         # Multiplying normalized parent masses records the probability of the
         # actual nested sampler, including floating-point normalization.

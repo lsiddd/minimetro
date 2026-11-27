@@ -235,9 +235,10 @@ def test_only_selected_groups_are_embedded_and_cpu_caches_do_not_cache_learned_t
         second = model.selected_log_probabilities(observations, catalogs, selected, encoded, hidden)
         assert all(first is second for first, second in zip(first_groups, captured[-1]))
         assert not torch.equal(before, second["log_probability"])
-        grouped = next(value[1] for key, value in model._feature_caches.entries.items() if key[0] == "catalog_groups")
-        assert all(type(index) is int for group in grouped[0] for index in group)
-        assert all(isinstance(action, dict) for group in grouped[1] for action in group)
+        grouped = [entry[1] for key, entry in model._feature_caches.entries.items()
+                   if key[0] == "candidate_group"]
+        assert len(grouped) == len(selected)
+        assert all(isinstance(action, dict) for group in grouped for action in group)
     assert model._feature_caches is None
 
 
