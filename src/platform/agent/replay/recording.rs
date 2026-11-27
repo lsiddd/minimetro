@@ -1,6 +1,9 @@
 //! Read the Python episode log one line at a time. Only commands and the
 //! closing score are needed for playback.
-use crate::game::commands::{ActionPlan, GameCommand, MAX_PLAN_ACTIONS};
+use crate::game::{
+    commands::{ActionPlan, GameCommand, MAX_PLAN_ACTIONS},
+    maps::CityMap,
+};
 use serde::Deserialize;
 use std::{
     collections::VecDeque,
@@ -12,6 +15,7 @@ use std::{
 #[derive(Debug, Clone)]
 pub struct ReplayData {
     pub seed: u64,
+    pub city: CityMap,
     pub decisions: VecDeque<(u64, ActionPlan)>,
     pub final_tick: Option<u64>,
     pub expected_score: Option<u64>,
@@ -73,13 +77,19 @@ impl ReplayData {
                     if schema_version != 1 {
                         return Err("Unsupported replay version".into());
                     }
-                    if map.is_some_and(|map| !map.eq_ignore_ascii_case("london"))
-                        || mode.is_some_and(|mode| !mode.eq_ignore_ascii_case("normal"))
-                    {
-                        return Err("Replay currently supports London/Normal".into());
+                    if mode.is_some_and(|mode| !mode.eq_ignore_ascii_case("normal")) {
+                        return Err("Replay requires a Normal-mode episode".into());
                     }
+                    let city = match map.as_deref() {
+                        None => CityMap::London,
+                        Some(map) if map.eq_ignore_ascii_case("london") => CityMap::London,
+                        Some(map) => map
+                            .parse()
+                            .map_err(|e| format!("Replay line {line}: {e}"))?,
+                    };
                     replay = Some(Self {
                         seed,
+                        city,
                         decisions: VecDeque::new(),
                         final_tick: None,
                         expected_score: None,
@@ -154,6 +164,32 @@ mod tests {
         assert_eq!(data.decisions[0].1.actions, [GameCommand::Wait]);
         let unfinished = ReplayData::read(HEADER.as_bytes()).unwrap();
         assert_eq!(unfinished.final_tick, None);
+    }
+
+    #[test]
+    fn normal_mode_recordings_accept_every_city_and_preserve_legacy_london_headers() {
+        for city in CityMap::ALL {
+            let header = serde_json::json!({
+                "type": "episode", "schema_version": 1, "seed": 42, "map": city, "mode": "Normal",
+            })
+            .to_string();
+            assert_eq!(ReplayData::read(header.as_bytes()).unwrap().city, city);
+        }
+        for header in [
+            HEADER,
+            r#"{"type":"episode","schema_version":1,"seed":42,"map":"lOnDoN"}"#,
+        ] {
+            assert_eq!(
+                ReplayData::read(header.as_bytes()).unwrap().city,
+                CityMap::London
+            );
+        }
+        for header in [
+            r#"{"type":"episode","schema_version":1,"seed":42,"map":"Unknown"}"#,
+            r#"{"type":"episode","schema_version":1,"seed":42,"mode":"Creative"}"#,
+        ] {
+            assert!(ReplayData::read(header.as_bytes()).is_err());
+        }
     }
 
     #[test]

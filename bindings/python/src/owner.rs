@@ -3,7 +3,11 @@ use metro_sim::{
     application::agent::{
         ExactCheckpoint, PublicObservation, ScenarioFactory, Simulator, StepResult,
     },
-    game::commands::{ActionPlan, CommandOutcome},
+    game::{
+        commands::{ActionPlan, CommandOutcome},
+        maps::CityMap,
+        modes::GameMode,
+    },
 };
 use std::{
     collections::HashMap,
@@ -25,7 +29,7 @@ pub enum BatchData {
 }
 pub type Reply = Result<BatchData, String>;
 pub enum Operation {
-    Reset(Vec<u64>),
+    Reset(Vec<u64>, CityMap),
     Observe,
     Step(Vec<(usize, ActionPlan, u64)>),
     StageScenario(Vec<PublicObservation>, Vec<u64>),
@@ -73,10 +77,10 @@ impl Partition {
 
     fn execute(&mut self, operation: Operation) -> Reply {
         match operation {
-            Operation::Reset(seeds) => {
+            Operation::Reset(seeds, city) => {
                 self.slots = seeds
                     .into_iter()
-                    .map(Simulator::new)
+                    .map(|seed| Simulator::with_map_mode(seed, city, GameMode::Normal))
                     .map(Slot::new)
                     .collect();
                 self.checkpoints.clear();

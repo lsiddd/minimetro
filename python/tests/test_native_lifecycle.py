@@ -4,7 +4,7 @@ import weakref
 from types import SimpleNamespace
 
 import pytest
-from minimetro_agent.contracts import plan
+from minimetro_agent.contracts import CITIES, plan
 from minimetro_agent.engine import native
 
 
@@ -147,3 +147,24 @@ def test_scenario_input_stops_after_the_first_excess_observation():
 
     with pytest.raises(ValueError, match="one public observation or one per scenario seed"):
         native.NativeBatch.scenarios(oversized(), [1, 2])
+
+
+@pytest.mark.parametrize("city", CITIES)
+def test_scored_cities_keep_their_rules_on_checkpoint_restore_and_seed_reset(city):
+    seeds = [17, 23]
+    with native.ParallelBatch(seeds, workers=2, city=city) as batch:
+        opening = batch.observe()
+        assert all((row["map"], row["mode"]) == (city, "Normal") for row in opening)
+        checkpoint = batch.checkpoint()
+        stepped = batch.step([plan(), plan()], [60, 90])
+        assert batch.restore(checkpoint) == opening
+        assert batch.step([plan(), plan()], [60, 90]) == stepped
+        with native.NativeBatch(seeds[::-1], city=city) as fresh:
+            assert batch.reset(seeds[::-1]) == fresh.observe() == opening[::-1]
+
+
+def test_native_city_selectors_reject_an_unknown_city_before_a_batch_is_started():
+    with pytest.raises(ValueError, match="city"):
+        native.NativeBatch([42], city="Unknown")
+    with pytest.raises(ValueError, match="city"):
+        native.native_module().SimBatch([42], city="Unknown")

@@ -3,6 +3,8 @@ use mini_metro::{
     application::agent::{Simulator, observe_world},
     game::{
         commands::{ActionPlan, GameCommand},
+        maps::CityMap,
+        modes::GameMode,
         state::GameState,
     },
     platform::agent::{ReplayData, ReplayPlugin},
@@ -11,7 +13,13 @@ use std::collections::VecDeque;
 
 #[test]
 fn recorded_commands_reproduce_the_accelerated_collectors_visible_state() {
-    let mut simulator = Simulator::new(42);
+    for city in CityMap::ALL {
+        compare_replay(city);
+    }
+}
+
+fn compare_replay(city: CityMap) {
+    let mut simulator = Simulator::with_map_mode(42, city, GameMode::Normal);
     let stops = simulator
         .observe()
         .stations
@@ -32,13 +40,19 @@ fn recorded_commands_reproduce_the_accelerated_collectors_visible_state() {
             closed: false,
         }],
     };
-    assert!(simulator.apply_plan(&first).accepted);
+    // Some cities have too little stock for this route. Replaying a refused
+    // decision must leave the same state as the accelerated collector, too.
+    let first_outcome = simulator.apply_plan(&first);
     simulator.advance_ticks(120);
-    assert!(simulator.apply_plan(&second).accepted);
+    let second_outcome = simulator.apply_plan(&second);
+    if city == CityMap::London {
+        assert!(first_outcome.accepted && second_outcome.accepted);
+    }
     simulator.advance_ticks(240);
     let expected = simulator.observe();
     let replay = ReplayData {
         seed: 42,
+        city,
         decisions: VecDeque::from([(0, first), (120, second)]),
         final_tick: Some(360),
         expected_score: Some(expected.score),
@@ -55,5 +69,6 @@ fn recorded_commands_reproduce_the_accelerated_collectors_visible_state() {
         *app.world().resource::<State<GameState>>().get(),
         GameState::Paused
     );
-    assert_eq!(observe_world(app.world_mut(), 360), expected);
+    assert_eq!(expected.map, city);
+    assert_eq!(observe_world(app.world_mut(), 360), expected, "{city:?}");
 }

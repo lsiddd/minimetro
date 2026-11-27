@@ -2,7 +2,10 @@
 mod objects;
 mod owner;
 mod planning;
-use metro_sim::{application::agent::PublicObservation, game::commands::ActionPlan};
+use metro_sim::{
+    application::agent::PublicObservation,
+    game::{commands::ActionPlan, maps::CityMap},
+};
 use owner::{BatchData, Operation, Owner};
 use pyo3::{exceptions::PyRuntimeError, prelude::*};
 
@@ -15,6 +18,7 @@ struct SimBatch {
     owners: Vec<Owner>,
     ranges: Vec<std::ops::Range<usize>>,
     size: usize,
+    city: CityMap,
     // Serializes whole-batch operations. None denotes a closed batch.
     checkpoints: Mutex<Option<Vec<HashSet<u64>>>>,
 }
@@ -22,6 +26,7 @@ impl SimBatch {
     fn create(
         seeds: Vec<u64>,
         workers: usize,
+        city: CityMap,
         observations: Option<Vec<PublicObservation>>,
     ) -> Result<Self, String> {
         if seeds.is_empty() || seeds.len() > 256 || workers == 0 || workers > 256 {
@@ -38,6 +43,7 @@ impl SimBatch {
             owners: Vec::new(),
             ranges: Vec::new(),
             size: seeds.len(),
+            city,
             checkpoints: Mutex::new(Some(vec![HashSet::new(); seeds.len()])),
         };
         let mut offset = 0;
@@ -84,7 +90,7 @@ impl SimBatch {
                         slot.remove(token);
                     }
                 }
-                Operation::Reset(_) => {
+                Operation::Reset(..) => {
                     for slot in &mut registered[range.clone()] {
                         slot.clear();
                     }
@@ -186,7 +192,7 @@ impl SimBatch {
     fn reset_ops(&self, seeds: &[u64]) -> Vec<Operation> {
         self.ranges
             .iter()
-            .map(|range| Operation::Reset(seeds[range.clone()].to_vec()))
+            .map(|range| Operation::Reset(seeds[range.clone()].to_vec(), self.city))
             .collect()
     }
     fn observations(&self, operations: Vec<Operation>) -> Result<Vec<PublicObservation>, String> {
@@ -220,9 +226,12 @@ impl SimBatch {
 #[pymethods]
 impl SimBatch {
     #[new]
-    #[pyo3(signature=(seeds, workers=1))]
-    fn new(py: Python<'_>, seeds: Vec<u64>, workers: usize) -> PyResult<Self> {
-        py.detach(|| Self::create(seeds, workers, None))
+    #[pyo3(signature=(seeds, workers=1, city="London"))]
+    fn new(py: Python<'_>, seeds: Vec<u64>, workers: usize, city: &str) -> PyResult<Self> {
+        let city = city
+            .parse()
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("invalid city: {e}")))?;
+        py.detach(|| Self::create(seeds, workers, city, None))
             .map_err(PyRuntimeError::new_err)
     }
     fn observe_objects(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -295,7 +304,7 @@ impl SimBatch {
     ) -> PyResult<Self> {
         let values = serde_json::from_value(objects::extract(observations)?)
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-        py.detach(|| Self::create(seeds, workers, Some(values)))
+        py.detach(|| Self::create(seeds, workers, CityMap::London, Some(values)))
             .map_err(PyRuntimeError::new_err)
     }
     fn replace_scenario_objects(

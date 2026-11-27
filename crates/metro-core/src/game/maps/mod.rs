@@ -18,6 +18,15 @@ pub enum CityMap {
     Shanghai,
     Lagos,
 }
+impl std::str::FromStr for CityMap {
+    type Err = serde::de::value::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        use serde::{Deserialize, de::IntoDeserializer};
+        Self::deserialize(value.into_deserializer())
+    }
+}
+
 /// Gameplay values associated with a city, independent of the selected preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrowthProfile {

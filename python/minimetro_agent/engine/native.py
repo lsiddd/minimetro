@@ -10,7 +10,7 @@ from itertools import islice
 from threading import Lock
 from typing import Any
 
-from minimetro_agent.contracts import MAX_STEP_TICKS, plan, public_observation
+from minimetro_agent.contracts import CITIES, MAX_STEP_TICKS, plan, public_observation
 
 API_VERSION = 3
 RULES_VERSION = 2
@@ -74,11 +74,15 @@ def _batch_operation(method):
 
 
 class NativeBatch:
-    def __init__(self, seeds=None, *, workers=1, _inner=None, _size=None):
+    def __init__(self, seeds=None, *, workers=1, city="London", _inner=None, _size=None):
         seeds = _seeds([1] if seeds is None else seeds)
         if type(workers) is not int or not 1 <= workers <= 256:
             raise ValueError("workers must be an integer in 1..256")
-        self._inner = _inner if _inner is not None else native_module().SimBatch(seeds, workers)
+        if city not in CITIES:
+            raise ValueError(f"unknown city {city!r}; expected one of {', '.join(CITIES)}")
+        self._inner = (
+            _inner if _inner is not None else native_module().SimBatch(seeds, workers, city)
+        )
         self.size = len(seeds) if _size is None else _size
         self.workers = min(workers, self.size)
         self._lock = Lock()
@@ -207,9 +211,12 @@ class NativeBatch:
 class ParallelBatch(NativeBatch):
     """Convenience batch using the configured number of native owners."""
 
-    def __init__(self, seeds, *, workers=None, **kwargs):
+    def __init__(self, seeds, *, workers=None, city="London", **kwargs):
         super().__init__(
-            seeds, workers=default_worker_count() if workers is None else workers, **kwargs
+            seeds,
+            workers=default_worker_count() if workers is None else workers,
+            city=city,
+            **kwargs,
         )
 
 

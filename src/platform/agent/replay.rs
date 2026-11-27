@@ -4,7 +4,8 @@ use crate::{
     },
     game::{
         commands::apply_plan,
-        maps::{CityMap, MapSelection},
+        maps::MapSelection,
+        modes::ModeSelection,
         passengers::PassengerStats,
         state::{GameClock, GameState, command_state, simulation_running},
     },
@@ -26,9 +27,10 @@ impl Plugin for ReplayPlugin {
     fn build(&self, app: &mut App) {
         metro_sim::configure_seed(app, self.0.seed);
         app.insert_resource(MapSelection {
-            selected: CityMap::London,
-            active: CityMap::London,
+            selected: self.0.city,
+            active: self.0.city,
         })
+        .insert_resource(ModeSelection::default())
         .insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION))
         .insert_resource(Playback {
             data: self.0.clone(),
@@ -139,7 +141,7 @@ fn finish(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{commands::ActionPlan, progression::WeeklyProgress};
+    use crate::game::{commands::ActionPlan, maps::CityMap, progression::WeeklyProgress};
     use std::collections::VecDeque;
 
     #[test]
@@ -148,6 +150,7 @@ mod tests {
         let mut app = crate::build_headless_app();
         app.add_plugins(ReplayPlugin(ReplayData {
             seed: 42,
+            city: CityMap::London,
             decisions: VecDeque::new(),
             final_tick: None,
             expected_score: None,
@@ -189,6 +192,7 @@ mod tests {
             let mut app = crate::build_headless_app();
             app.add_plugins(ReplayPlugin(ReplayData {
                 seed: 42,
+                city: CityMap::London,
                 decisions: VecDeque::from([(final_tick, plan)]),
                 final_tick: Some(final_tick),
                 expected_score: Some(0),
@@ -215,6 +219,7 @@ mod tests {
     fn playback_uses_engine_commands_without_advancing_before_tick_zero() {
         let data = ReplayData {
             seed: 42,
+            city: CityMap::London,
             decisions: VecDeque::from([(
                 0,
                 ActionPlan {

@@ -16,6 +16,7 @@ struct Options {
     seed: Option<u64>,
     socket: Option<PathBuf>,
     model: Option<PathBuf>,
+    agent_city: Option<CityMap>,
     python: Option<PathBuf>,
     replay: Option<PathBuf>,
 }
@@ -39,21 +40,27 @@ fn main() {
     }
 }
 
-fn run() -> Result<(), String> {
+fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
     let mut options = Options::default();
-    let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if matches!(arg.as_str(), "--help" | "-h") {
             println!(
-                "mini-metro [--seed N] [--agent-model CHECKPOINT [--agent-python PYTHON] | --agent-socket PATH] [--replay EPISODE.jsonl]\nA alterna o agente durante a partida. Treino/painel: minimetro-agent --help"
+                "mini-metro [--seed N] [--agent-model CHECKPOINT [--agent-python PYTHON] | --agent-socket PATH] [--agent-city CITY] [--replay EPISODE.jsonl]\nA alterna o agente durante a partida. Treino/painel: minimetro-agent --help"
             );
-            return Ok(());
+            return Ok(None);
         }
         let value = args
             .next()
             .ok_or_else(|| format!("Missing value for {arg}"))?;
         match arg.as_str() {
             "--seed" => options.seed = Some(value.parse().map_err(|_| "Invalid seed")?),
+            "--agent-city" => {
+                options.agent_city = Some(
+                    value
+                        .parse()
+                        .map_err(|e| format!("Invalid agent city: {e}"))?,
+                )
+            }
             "--agent-model" => options.model = Some(value.into()),
             "--agent-socket" => options.socket = Some(value.into()),
             "--agent-python" => options.python = Some(value.into()),
@@ -69,6 +76,16 @@ fn run() -> Result<(), String> {
             "Use --agent-model to start a service, or --agent-socket to connect to one".into(),
         );
     }
+    if options.agent_city.is_some() && options.model.is_none() && options.socket.is_none() {
+        return Err("--agent-city requires a live --agent-model or --agent-socket".into());
+    }
+    Ok(Some(options))
+}
+
+fn run() -> Result<(), String> {
+    let Some(mut options) = parse_options(std::env::args().skip(1))? else {
+        return Ok(());
+    };
     let replay = options
         .replay
         .as_deref()
@@ -108,9 +125,10 @@ fn run() -> Result<(), String> {
     } else if let Some(socket) = options.socket {
         let seed = options.seed.unwrap_or(42);
         configure_seed(&mut app, seed);
+        let city = options.agent_city.unwrap_or(CityMap::London);
         app.insert_resource(MapSelection {
-            selected: CityMap::London,
-            active: CityMap::London,
+            selected: city,
+            active: city,
         })
         .add_plugins((
             mini_metro::platform::preferences::PreferencesPlugin,
@@ -137,6 +155,27 @@ mod tests {
         passengers::PassengerDemand, progression::WeeklyProgress, random::SessionSeed,
         stations::CityGenerator,
     };
+
+    #[test]
+    fn live_agent_city_is_validated_before_starting_a_process_or_window() {
+        let parse = |args: &[&str]| parse_options(args.iter().map(|s| s.to_string()));
+        for option in ["--agent-model", "--agent-socket"] {
+            let options = parse(&[option, "path", "--agent-city", "Shanghai"])
+                .unwrap()
+                .unwrap();
+            assert_eq!(options.agent_city, Some(CityMap::Shanghai));
+            assert!(
+                parse(&[option, "path"])
+                    .unwrap()
+                    .unwrap()
+                    .agent_city
+                    .is_none()
+            );
+            assert!(parse(&[option, "path", "--agent-city", "Bogus"]).is_err());
+        }
+        assert!(parse(&["--agent-city", "Shanghai"]).is_err());
+        assert!(parse(&["--replay", "episode.jsonl", "--agent-city", "Paris"]).is_err());
+    }
 
     #[test]
     fn desktop_seed_replaces_every_seeded_resource() {
