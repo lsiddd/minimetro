@@ -2,12 +2,7 @@
 use crate::artifacts;
 use crate::map_catalogue;
 use crate::scenario;
-use bevy::{
-    app::AppExit,
-    prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured},
-};
-use mini_metro::presentation::appearance::{AppearancePalette, ThemeRole};
+use bevy::{app::AppExit, prelude::*, render::view::screenshot::Screenshot};
 use mini_metro::{
     application::session::SessionAction,
     game::{
@@ -45,12 +40,14 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     }
     let stage = flow.step(&[
         "resize viewport if requested",
+        "open city selector",
         "select London",
         "capture city transition",
         "capture London menu",
         "start London",
         "verify London rules",
         "return to map menu",
+        "reopen city selector",
         "press previous city key",
         "release previous city key",
         "verify procedural selection",
@@ -64,6 +61,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "verify Paris selection",
         "resume London",
         "return from London",
+        "open Paris preview",
         "capture Paris menu",
         "start Paris",
         "verify Paris rules and seed pressure",
@@ -92,6 +90,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 physical_size: UVec2::new((640. * dpi) as u32, (480. * dpi) as u32),
                 ..default()
             });
+        }
+        "open city selector" | "reopen city selector" | "open Paris preview" => {
+            world.write_message(SessionAction::ShowCities);
         }
         "select London" | "select Paris" => {
             world.write_message(SessionAction::NextMap);
@@ -122,7 +123,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     .as_ref()
                     .unwrap()
                     .half_width,
-                18.
+                CityMap::London.terrain().river.unwrap().half_width
             );
             await_equal!(flow, world.resource::<TunnelBudget>().total, 3);
             await_condition!(
@@ -174,11 +175,11 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     &GlobalTransform,
                 )>()
                 .iter(world)
-                .find(|(button, _)| button.action == action && button.size.x < 60.)
+                .find(|(button, _)| button.action == action)
                 .unwrap()
                 .1
                 .translation();
-            let mut cameras=world.query_filtered::<(&Camera,&GlobalTransform),With<mini_metro::presentation::scene::MapCamera>>();
+            let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<mini_metro::presentation::scene::MapCamera>>();
             let (camera, transform) = cameras.single(world).unwrap();
             let screen = camera.world_to_viewport(transform, position).unwrap();
             world
@@ -222,7 +223,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 world
                     .query::<&Text2d>()
                     .iter(world)
-                    .any(|text| text.0 == CityMap::Paris.rules().description())
+                    .any(|text| text.0 == CityMap::Paris.rule_hint())
             );
             capture(world, "mini-metro-paris-menu.png");
         }
@@ -341,86 +342,19 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     flow.advance();
 }
 fn capture(world: &mut World, path: &'static str) {
-    let probes = if path.contains("menu") {
-        let city = world.resource::<MapSelection>().selected;
-        let (water, land) = if city == CityMap::Paris {
-            (
-                Vec2::new(680. - 600., 337.5 - 300.) * (800. / 675.),
-                Vec2::new(620. - 600., 337.5 - 390.) * (800. / 675.),
-            )
-        } else {
-            (Vec2::new(0., -18.), Vec2::new(0., 100.))
-        };
-        let scale = world
-            .query::<(
-                &mini_metro::presentation::interaction::UiButton,
-                &GlobalTransform,
-            )>()
-            .iter(world)
-            .find(|(button, _)| button.action == SessionAction::NextMap && button.size.x > 60.)
-            .unwrap()
-            .1
-            .translation()
-            .y
-            / -10.;
-        let appearance = *world.resource::<mini_metro::application::settings::Appearance>();
-        let points = [
-            (
-                Vec2::new(330., 30.) + water * 0.17,
-                ThemeRole::Water.color(appearance.night, city),
-            ),
-            (Vec2::new(330., 30.) + land * 0.17, appearance.background()),
-            (
-                Vec2::new(252., -65.),
-                mini_metro::presentation::palette::standard(city)[0],
-            ),
-        ];
-        let mut cameras = world
-            .query_filtered::<(&Camera, &GlobalTransform), With<mini_metro::presentation::scene::MapCamera>>(
-            );
-        let (camera, transform) = cameras.single(world).unwrap();
-        let points = points.map(|(point, color)| {
-            (
-                camera
-                    .world_to_viewport(transform, (point * scale).extend(46.))
-                    .unwrap(),
-                color,
-            )
-        });
-        let dpi = world
-            .query::<&Window>()
-            .single(world)
-            .unwrap()
-            .scale_factor();
-        points
-            .into_iter()
-            .map(|(point, color)| (point * dpi, color))
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
     let output = if crate::case_args().any(|arg| arg == "--compact") {
         path.replace(".png", "-compact.png")
     } else {
         path.to_owned()
     };
-    world
-        .spawn(Screenshot::primary_window())
-        .observe(move |event: On<ScreenshotCaptured>| {
-            for (point, expected) in &probes {
-                let actual = event
-                    .image
-                    .get_color_at(point.x as u32, point.y as u32)
-                    .unwrap()
-                    .to_srgba();
-                let expected = expected.to_srgba();
-                assert!(
-                    (actual.red - expected.red).abs() < 0.04
-                        && (actual.green - expected.green).abs() < 0.04
-                        && (actual.blue - expected.blue).abs() < 0.04,
-                    "City thumbnail pixel differs at {point:?}: {actual:?} expected {expected:?}"
-                );
-            }
-            artifacts::save(&event.image, &output);
-        });
+    if path.contains("menu") {
+        let city = world.resource::<MapSelection>().selected;
+        map_catalogue::capture_terrain(world, city, true, output);
+    } else {
+        world.spawn(Screenshot::primary_window()).observe(
+            move |event: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
+                artifacts::save(&event.image, &output);
+            },
+        );
+    }
 }

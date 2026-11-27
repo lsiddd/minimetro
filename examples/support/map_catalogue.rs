@@ -7,11 +7,15 @@ use bevy::{
 };
 use mini_metro::presentation::appearance::{AppearancePalette, ThemeRole};
 use mini_metro::{
-    application::{session::SessionAction, settings::Appearance},
+    application::{
+        session::{MenuFlow, MenuScreen, SessionAction},
+        settings::Appearance,
+    },
     game::{
         maps::{CityMap, MapSelection},
         network::Network,
         passengers::PassengerDemand,
+        state::GameState,
         stations::Station,
         terrain::Terrain,
     },
@@ -39,7 +43,14 @@ pub fn advance(world: &mut World, flow: &mut scenario::Flow) {
     ][index.parse::<usize>().unwrap()];
     match phase {
         "select" => {
-            world.write_message(SessionAction::Menu);
+            if *world.resource::<State<GameState>>().get() != GameState::Menu {
+                world.write_message(SessionAction::Menu);
+                return;
+            }
+            if world.resource::<MenuFlow>().screen != MenuScreen::Cities {
+                world.write_message(SessionAction::ShowCities);
+                return;
+            }
             if world.resource::<MapSelection>().selected != city {
                 world.write_message(SessionAction::NextMap);
                 return;
@@ -49,7 +60,7 @@ pub fn advance(world: &mut World, flow: &mut scenario::Flow) {
             let shown = world
                 .query::<&Text2d>()
                 .iter(world)
-                .any(|text| text.0 == city.rules().description());
+                .any(|text| text.0 == city.rule_hint());
             await_condition!(flow, shown);
             assert!(
                 world
@@ -57,7 +68,7 @@ pub fn advance(world: &mut World, flow: &mut scenario::Flow) {
                     .iter(world)
                     .any(|text| text.0 == city.country())
             );
-            capture(world, city, true);
+            capture_terrain(world, city, true, format!("catalogue-{city:?}-menu.png"));
         }
         "start" => {
             world.write_message(SessionAction::NewGame);
@@ -74,14 +85,14 @@ pub fn advance(world: &mut World, flow: &mut scenario::Flow) {
                 city.rules().initial_stations.len()
             );
             world.resource_mut::<PassengerDemand>().enabled = false;
-            capture(world, city, false);
+            capture_terrain(world, city, false, format!("catalogue-{city:?}-map.png"));
         }
         _ => unreachable!(),
     }
     flow.advance();
 }
 
-fn capture(world: &mut World, city: CityMap, menu: bool) {
+pub fn capture_terrain(world: &mut World, city: CityMap, menu: bool, output: String) {
     let terrain = if menu {
         city.terrain()
     } else {
@@ -119,23 +130,29 @@ fn capture(world: &mut World, city: CityMap, menu: bool) {
         .filter(unobstructed)
         .find(|point| terrain.is_land(*point, if menu { 45. } else { 22. }))
         .unwrap();
-    let ui_scale = if menu {
-        world
+    // All fixed menu anchors share the arrow's transform, including compact layouts.
+    let preview_point = if menu {
+        let arrow = world
             .query::<(&UiButton, &GlobalTransform)>()
             .iter(world)
-            .find(|(button, _)| button.action == SessionAction::NextMap && button.size.x > 60.)
-            .unwrap()
-            .1
-            .translation()
-            .y
-            / -10.
+            .find(|(button, _)| button.action == SessionAction::NextMap)
+            .expect("City navigation must be visible")
+            .1;
+        Some(*arrow)
     } else {
-        1.
+        None
     };
     let appearance = *world.resource::<Appearance>();
     let samples = [
         (water, ThemeRole::Water.color(appearance.night, city)),
-        (land, appearance.background()),
+        (
+            land,
+            if menu {
+                ThemeRole::StationInterior.color(appearance.night, city)
+            } else {
+                appearance.background()
+            },
+        ),
     ];
     let dpi = world
         .query::<&Window>()
@@ -146,11 +163,11 @@ fn capture(world: &mut World, city: CityMap, menu: bool) {
     let (camera, transform) = cameras.single(world).unwrap();
     let mut samples = samples
         .map(|(point, color)| {
-            let point = if menu {
-                (Vec2::new(330., 30.) + point * 0.17) * ui_scale
-            } else {
-                point
-            };
+            let point = preview_point.map_or(point, |arrow| {
+                arrow
+                    .transform_point((Vec2::new(330. - 464., 0.) + point * 0.17).extend(0.))
+                    .truncate()
+            });
             (
                 camera
                     .world_to_viewport(transform, point.extend(0.))
@@ -160,24 +177,21 @@ fn capture(world: &mut World, city: CityMap, menu: bool) {
             )
         })
         .to_vec();
-    if menu {
-        let first_color =
-            Vec2::new(330. - (city.rules().maximum_lines - 1) as f32 * 13., -65.) * ui_scale;
+    if let Some(arrow) = preview_point {
+        let first_color = arrow.transform_point(Vec3::new(
+            330. - 464. - (city.rules().maximum_lines - 1) as f32 * 13.,
+            -95.,
+            0.,
+        ));
         samples.push((
-            camera
-                .world_to_viewport(transform, first_color.extend(0.))
-                .unwrap()
-                * dpi,
+            camera.world_to_viewport(transform, first_color).unwrap() * dpi,
             palette::standard(city)[0],
         ));
     }
-    let output = format!(
-        "catalogue-{city:?}-{}.png",
-        if menu { "menu" } else { "map" }
-    );
     world
         .spawn(Screenshot::primary_window())
         .observe(move |event: On<ScreenshotCaptured>| {
+            artifacts::save(&event.image, &output);
             for (point, expected) in &samples {
                 let actual = event
                     .image
@@ -192,6 +206,5 @@ fn capture(world: &mut World, city: CityMap, menu: bool) {
                     "{city:?} terrain pixel at {point:?}: {actual:?}, expected {expected:?}"
                 );
             }
-            artifacts::save(&event.image, &output);
         });
 }
