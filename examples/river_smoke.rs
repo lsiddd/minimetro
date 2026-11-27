@@ -88,7 +88,7 @@ fn drive(
         "release Digit1 (3)",
         "capture river",
         "release Left (3)",
-        "press Digit1",
+        "delete the line while its train is crossing",
         "release Digit1 (4)",
         "verify state (3)",
         "press Left (4)",
@@ -182,7 +182,8 @@ fn drive(
                 },
             );
         }
-        "press Digit1" => {
+        "delete the line while its train is crossing" => {
+            await_condition!(flow, scene.trains.iter().any(|train| train.distance > 25.));
             scene.keys.press(KeyCode::Digit1);
             scene.keys.press(KeyCode::Backspace);
         }
@@ -198,6 +199,9 @@ fn drive(
         "verify state (4)" => {
             await_condition!(flow, scene.network.lines[1].stops.is_empty());
             await_condition!(flow, scene.pointer.error.is_some());
+            commands.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                200,
+            )));
         }
         "verify state (5)" => {
             await_equal!(flow, scene.usage.used, 0);

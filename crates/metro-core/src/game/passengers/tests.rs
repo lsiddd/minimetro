@@ -167,6 +167,29 @@ fn disconnected_passengers_wait_until_a_useful_route_exists() {
     assert_conserved(&mut app);
 }
 #[test]
+fn deleting_an_empty_moving_line_preserves_its_occupied_leg_until_arrival() {
+    let (mut app, ids) = fixture();
+    app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
+    let train = (0..120)
+        .find_map(|_| {
+            app.update();
+            let world = app.world_mut();
+            let (id, train) = world.query::<(Entity, &Train)>().single(world).ok()?;
+            (train.distance > 2.0).then_some(id)
+        })
+        .expect("Train has departed");
+    app.world_mut().resource_mut::<Network>().lines[0] = Line::default();
+    run(&mut app, 5);
+    let survivor = app
+        .world()
+        .get::<Train>(train)
+        .expect("Train still on track");
+    assert!(survivor.distance > 2.0);
+    run(&mut app, 400);
+    assert!(app.world().get::<Train>(train).is_none());
+}
+
+#[test]
 fn deleting_an_occupied_line_unloads_at_the_next_station_without_loss() {
     let (mut app, ids) = fixture();
     app.world_mut().resource_mut::<Network>().lines[0].stops = ids.to_vec();
