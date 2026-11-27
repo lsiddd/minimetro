@@ -7,47 +7,9 @@ mod scenario;
 #[path = "support/map_catalogue.rs"]
 mod map_catalogue;
 
-mod agent_smoke;
-mod allocation_smoke;
-mod audio_playback;
-mod bypass_smoke;
-mod convoy_journey_smoke;
-mod demand_stress;
-mod direction_smoke;
-mod edit_smoke;
-mod engine_perf;
-mod focus_smoke;
-mod growth_smoke;
-mod guide_smoke;
-mod insert_smoke;
-mod interchange_smoke;
-mod island_smoke;
-mod journey_smoke;
-mod maps_smoke;
-mod night_smoke;
-mod palette_smoke;
-mod parallel_smoke;
-mod partial_smoke;
-mod photo_smoke;
-mod preferences_smoke;
-mod pressure_smoke;
-mod resume_smoke;
-mod reverse_smoke;
-mod river_smoke;
-mod routing_perf;
-mod simulation_campaign;
-mod smoke;
-mod statistics_smoke;
-mod terminal_smoke;
-mod timelapse_smoke;
-mod traffic_smoke;
-mod train_smoke;
-mod vehicle_drag_smoke;
-mod view_smoke;
-mod weekly_smoke;
-
 macro_rules! scenarios {
     ($($name:ident),+ $(,)?) => {
+        $(mod $name;)+
         const SCENARIOS: &[(&str, fn())] = &[$((stringify!($name), $name::scenario_main)),+];
     };
 }
@@ -98,28 +60,26 @@ fn case_args() -> impl Iterator<Item = String> {
 }
 fn main() {
     let case = std::env::args().nth(1).unwrap_or_else(|| "--list".into());
-    if case != "--list"
-        && !matches!(
-            case.as_str(),
-            "audio_playback"
-                | "simulation_campaign"
-                | "engine_perf"
-                | "routing_perf"
-                | "demand_stress"
-        )
-    {
-        let seed = std::env::var("MINIMETRO_SEED")
-            .expect("Graphical scenarios require an explicit MINIMETRO_SEED for reproduction");
-        seed.parse::<u64>().expect("MINIMETRO_SEED must be a u64");
-    }
     if case == "--list" {
         for (name, _) in SCENARIOS {
             println!("{name}");
         }
-    } else if let Some((_, run)) = SCENARIOS.iter().find(|(name, _)| *name == case) {
-        run();
-    } else {
+        return;
+    }
+    let Some((_, run)) = SCENARIOS.iter().find(|(name, _)| *name == case) else {
         eprintln!("Unknown scenario: {case}; use --list");
         std::process::exit(2);
+    };
+    if !matches!(
+        case.as_str(),
+        "audio_playback" | "simulation_campaign" | "engine_perf" | "routing_perf" | "demand_stress"
+    ) && std::env::var("MINIMETRO_SEED")
+        .ok()
+        .and_then(|seed| seed.parse::<u64>().ok())
+        .is_none()
+    {
+        eprintln!("Graphical scenarios require MINIMETRO_SEED to be a u64");
+        std::process::exit(2);
     }
+    run();
 }
