@@ -54,3 +54,13 @@ jobs:
           uv run --no-sync pytest -q
           python -B -m unittest discover -s scripts -p 'test_*.py'
           uv run --no-sync python scripts/agent_smoke.py
+      - name: Install and run the wheel built from the source distribution
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          uv build --python 3.11 --out-dir "$RUNNER_TEMP/distributions"
+          wheel_env="$RUNNER_TEMP/wheel-env"
+          UV_PROJECT_ENVIRONMENT="$wheel_env" uv sync --frozen --no-install-project --python 3.11
+          uv pip install --python "$wheel_env/bin/python" --no-deps "$RUNNER_TEMP/distributions"/*.whl
+          cd "$RUNNER_TEMP"
+          "$wheel_env/bin/minimetro-agent" benchmark --environments 2 --ticks 60
