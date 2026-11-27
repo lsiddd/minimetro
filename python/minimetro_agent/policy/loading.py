@@ -1,4 +1,4 @@
-"""Load PPO and world-model checkpoints."""
+"""Construct the model and episode policy declared by each checkpoint."""
 
 from dataclasses import asdict
 
@@ -7,6 +7,7 @@ import torch
 from minimetro_agent.engine.native import RULES_VERSION
 
 from .config import ModelConfig as ModelConfig
+from .linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
 from .network import PlanPolicyValue
 from .session import NeuralPolicy
 
@@ -22,6 +23,8 @@ def model_payload(model):
 
 
 def build_model(config):
+    if isinstance(config, LinearConfig):
+        return LinearPlanModel(config)
     if config.architecture_version == 8:
         from .world_model import GraphWorldModel
 
@@ -30,6 +33,8 @@ def build_model(config):
 
 
 def model_config(value):
+    if value.get("architecture_version") == 9:
+        return LinearConfig(**value)
     if value.get("architecture_version") == 8:
         from .world_model import WorldModelConfig
 
@@ -38,6 +43,8 @@ def model_config(value):
 
 
 def training_model_config(config):
+    if config.algorithm == "cem":
+        return LinearConfig(catalog_limit=config.catalog_limit)
     if config.algorithm == "world_model":
         from .world_model import WorldModelConfig
 
@@ -51,6 +58,8 @@ def training_model_config(config):
 
 
 def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
+    if isinstance(model, LinearPlanModel):
+        return LinearPlanPolicy(model)
     return NeuralPolicy(model, seed=seed, exploration=exploration, retain_inputs=retain_inputs)
 
 

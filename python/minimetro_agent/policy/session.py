@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import copy
-import json
 from typing import Any
 
 import numpy as np
 import torch
 
-from minimetro_agent.contracts import Decision, plan, public_observation, rejected
+from minimetro_agent.contracts import Decision, plan, public_observation
 from minimetro_agent.features.history import CONTEXT_DIM, following_context
 from minimetro_agent.features.prepared import freeze
+from minimetro_agent.policy.options import PlanSession
 
 
 def candidate_catalogs(policies, observations):
@@ -39,33 +39,19 @@ def candidate_catalogs(policies, observations):
     return choices
 
 
-class NeuralPolicy:
-    name = "policy"
-
+class NeuralPolicy(PlanSession):
     def __init__(self, model, *, seed=0, exploration=0.0, retain_inputs=False):
-        self.model = model
-        self.decision_ticks = 60
         self.retain_inputs = retain_inputs
         self.candidate_executor = None
         self.rng = np.random.default_rng(seed)
         self.exploration = exploration
-        self.rejected_plans: dict[tuple, int] = {}
         self.context: list[float] | dict[str, Any]
-        self.reset()
+        super().__init__(model)
 
     def reset(self):
+        super().reset()
         self.hidden = self.model.initial_state()
         self.context = [0.0] * CONTEXT_DIM
-        self.last_observation = None
-        self.last_proposal = plan()
-        self.hold_until = -1
-        self.rejected_plans.clear()
-        self.last_candidate = None
-        self.confirmed_action = None
-
-    def reset_for_interval(self, decision_ticks):
-        self.decision_ticks = decision_ticks
-        self.reset()
 
     def reseed(self, seed):
         self.rng = np.random.default_rng(seed)
@@ -86,80 +72,8 @@ class NeuralPolicy:
         value.confirmed_action = self.confirmed_action
         return value
 
-    @staticmethod
-    def rejection_state(observation):
-        """Public resources/topology, excluding clocks and sensor-coordinate jitter.
-
-        Public positions are quantized under changing map zoom; normal gameplay
-        does not relocate existing stations. A short TTL also bounds reuse in
-        editable scenarios where positions can change without new station IDs.
-        """
-        return (
-            observation.get("map"),
-            observation.get("mode"),
-            tuple(observation.get("upgrade_offers") or ()),
-            tuple(sorted(observation.get("stock", {}).items())),
-            tuple(
-                sorted(
-                    (row["index"], tuple(row.get("stops", [])), bool(row.get("closed")))
-                    for row in observation.get("lines", [])
-                )
-            ),
-            tuple(
-                sorted(
-                    (row["id"], bool(row.get("interchange")))
-                    for row in observation.get("stations", [])
-                )
-            ),
-            tuple(
-                sorted(
-                    (row["id"], row.get("line"), row.get("carriages", 0))
-                    for row in observation.get("trains", [])
-                )
-            ),
-        )
-
-    @staticmethod
-    def plan_identity(proposal):
-        # Option duration cannot make a rejected command valid.
-        return json.dumps(proposal["actions"], sort_keys=True, separators=(",", ":"))
-
-    def remember_rejection(self, observation, proposal, feedback_tick):
-        identity = (self.rejection_state(observation), self.plan_identity(proposal))
-        # Occupied old rails can free resources without a topology change;
-        # retry after four simulated seconds rather than masking forever.
-        # Long decision intervals still get one chance to choose another plan.
-        self.rejected_plans[identity] = max(
-            int(observation.get("tick", 0)) + 240, feedback_tick + 1
-        )
-
-    def available_candidates(self, observation):
-        actions = self.model.candidates(observation)
-        if not self.rejected_plans:
-            return actions
-        tick = int(observation.get("tick", 0))
-        state = self.rejection_state(observation)
-        self.rejected_plans = {
-            key: end for key, end in self.rejected_plans.items() if end > tick and key[0] == state
-        }
-        available = [
-            action
-            for action in actions
-            if (state, self.plan_identity(self.model.candidate_plan(action)))
-            not in self.rejected_plans
-        ]
-        # The ordinary grammar always contains wait. Retain a safe fallback for
-        # custom catalogs rather than producing an empty categorical policy.
-        return available or [
-            next(
-                (action for action in actions if self.model.candidate_plan(action) == plan()),
-                actions[0],
-            )
-        ]
-
     def observe_transition(self, before, decision, following, outcomes, executed_ticks):
-        if rejected(outcomes):
-            self.remember_rejection(before, decision.plan, int(following.get("tick", 0)))
+        super().observe_transition(before, decision, following, outcomes, executed_ticks)
         training = decision.training or {}
         candidate = (
             training["catalog"][training["action_index"]]
@@ -174,7 +88,6 @@ class NeuralPolicy:
                 "duration": decision.diagnostics.get("duration", 1),
             }
         )
-        self.confirmed_action = not rejected(outcomes) if outcomes is not None else None
         previous = training.get("observation")
         if previous is None:
             previous = freeze(public_observation(before, copy=False))
@@ -184,16 +97,10 @@ class NeuralPolicy:
 
     def confirm_previous(self, observation, previous_plan):
         """Deployment feedback contains accepted commands, never assumed proposals."""
+        super().confirm_previous(observation, previous_plan)
         if self.last_observation is None:
             return
         tick = int(observation.get("tick", 0))
-        if self.confirmed_action is None:
-            self.confirmed_action = self.plan_identity(previous_plan) == self.plan_identity(
-                self.last_proposal
-            )
-            if not self.confirmed_action:
-                self.hold_until = min(self.hold_until, tick)
-                self.remember_rejection(self.last_observation, self.last_proposal, tick)
         self.context = following_context(
             self.last_observation,
             self.last_candidate,
@@ -220,15 +127,9 @@ class NeuralPolicy:
             raise ValueError("batched policies must share the same model")
         if len({id(policy) for policy in policies}) != len(policies):
             raise ValueError("each batch slot needs an independent policy state")
-        from minimetro_agent.features.plans import interrupt_hold
-
         held, active = {}, []
         for index, (policy, observation) in enumerate(zip(policies, observations)):
-            if (
-                int(observation.get("tick", 0)) < policy.hold_until
-                and policy.last_observation
-                and not interrupt_hold(policy.last_observation, observation)
-            ):
+            if policy.holding(observation):
                 held[index] = Decision(plan(), {"holding": True, "hold_until": policy.hold_until})
             else:
                 active.append(index)
@@ -305,13 +206,7 @@ class NeuralPolicy:
                 catalog_hash=catalog_hash(actions),
                 grammar_version=1,
             )
-            policy.hold_until = (
-                int(observations[offset].get("tick", 0)) + duration * policy.decision_ticks
-            )
-            policy.last_observation = observations[offset]
-            policy.last_proposal = freeze(selected_plan)
-            policy.last_candidate = actions[index]
-            policy.confirmed_action = None
+            policy.remember_choice(observations[offset], actions[index], selected_plan)
             decisions.append(
                 Decision(
                     selected_plan,
@@ -332,10 +227,6 @@ class NeuralPolicy:
 
     def value(self, observation, memory=None):
         with torch.no_grad():
-            _, value, _ = self.model(
-                observation,
-                [{"type": "wait"}],
-                self.hidden if memory is None else memory,
-                contexts=[self.context],
-            )
-        return float(value) + self.model.potential(observation)
+            _, _, pooled = self.model.encode_batch([observation], contexts=[self.context])
+            next_hidden = self.model.memory(pooled, self.hidden if memory is None else memory)
+            return float(self.model.values(next_hidden)[0]) + self.model.potential(observation)

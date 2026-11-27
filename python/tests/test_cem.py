@@ -1,0 +1,86 @@
+from dataclasses import replace
+
+import pytest
+import torch
+from minimetro_agent.artifacts.checkpoints import CheckpointStore
+from minimetro_agent.engine.native import NativeBatch
+from minimetro_agent.learning.cem import CemLearner, CemTrainConfig
+from minimetro_agent.policy.linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
+from minimetro_agent.policy.loading import load_policy
+from minimetro_agent.runtime.training import train
+
+
+def population(config):
+    return CemLearner(LinearPlanModel(LinearConfig(catalog_limit=config.catalog_limit)), config)
+
+
+def test_paired_city_scores_drive_the_update_and_split_elite_ties():
+    config = CemTrainConfig(population_size=4, scenarios_per_candidate=2, elite_fraction=0.5)
+    learner = population(config)
+    original = learner.population.clone()
+    _, seeds = learner.propose(8)
+    assert seeds[:4] == [seeds[0]] * 4
+    assert seeds[4:] == [seeds[4]] * 4
+    assert seeds[0] != seeds[4]
+    # Means 3, 2, 2, 1. The tied boundary gets half of the second elite slot each.
+    scores = [2, 1, 1, 0, 4, 3, 3, 2]
+    metrics = [dict(seed=seed, terminal=True, score=score) for seed, score in zip(seeds, scores)]
+    assert learner.fit([], metrics[:3])["optimizer_steps"] == 0
+    result = learner.fit([], metrics[3:])
+    assert result["optimizer_steps"] == 1
+    target = (2 * original[0] + original[1] + original[2]) / 4
+    torch.testing.assert_close(learner.model.weights, 0.8 * target)
+
+
+def test_an_uninformative_game_does_not_collapse_population_variance():
+    learner = population(CemTrainConfig(population_size=2, scenarios_per_candidate=1))
+    _, seeds = learner.propose(2)
+    before = learner.spread.clone()
+    result = learner.fit([], [dict(seed=seed, terminal=True, score=0) for seed in seeds])
+    assert result["optimizer_steps"] == 0
+    assert torch.equal(learner.spread, before)
+    assert torch.count_nonzero(learner.model.weights) == 0
+
+
+def test_rejects_mismatched_or_partial_evaluations_before_accepting_any_scores():
+    learner = population(CemTrainConfig(population_size=2, scenarios_per_candidate=1))
+    _, seeds = learner.propose(2)
+    valid = dict(seed=seeds[0], terminal=True, score=12)
+    for invalid in ({**valid, "seed": 0}, {**valid, "terminal": False, "ticks": 17}):
+        with pytest.raises(ValueError):
+            learner.fit([], [valid, invalid])
+        assert learner.remaining_candidates == 2
+
+
+def test_interrupted_generation_resumes_through_training_and_deployment(tmp_path):
+    config = CemTrainConfig(
+        episodes=8,
+        workers=2,
+        population_size=4,
+        scenarios_per_candidate=1,
+        decision_ticks=120,
+        max_ticks=1200,
+        validation_every=0,
+        seed=60,
+    )
+    full = train(config, directory=tmp_path / "full")
+    run = train(replace(config, episodes=3), directory=tmp_path / "resumed")
+    state, _ = CheckpointStore(run).read()
+    assert len(state["cem_learner"]["scores"]) == 3
+    train(config, resume=run)
+    expected, _ = CheckpointStore(full).read()
+    resumed, _ = CheckpointStore(run).read()
+    torch.testing.assert_close(
+        resumed["model_state"]["weights"], expected["model_state"]["weights"], rtol=0, atol=0
+    )
+    for field in ("population", "spread"):
+        assert torch.equal(resumed["cem_learner"][field], expected["cem_learner"][field])
+    assert resumed["cem_learner"]["seeds"] == expected["cem_learner"]["seeds"]
+    policy, _ = load_policy(run)
+    assert isinstance(policy, LinearPlanPolicy) and policy.decision_ticks == 120
+    with NativeBatch([4]) as engine:
+        frame = engine.observe()[0]
+        first = policy.act(frame)
+        policy.reset()
+        assert policy.act({**frame, "private_rng": object()}).plan == first.plan
+        assert len(first.plan["actions"]) >= 1

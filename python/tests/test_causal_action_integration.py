@@ -101,7 +101,8 @@ def test_long_interval_rejection_mask_matches_live_and_native_feedback(monkeypat
     live.confirm_previous(after, plan())
     assert native.context == live.context
     assert native.available_candidates(after) == live.available_candidates(after) == [wait]
-    assert live.available_candidates(observation(600)) == [move, wait]
+    assert live.available_candidates(observation(600)) == [wait]
+    assert live.available_candidates(observation(1200)) == [move, wait]
 
 
 def test_full_checkpoint_resume_matches_uninterrupted_updates(tmp_path):
