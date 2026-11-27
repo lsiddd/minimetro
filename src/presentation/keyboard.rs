@@ -37,6 +37,7 @@ fn keyboard_actions(
     mut actions: MessageWriter<SessionAction>,
 ) {
     let (status, result, weekly, flow) = context;
+    let menu_screen = flow.as_ref().map_or(MenuScreen::Home, |flow| flow.screen);
     let (pointer, vehicle_drag, editor, statistics_view) = pointer;
     if *state.get() == GameState::Upgrade
         && weekly.locomotive_pending
@@ -79,7 +80,10 @@ fn keyboard_actions(
         actions.write(SessionAction::ToggleAudio);
         return;
     }
-    if *state.get() == GameState::Menu && weekly.offers.is_none() {
+    if *state.get() == GameState::Menu
+        && menu_screen == MenuScreen::Cities
+        && weekly.offers.is_none()
+    {
         if keys.just_pressed(KeyCode::ArrowLeft) {
             actions.write(SessionAction::PreviousMap);
             return;
@@ -163,15 +167,15 @@ fn keyboard_actions(
         Some(SessionAction::RecallTrain)
     } else if keys.just_pressed(KeyCode::Enter) {
         Some(match state.get() {
-            GameState::Menu
-                if flow
-                    .as_ref()
-                    .is_some_and(|menu| menu.screen == MenuScreen::Daily) =>
-            {
-                SessionAction::StartDaily
-            }
-            GameState::Menu if status.started && result.station.is_none() => SessionAction::Resume,
-            GameState::Menu => SessionAction::NewGame,
+            GameState::Menu => match menu_screen {
+                MenuScreen::Daily => SessionAction::StartDaily,
+                MenuScreen::Options => SessionAction::CloseOptions,
+                MenuScreen::Modes => SessionAction::ShowCities,
+                MenuScreen::Home if status.started && result.station.is_none() => {
+                    SessionAction::Resume
+                }
+                MenuScreen::Home | MenuScreen::Cities => SessionAction::NewGame,
+            },
             GameState::GameOver => SessionAction::RestartCurrent,
             GameState::Paused => SessionAction::Resume,
             GameState::Playing => SessionAction::Pause,

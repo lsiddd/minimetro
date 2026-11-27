@@ -406,3 +406,55 @@ fn enter_on_the_daily_screen_starts_the_displayed_challenge() {
         );
     }
 }
+
+#[test]
+fn menu_shortcuts_act_on_the_visible_screen() {
+    use mini_metro::application::session::{MenuFlow, MenuScreen};
+    use mini_metro::presentation::keyboard::KeyboardActionsPlugin;
+    let mut app = fixture();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_plugins((InteractionPlugin, KeyboardActionsPlugin));
+
+    let key = |app: &mut App, code| {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(code);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset(code);
+        app.update();
+    };
+    app.world_mut().write_message(SessionAction::OpenOptions);
+    run(&mut app, 2);
+    let original = app.world().resource::<MapSelection>().selected;
+    key(&mut app, KeyCode::ArrowRight);
+    assert_eq!(app.world().resource::<MapSelection>().selected, original);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.world().resource::<MenuFlow>().screen, MenuScreen::Home);
+    assert!(!app.world().resource::<SessionStatus>().started);
+
+    for action in [
+        SessionAction::NewGame,
+        SessionAction::Menu,
+        SessionAction::ShowCities,
+        SessionAction::ShowModes,
+    ] {
+        app.world_mut().write_message(action);
+        run(&mut app, 2);
+    }
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.world().resource::<MenuFlow>().screen,
+        MenuScreen::Cities
+    );
+    key(&mut app, KeyCode::ArrowRight);
+    let selected = app.world().resource::<MapSelection>().selected;
+    assert_ne!(selected, original);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Playing
+    );
+    assert_eq!(app.world().resource::<MapSelection>().active, selected);
+}
