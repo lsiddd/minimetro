@@ -55,6 +55,8 @@ def test_feedback_chooses_an_alternative_until_cooldown_or_resource_change(obser
     following = deepcopy(observation)
     following.update(tick=60, elapsed_seconds=1., score=7)
     following["stations"][0]["queue"] = ["Square"]
+    # Camera zoom can shift the reported center of a stationary pixel.
+    following["stations"][0]["x"] += 0.125
     policy.observe_transition(observation, first, following, [{"accepted": False}], 60)
     assert policy.act(following).plan != first.plan
     following["tick"] = 120

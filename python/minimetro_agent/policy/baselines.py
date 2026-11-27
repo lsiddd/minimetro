@@ -7,7 +7,13 @@ import math
 import random
 from itertools import chain
 
-from minimetro_agent.contracts import Decision, plan, public_observation
+from minimetro_agent.contracts import (
+    Decision,
+    plan,
+    public_observation,
+    rejected,
+    rejection_context,
+)
 from minimetro_agent.features.actions import catalog
 
 
@@ -119,28 +125,9 @@ class FeasibleHeuristicPolicy(HeuristicPolicy):
         # The policy is deterministic; reseeding starts an independent history.
         self.reset()
 
-    @staticmethod
-    def _structural_context(observation):
-        observation = public_observation(observation, copy=False)
-        value = {
-            name: observation.get(name)
-            for name in ("map", "mode", "stock", "lines", "upgrade_offers")
-        }
-        value["stations"] = [
-            {key: row.get(key) for key in ("id", "x", "y", "shape", "interchange")}
-            for row in observation.get("stations", [])
-        ]
-        value["trains"] = [
-            {key: row.get(key) for key in ("id", "line", "carriages", "shinkansen")}
-            for row in observation.get("trains", [])
-        ]
-        return json.dumps(value, sort_keys=True, separators=(",", ":"))
-
     def observe_transition(self, before, decision, following, outcomes, executed):
-        from minimetro_agent.contracts import rejected
-
         if rejected(outcomes):
-            context = self._structural_context(before)
+            context = rejection_context(before)
             if context != self._context:
                 self._context, self._refused = context, {}
             identity = json.dumps(decision.plan, sort_keys=True, separators=(",", ":"))
@@ -251,7 +238,7 @@ class FeasibleHeuristicPolicy(HeuristicPolicy):
         reference = super().act(observation, deterministic=deterministic)
         if observation.get("upgrade_offers") or reference.plan == plan():
             return reference
-        context = self._structural_context(observation)
+        context = rejection_context(observation)
         if context != self._context:
             self._context, self._refused = context, {}
         tick = int(observation.get("tick", 0))

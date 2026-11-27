@@ -2,7 +2,7 @@
 
 import json
 
-from minimetro_agent.contracts import plan, rejected
+from minimetro_agent.contracts import plan, rejected, rejection_context
 from minimetro_agent.features.plans import interrupt_hold
 from minimetro_agent.features.prepared import freeze
 
@@ -77,45 +77,12 @@ class PlanSession:
             self.remember_rejection(self.last_observation, self.last_proposal, tick)
 
     @staticmethod
-    def rejection_state(observation):
-        """Public resources/topology, excluding clocks and sensor-coordinate jitter.
-
-        Public positions are quantized under changing map zoom; normal gameplay
-        does not relocate existing stations. A short TTL also bounds reuse in
-        editable scenarios where positions can change without new station IDs.
-        """
-        return (
-            observation.get("map"),
-            observation.get("mode"),
-            tuple(observation.get("upgrade_offers") or ()),
-            tuple(sorted(observation.get("stock", {}).items())),
-            tuple(
-                sorted(
-                    (row["index"], tuple(row.get("stops", [])), bool(row.get("closed")))
-                    for row in observation.get("lines", [])
-                )
-            ),
-            tuple(
-                sorted(
-                    (row["id"], bool(row.get("interchange")))
-                    for row in observation.get("stations", [])
-                )
-            ),
-            tuple(
-                sorted(
-                    (row["id"], row.get("line"), row.get("carriages", 0))
-                    for row in observation.get("trains", [])
-                )
-            ),
-        )
-
-    @staticmethod
     def plan_identity(proposal):
         # Option duration cannot make a rejected command valid.
         return json.dumps(proposal["actions"], sort_keys=True, separators=(",", ":"))
 
     def remember_rejection(self, observation, proposal, feedback_tick):
-        identity = (self.rejection_state(observation), self.plan_identity(proposal))
+        identity = (rejection_context(observation), self.plan_identity(proposal))
         # Occupied old rails can free resources without a topology change;
         # retry after four policy intervals rather than masking forever.
         # Long decision intervals still get one chance to choose another plan.
@@ -128,7 +95,7 @@ class PlanSession:
         if not self.rejected_plans:
             return actions
         tick = int(observation.get("tick", 0))
-        state = self.rejection_state(observation)
+        state = rejection_context(observation)
         self.rejected_plans = {
             key: end for key, end in self.rejected_plans.items() if end > tick and key[0] == state
         }

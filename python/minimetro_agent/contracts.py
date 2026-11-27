@@ -145,6 +145,39 @@ def public_observation(value: Observation, *, copy=True) -> Observation:
     return deepcopy(result) if copy else result
 
 
+def rejection_context(observation):
+    """Public resources/topology, excluding clocks and sensor-coordinate jitter.
+
+    Public positions are quantized under changing map zoom; normal gameplay
+    does not relocate existing stations. A short TTL also bounds reuse in
+    editable scenarios where positions can change without new station IDs.
+    """
+    return (
+        observation.get("map"),
+        observation.get("mode"),
+        tuple(observation.get("upgrade_offers") or ()),
+        tuple(sorted(observation.get("stock", {}).items())),
+        tuple(
+            sorted(
+                (row["index"], tuple(row.get("stops", [])), bool(row.get("closed")))
+                for row in observation.get("lines", [])
+            )
+        ),
+        tuple(
+            sorted(
+                (row["id"], row.get("shape"), bool(row.get("interchange")))
+                for row in observation.get("stations", [])
+            )
+        ),
+        tuple(
+            sorted(
+                (row["id"], row.get("line"), row.get("carriages", 0), bool(row.get("shinkansen")))
+                for row in observation.get("trains", [])
+            )
+        ),
+    )
+
+
 def rejected(outcomes):
     if isinstance(outcomes, dict):
         return outcomes.get("accepted") is False
