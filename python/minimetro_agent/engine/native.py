@@ -10,7 +10,7 @@ from typing import Any
 
 from minimetro_agent.contracts import MAX_STEP_TICKS, plan, public_observation
 
-API_VERSION = 2
+API_VERSION = 3
 RULES_VERSION = 2
 
 

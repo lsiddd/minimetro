@@ -6,10 +6,11 @@ import pytest
 import torch
 from minimetro_agent.contracts import public_observation
 from minimetro_agent.engine.native import NativeBatch, native_module
+from minimetro_agent.features.actions import catalog
 from minimetro_agent.features.plan_features import reference_plan_features
 from minimetro_agent.features.plans import plan_catalog
 from minimetro_agent.policy.loading import ModelConfig, build_model
-from reference_catalog import reference_plan_catalog
+from reference_catalog import reference_atomic_catalog, reference_plan_catalog
 
 
 def observation(count, seed):
@@ -32,6 +33,7 @@ def test_native_catalog_matches_reference_sampling_and_features(count, seed):
     raw = observation(count, seed)
     original = deepcopy(raw)
     for limit in (3, 17, 192):
+        assert catalog(raw, limit=limit, seed=seed) == reference_atomic_catalog(raw, limit=limit, seed=seed)
         actual = plan_catalog(raw, limit=limit, seed=seed)
         assert actual == reference_plan_catalog(raw, limit=limit, seed=seed)
     model = build_model(ModelConfig(width=8, graph_layers=0, architecture_version=7))

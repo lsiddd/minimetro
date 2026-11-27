@@ -68,22 +68,24 @@ pub struct Observation {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Action {
-    #[serde(rename = "type")]
-    kind: String,
+    // Field order is the canonical sorted-key action representation used for
+    // deterministic catalog selection and cross-language replay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     line: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     station: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    train: Option<u64>,
+    stops: Option<Vec<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    index: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stops: Option<Vec<u64>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    closed: Option<bool>,
+    train: Option<u64>,
+    #[serde(rename = "type")]
+    kind: String,
 }
 impl Action {
     fn new(kind: &str) -> Self {
@@ -157,8 +159,38 @@ impl Candidate {
         }
     }
     fn key(&self) -> String {
-        serde_json::json!({"actions":self.actions,"duration":self.duration}).to_string()
+        #[derive(Serialize)]
+        struct Identity<'a> {
+            actions: &'a [Action],
+            duration: usize,
+        }
+        serde_json::to_string(&Identity {
+            actions: &self.actions,
+            duration: self.duration,
+        })
+        .expect("command keys contain only strings, integers and booleans")
     }
+}
+
+#[pyfunction]
+pub fn action_catalog(
+    py: Python<'_>,
+    observation: &Bound<'_, PyAny>,
+    limit: usize,
+    state: Vec<u32>,
+) -> PyResult<Py<PyAny>> {
+    if !(1..=65536).contains(&limit) {
+        return Err(PyValueError::new_err("action catalog needs 1..65536 slots"));
+    }
+    let source = crate::objects::extract(observation)?;
+    let result = py
+        .detach(move || -> Result<Value, String> {
+            let obs = serde_json::from_value(source).map_err(|e| e.to_string())?;
+            let actions = catalog::atomic(&obs, limit, random::Random::new(state)?);
+            serde_json::to_value(actions).map_err(|e| e.to_string())
+        })
+        .map_err(PyValueError::new_err)?;
+    Ok(crate::objects::convert(py, result)?.unbind())
 }
 
 #[pyfunction]

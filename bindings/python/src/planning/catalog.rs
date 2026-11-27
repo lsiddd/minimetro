@@ -2,7 +2,24 @@ use super::{Action, Candidate, Line, Observation, random::Random};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
-fn atomic(obs: &Observation, limit: usize, mut rng: Random) -> Vec<Action> {
+fn forced_actions(obs: &Observation) -> Option<Vec<Action>> {
+    if obs.terminal {
+        return Some(vec![Action::new("wait")]);
+    }
+    (!obs.upgrade_offers.is_empty()).then(|| {
+        (0..obs.upgrade_offers.len())
+            .map(|index| Action {
+                index: Some(index),
+                ..Action::new("choose_upgrade")
+            })
+            .collect()
+    })
+}
+
+pub(super) fn atomic(obs: &Observation, limit: usize, mut rng: Random) -> Vec<Action> {
+    if let Some(actions) = forced_actions(obs) {
+        return actions;
+    }
     let mut stations = obs.stations.iter().collect::<Vec<_>>();
     stations.sort_by_key(|s| s.id);
     let mut ids = stations.iter().map(|s| s.id).collect::<Vec<_>>();
@@ -205,7 +222,7 @@ fn atomic(obs: &Observation, limit: usize, mut rng: Random) -> Vec<Action> {
     result
 }
 
-type GroupKey = (String, (String, u64));
+type GroupKey = (String, (&'static str, u64));
 struct Proposals<'a> {
     obs: &'a Observation,
     seen: HashSet<String>,
@@ -240,7 +257,7 @@ impl<'a> Proposals<'a> {
             return;
         }
         let (kind, id) = candidate.actions[0].object();
-        let group = (family.to_owned(), (kind.to_owned(), id));
+        let group = (family.to_owned(), (kind, id));
         let index = self
             .groups
             .iter()
@@ -261,27 +278,16 @@ pub fn generate(
     if !(3..=65536).contains(&limit) {
         return Err("plan catalog needs 3..65536 slots".into());
     }
-    if obs.terminal {
-        return Ok(vec![Candidate::new(vec![Action::new("wait")], "wait", 1)]);
-    }
-    let mut proposals = Proposals::new(obs);
-    if !obs.upgrade_offers.is_empty() {
-        for index in 0..obs.upgrade_offers.len() {
-            proposals.add(
-                vec![Action {
-                    index: Some(index),
-                    ..Action::new("choose_upgrade")
-                }],
-                "choose_upgrade",
-                1,
-            );
-        }
-        return Ok(proposals
-            .groups
+    if let Some(actions) = forced_actions(obs) {
+        return Ok(actions
             .into_iter()
-            .flat_map(|(_, v)| v.into_iter().map(|(_, c)| c))
+            .map(|action| {
+                let family = action.kind.clone();
+                Candidate::new(vec![action], &family, 1)
+            })
             .collect());
     }
+    let mut proposals = Proposals::new(obs);
     for duration in [1, 2, 4] {
         proposals.add(vec![Action::new("wait")], "wait", duration);
     }
