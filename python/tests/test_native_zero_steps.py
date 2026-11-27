@@ -56,3 +56,26 @@ def test_idle_cache_refreshes_after_public_scenario_replacement():
         reused.replace_scenarios(following, [72])
         with NativeBatch.scenarios(following, [72]) as fresh:
             assert reused.step([plan()], 0) == fresh.step([plan()], 0)
+
+
+def test_concurrent_steps_keep_cached_idle_slots_at_the_latest_native_ticks():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    with NativeBatch([42, 43], workers=2) as batch:
+        batch.observe()
+        start = Barrier(2)
+
+        def advance_slot(slot):
+            ticks = [0, 0]
+            ticks[slot] = 200
+            start.wait()
+            for _ in range(3):
+                batch.step([plan(), plan()], ticks)
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            list(workers.map(advance_slot, (0, 1)))
+
+        idle = batch.step([plan(), plan()], 0)["observations"]
+        assert [row["tick"] for row in idle] == [600, 600]
+        assert idle == batch.observe()

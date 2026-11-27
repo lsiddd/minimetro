@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib
 import os
 from dataclasses import dataclass
+from functools import wraps
 from itertools import islice
+from threading import Lock
 from typing import Any
 
 from minimetro_agent.contracts import MAX_STEP_TICKS, plan, public_observation
@@ -60,6 +62,17 @@ class NativeCheckpoint:
     tokens: tuple[int, ...]
 
 
+def _batch_operation(method):
+    @wraps(method)
+    def serialized(self, *args, **kwargs):
+        # Native owners serialize dispatch. The matching snapshot and checkpoint
+        # generation must change in that same order when the GIL is released.
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return serialized
+
+
 class NativeBatch:
     def __init__(self, seeds=None, *, workers=1, _inner=None, _size=None):
         seeds = _seeds([1] if seeds is None else seeds)
@@ -68,6 +81,7 @@ class NativeBatch:
         self._inner = _inner if _inner is not None else native_module().SimBatch(seeds, workers)
         self.size = len(seeds) if _size is None else _size
         self.workers = min(workers, self.size)
+        self._lock = Lock()
         self._identity = object()
         self._generation = 0
         self._observed = None
@@ -89,12 +103,15 @@ class NativeBatch:
         return self._inner is None
 
     def _remember(self, values):
-        self._observed = [public_observation(value) for value in values]
-        return [public_observation(value) for value in self._observed]
+        # Native results are freshly allocated and owned by this adapter.
+        self._observed = values
+        return [public_observation(value) for value in values]
 
+    @_batch_operation
     def observe(self):
         return self._remember(self._require_open().observe_objects())
 
+    @_batch_operation
     def reset(self, seeds):
         seeds = _seeds(seeds)
         if len(seeds) != self.size:
@@ -103,6 +120,7 @@ class NativeBatch:
         self._generation += 1
         return self._remember(result)
 
+    @_batch_operation
     def replace_scenarios(self, observations, seeds):
         seeds = _seeds(seeds)
         if len(seeds) != self.size:
@@ -111,6 +129,7 @@ class NativeBatch:
         self._generation += 1
         self._observed = None
 
+    @_batch_operation
     def step(self, plans, n_ticks):
         inner = self._require_open()
         if len(plans) != self.size:
@@ -122,14 +141,14 @@ class NativeBatch:
             raise ValueError("one integer tick budget in 0..1000000 per simulator is required")
         observed = self._observed
         if observed is None:
-            observed = self.observe()
+            observed = inner.observe_objects()
         active = [
             index
             for index, (proposal, count) in enumerate(zip(plans, ticks))
             if count or proposal != plan()
         ]
         result: dict[str, list[Any]] = {
-            "observations": [public_observation(row) for row in observed],
+            "observations": list(observed),
             "rewards": [0.0] * self.size,
             "terminals": [row["terminal"] for row in observed],
             "truncated": [False] * self.size,
@@ -143,9 +162,10 @@ class NativeBatch:
             for offset, index in enumerate(following.pop("indices")):
                 for key, values in following.items():
                     result[key][index] = values[offset]
-            self._observed = [public_observation(row) for row in result["observations"]]
+        result["observations"] = self._remember(result["observations"])
         return result
 
+    @_batch_operation
     def checkpoint(self):
         return NativeCheckpoint(
             self._identity, self._generation, tuple(self._require_open().checkpoint())
@@ -161,12 +181,15 @@ class NativeBatch:
             raise ValueError("checkpoint belongs to another batch or an earlier reset")
         return list(checkpoint.tokens)
 
+    @_batch_operation
     def restore(self, checkpoint):
         return self._remember(self._require_open().restore_objects(self._tokens(checkpoint)))
 
+    @_batch_operation
     def release(self, checkpoint):
         self._require_open().release(self._tokens(checkpoint))
 
+    @_batch_operation
     def close(self):
         inner, self._inner = self._inner, None
         self._observed = None
