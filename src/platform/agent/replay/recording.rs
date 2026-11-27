@@ -1,0 +1,173 @@
+//! Read the Python episode log one line at a time. Only commands and the
+//! closing score are needed for playback.
+use crate::game::commands::{ActionPlan, GameCommand, MAX_PLAN_ACTIONS};
+use serde::Deserialize;
+use std::{
+    collections::VecDeque,
+    fs::File,
+    io::{BufRead, BufReader},
+    path::Path,
+};
+
+#[derive(Debug, Clone)]
+pub struct ReplayData {
+    pub seed: u64,
+    pub decisions: VecDeque<(u64, ActionPlan)>,
+    pub final_tick: Option<u64>,
+    pub expected_score: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Record {
+    Episode {
+        schema_version: u64,
+        seed: u64,
+        map: Option<String>,
+        mode: Option<String>,
+    },
+    Decision {
+        tick: u64,
+        plan: RecordedPlan,
+    },
+    Result {
+        tick: Option<u64>,
+        ticks: Option<u64>,
+        score: Option<serde_json::Number>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RecordedPlan {
+    Plan(ActionPlan),
+    Actions(Vec<GameCommand>),
+}
+
+impl ReplayData {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::read(BufReader::new(file))
+    }
+
+    fn read(reader: impl BufRead) -> Result<Self, String> {
+        let mut replay: Option<Self> = None;
+        for (index, text) in reader.lines().enumerate() {
+            let line = index + 1;
+            let text = text.map_err(|e| format!("Replay line {line}: {e}"))?;
+            if text.trim().is_empty() {
+                continue;
+            }
+            let record =
+                serde_json::from_str(&text).map_err(|e| format!("Replay line {line}: {e}"))?;
+            match (replay.as_mut(), record) {
+                (
+                    None,
+                    Record::Episode {
+                        schema_version,
+                        seed,
+                        map,
+                        mode,
+                    },
+                ) => {
+                    if schema_version != 1 {
+                        return Err("Unsupported replay version".into());
+                    }
+                    if map.is_some_and(|map| !map.eq_ignore_ascii_case("london"))
+                        || mode.is_some_and(|mode| !mode.eq_ignore_ascii_case("normal"))
+                    {
+                        return Err("Replay currently supports London/Normal".into());
+                    }
+                    replay = Some(Self {
+                        seed,
+                        decisions: VecDeque::new(),
+                        final_tick: None,
+                        expected_score: None,
+                    });
+                }
+                (Some(data), Record::Decision { tick, plan }) if data.final_tick.is_none() => {
+                    if data.decisions.back().is_some_and(|(last, _)| tick < *last) {
+                        return Err(format!(
+                            "Replay line {line}: decisions must be ordered by tick"
+                        ));
+                    }
+                    let plan = match plan {
+                        RecordedPlan::Plan(plan) => plan,
+                        RecordedPlan::Actions(actions) => ActionPlan { actions },
+                    };
+                    if plan.actions.len() > MAX_PLAN_ACTIONS {
+                        return Err(format!(
+                            "Replay line {line}: plan exceeds {MAX_PLAN_ACTIONS} actions"
+                        ));
+                    }
+                    data.decisions.push_back((tick, plan));
+                }
+                (Some(data), Record::Result { tick, ticks, score })
+                    if data.final_tick.is_none() =>
+                {
+                    let tick = tick
+                        .or(ticks)
+                        .ok_or_else(|| format!("Replay line {line}: result is missing its tick"))?;
+                    if data.decisions.back().is_some_and(|(last, _)| tick < *last) {
+                        return Err("Replay ends before its last decision".into());
+                    }
+                    data.final_tick = Some(tick);
+                    data.expected_score = score
+                        .map(|number| {
+                            // Python records the integer score as a float in training metrics.
+                            number
+                                .as_u64()
+                                .or_else(|| {
+                                    let score = number.as_f64()?;
+                                    (score >= 0. && score.fract() == 0. && score < u64::MAX as f64)
+                                        .then_some(score as u64)
+                                })
+                                .ok_or_else(|| format!("Replay line {line}: invalid score"))
+                        })
+                        .transpose()?;
+                }
+                _ => return Err(format!("Unexpected replay record at line {line}")),
+            }
+        }
+        replay.ok_or_else(|| "Replay has no episode header".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEADER: &str = r#"{"type":"episode","schema_version":1,"seed":42}"#;
+    const DECISION: &str = r#"{"type":"decision","tick":3,"plan":[{"type":"wait"}]}"#;
+    const RESULT: &str = r#"{"type":"result","ticks":3,"score":4.0}"#;
+
+    #[test]
+    fn both_plan_formats_and_float_scores_survive_loading() {
+        let nested = r#"{"type":"decision","tick":3,"plan":{"actions":[{"type":"wait"}]},"observation":{"tick":3}}"#;
+        let source = [HEADER, "", DECISION, nested, RESULT].join("\n");
+        let data = ReplayData::read(source.as_bytes()).unwrap();
+        assert_eq!(data.seed, 42);
+        assert_eq!(data.final_tick, Some(3));
+        assert_eq!(data.expected_score, Some(4));
+        assert_eq!(data.decisions.len(), 2);
+        assert_eq!(data.decisions[0], data.decisions[1]);
+        assert_eq!(data.decisions[0].1.actions, [GameCommand::Wait]);
+        let unfinished = ReplayData::read(HEADER.as_bytes()).unwrap();
+        assert_eq!(unfinished.final_tick, None);
+    }
+
+    #[test]
+    fn a_receipt_must_describe_one_ordered_episode() {
+        for suffix in [
+            vec![RESULT, DECISION],
+            vec![RESULT, RESULT],
+            vec![DECISION, r#"{"type":"result","tick":2}"#],
+            vec![r#"{"type":"result","score":0}"#],
+            vec![r#"{"type":"result","tick":0,"score":1.5}"#],
+            vec![r#"{"type":"result","tick":0,"score":"zero"}"#],
+        ] {
+            let source = format!("{HEADER}\n{}", suffix.join("\n"));
+            assert!(ReplayData::read(source.as_bytes()).is_err(), "{source}");
+        }
+    }
+}
