@@ -32,10 +32,15 @@ pub(super) fn load(path: &Path) -> Result<Option<Snapshot>, String> {
 pub(super) fn invalidate(path: &Path, gate: &Arc<Mutex<u64>>) -> Result<(), String> {
     let mut revision = gate.lock().unwrap();
     *revision = revision.wrapping_add(1);
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.to_string()),
+    let missing = match fs::remove_file(path) {
+        Ok(()) => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => return Err(error.to_string()),
+    };
+    // Retry the directory flush even if a previous attempt already unlinked the file.
+    match crate::platform::local_files::sync_parent(path) {
+        Err(error) if missing && error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.map_err(|e| e.to_string()),
     }
 }
 pub(super) fn write(

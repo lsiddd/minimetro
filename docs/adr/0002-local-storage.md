@@ -7,8 +7,9 @@ recovery operation. Both plugins use the private `platform::local_files` module.
 The directory precedence is `MINIMETRO_CONFIG_DIR`, then the Mini Metro directory
 under `XDG_CONFIG_HOME`, then the Mini Metro directory under `HOME/.config`.
 The shared writer creates an exclusive temporary file beside the destination, syncs its
-contents, and publishes it by rename. Each plugin owns its filename, format, retry policy
-and notifications.
+contents, and publishes it by rename. On Unix it also syncs the parent directory after
+publication and removal. Recovery syncs the archive entry before unlinking the original
+and syncs again after removal. Each plugin owns its filename, format, retries and notifications.
 
 Training run metadata and checkpoint commits share `artifacts.atomic` for atomic JSON
 publication and directory synchronization. `RunStore` retains its lazy checkpoint import.
