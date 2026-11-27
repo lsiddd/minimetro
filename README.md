@@ -5,6 +5,21 @@ learning environment. Train a policy from scratch using population search,
 recurrent PPO or a recurrent world model.
 The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lock`.
 
+## Watch the trained agent
+
+The included London policy learned from zero weights using passenger deliveries.
+On 64 unseen Normal-mode games it delivered **137.5 passengers per game**, compared
+with **96.1** for the strongest hand-written policy. Start the desktop game with
+the exported actor.
+
+```sh
+uv sync --python 3.11 --frozen
+cargo run --locked -- --agent-model models/london-normal.pt --agent-city London
+```
+
+The evaluation report includes the held-out scores, transfer to seven other cities
+and the command that reproduces the training run. [Policy weights](models/london-normal.pt) · [Evaluation](docs/rl-evaluation.md)
+
 ## Layout and boundaries
 
 | Area | Responsibility |
@@ -36,7 +51,7 @@ boundaries checked in CI.
 ```sh
 cargo run --locked
 uv sync --python 3.11 --frozen --extra dev
-uv run --no-sync minimetro-agent train --print-config
+uv run --no-sync minimetro-agent train --algorithm cem --print-config
 uv run --no-sync minimetro-agent train --algorithm cem --run-dir artifacts/agents/demo
 uv run --no-sync minimetro-agent train --resume artifacts/agents/demo --episodes 2000
 uv run --no-sync minimetro-agent evaluate --checkpoint artifacts/agents/demo/best.pt --seeds 10001:10033
@@ -88,7 +103,8 @@ waiting passengers whose destination shape is served on the route, transfer stat
 and estimated tunnel demand above free stock. These are approximate public inputs.
 The engine validates each submitted edit against the actual game state. Pass
 `--no-route-context` for the 123-weight baseline. Resuming an older run preserves
-its original feature set.
+its original feature set. CEM uses `--simulation-workers` for parallel games.
+`--catalog-workers` controls concurrent catalog preparation for recurrent policies.
 
 **Recurrent PPO** (`--algorithm recurrent_ppo`) learns a hierarchical
 family/object/plan distribution and a score-unit critic. Its GRU receives the
@@ -111,8 +127,12 @@ cargo run --locked -- --agent-model artifacts/demo-policy.pt --agent-city London
 Station observations list the passenger glyphs visible in the viewport, in FIFO order.
 The queue length excludes passengers hidden by the display cutoff or clipped by the viewport.
 Observations also include Shinkansen attributes and public resource stock. Unknown stops break adjacency instead of
-creating fictitious track segments. Public geometry participates in the revision used to reject
-stale decisions. Policy inputs contain only public fields, and cached feature inputs are frozen.
+creating fictitious track segments. A socket reply must match its source request and
+revision. Before applying it, the host checks for edits, resource or offer changes and
+station movement beyond the camera's pixel resolution. Zoom can round a stationary
+point to a different displayed coordinate. A discarded reply can be retried, while a
+command actually refused by the engine temporarily leaves the policy's action catalog.
+Policy inputs contain only public fields, and cached feature inputs are frozen.
 The recurrent learner reconstructs each prefix from the episode boundary. Older checkpoints
 with the retired `burn_in` setting resume using the same calculation.
 Preparation caches have byte and entry limits. The optimizer batches overlapping

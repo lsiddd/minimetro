@@ -63,8 +63,10 @@ logical-pixel anchors and button dimensions.
    candidates by their scores at game over or a shared simulation horizon. All candidates
    see the same city seeds within a generation. The desktop service uses the same public
    action catalog and option state. The runtime controls decision budgets, training,
-   evaluation and resume. Real-time evaluation joins its inference worker
-   before releasing background belief and the engine.
+   evaluation and resume. Real-time evaluation and the desktop share the same
+   public-structure comparison for asynchronous responses. Both report whether the
+   previous proposal was applied, refused by the game or discarded in transit.
+   Real-time evaluation joins its inference worker before releasing the engine.
 3. Individual and batched accelerated collection share the episode loop in
    `runtime.collection` and use `runtime.episode_records` to construct records. Individual
    collection records the live observation. Batched collection uses the retained training
