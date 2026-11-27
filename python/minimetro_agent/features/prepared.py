@@ -7,6 +7,9 @@ import torch
 
 
 class FrozenDict(dict):
+    __slots__ = ("_input_bytes",)
+    _input_bytes: int
+
     def _immutable(self, *args, **kwargs):
         raise TypeError("prepared inputs are immutable")
 
@@ -19,6 +22,9 @@ class FrozenDict(dict):
 
 
 class FrozenList(list):
+    __slots__ = ("_input_bytes",)
+    _input_bytes: int
+
     def _immutable(self, *args, **kwargs):
         raise TypeError("prepared inputs are immutable")
 
@@ -69,19 +75,28 @@ def byte_size(value, seen=None):
     return size
 
 
+def input_bytes(value):
+    """Measure each immutable observation or catalog only once across caches."""
+    if not isinstance(value, (FrozenList, FrozenDict)):
+        return byte_size(value)
+    if not hasattr(value, "_input_bytes"):
+        value._input_bytes = byte_size(value)
+    return value._input_bytes
+
+
 class PreparedFeatures:
     def __init__(self, max_bytes=64 * 1024 * 1024, max_entries=4096):
         self.max_bytes, self.max_entries = max_bytes, max_entries
         self.entries = OrderedDict()
         self.bytes = 0
 
-    def put(self, key, inputs, value):
-        size = byte_size((inputs, value))
+    def _insert(self, key, entry):
+        size = entry[2]
         if size > self.max_bytes:
             return
         if key in self.entries:
             self.bytes -= self.entries.pop(key)[2]
-        self.entries[key] = (inputs, value, size)
+        self.entries[key] = entry
         self.bytes += size
         while self.bytes > self.max_bytes or len(self.entries) > self.max_entries:
             _, (_, _, removed) = self.entries.popitem(last=False)
@@ -95,13 +110,18 @@ class PreparedFeatures:
             self.entries.move_to_end(key)
             return self.entries[key][1]
         value = prepare()
-        self.put(key, inputs, value)
+        # Count shared roots conservatively per entry so its measured size
+        # remains valid if an earlier entry is evicted or it changes caches.
+        size = sys.getsizeof(inputs) + sum(map(input_bytes, inputs)) + byte_size(value)
+        self._insert(key, (inputs, value, size))
         return value
 
     def transfer_from(self, other, kinds=None):
-        for key, (inputs, value, _) in list(other.entries.items()):
+        if self is other:
+            return
+        for key, entry in other.entries.items():
             if kinds is None or key[0] in kinds:
-                self.put(key, inputs, value)
+                self._insert(key, entry)
 
     def clear(self):
         self.entries.clear()

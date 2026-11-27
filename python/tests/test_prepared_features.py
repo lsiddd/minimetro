@@ -34,6 +34,33 @@ def test_cache_enforces_total_byte_budget_and_rejects_autograd():
         cache.get("bad", (freeze({}),), lambda: torch.ones(1, requires_grad=True) * 2)
 
 
+def test_immutable_catalog_is_measured_once_and_bounded_on_transfer(monkeypatch):
+    from minimetro_agent.features import prepared
+
+    catalog = freeze([{"type": "wait"}] * 10)
+    original_size = prepared.byte_size
+    measured = []
+
+    def counted(value, seen=None):
+        if value is catalog:
+            measured.append(value)
+        return original_size(value, seen)
+
+    monkeypatch.setattr(prepared, "byte_size", counted)
+    source = PreparedFeatures()
+    source.get("first", (catalog,), lambda: [1, 2])
+    source.get("second", (catalog,), lambda: [3, 4])
+    assert len(measured) == 1
+
+    def unexpected(*args):
+        pytest.fail("transferring a measured entry must reuse its byte count")
+
+    monkeypatch.setattr(prepared, "byte_size", unexpected)
+    target = PreparedFeatures(max_bytes=source.bytes - 1)
+    target.transfer_from(source)
+    assert target.get("second", (catalog,), unexpected) == [3, 4]
+    assert len(target.entries) == 1 and target.bytes < source.bytes
+
 def test_offscreen_station_is_a_gap_in_observation_and_plan_edges():
     visible = {"stations": [{"id": i, "x": i * 10, "y": 0} for i in (1, 2)],
                "lines": [{"index": 0, "stops": [1, 99, 2], "closed": False}]}
