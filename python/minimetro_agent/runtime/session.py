@@ -17,6 +17,7 @@ import uuid
 import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TextIO
 
 
 class StopSignals:
@@ -50,7 +51,7 @@ class StopSignals:
 @dataclass
 class DashboardProcess:
     process: subprocess.Popen
-    log: object
+    log: TextIO
     url: str
 
     def close(self):
@@ -147,7 +148,7 @@ def launch(
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         directory = Path("artifacts/agents/runs") / f"{stamp}-{uuid.uuid4().hex[:8]}"
     run = Path(resume or directory).resolve()
-    if resume and not (run / "checkpoint.pt").is_file():
+    if resume and not (run / "commit.json").is_file():
         raise ValueError(f"no checkpoint to resume in {run}")
     if not resume and (run / "manifest.json").exists():
         raise ValueError(f"run already exists: {run}; use --resume")

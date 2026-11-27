@@ -64,7 +64,7 @@ class CheckpointStore:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def read(self):
+    def committed_bytes(self):
         record = json.loads((self.path / "commit.json").read_text())
         if record.get("schema_version") != 2:
             raise ValueError("unsupported checkpoint commit schema")
@@ -74,6 +74,10 @@ class CheckpointStore:
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != record["sha256"]:
             raise ValueError("checkpoint digest mismatch")
+        return raw, record
+
+    def read(self):
+        raw, record = self.committed_bytes()
         payload = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
         if (
             payload.get("schema_version") != 2
@@ -119,9 +123,8 @@ class CheckpointStore:
                     stream.flush()
                     os.fsync(stream.fileno())
 
-    def retain(self, count, *, protected=()):
-        _, record = self.read()
-        keep = {record["checkpoint"], *protected}
+    def retain(self, count, *, current, protected=()):
+        keep = {current, *protected}
         paths = sorted(
             (self.path / "checkpoints").glob("episode-*.pt"), key=lambda p: p.stat().st_mtime_ns
         )
@@ -138,13 +141,5 @@ def checkpoint_bytes(path):
     path = Path(path)
     if not path.is_dir():
         return path.read_bytes()
-    record = json.loads((path / "commit.json").read_text())
-    if record.get("schema_version") != 2:
-        raise ValueError("unsupported checkpoint commit schema")
-    source = (path / record["checkpoint"]).resolve()
-    if not source.is_relative_to(path.resolve() / "checkpoints"):
-        raise ValueError("checkpoint path escapes its store")
-    raw = source.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != record["sha256"]:
-        raise ValueError("checkpoint digest mismatch")
+    raw, _ = CheckpointStore(path).committed_bytes()
     return raw

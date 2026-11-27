@@ -17,6 +17,7 @@ from minimetro_agent.artifacts.store import RunStore, atomic_json, utc_now
 from minimetro_agent.engine.native import RULES_VERSION
 from minimetro_agent.learning.config import TrainConfig
 from minimetro_agent.learning.ppo import PPOLearner
+from minimetro_agent.learning.world import WorldLearner
 from minimetro_agent.policy.loading import (
     build_model,
     load_policy,
@@ -64,9 +65,8 @@ class RunController:
         if device == "mps":
             torch.mps.manual_seed(config.seed)
         self.model = build_model(training_model_config(config)).to(device)
+        self.learner: PPOLearner | WorldLearner
         if config.algorithm == "world_model":
-            from minimetro_agent.learning.world import WorldLearner
-
             self.learner = WorldLearner(self.model, config)
             self.learner.stop_event = stop_event
         else:
@@ -81,7 +81,7 @@ class RunController:
                 raise ValueError("checkpoint model and run configuration disagree")
             self.model.load_state_dict(payload["model_state"])
             self.learner.optimizer.load_state_dict(payload["optimizer_state"])
-            if config.algorithm == "world_model":
+            if isinstance(self.learner, WorldLearner):
                 self.learner.load_state_dict(payload["world_learner"])
             self.rng.bit_generator.state = payload["numpy_rng"]
             random.setstate(payload["python_rng"])
@@ -151,7 +151,7 @@ class RunController:
         self.collector = Collector(self.model, config, self.rng)
         self.current_episodes = []
         self.last_progress = 0.0
-        if config.algorithm == "world_model" and config.wall_seconds is not None:
+        if isinstance(self.learner, WorldLearner) and config.wall_seconds is not None:
             self.learner.deadline = self.started_monotonic + max(
                 0, config.wall_seconds - self.elapsed_before
             )
@@ -207,7 +207,7 @@ class RunController:
         }
         if self.config.algorithm == "world_model" or self.config.wall_seconds is not None:
             state["elapsed_training_seconds"] = self.elapsed_seconds()
-        if self.config.algorithm == "world_model":
+        if isinstance(self.learner, WorldLearner):
             state["world_learner"] = self.learner.state_dict()
             if self.config.device == "mps":
                 state["mps_rng"] = torch.mps.get_rng_state()
@@ -234,8 +234,10 @@ class RunController:
         best_path = self.store.path / "best.pt"
         if best_path.exists():
             protected.append(str(best_path.resolve().relative_to(self.store.path)))
-        self.checkpoints.retain(self.config.checkpoint_retention, protected=protected)
-        paths = sorted((self.store.path / "episodes").glob("*.jsonl"))
+        self.checkpoints.retain(
+            self.config.checkpoint_retention, current=record["checkpoint"], protected=protected
+        )
+        paths = sorted((self.store.path / "episodes").glob("*.jsonl"), key=lambda p: int(p.stem))
         for path in paths[: -self.config.episode_retention]:
             path.unlink()
 

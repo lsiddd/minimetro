@@ -256,3 +256,18 @@ def test_browser_unavailable_leaves_url_and_continues_training(tmp_path, capsys)
     assert result == (tmp_path / "run").resolve()
     assert dashboard.url in capsys.readouterr().out
     assert dashboard.closed == 1
+
+
+def test_launcher_can_resume_if_checkpoint_alias_publication_was_interrupted(tmp_path):
+    from minimetro_agent.artifacts.checkpoints import CheckpointStore
+    from minimetro_agent.runtime.session import launch
+
+    CheckpointStore(tmp_path).commit({"schema_version": 2, "completed_episodes": 0})
+    (tmp_path / "checkpoint.pt").unlink()
+    dashboard = FakeDashboard()
+    assert launch(
+        config(), resume=tmp_path, open_browser=False,
+        dashboard_factory=lambda *args, **kwargs: dashboard,
+        trainer=lambda *args, **kwargs: kwargs["resume"],
+    ) == tmp_path
+    assert dashboard.closed == 1

@@ -63,3 +63,12 @@ def test_checkpoint_hash_is_checked_before_deserialization(tmp_path, monkeypatch
     monkeypatch.setattr(torch, "load", lambda *_args, **_kwargs: pytest.fail("unverified checkpoint was deserialized"))
     with pytest.raises(ValueError, match="digest"):
         store.read()
+
+
+def test_failed_atomic_json_keeps_committed_file_and_removes_draft(tmp_path):
+    path = tmp_path / "commit.json"
+    checkpoints.atomic_json(path, {"id": 1})
+    with pytest.raises(ValueError):
+        checkpoints.atomic_json(path, {"incomplete": float("nan")})
+    assert json.loads(path.read_text()) == {"id": 1}
+    assert list(tmp_path.iterdir()) == [path]

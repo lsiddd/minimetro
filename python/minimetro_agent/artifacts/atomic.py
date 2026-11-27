@@ -22,11 +22,14 @@ def atomic_json(path: str | os.PathLike[str], value: object) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
-    with temporary.open("w", encoding="utf-8") as file:
-        json.dump(value, file, indent=2, allow_nan=False)
-        file.write("\n")
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(temporary, path)
-    with directory_descriptor(path.parent):
-        pass
+    try:
+        with temporary.open("x", encoding="utf-8") as file:
+            json.dump(value, file, indent=2, allow_nan=False)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, path)
+        with directory_descriptor(path.parent):
+            pass
+    finally:
+        temporary.unlink(missing_ok=True)
