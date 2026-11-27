@@ -32,19 +32,10 @@ fn rail_segment_at_with_tolerance(
     }
     let mut best: Option<(usize, usize, f32)> = None;
     for (index, line) in network.lines.iter().enumerate().take(network.unlocked) {
-        let edges = if line.closed {
-            line.stops.len()
-        } else {
-            line.stops.len().saturating_sub(1)
-        };
-        for edge in 0..edges {
-            let Some(path) = crate::game::tracks::path_for(
-                network,
-                index,
-                line.stops[edge],
-                line.stops[(edge + 1) % line.stops.len()],
-                &station_position,
-            ) else {
+        for (edge, (from, to)) in line.connections().enumerate() {
+            let Some(path) =
+                crate::game::tracks::path_for(network, index, from, to, &station_position)
+            else {
                 continue;
             };
             let (distance, error) = path.project(position);
@@ -283,8 +274,10 @@ fn edit_routes(
         pointer.highlight_line = false;
         pointer.draft = None;
         pointer.error = None;
-        if let Some(station) = pointer.hovered {
-            let selected = network.selected;
+        let selected = network.selected;
+        if let Some(station) = pointer.hovered
+            && network.lines[selected].stops.contains(&station)
+        {
             let mut line = network.lines[selected].clone();
             line.stops.retain(|s| *s != station);
             line.closed = false;
@@ -386,8 +379,10 @@ fn edit_routes(
         }
         return;
     }
-    if mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left) {
-        let hovered = pointer.hovered;
+    let hovered = pointer.hovered;
+    if (mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left))
+        && let Some(draft) = &mut pointer.draft
+    {
         let hits = if let (Some(from), Some(to)) = (
             previous.filter(|_| !mouse.just_pressed(MouseButton::Left)),
             position,
@@ -395,19 +390,22 @@ fn edit_routes(
             swept_stations(
                 from,
                 to,
-                environment
-                    .stations
-                    .iter()
-                    .map(|(entity, station)| (entity, station.position)),
-                (STATION_RADIUS + 8.).max(22. * units_per_pixel),
+                environment.stations.iter().map(|(entity, station)| {
+                    (
+                        entity,
+                        station.position,
+                        station_hit_radius(
+                            environment.facilities.contains(entity),
+                            units_per_pixel,
+                        ),
+                    )
+                }),
             )
         } else {
             hovered.into_iter().collect()
         };
-        if let Some(draft) = &mut pointer.draft {
-            for station in hits {
-                draft.visit_in_mode(station, &network, mode.active);
-            }
+        for station in hits {
+            draft.visit_in_mode(station, &network, mode.active);
         }
     }
     if let Some(draft) = &pointer.draft {
@@ -442,22 +440,18 @@ pub(crate) fn world_units_per_pixel(camera: &Camera, transform: &GlobalTransform
 fn swept_stations(
     from: Vec2,
     to: Vec2,
-    stations: impl Iterator<Item = (Entity, Vec2)>,
-    radius: f32,
+    stations: impl Iterator<Item = (Entity, Vec2, f32)>,
 ) -> Vec<Entity> {
     let delta = to - from;
     let length = delta.length_squared();
     let mut hits = stations
-        .filter_map(|(entity, point)| {
+        .filter_map(|(entity, point, radius)| {
             let t = if length > 0. {
-                (point - from).dot(delta) / length
+                ((point - from).dot(delta) / length).clamp(0., 1.)
             } else {
                 0.
             };
-            if !(-0.0001..=1.0001).contains(&t) {
-                return None;
-            }
-            (point.distance(from + delta * t.clamp(0., 1.)) <= radius).then_some((t, entity))
+            (point.distance_squared(from + delta * t) <= radius * radius).then_some((t, entity))
         })
         .collect::<Vec<_>>();
     hits.sort_by(|(ta, a), (tb, b)| ta.total_cmp(tb).then(a.to_bits().cmp(&b.to_bits())));
@@ -588,8 +582,9 @@ mod tests {
             swept_stations(
                 Vec2::new(-100., 0.),
                 Vec2::new(100., 0.),
-                stations.into_iter(),
-                22.
+                stations
+                    .into_iter()
+                    .map(|(entity, position)| (entity, position, 22.)),
             ),
             stations.map(|(e, _)| e)
         );
@@ -597,8 +592,9 @@ mod tests {
             swept_stations(
                 Vec2::new(100., 0.),
                 Vec2::new(-100., 0.),
-                stations.into_iter(),
-                22.
+                stations
+                    .into_iter()
+                    .map(|(entity, position)| (entity, position, 22.)),
             ),
             stations
                 .map(|(e, _)| e)
@@ -610,8 +606,9 @@ mod tests {
             swept_stations(
                 Vec2::new(-100., 30.),
                 Vec2::new(100., 30.),
-                stations.into_iter(),
-                22.
+                stations
+                    .into_iter()
+                    .map(|(entity, position)| (entity, position, 22.)),
             )
             .is_empty()
         );

@@ -172,6 +172,42 @@ impl Fixture {
 }
 
 #[test]
+fn releasing_inside_the_station_hit_area_finishes_a_route() {
+    for interchange in [false, true] {
+        let mut f = Fixture::new();
+        let [a, b, _, _] = f.stations;
+        if interchange {
+            f.app
+                .world_mut()
+                .entity_mut(b)
+                .insert(crate::game::interchanges::Interchange);
+        }
+        let offset = station_hit_radius(interchange, 1.) - 2.;
+        f.pointer(f.point(a), Some(true));
+        f.pointer(f.point(b) - Vec2::X * offset, Some(false));
+        assert_eq!(f.app.world().resource::<Network>().lines[0].stops, [a, b]);
+    }
+}
+
+#[test]
+fn right_clicking_an_unrelated_station_preserves_a_loop() {
+    let mut f = Fixture::new();
+    let [a, b, c, d] = f.stations;
+    let route = Line {
+        stops: vec![a, b, c],
+        closed: true,
+    };
+    f.app.world_mut().resource_mut::<Network>().lines[0] = route.clone();
+    f.pointer(f.point(d), None);
+    f.app
+        .world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Right);
+    f.app.world_mut().run_schedule(Update);
+    assert_eq!(f.app.world().resource::<Network>().lines[0], route);
+}
+
+#[test]
 fn dragging_an_unselected_terminal_station_extends_its_existing_line() {
     for other_colour_used in [false, true] {
         let mut f = Fixture::new();

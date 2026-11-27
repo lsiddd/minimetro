@@ -142,15 +142,9 @@ fn rail(scene: &Scene, p: Vec2, reverse: bool) -> Option<RailPlacement> {
         .enumerate()
         .take(scene.network.unlocked)
     {
-        let mut stops = line.stops.clone();
-        if line.closed
-            && let Some(first) = stops.first().copied()
-        {
-            stops.push(first);
-        }
-        for pair in stops.windows(2) {
+        for (from, to) in line.connections() {
             let Some(path) =
-                crate::game::tracks::path_for(&scene.network, index, pair[0], pair[1], |entity| {
+                crate::game::tracks::path_for(&scene.network, index, from, to, |entity| {
                     scene
                         .stations
                         .get(entity)
@@ -171,8 +165,8 @@ fn rail(scene: &Scene, p: Vec2, reverse: bool) -> Option<RailPlacement> {
                 best = Some((
                     RailPlacement {
                         line: index,
-                        from: if reverse { pair[1] } else { pair[0] },
-                        to: if reverse { pair[0] } else { pair[1] },
+                        from: if reverse { to } else { from },
+                        to: if reverse { from } else { to },
                         distance: if reverse {
                             path.length() - distance
                         } else {
