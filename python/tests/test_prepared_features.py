@@ -1,11 +1,12 @@
-from copy import deepcopy
 import gc
+from copy import deepcopy
+
 import pytest
 import torch
-from minimetro_agent.features.plan_features import reference_plan_features
-from minimetro_agent.features.prepared import freeze, PreparedFeatures
 from minimetro_agent.features.graph import encode_objects
-from minimetro_agent.policy.loading import build_model, ModelConfig
+from minimetro_agent.features.plan_features import reference_plan_features
+from minimetro_agent.features.prepared import PreparedFeatures, freeze
+from minimetro_agent.policy.loading import ModelConfig, build_model
 
 
 def test_mutable_input_bypasses_cache_and_immutable_input_owns_its_snapshot():

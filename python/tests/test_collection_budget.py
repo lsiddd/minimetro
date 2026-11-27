@@ -2,7 +2,6 @@
 import random
 
 import pytest
-
 from minimetro_agent.runtime.budget import collection_limits
 
 

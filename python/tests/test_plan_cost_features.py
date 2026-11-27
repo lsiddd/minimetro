@@ -2,8 +2,8 @@
 import json
 from types import SimpleNamespace
 
-from reference_catalog import reference_plan_catalog
 from minimetro_agent.features.plans import plan_catalog
+from reference_catalog import reference_plan_catalog
 
 
 def test_plan_cost_reports_additional_demand_without_masking_uncertain_geometry(monkeypatch):

@@ -7,9 +7,8 @@ import pytest
 
 pytest.importorskip("streamlit")
 pytest.importorskip("plotly")
-from streamlit.testing.v1 import AppTest
-
 from minimetro_agent import dashboard
+from streamlit.testing.v1 import AppTest
 
 
 def dashboard_app(directory):

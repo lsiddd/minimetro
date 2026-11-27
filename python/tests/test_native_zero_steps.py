@@ -2,7 +2,6 @@
 from copy import deepcopy
 
 import pytest
-
 from minimetro_agent.contracts import plan
 from minimetro_agent.engine.native import NativeBatch, native_module
 

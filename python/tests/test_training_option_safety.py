@@ -1,17 +1,14 @@
-from minimetro_agent.runtime import collection
 """Continuous learning targets stop at decision roots without changing raw data."""
 from copy import deepcopy
 from dataclasses import replace
-import json
-import gzip
 from types import SimpleNamespace
 
 import pytest
 import torch
-
 from minimetro_agent.artifacts import store as runs
-from minimetro_agent.runtime import training as training
 from minimetro_agent.contracts import Decision, plan
+from minimetro_agent.runtime import collection
+from minimetro_agent.runtime import training as training
 from minimetro_agent.runtime.collection import option_safe_prefixes
 from minimetro_agent.runtime.training import TrainConfig
 

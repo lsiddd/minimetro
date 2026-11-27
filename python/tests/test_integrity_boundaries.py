@@ -1,18 +1,15 @@
 """Integrity failures must be visible and isolated to the affected request."""
 import argparse
 import json
-import socket
 import struct
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-
+from minimetro_agent.artifacts.store import read_jsonl
 from minimetro_agent.cli import seed_list
 from minimetro_agent.contracts import Decision, plan, public_observation
-from minimetro_agent.runtime.evaluation import paired_comparison
-from minimetro_agent.artifacts.store import read_jsonl
 from minimetro_agent.runtime import service as service
+from minimetro_agent.runtime.evaluation import paired_comparison
 
 
 def test_jsonl_rejects_corrupt_middle_and_complete_bad_tail(tmp_path):

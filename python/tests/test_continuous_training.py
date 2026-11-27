@@ -1,17 +1,16 @@
 from __future__ import annotations
-from minimetro_agent.runtime import collection
 
-from dataclasses import replace
 import json
 import os
-from pathlib import Path
 import signal
 import threading
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 import torch
-
 from minimetro_agent.artifacts import store as runs
+from minimetro_agent.runtime import collection
 from minimetro_agent.runtime import training as training
 from minimetro_agent.runtime.training import TrainConfig, train
 

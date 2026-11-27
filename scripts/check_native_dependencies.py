@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reject desktop dependencies in the standalone simulation binding."""
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 
 def main():

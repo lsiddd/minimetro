@@ -1,10 +1,9 @@
 """A public baseline must recover from rejection without claiming hidden legality."""
-from copy import deepcopy
 import json
+from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-
 from minimetro_agent.contracts import plan
 from minimetro_agent.policy.baselines import FeasibleHeuristicPolicy, HeuristicPolicy, make_policy
 

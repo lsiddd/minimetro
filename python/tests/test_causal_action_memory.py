@@ -3,13 +3,14 @@ from copy import deepcopy
 
 import pytest
 import torch
-
 from minimetro_agent.contracts import Decision, plan, public_observation
-from minimetro_agent.runtime.collection import record_feedback
+from minimetro_agent.learning.recurrent import (
+    current_prefix_memories,
+    recurrent_workspace,
+    sequence_scores,
+)
 from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
-from minimetro_agent.learning.recurrent import current_prefix_memories, recurrent_workspace, sequence_scores
-
-from test_public_information_gaps import pending_transfer_witness  # noqa: F401
+from minimetro_agent.runtime.collection import record_feedback
 
 
 @pytest.fixture

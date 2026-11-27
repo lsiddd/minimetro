@@ -1,23 +1,20 @@
 """Public action history survives feedback, replay and complete resume."""
-from copy import deepcopy
-from dataclasses import replace
 import math
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import time
+from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 import torch
-
 from minimetro_agent.contracts import plan
-from minimetro_agent.runtime.collection import play_episode, record_feedback
+from minimetro_agent.engine.native import NativeBatch
 from minimetro_agent.policy.distribution import select_hierarchical
 from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model, model_payload
-from minimetro_agent.engine.native import NativeBatch
-from minimetro_agent.runtime.planner import SampledPlanner
-from minimetro_agent.learning.recurrent import current_prefix_memories
+from minimetro_agent.runtime.collection import record_feedback
 from minimetro_agent.runtime.service import receive_frame, send_frame
 from minimetro_agent.runtime.training import TrainConfig, train
 

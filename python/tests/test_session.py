@@ -1,9 +1,9 @@
 """Launcher lifecycle checks with fake processes: no browser, server or training."""
 from __future__ import annotations
 
+import signal
 from dataclasses import asdict
 from pathlib import Path
-import signal
 
 import pytest
 
@@ -109,7 +109,6 @@ def test_no_browser_option_still_runs_training_and_closes_dashboard(tmp_path):
 
 
 def test_resume_resolves_checkpoint_settings_before_cli_defaults(tmp_path):
-    import torch
     from minimetro_agent.cli import resolve_training_config
     from minimetro_agent.runtime.training import TrainConfig
     run = tmp_path / "run"

@@ -1,17 +1,14 @@
 from __future__ import annotations
 
 import copy
-import json
-from pathlib import Path
 import socket
 import struct
 import time
 
 import pytest
-
+from minimetro_agent.contracts import Decision, plan, public_observation
 from minimetro_agent.features.actions import catalog, preview
 from minimetro_agent.runtime.belief import PublicBelief
-from minimetro_agent.contracts import Decision, plan, public_observation
 from minimetro_agent.runtime.evaluation import paired_comparison
 from minimetro_agent.runtime.planner import PlannerConfig, SampledPlanner
 from minimetro_agent.runtime.service import MAX_FRAME_BYTES, receive_frame, send_frame

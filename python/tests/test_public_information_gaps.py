@@ -1,47 +1,8 @@
 """Public-information witnesses and explicit summary-projection limitations."""
 from copy import deepcopy
-from itertools import combinations
-import math
 
-import pytest
-
-from minimetro_agent.contracts import plan
-from minimetro_agent.engine.native import NativeBatch, native_module
 from minimetro_agent.features.history import transition_context
 from minimetro_agent.policy.network import PlanPolicyValue
-
-
-@pytest.fixture(scope="module")
-def pending_transfer_witness():
-    try:
-        native_module()
-    except RuntimeError as error:
-        pytest.skip(str(error))
-    with NativeBatch([57001]) as engine:
-        visible = engine.observe()[0]
-        stations = visible["stations"]
-        first, second = max(combinations(stations, 2),
-                            key=lambda pair: math.hypot(pair[0]["x"] - pair[1]["x"],
-                                                        pair[0]["y"] - pair[1]["y"]))
-        other = next(row for row in stations if row["id"] not in (first["id"], second["id"]))
-        route = [first["id"], second["id"], other["id"]]
-        setup = plan([{"type": "set_line", "line": 0, "stops": route, "closed": False},
-                      {"type": "set_line", "line": 1, "stops": route[:2], "closed": False}])
-        initial = engine.step([setup], 120)
-        assert initial["outcomes"][0]["accepted"]
-        before = initial["observations"][0]
-        trains = {row["line"]: row["id"] for row in before["trains"]}
-        checkpoint = engine.checkpoint()
-        command_a = plan([{"type": "move_train", "train": trains[0], "line": 1}])
-        command_b = plan([{"type": "move_train", "train": trains[1], "line": 0}])
-        branch_a = engine.step([command_a], 60)
-        future_a = engine.step([plan()], 1800)
-        engine.restore(checkpoint)
-        branch_b = engine.step([command_b], 60)
-        future_b = engine.step([plan()], 1800)
-        return {"before": before, "a": command_a, "b": command_b,
-                "after_a": branch_a, "after_b": branch_b,
-                "future_a": future_a, "future_b": future_b}
 
 
 def test_distinct_known_transfers_have_equal_public_frames_but_different_futures(pending_transfer_witness):

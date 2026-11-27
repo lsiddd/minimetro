@@ -2,9 +2,10 @@
 import gc
 import weakref
 from types import SimpleNamespace
+
 import pytest
-from minimetro_agent.engine import native
 from minimetro_agent.contracts import plan
+from minimetro_agent.engine import native
 
 
 def test_close_releases_exactly_once_while_wrapper_remains_alive():

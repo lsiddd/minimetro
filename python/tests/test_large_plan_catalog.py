@@ -1,15 +1,14 @@
 """Expanded proposal catalogs preserve native sampling and bounded cost queries."""
-from copy import deepcopy
 import json
 import random
+from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-
 from minimetro_agent.contracts import plan
 from minimetro_agent.engine.native import NativeBatch, native_module
-from reference_catalog import reference_plan_catalog
 from minimetro_agent.features.plans import as_plan, plan_catalog
+from reference_catalog import reference_plan_catalog
 
 
 @pytest.fixture

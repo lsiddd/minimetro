@@ -3,9 +3,8 @@
 from types import SimpleNamespace
 
 import pytest
-
 from minimetro_agent.artifacts.store import RunStore, read_jsonl
-from minimetro_agent.contracts import Decision, SCHEMA_VERSION, plan
+from minimetro_agent.contracts import SCHEMA_VERSION, Decision, plan
 from minimetro_agent.runtime import collection
 
 

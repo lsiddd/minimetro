@@ -5,13 +5,13 @@ import json
 import math
 import os
 import re
-from pathlib import Path
 import select
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 
 def stop(process, group=False):

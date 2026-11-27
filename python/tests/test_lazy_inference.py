@@ -1,16 +1,21 @@
 """Lazy scoring preserves the full joint policy and its PPO behavior records."""
-from collections import defaultdict
-from copy import deepcopy
 import math
 import random
+from collections import defaultdict
+from copy import deepcopy
 
 import numpy as np
 import pytest
 import torch
-
-from minimetro_agent.policy.distribution import choose_interval, select_hierarchical
-from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model, load_policy, model_payload
 from minimetro_agent.features.plans import family, object_key
+from minimetro_agent.policy.distribution import choose_interval, select_hierarchical
+from minimetro_agent.policy.loading import (
+    ModelConfig,
+    NeuralPolicy,
+    build_model,
+    load_policy,
+    model_payload,
+)
 
 
 def inputs():

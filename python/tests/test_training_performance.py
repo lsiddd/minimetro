@@ -3,13 +3,17 @@ from copy import deepcopy
 
 import pytest
 import torch
-
-from minimetro_agent.features.actions import action_aggregates, action_context, action_features, preview
 from minimetro_agent.contracts import Decision
-from minimetro_agent.runtime.collection import play_batch, play_episode
-from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
+from minimetro_agent.features.actions import (
+    action_aggregates,
+    action_context,
+    action_features,
+    preview,
+)
 from minimetro_agent.learning.recurrent import current_prefix_memories
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
 from minimetro_agent.policy.network import grouped_log_softmax
+from minimetro_agent.runtime.collection import play_batch, play_episode
 
 
 def network():
@@ -274,6 +278,7 @@ def test_collected_features_are_reused_without_retaining_weight_dependent_tensor
 
 def test_plan_keys_preserve_canonical_json_and_catalog_sampling():
     import json
+
     from minimetro_agent.features import plans
     observation = visible(120)
     observation["stations"] += [{"id": value, "shape": "Circle", "x": value, "y": 0, "queue": []}

@@ -1,10 +1,10 @@
 """Test isolation and actual timeout cleanup without a display or a GPU."""
 import os
-from pathlib import Path
 import signal
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from graphics_smoke import isolated_environment, render_failures, stop

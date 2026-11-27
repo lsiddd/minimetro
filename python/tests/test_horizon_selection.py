@@ -1,10 +1,9 @@
-from types import SimpleNamespace
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 import torch
-
 from minimetro_agent.runtime import collection
 from minimetro_agent.runtime import evaluation as evaluation
 from minimetro_agent.runtime import training as training

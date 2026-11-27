@@ -1,16 +1,16 @@
 """Health logging must preserve the learning update and RNG exactly."""
-from copy import deepcopy
 import math
-from types import SimpleNamespace
+from copy import deepcopy
 
 import pytest
 import torch
-
-from minimetro_agent.contracts import Decision, plan
-from minimetro_agent.learning.diagnostics import explained_variance, hierarchical_entropy, representation_health
-from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
+from minimetro_agent.learning.diagnostics import (
+    explained_variance,
+    hierarchical_entropy,
+    representation_health,
+)
 from minimetro_agent.learning.ppo import fit_batch
-
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
 from minimetro_agent.runtime.training import TrainConfig
 
 

@@ -1,12 +1,11 @@
 """Parallel catalog preparation preserves frozen-policy rollouts and ownership."""
-from copy import deepcopy
 import threading
+from copy import deepcopy
 
 import pytest
 import torch
-
-from minimetro_agent.runtime.collection import play_batch
 from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
+from minimetro_agent.runtime.collection import play_batch
 from minimetro_agent.runtime.training import TrainConfig
 
 

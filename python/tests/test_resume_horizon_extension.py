@@ -1,10 +1,11 @@
 """Horizon changes preserve learner state and invalidate obsolete selection."""
-from dataclasses import replace
 import threading
+from dataclasses import replace
+
 import pytest
 from minimetro_agent.artifacts.checkpoints import CheckpointStore
 from minimetro_agent.runtime import training
-from test_training_tick_budget import collector, config, assert_nested_equal  # noqa: F401
+from test_training_tick_budget import assert_nested_equal, config
 
 
 def test_extended_horizon_preserves_weights_optimizer_rng_and_old_bytes(tmp_path, collector):

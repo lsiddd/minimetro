@@ -3,7 +3,6 @@ import threading
 import time
 
 import pytest
-
 from minimetro_agent.contracts import Decision, plan
 from minimetro_agent.runtime.realtime import play_realtime_episode
 

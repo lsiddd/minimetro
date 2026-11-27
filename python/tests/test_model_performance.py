@@ -4,9 +4,12 @@ import copy
 import numpy as np
 import pytest
 import torch
-
 from minimetro_agent.features.actions import action_features, catalog
-from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, PlanPolicyValue, load_policy, model_payload
+from minimetro_agent.policy.loading import (
+    ModelConfig,
+    NeuralPolicy,
+    PlanPolicyValue,
+)
 
 
 def observation(offset=0):

@@ -1,11 +1,8 @@
 """Bounded concurrency, slot ordering and frozen-policy collection contracts."""
-import threading
-import time
 
 import pytest
-
-from minimetro_agent.engine import native as native
 from minimetro_agent.contracts import Decision, plan
+from minimetro_agent.engine import native as native
 from minimetro_agent.runtime.collection import play_batch
 
 

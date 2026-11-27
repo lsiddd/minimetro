@@ -8,7 +8,6 @@ from dataclasses import asdict, replace
 import numpy as np
 import pytest
 import torch
-
 from minimetro_agent.artifacts.checkpoints import CheckpointStore
 from minimetro_agent.cli import parser, resolve_training_config
 from minimetro_agent.contracts import public_observation
@@ -301,9 +300,10 @@ def test_wall_budget_and_checkpoint_replay_are_restored(tmp_path):
 
 
 def test_held_out_evaluation_records_forecasts_and_censored_score(tmp_path):
-    from minimetro_agent.runtime.evaluation import evaluate, paired_comparison
-    from minimetro_agent.artifacts.store import read_jsonl
     import json
+
+    from minimetro_agent.artifacts.store import read_jsonl
+    from minimetro_agent.runtime.evaluation import evaluate, paired_comparison
 
     config = tiny_config(episodes=1)
     train(config, directory=tmp_path / "train")

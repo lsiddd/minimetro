@@ -1,6 +1,6 @@
 """Check scenario coverage and save/load pairing."""
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 from graphical_cases import cases
 

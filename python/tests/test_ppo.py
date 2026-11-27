@@ -4,11 +4,22 @@ from dataclasses import replace
 
 import pytest
 import torch
-
 from minimetro_agent.features.actions import action_features, catalog
-from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, PlanPolicyValue, load_policy, model_payload
-from minimetro_agent.learning.ppo import advantage_targets, clipped_policy_loss, exploration_entropy, fit_batch, update_return_scale
+from minimetro_agent.learning.ppo import (
+    advantage_targets,
+    clipped_policy_loss,
+    exploration_entropy,
+    fit_batch,
+    update_return_scale,
+)
 from minimetro_agent.learning.recurrent import sequence_scores
+from minimetro_agent.policy.loading import (
+    ModelConfig,
+    NeuralPolicy,
+    PlanPolicyValue,
+    load_policy,
+    model_payload,
+)
 from minimetro_agent.runtime.training import TrainConfig
 
 

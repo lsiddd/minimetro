@@ -9,11 +9,11 @@ import array
 import json
 import math
 import os
-from pathlib import Path
 import signal
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RATE = 48000

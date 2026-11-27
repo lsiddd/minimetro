@@ -1,15 +1,14 @@
 """Actual Python socket service → public policy → actual Rust command host."""
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
-
 from minimetro_agent.contracts import plan
-from minimetro_agent.policy.loading import PlanPolicyValue, model_payload
 from minimetro_agent.engine.native import NativeBatch, native_module
+from minimetro_agent.policy.loading import PlanPolicyValue, model_payload
 from minimetro_agent.runtime.service import receive_frame, send_frame
 
 

@@ -1,7 +1,6 @@
 from concurrent.futures import Future
 
 import pytest
-
 from minimetro_agent.contracts import Decision, plan
 from minimetro_agent.runtime import realtime as realtime
 

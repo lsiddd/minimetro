@@ -1,17 +1,16 @@
 """The supported algorithm and configuration are identical at every entrypoint."""
-from dataclasses import asdict, replace
 import threading
+from dataclasses import asdict, replace
 
 import pytest
 import torch
-
+from minimetro_agent.artifacts.checkpoints import CheckpointStore
 from minimetro_agent.cli import parser, resolve_training_config
 from minimetro_agent.learning.config import TrainConfig
-from minimetro_agent.runtime.configuration import resolve_config
-from minimetro_agent.policy.config import ModelConfig, ARCHITECTURE_VERSION
+from minimetro_agent.policy.config import ARCHITECTURE_VERSION, ModelConfig
 from minimetro_agent.policy.loading import build_model, load_policy, model_payload
+from minimetro_agent.runtime.configuration import resolve_config
 from minimetro_agent.runtime.training import train
-from minimetro_agent.artifacts.checkpoints import CheckpointStore
 
 
 def test_cli_api_share_defaults():

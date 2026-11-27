@@ -1,17 +1,15 @@
 """Tiny differentiable actor tests; no native features, simulator, rollout or benchmark."""
+import math
 from collections import defaultdict
 from copy import deepcopy
-import math
 
 import pytest
 import torch
-
-from minimetro_agent.features.plan_features import reference_plan_features
 from minimetro_agent.engine import native as native
-from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
+from minimetro_agent.features.plan_features import reference_plan_features
 from minimetro_agent.features.plans import FAMILIES, family, object_key
 from minimetro_agent.learning.ppo import clipped_policy_loss
-
+from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
 from minimetro_agent.policy.network import PlanPolicyValue
 
 
@@ -349,6 +347,7 @@ def test_malformed_indices_and_exploration_are_rejected(selected, epsilon):
 @pytest.mark.parametrize("target_kl", [0.2, 1e-6])
 def test_complete_selected_group_update_preserves_adam_rng_and_early_stop(target_kl):
     from dataclasses import replace
+
     from minimetro_agent.learning.config import TrainConfig
     from minimetro_agent.learning.ppo import fit_batch
 

@@ -1,72 +1,18 @@
-from minimetro_agent.runtime import collection
 """Exact consumed budgets, safe final prefixes and full-state continuation.
 
 The tiny collector is a control-loop fixture, not a Mini Metro performance
 experiment. It uses the actual policy, optimizer and production checkpointing.
 """
+import json
 from copy import deepcopy
 from dataclasses import replace
-import json
-import threading
-from types import SimpleNamespace
 
 import pytest
 import torch
-
 from minimetro_agent import cli
 from minimetro_agent.artifacts import store as runs
 from minimetro_agent.runtime import training as training
-from minimetro_agent.runtime.collection import record_feedback
 from minimetro_agent.runtime.training import TrainConfig
-
-
-def observation():
-    return {"tick": 0, "score": 0., "terminal": False, "elapsed_seconds": 0.,
-            "stations": [{"id": 1, "x": 0., "y": 0., "shape": "Circle", "queue": [], "pressure": 0.},
-                         {"id": 2, "x": 100., "y": 0., "shape": "Triangle", "queue": [], "pressure": 0.}],
-            "lines": [{"index": 0, "stops": [], "closed": False}], "trains": [],
-            "stock": {"locomotives": 1, "carriages": 0, "tunnels": 0, "interchanges": 0, "unlocked_lines": 1}}
-
-
-@pytest.fixture
-def collector(monkeypatch):
-    state = SimpleNamespace(calls=[], stop_after=None, stop_event=threading.Event())
-
-    def play(policies, *, seeds, episodes, max_ticks, engine=None, store=None, **kwargs):
-        engine = engine or SimpleNamespace(close=lambda: None)
-        state.calls.append({"size": len(policies), "cap": max_ticks, "seeds": list(seeds)})
-        metrics, traces = [], []
-        for policy, seed, episode in zip(policies, seeds, episodes):
-            policy.reset()
-            policy.available_candidates = lambda _obs: [{"type": "plan", "actions": [{"type": "wait"}],
-                                                          "family": "wait", "duration": 4, "grammar_version": 1}]
-            before = observation()
-            decision = policy.act(before)
-            ticks = min(3, max_ticks)
-            terminal = ticks == 3
-            reward = float(1 + seed % 3)
-            after = {**deepcopy(before), "tick": ticks, "score": reward,
-                     "elapsed_seconds": ticks / 60, "terminal": terminal}
-            outcome = {"accepted": True}
-            record_feedback(policy, before, decision, after, outcome, ticks)
-            metric = {"episode": episode, "seed": seed, "ticks": ticks, "tick": ticks,
-                      "score": reward, "elapsed_seconds": ticks / 60,
-                      "terminal": terminal, "truncated": not terminal,
-                      "bootstrap_value": 0. if terminal else policy.value(after)}
-            traces.append([{"observation": before, "next_observation": after, "decision": decision,
-                            "reward": reward, "executed_ticks": ticks, "teacher": None, "rejected": False}])
-            metrics.append(metric)
-            if store:
-                file = f"episodes/{episode:06d}.jsonl"
-                store.append(file, {"type": "episode", "seed": seed, "schema_version": 1})
-                store.append(file, {"type": "result", **metric})
-                store.append("metrics.jsonl", metric)
-        if state.stop_after is not None and len(state.calls) >= state.stop_after:
-            state.stop_event.set()
-        return metrics, traces, engine
-
-    monkeypatch.setattr(collection, "play_batch", play)
-    return state
 
 
 def config(budget=19):
@@ -162,6 +108,7 @@ def test_unknown_prior_ticks_and_budget_reduction_fail_before_mutating_manifest(
 def test_explicit_duration_switch_does_not_keep_a_hidden_resume_tick_budget(tmp_path):
     cfg = config()
     from dataclasses import asdict
+
     from minimetro_agent.artifacts.checkpoints import CheckpointStore
     CheckpointStore(tmp_path).commit({"schema_version": 2, "completed_episodes": 0, "train_config": asdict(cfg)})
     assert cli.resolve_training_config({"episodes": 12}, resume=tmp_path).training_tick_budget is None

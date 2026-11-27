@@ -1,9 +1,9 @@
 """Regression coverage for the dependency checker; no Rust compiler is required."""
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
-from check_architecture import violations, python_violations
+from check_architecture import python_violations, violations
 
 
 class ArchitectureTests(unittest.TestCase):

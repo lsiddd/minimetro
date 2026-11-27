@@ -1,17 +1,15 @@
 """Differential tests against the public Python grammar and feature definitions."""
-from copy import deepcopy
-import json
 import random
+from copy import deepcopy
 
 import pytest
 import torch
-
-from minimetro_agent.features.plan_features import reference_plan_features
 from minimetro_agent.contracts import public_observation
-from minimetro_agent.policy.loading import ModelConfig, build_model
 from minimetro_agent.engine.native import NativeBatch, native_module
-from reference_catalog import reference_plan_catalog
+from minimetro_agent.features.plan_features import reference_plan_features
 from minimetro_agent.features.plans import plan_catalog
+from minimetro_agent.policy.loading import ModelConfig, build_model
+from reference_catalog import reference_plan_catalog
 
 
 def observation(count, seed):

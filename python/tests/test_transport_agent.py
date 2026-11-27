@@ -1,20 +1,20 @@
 """Behavioral contracts for the policy, replay and public teacher."""
 from copy import deepcopy
-import json
-from pathlib import Path
 
 import pytest
 import torch
-
 from minimetro_agent.contracts import Decision, plan
-from minimetro_agent.runtime.collection import play_episode, step_decisions
-from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model, load_policy, model_payload
-from minimetro_agent.engine.native import NativeBatch
-from reference_catalog import public_valid
 from minimetro_agent.features.plans import as_plan, commands, family, object_key, plan_catalog
-from minimetro_agent.learning.ppo import advantage_targets, transition_reward, update_return_scale
+from minimetro_agent.learning.ppo import advantage_targets, transition_reward
 from minimetro_agent.learning.recurrent import sequence_scores
-from minimetro_agent.runtime.training import TrainConfig, train
+from minimetro_agent.policy.loading import (
+    ModelConfig,
+    NeuralPolicy,
+    build_model,
+)
+from minimetro_agent.runtime.collection import play_episode, step_decisions
+from minimetro_agent.runtime.training import TrainConfig
+from reference_catalog import public_valid
 
 
 def observation(tick=0):
