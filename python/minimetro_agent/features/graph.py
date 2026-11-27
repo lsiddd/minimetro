@@ -1,5 +1,6 @@
 """Weight-independent public graph representation."""
 
+from minimetro_agent.contracts import CITIES
 from minimetro_agent.features.actions import UPGRADE_TYPES, adjacent_stops
 
 SHAPES = (
@@ -15,7 +16,7 @@ SHAPES = (
     "gem",
 )
 # London/Normal, the original training environment, is the reference category.
-OTHER_CITIES = ("Procedural", "Paris", "NewYork", "Lisbon", "Osaka", "Shanghai", "Lagos")
+OTHER_CITIES = tuple(city for city in CITIES if city != "London")
 OTHER_MODES = ("Endless", "Extreme", "Creative")
 FEATURE_SCHEMA = 3
 VISIBLE_QUEUE_LIMIT = 24

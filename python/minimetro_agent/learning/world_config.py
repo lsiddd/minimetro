@@ -3,14 +3,13 @@
 import math
 from dataclasses import dataclass
 
-from .config import TrainConfig
+from .config import NeuralTrainConfig
 
 
 @dataclass(frozen=True)
-class WorldTrainConfig(TrainConfig):
+class WorldTrainConfig(NeuralTrainConfig):
     algorithm: str = "world_model"
     workers: int = 8
-    minibatch_size: int = 256
     device: str = "cpu"
     memory_width: int = 128
     ensemble_size: int = 3
@@ -26,12 +25,10 @@ class WorldTrainConfig(TrainConfig):
     uncertainty_penalty: float = 1.0
     target_tau: float = 0.01
 
-    @property
-    def resolved_architecture_version(self):
-        return 8
-
     def __post_init__(self):
         super().__post_init__()
+        if self.algorithm != "world_model":
+            raise ValueError("world model configuration requires algorithm world_model")
         for name in (
             "memory_width",
             "ensemble_size",

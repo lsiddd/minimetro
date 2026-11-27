@@ -26,6 +26,15 @@ def resolve_config(overrides=None, *, resume=None, continuous_default=False):
 
         config_type = CemTrainConfig
     elif algorithm == "world_model":
+        # Earlier world-model runs serialized inactive PPO optimizer settings.
+        for key in (
+            "ppo_epochs",
+            "minibatch_size",
+            "clip_ratio",
+            "target_kl",
+            "selected_group_likelihood",
+        ):
+            previous.pop(key, None)
         config_type = WorldTrainConfig
     elif algorithm == "recurrent_ppo":
         config_type = TrainConfig

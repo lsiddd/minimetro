@@ -3,9 +3,8 @@
 import math
 from dataclasses import asdict, dataclass, field
 
-from minimetro_agent.contracts import validate_episode_horizon
+from minimetro_agent.contracts import CITIES, validate_episode_horizon
 from minimetro_agent.engine.native import default_worker_count
-from minimetro_agent.policy.config import ARCHITECTURE_VERSION
 
 EXECUTION_FIELDS = frozenset(
     {
@@ -31,6 +30,7 @@ EXECUTION_FIELDS = frozenset(
 @dataclass(frozen=True)
 class RunConfig:
     algorithm: str
+    city: str = field(default="London", kw_only=True)
     episodes: int = 50
     forever: bool = False
     training_tick_budget: int | None = None
@@ -50,6 +50,8 @@ class RunConfig:
     wall_seconds: float | None = None
 
     def __post_init__(self):
+        if self.city not in CITIES:
+            raise ValueError(f"unknown city: {self.city}")
         if self.wall_seconds is not None and (
             not math.isfinite(self.wall_seconds) or self.wall_seconds <= 0
         ):
@@ -99,55 +101,53 @@ class RunConfig:
 
 
 @dataclass(frozen=True)
-class TrainConfig(RunConfig):
-    algorithm: str = "recurrent_ppo"
+class NeuralTrainConfig(RunConfig):
     learning_rate: float = 0.0003
     width: int = 64
     graph_layers: int = 2
-    compile_model: bool = False
     lazy_inference: bool = True
-    selected_group_likelihood: bool = True
-    ppo_epochs: int = 4
     sequence_length: int = 32
-    minibatch_size: int = 128
     gamma: float = 1.0
     gae_lambda: float = 0.97
-    clip_ratio: float = 0.2
-    target_kl: float = 0.02
     value_coefficient: float = 0.5
     entropy_coefficient: float = 0.005
     initial_checkpoint: str | None = None
+    compile_model: bool = False
 
     def __post_init__(self):
         super().__post_init__()
-        expected = "world_model" if self.resolved_architecture_version == 8 else "recurrent_ppo"
-        if self.algorithm != expected:
-            raise ValueError("algorithm and configuration type disagree")
-        for key in ("width", "ppo_epochs", "sequence_length", "minibatch_size", "graph_layers"):
+        for key in ("width", "sequence_length", "graph_layers"):
             value = getattr(self, key)
             if type(value) is not int or value < (0 if key == "graph_layers" else 1):
                 raise ValueError(f"{key} has an invalid integer value")
-        for key in (
-            "learning_rate",
-            "gamma",
-            "gae_lambda",
-            "clip_ratio",
-            "target_kl",
-            "value_coefficient",
-            "entropy_coefficient",
-        ):
-            if not math.isfinite(getattr(self, key)):
-                raise ValueError(f"{key} must be finite")
-        if (
-            self.learning_rate <= 0
-            or self.gamma != 1
-            or not 0 <= self.gae_lambda <= 1
-            or not 0 < self.clip_ratio < 1
-            or self.target_kl <= 0
-            or min(self.value_coefficient, self.entropy_coefficient) < 0
-        ):
-            raise ValueError("invalid raw-score PPO coefficients (gamma must equal 1)")
+        if not math.isfinite(self.learning_rate) or self.learning_rate <= 0:
+            raise ValueError("learning_rate must be finite and positive")
+        if self.gamma != 1 or not 0 <= self.gae_lambda <= 1:
+            raise ValueError("gamma must equal 1 and gae_lambda must be in [0, 1]")
+        for key in ("value_coefficient", "entropy_coefficient"):
+            value = getattr(self, key)
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{key} must be finite and nonnegative")
 
-    @property
-    def resolved_architecture_version(self):
-        return ARCHITECTURE_VERSION
+
+@dataclass(frozen=True)
+class TrainConfig(NeuralTrainConfig):
+    algorithm: str = "recurrent_ppo"
+    selected_group_likelihood: bool = True
+    ppo_epochs: int = 4
+    minibatch_size: int = 128
+    clip_ratio: float = 0.2
+    target_kl: float = 0.02
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.algorithm != "recurrent_ppo":
+            raise ValueError("PPO configuration requires algorithm recurrent_ppo")
+        for key in ("ppo_epochs", "minibatch_size"):
+            value = getattr(self, key)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{key} must be a positive integer")
+        if not 0 < self.clip_ratio < 1 or not math.isfinite(self.target_kl) or self.target_kl <= 0:
+            raise ValueError(
+                "clip_ratio must be in (0, 1) and target_kl must be finite and positive"
+            )

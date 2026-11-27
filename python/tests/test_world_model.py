@@ -70,6 +70,15 @@ def test_cli_defaults_are_algorithm_specific():
     assert resolve_training_config({}).algorithm == "recurrent_ppo"
 
 
+def test_world_config_migrates_stored_ppo_fields_and_rejects_new_ones(monkeypatch):
+    previous = {**asdict(WorldTrainConfig()), "ppo_epochs": 3, "minibatch_size": 256}
+    monkeypatch.setattr(CheckpointStore, "read", lambda _: ({"train_config": previous}, {}))
+    restored = resolve_training_config({}, resume="old-run")
+    assert asdict(restored) == asdict(WorldTrainConfig())
+    with pytest.raises(ValueError, match="ppo_epochs"):
+        resolve_training_config({"ppo_epochs": 8}, resume="old-run")
+
+
 @pytest.mark.parametrize(
     "override",
     [

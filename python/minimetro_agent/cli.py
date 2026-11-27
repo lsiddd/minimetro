@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from minimetro_agent.contracts import CITIES
+
 
 def seed_list(value):
     try:
@@ -77,6 +79,8 @@ def training_arguments(command):
                 if value is None
                 else type(value)
             )
+        if name == "city":
+            options["choices"] = CITIES
         if name == "validation_mode":
             options["choices"] = ("deterministic", "stochastic", "both")
         if name == "algorithm":
@@ -120,6 +124,7 @@ def parser():
         "--agent", choices=("random", "heuristic", "feasible_heuristic", "policy"), default="policy"
     )
     evaluate.add_argument("--checkpoint")
+    evaluate.add_argument("--city", choices=CITIES, help="override the checkpoint training city")
     evaluate.add_argument("--seeds", type=seed_list, default=list(range(10001, 10011)))
     evaluate.add_argument("--run-dir")
     evaluate.add_argument(
