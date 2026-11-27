@@ -7,11 +7,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import dataclass, field
 
 from minimetro_agent.contracts import SCHEMA_VERSION as SCHEMA_VERSION
 from minimetro_agent.contracts import plan, rejected
 from minimetro_agent.engine.native import NativeBatch
 
+from .budget import validate_episode_horizon
 from .episode_records import append_result, decision_record, episode_header
 from .episode_records import recorded_behavior as recorded_behavior
 
@@ -209,138 +211,26 @@ def play_episode(
     deterministic=False,
     engine_factory=NativeBatch,
 ):
+    validate_episode_horizon(decision_ticks, max_ticks)
     engine = engine_factory([seed])
     try:
-        return _play_episode(
-            policy,
-            seed=seed,
+        results, traces = _collect_episodes(
+            [policy],
+            seeds=[seed],
+            episodes=[episode],
+            callbacks=[on_decision],
+            observations=engine.observe(),
+            engine=engine,
             decision_ticks=decision_ticks,
             max_ticks=max_ticks,
             store=store,
-            episode=episode,
-            on_decision=on_decision,
             deterministic=deterministic,
-            engine_factory=lambda _: engine,
+            batched=False,
         )
+        return results[0], traces[0]
     finally:
         if hasattr(engine, "close"):
             engine.close()
-
-
-def _play_episode(
-    policy,
-    *,
-    seed,
-    decision_ticks=60,
-    max_ticks=36000,
-    store=None,
-    episode=0,
-    on_decision=None,
-    deterministic=False,
-    engine_factory=NativeBatch,
-):
-    engine = engine_factory([seed])
-    observation = engine.observe()[0]
-    initial_tick = int(observation.get("tick", 0))
-    policy.reset()
-    trace = []
-    last_plan = plan()
-    started = time.perf_counter()
-    latencies, refused, planning_ticks, decisions, peak_queue = [], 0, 0, 0, 0
-    filename = f"episodes/{episode:06d}.jsonl"
-    if store:
-        store.append(filename, episode_header(seed, observation))
-    stalled = 0
-    while (
-        not observation.get("terminal")
-        and int(observation.get("tick", 0)) - initial_tick < max_ticks
-    ):
-        tick = int(observation.get("tick", 0))
-        peak_queue = max(
-            peak_queue,
-            max(
-                (len(value.get("queue", [])) for value in observation.get("stations", [])),
-                default=0,
-            ),
-        )
-        before = time.perf_counter()
-        decision = policy.act(observation, deterministic=deterministic)
-        latency = (time.perf_counter() - before) * 1000
-        if on_decision:
-            on_decision(observation, decision, last_plan)
-        remaining = max_ticks - (tick - initial_tick)
-        result = step_decisions(engine, [observation], [decision], [remaining], decision_ticks)
-        following = result["observations"][0]
-        reward = float(following.get("score", 0)) - float(observation.get("score", 0))
-        outcomes = result.get("outcomes", [[]])[0]
-        executed = max(0, int(following.get("tick", 0)) - tick)
-        record_feedback(policy, observation, decision, following, outcomes, executed)
-        refused += int(rejected(outcomes))
-        entry = {
-            "observation": observation,
-            "next_observation": following,
-            "decision": decision,
-            "reward": reward,
-            "rejected": rejected(outcomes),
-            "outcomes": outcomes,
-            "executed_ticks": executed,
-            "reward_segments": result["reward_segments"][0],
-        }
-        trace.append(entry)
-        if store:
-            store.append(
-                filename,
-                decision_record(
-                    decision,
-                    tick=tick,
-                    observation=observation,
-                    outcomes=outcomes,
-                    executed_ticks=executed,
-                    reward_segments=result["reward_segments"][0],
-                ),
-            )
-        planning_ticks += decision.diagnostics.get("simulated_ticks", 0)
-        latencies.append(latency)
-        decisions += 1
-        stalled = stalled + 1 if following.get("tick") == observation.get("tick") else 0
-        if stalled > 32:
-            raise RuntimeError("simulation made no progress for 32 decisions")
-        observation, last_plan = following, decision.plan
-    elapsed = time.perf_counter() - started
-    terminal = bool(observation.get("terminal"))
-    queues = [len(station.get("queue", [])) for station in observation.get("stations", [])]
-    ordered = sorted(latencies)
-
-    def percentile(fraction):
-        return (
-            ordered[min(len(ordered) - 1, int(fraction * (len(ordered) - 1)))] if ordered else 0.0
-        )
-
-    metrics = {
-        "episode": episode,
-        "seed": seed,
-        "score": float(observation.get("score", 0)),
-        "tick": int(observation.get("tick", 0)),
-        "ticks": int(observation.get("tick", 0)) - initial_tick,
-        "elapsed_seconds": float(observation.get("elapsed_seconds", 0)),
-        "terminal": terminal,
-        "truncated": not terminal,
-        "decisions": decisions,
-        "rejected_decisions": refused,
-        "max_queue": max(peak_queue, max(queues, default=0)),
-        "wall_seconds": elapsed,
-        "decision_ms_p50": percentile(0.5),
-        "decision_ms_p95": percentile(0.95),
-        "planning_ticks": planning_ticks,
-        "bootstrap_value": bootstrap_value(policy, observation),
-        "environment_ticks_per_second": (int(observation.get("tick", 0)) - initial_tick)
-        / max(elapsed, 1e-9),
-    }
-    if not terminal and getattr(policy, "last_bootstrap", None) is not None:
-        metrics["bootstrap_evidence"] = deepcopy(policy.last_bootstrap)
-    if store:
-        append_result(store, filename, metrics)
-    return metrics, trace
 
 
 def play_batch(
@@ -368,8 +258,7 @@ def play_batch(
         or (callbacks is not None and len(callbacks) != count)
     ):
         raise ValueError("provide one seed, episode and callback per policy")
-    if decision_ticks < 1 or max_ticks < 1:
-        raise ValueError("episode tick budgets must be positive")
+    validate_episode_horizon(decision_ticks, max_ticks)
     if type(catalog_workers) is not int or catalog_workers < 1:
         raise ValueError("catalog workers must be a positive integer")
     created = engine is None
@@ -377,19 +266,21 @@ def play_batch(
         engine = ParallelBatch(seeds, workers=simulation_workers)
     try:
         with _catalog_workers(policies, catalog_workers):
-            return _play_batch(
+            metrics, traces = _collect_episodes(
                 policies,
                 seeds=seeds,
                 decision_ticks=decision_ticks,
                 max_ticks=max_ticks,
                 store=store,
-                episodes=episodes,
-                callbacks=callbacks,
+                episodes=episodes if episodes is not None else list(range(count)),
+                callbacks=callbacks if callbacks is not None else [None] * count,
                 engine=engine,
-                initial_observations=engine.observe() if created else None,
+                observations=engine.observe() if created else engine.reset(seeds),
                 deterministic=deterministic,
                 retain_inputs=retain_inputs,
+                batched=True,
             )
+            return metrics, traces, engine
     except BaseException:
         engine.close()
         raise
@@ -414,188 +305,200 @@ def _catalog_workers(policies, count):
                 policy.candidate_executor = value
 
 
-def _play_batch(
-    policies,
-    *,
-    seeds,
-    decision_ticks=60,
-    max_ticks=36000,
-    store=None,
-    episodes=None,
-    callbacks=None,
-    engine,
-    initial_observations=None,
-    deterministic=False,
-    retain_inputs=True,
-):
-    """Collect independent episodes under frozen policies on persistent owners."""
-    count = len(policies)
-    episodes = episodes or list(range(count))
-    callbacks = callbacks or [None] * count
-    observations = initial_observations if initial_observations is not None else engine.reset(seeds)
-    starts = [int(value.get("tick", 0)) for value in observations]
-    traces: list[list[dict[str, object]]] = [[] for _ in policies]
-    previous_plans = [plan() for _ in policies]
-    latencies: list[list[float]] = [[] for _ in policies]
-    peaks, refused, planning, stalls = [0] * count, [0] * count, [0] * count, [0] * count
-    started = time.perf_counter()
-    timing = {
-        "policy_seconds": 0.0,
-        "callback_seconds": 0.0,
-        "simulation_seconds": 0.0,
-        "record_seconds": 0.0,
-    }
-    files = [f"episodes/{episode:06d}.jsonl" for episode in episodes]
-    for index, policy in enumerate(policies):
-        policy.reset()
-        if hasattr(policy, "retain_inputs"):
-            policy.retain_inputs = retain_inputs
-        if store:
-            store.append(files[index], episode_header(seeds[index], observations[index]))
-    while True:
-        active = [
-            not observation.get("terminal")
-            and int(observation.get("tick", 0)) - starts[index] < max_ticks
-            for index, observation in enumerate(observations)
-        ]
-        if not any(active):
-            break
-        indices = [index for index, running in enumerate(active) if running]
-        before = time.perf_counter()
-        selected = act_policies(
-            [policies[index] for index in indices],
-            [observations[index] for index in indices],
-            deterministic=deterministic,
+@dataclass
+class _Episode:
+    number: int
+    seed: int
+    start_tick: int
+    previous_plan: dict = field(default_factory=plan)
+    trace: list[dict] = field(default_factory=list)
+    latencies: list[float] = field(default_factory=list)
+    max_queue: int = 0
+    rejected: int = 0
+    planning_ticks: int = 0
+    stalls: int = 0
+
+    @property
+    def filename(self):
+        return f"episodes/{self.number:06d}.jsonl"
+
+    def observe_queues(self, observation):
+        for station in observation.get("stations", []):
+            self.max_queue = max(self.max_queue, len(station.get("queue", [])))
+
+    def record(
+        self, decision, before, after, outcome, segments, executed, latency, *, store, batched
+    ):
+        self.observe_queues(before)
+        self.latencies.append(latency)
+        self.planning_ticks += decision.diagnostics.get("simulated_ticks", 0)
+        self.previous_plan = decision.plan
+        refused = rejected(outcome)
+        self.rejected += int(refused)
+        self.stalls = self.stalls + 1 if executed == 0 else 0
+        if self.stalls > 32:
+            raise RuntimeError(
+                f"simulation episode {self.number} made no progress for 32 decisions"
+            )
+
+        # Individual recordings expose the live observation. Accelerated batch
+        # traces may carry an input snapshot retained by the training policy.
+        observation = decision.training.get("observation", before) if batched else before
+        self.trace.append(
+            {
+                "observation": observation,
+                "next_observation": after,
+                "decision": decision,
+                "reward": float(after.get("score", 0)) - float(before.get("score", 0)),
+                "rejected": refused,
+                "outcomes": outcome,
+                "executed_ticks": executed,
+                "reward_segments": segments,
+            }
         )
-        batch_latency = (time.perf_counter() - before) * 1000
-        timing["policy_seconds"] += batch_latency / 1000
-        decisions = [None] * count
-        for index, decision in zip(indices, selected):
-            decisions[index] = decision
-            latencies[index].append(batch_latency)
-        ticks = []
-        before = time.perf_counter()
-        for index, (policy, observation, running) in enumerate(zip(policies, observations, active)):
-            if not running:
-                ticks.append(0)
-                continue
-            peaks[index] = max(
-                peaks[index],
-                max(
-                    (len(value.get("queue", [])) for value in observation.get("stations", [])),
-                    default=0,
+        if store:
+            store.append(
+                self.filename,
+                decision_record(
+                    decision,
+                    tick=before.get("tick", 0),
+                    observation=observation,
+                    outcomes=outcome,
+                    executed_ticks=executed,
+                    reward_segments=segments,
+                    decision_ms=latency if batched else None,
                 ),
             )
-            decision = decisions[index]
-            if callbacks[index]:
-                callbacks[index](observation, decision, previous_plans[index])
-            ticks.append(max_ticks - (int(observation.get("tick", 0)) - starts[index]))
-        timing["callback_seconds"] += time.perf_counter() - before
-        before = time.perf_counter()
-        result = step_decisions(engine, observations, decisions, ticks, decision_ticks)
-        timing["simulation_seconds"] += time.perf_counter() - before
-        before = time.perf_counter()
-        following = result["observations"]
-        outcomes = result.get("outcomes", [[] for _ in policies])
-        for index, decision in enumerate(decisions):
-            if decision is None:
-                continue
-            reward = float(following[index].get("score", 0)) - float(
-                observations[index].get("score", 0)
-            )
-            executed = max(
-                0, int(following[index].get("tick", 0)) - int(observations[index].get("tick", 0))
-            )
-            record_feedback(
-                policies[index],
-                observations[index],
-                decision,
-                following[index],
-                outcomes[index],
-                executed,
-            )
-            traces[index].append(
-                {
-                    "observation": decision.training.get("observation", observations[index]),
-                    "next_observation": following[index],
-                    "decision": decision,
-                    "reward": reward,
-                    "rejected": rejected(outcomes[index]),
-                    "outcomes": outcomes[index],
-                    "executed_ticks": executed,
-                    "reward_segments": result["reward_segments"][index],
-                }
-            )
-            refused[index] += int(rejected(outcomes[index]))
-            planning[index] += decision.diagnostics.get("simulated_ticks", 0)
-            executed = max(
-                0, int(following[index].get("tick", 0)) - int(observations[index].get("tick", 0))
-            )
-            stalls[index] = stalls[index] + 1 if executed == 0 else 0
-            if stalls[index] > 32:
-                raise RuntimeError(f"simulation slot {index} made no progress for 32 decisions")
-            if store:
-                store.append(
-                    files[index],
-                    decision_record(
-                        decision,
-                        tick=observations[index].get("tick", 0),
-                        observation=decision.training.get("observation", observations[index]),
-                        outcomes=outcomes[index],
-                        executed_ticks=executed,
-                        reward_segments=result["reward_segments"][index],
-                        decision_ms=latencies[index][-1],
-                    ),
-                )
-            previous_plans[index] = decision.plan
-        observations = following
-        timing["record_seconds"] += time.perf_counter() - before
-    duration = time.perf_counter() - started
-    metrics = []
-    for index, observation in enumerate(observations):
-        ordered = sorted(latencies[index])
+
+    def metrics(self, observation, policy, duration):
+        self.observe_queues(observation)
+        ordered = sorted(self.latencies)
 
         def percentile(fraction):
-            return (
-                ordered[min(len(ordered) - 1, int(fraction * (len(ordered) - 1)))]
-                if ordered
-                else 0.0
-            )
+            return ordered[int(fraction * (len(ordered) - 1))] if ordered else 0.0
 
+        tick = int(observation.get("tick", 0))
+        ticks = tick - self.start_tick
         terminal = bool(observation.get("terminal"))
-        episode_ticks = int(observation.get("tick", 0)) - starts[index]
         metric = {
-            "episode": episodes[index],
-            "seed": seeds[index],
+            "episode": self.number,
+            "seed": self.seed,
             "score": float(observation.get("score", 0)),
-            "tick": int(observation.get("tick", 0)),
-            "ticks": episode_ticks,
+            "tick": tick,
+            "ticks": ticks,
             "elapsed_seconds": float(observation.get("elapsed_seconds", 0)),
             "terminal": terminal,
             "truncated": not terminal,
-            "decisions": len(traces[index]),
-            "rejected_decisions": refused[index],
-            "max_queue": max(
-                peaks[index],
-                max(
-                    (len(value.get("queue", [])) for value in observation.get("stations", [])),
-                    default=0,
-                ),
-            ),
+            "decisions": len(self.trace),
+            "rejected_decisions": self.rejected,
+            "max_queue": self.max_queue,
             "decision_ms_p50": percentile(0.5),
             "decision_ms_p95": percentile(0.95),
-            "planning_ticks": planning[index],
+            "planning_ticks": self.planning_ticks,
             "wall_seconds": duration,
-            "collection_timing": {"scope": "whole_collection_batch", **timing},
-            "bootstrap_value": bootstrap_value(policies[index], observation),
-            "environment_ticks_per_second": episode_ticks / max(duration, 1e-9),
+            "bootstrap_value": bootstrap_value(policy, observation),
+            "environment_ticks_per_second": ticks / max(duration, 1e-9),
         }
-        if not terminal and getattr(policies[index], "last_bootstrap", None) is not None:
-            metric["bootstrap_evidence"] = deepcopy(policies[index].last_bootstrap)
+        if not terminal and getattr(policy, "last_bootstrap", None) is not None:
+            metric["bootstrap_evidence"] = deepcopy(policy.last_bootstrap)
+        return metric
+
+
+def _collect_episodes(
+    policies,
+    *,
+    seeds,
+    episodes,
+    callbacks,
+    observations,
+    engine,
+    decision_ticks,
+    max_ticks,
+    store,
+    deterministic,
+    batched,
+    retain_inputs=True,
+):
+    """Advance all active slots, keeping each episode's feedback and records together."""
+    slots = [
+        _Episode(number, seed, int(observation.get("tick", 0)))
+        for number, seed, observation in zip(episodes, seeds, observations, strict=True)
+    ]
+    started = time.perf_counter()
+    timing = dict.fromkeys(
+        ("policy_seconds", "callback_seconds", "simulation_seconds", "record_seconds"), 0.0
+    )
+    for slot, policy, observation in zip(slots, policies, observations):
+        policy.reset()
+        if batched and hasattr(policy, "retain_inputs"):
+            policy.retain_inputs = retain_inputs
+        if store:
+            store.append(slot.filename, episode_header(slot.seed, observation))
+
+    while True:
+        remaining = [
+            0
+            if observation.get("terminal")
+            else max(0, slot.start_tick + max_ticks - int(observation.get("tick", 0)))
+            for slot, observation in zip(slots, observations)
+        ]
+        indices = [index for index, ticks in enumerate(remaining) if ticks]
+        if not indices:
+            break
+        before = time.perf_counter()
+        if batched:
+            selected = act_policies(
+                [policies[index] for index in indices],
+                [observations[index] for index in indices],
+                deterministic=deterministic,
+            )
+        else:
+            selected = [policies[0].act(observations[0], deterministic=deterministic)]
+        latency = (time.perf_counter() - before) * 1000
+        timing["policy_seconds"] += latency / 1000
+        before = time.perf_counter()
+        decisions = [None] * len(slots)
+        for index, decision in zip(indices, selected, strict=True):
+            decisions[index] = decision
+            if callbacks[index]:
+                callbacks[index](observations[index], decision, slots[index].previous_plan)
+        timing["callback_seconds"] += time.perf_counter() - before
+
+        before = time.perf_counter()
+        result = step_decisions(engine, observations, decisions, remaining, decision_ticks)
+        timing["simulation_seconds"] += time.perf_counter() - before
+        before = time.perf_counter()
+        following = result["observations"]
+        for index, decision in zip(indices, selected):
+            executed = result["executed_ticks"][index]
+            outcome = result["outcomes"][index]
+            record_feedback(
+                policies[index], observations[index], decision, following[index], outcome, executed
+            )
+            slots[index].record(
+                decision,
+                observations[index],
+                following[index],
+                outcome,
+                result["reward_segments"][index],
+                executed,
+                latency,
+                store=store,
+                batched=batched,
+            )
+        observations = following
+        timing["record_seconds"] += time.perf_counter() - before
+
+    duration = time.perf_counter() - started
+    metrics = []
+    for slot, policy, observation in zip(slots, policies, observations):
+        metric = slot.metrics(observation, policy, duration)
+        if batched:
+            metric["collection_timing"] = {"scope": "whole_collection_batch", **timing}
         metrics.append(metric)
         if store:
-            append_result(store, files[index], metric)
-    return metrics, traces, engine
+            append_result(store, slot.filename, metric)
+    return metrics, [slot.trace for slot in slots]
 
 
 class Collector:

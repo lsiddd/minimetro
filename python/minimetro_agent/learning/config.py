@@ -92,8 +92,10 @@ class TrainConfig:
             value = getattr(self, key)
             if type(value) is not int or value < (1 if key in positive else 0):
                 raise ValueError(f"{key} has an invalid integer value")
-        if self.seed >= 2**64 or self.workers > 256:
-            raise ValueError("seed must fit u64 and workers must not exceed 256")
+        if self.seed >= 2**64:
+            raise ValueError("seed must fit u64")
+        if max(self.workers, self.simulation_workers) > 256:
+            raise ValueError("workers and simulation_workers must not exceed 256")
         if self.training_tick_budget is not None:
             if type(self.training_tick_budget) is not int or self.training_tick_budget < 1:
                 raise ValueError("training_tick_budget must be positive")
