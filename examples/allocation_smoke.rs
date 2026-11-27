@@ -220,6 +220,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             let pixel = pixel * windows.single(world).unwrap().scale_factor();
             world.spawn(Screenshot::primary_window()).observe(
                 move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
+                    artifacts::save(&event.image, "mini-metro-line-limit.png");
                     let color = event
                         .image
                         .get_color_at(pixel.x as u32, pixel.y as u32)
@@ -227,9 +228,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                         .to_srgba();
                     assert!(
                         color.red > 0.8 && color.green < 0.4 && color.blue < 0.4,
-                        "Rail disappeared during the stock drag"
+                        "Rail disappeared during the stock drag at {pixel:?}: {color:?}"
                     );
-                    artifacts::save(&event.image, "mini-metro-line-limit.png");
                     scenario.captured = true;
                 },
             );
