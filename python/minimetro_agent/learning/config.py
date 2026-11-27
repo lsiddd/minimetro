@@ -3,6 +3,7 @@
 import math
 from dataclasses import asdict, dataclass, field
 
+from minimetro_agent.contracts import validate_episode_horizon
 from minimetro_agent.engine.native import default_worker_count
 from minimetro_agent.policy.config import ARCHITECTURE_VERSION
 
@@ -71,10 +72,9 @@ class TrainConfig:
             not math.isfinite(self.wall_seconds) or self.wall_seconds <= 0
         ):
             raise ValueError("wall_seconds must be positive and finite")
+        validate_episode_horizon(self.decision_ticks, self.max_ticks)
         positive = (
             "episodes",
-            "decision_ticks",
-            "max_ticks",
             "width",
             "threads",
             "workers",

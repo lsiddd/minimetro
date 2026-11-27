@@ -6,8 +6,17 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 SCHEMA_VERSION = 1
+MAX_STEP_TICKS = 1_000_000
 Observation = dict[str, Any]
 Action = dict[str, Any]
+
+
+def validate_episode_horizon(decision_ticks: int, max_ticks: int) -> None:
+    for name, value in (("decision_ticks", decision_ticks), ("max_ticks", max_ticks)):
+        if type(value) is not int or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+    if min(decision_ticks, max_ticks) > MAX_STEP_TICKS:
+        raise ValueError(f"a single simulator step cannot exceed {MAX_STEP_TICKS} ticks")
 
 
 def plan(actions: list[Action] | None = None) -> dict[str, Any]:

@@ -48,6 +48,15 @@ def test_invalid_config_fails_before_creating_a_run(overrides):
         TrainConfig(**overrides)
 
 
+def test_training_respects_the_simulator_limits_before_creating_a_run():
+    with pytest.raises(ValueError, match="simulation_workers"):
+        TrainConfig(simulation_workers=257)
+    with pytest.raises(ValueError, match="single simulator step"):
+        TrainConfig(decision_ticks=1_000_001, max_ticks=1_000_002)
+    # The last step is truncated to the remaining episode horizon.
+    assert TrainConfig(decision_ticks=1_000_001, max_ticks=10).max_ticks == 10
+
+
 def test_resume_can_change_execution_but_not_learning_semantics(tmp_path):
     event = threading.Event()
     event.set()

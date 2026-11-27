@@ -3,12 +3,6 @@
 from __future__ import annotations
 
 
-def validate_episode_horizon(decision_ticks: int, max_ticks: int) -> None:
-    for name, value in (("decision_ticks", decision_ticks), ("max_ticks", max_ticks)):
-        if type(value) is not int or value < 1:
-            raise ValueError(f"{name} must be a positive integer")
-
-
 def collection_limits(*, workers, episode_horizon, remaining_ticks=None, remaining_episodes=None):
     """Return (environment slots, per-slot cap), within a pre-action budget.
 

@@ -10,10 +10,9 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from minimetro_agent.contracts import SCHEMA_VERSION as SCHEMA_VERSION
-from minimetro_agent.contracts import plan, rejected
+from minimetro_agent.contracts import plan, rejected, validate_episode_horizon
 from minimetro_agent.engine.native import NativeBatch
 
-from .budget import validate_episode_horizon
 from .episode_records import append_result, decision_record, episode_header
 from .episode_records import recorded_behavior as recorded_behavior
 
