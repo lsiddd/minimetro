@@ -12,8 +12,11 @@ use mini_metro::{
     game::{
         fleet::{Fleet, RollingStock, TrainTrail},
         network::Network,
-        passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-        simulation::{RailLeg, STATION_DWELL, Train},
+        passengers::{
+            DEPARTURE_DELAY_SECONDS, Onboard, PASSENGER_SERVICE_SECONDS, Passenger,
+            PassengerDemand, PassengerStats, StationQueue, TRAIN_CAPACITY,
+        },
+        simulation::{RailLeg, Train},
         state::{GameClock, GameState, SessionStatus},
         stations::{Shape, Station},
         terrain::Terrain,
@@ -146,12 +149,16 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             }
             let next = path(world, 0, ids[1], ids[2]);
             let (p, a) = next.sample(0.);
+            // Two full cars unload while the alternative boards one car at the origin.
+            let unloading = 2 * TRAIN_CAPACITY;
+            let mut passengers = vec![Passenger::new(Shape::Triangle); unloading];
+            passengers.extend([Passenger::new(Shape::Square); 3 * TRAIN_CAPACITY]);
             world.spawn((
                 Train {
                     line: 0,
                     distance: 0.,
                     direction: 1,
-                    dwell: STATION_DWELL,
+                    dwell: unloading as f32 * PASSENGER_SERVICE_SECONDS + DEPARTURE_DELAY_SECONDS,
                 },
                 RailLeg {
                     from: ids[1],
@@ -160,8 +167,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 },
                 RollingStock { carriages: 4 },
                 Onboard {
-                    passengers: vec![Passenger::new(Shape::Square); 30],
-                    capacity: 30,
+                    capacity: passengers.len(),
+                    passengers,
                 },
                 trail,
                 Transform::from_translation(p.extend(4.)).with_rotation(Quat::from_rotation_z(a)),
@@ -253,6 +260,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "apply Resume" => {
             world.write_message(SessionAction::Resume);
+            let tick = world.resource::<Time<Fixed>>().timestep();
+            world.insert_resource(TimeUpdateStrategy::ManualDuration(tick * 10));
         }
         "verify deliveries" => {
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 36);
