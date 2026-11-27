@@ -5,6 +5,7 @@ Requires pactl, parec, and the ALSA PulseAudio plugin.
 The temporary sink/config affect only the child game process and are removed
 on exit. No default device or user volume is changed.
 """
+
 import array
 import json
 import math
@@ -15,7 +16,8 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from scenario_runner import PROJECT, scenario_runner
+
 RATE = 48000
 
 
@@ -24,22 +26,51 @@ def run(*args):
 
 
 def main():
-    subprocess.run(["cargo", "build", "--locked", "--example", "runner"], cwd=ROOT, check=True)
+    binary = scenario_runner()
     name = f"mini_metro_audio_test_{os.getpid()}"
-    module = run("pactl", "load-module", "module-null-sink", f"sink_name={name}", "rate=48000", "channels=2")
+    module = run(
+        "pactl", "load-module", "module-null-sink", f"sink_name={name}", "rate=48000", "channels=2"
+    )
     recorder = None
     try:
         with tempfile.TemporaryDirectory(prefix="mini-metro-audio-") as directory:
             config = Path(directory) / "asound.conf"
-            config.write_text('</usr/share/alsa/alsa.conf>\npcm.!default { type pulse }\nctl.!default { type pulse }\n')
-            env = dict(os.environ, ALSA_CONFIG_PATH=str(config), PULSE_SINK=name, PIPEWIRE_NODE=name,
-                       MINIMETRO_SEED="42", MINIMETRO_CONFIG_DIR=directory)
+            config.write_text(
+                "</usr/share/alsa/alsa.conf>\npcm.!default { type pulse }\nctl.!default { type pulse }\n"
+            )
+            env = dict(
+                os.environ,
+                ALSA_CONFIG_PATH=str(config),
+                PULSE_SINK=name,
+                PIPEWIRE_NODE=name,
+                MINIMETRO_SEED="42",
+                MINIMETRO_CONFIG_DIR=directory,
+            )
             env.pop("MINIMETRO_DISABLE_AUDIO", None)
             raw = Path(directory) / "capture.pcm"
             with raw.open("wb") as recording:
                 started = time.time()
-                recorder = subprocess.Popen(["parec", f"--device={name}.monitor", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=10"], stdout=recording, stderr=subprocess.PIPE)
-                result = subprocess.run(["cargo", "run", "--locked", "--example", "runner", "--", "audio_playback"], cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+                recorder = subprocess.Popen(
+                    [
+                        "parec",
+                        f"--device={name}.monitor",
+                        "--format=s16le",
+                        "--rate=48000",
+                        "--channels=2",
+                        "--latency-msec=10",
+                    ],
+                    stdout=recording,
+                    stderr=None,
+                )
+                result = subprocess.run(
+                    [binary, "audio_playback"],
+                    cwd=PROJECT,
+                    env=env,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    timeout=90,
+                )
                 print(result.stdout)
                 recorder.send_signal(signal.SIGINT)
                 recorder.wait(timeout=5)
@@ -63,8 +94,12 @@ def main():
                 assert b > a, f"Missing capture interval: {start} to {end}"
                 return math.sqrt(sum((value / 32768) ** 2 for value in samples[a:b]) / (b - a))
 
-            levels = {"playing": rms("playing", "muted"), "muted": rms("muted", "unmute"),
-                      "unmuted": rms("unmute", "paused"), "paused": rms("paused", "resumed")}
+            levels = {
+                "playing": rms("playing", "muted"),
+                "muted": rms("muted", "unmute"),
+                "unmuted": rms("unmute", "paused"),
+                "paused": rms("paused", "resumed"),
+            }
             assert levels["playing"] > 0.0001, levels
             assert levels["unmuted"] > 0.0001, levels
             assert levels["muted"] < 0.00001, levels
@@ -73,8 +108,8 @@ def main():
             print(json.dumps({"rms": levels}, indent=2))
     finally:
         if recorder is not None:
-            recorder.terminate()
-            recorder.wait(timeout=5)
+            recorder.kill()
+            recorder.wait()
         subprocess.run(["pactl", "unload-module", module], check=True)
 
 

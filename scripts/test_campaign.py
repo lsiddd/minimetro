@@ -9,8 +9,7 @@ import tempfile
 from pathlib import Path
 
 from graphical_cases import cases
-
-PROJECT = Path(__file__).resolve().parents[1]
+from scenario_runner import PROJECT, scenario_runner
 
 
 def run_campaign(profile, output):
@@ -19,17 +18,12 @@ def run_campaign(profile, output):
     def run(command):
         subprocess.run(command, cwd=PROJECT, env=environment, check=True)
 
-    run(["cargo", "build", "--locked", "--example", "runner"])
+    binary = scenario_runner()
     nightly = profile == "nightly"
     for seed in (42, 7):
         run(
             [
-                "cargo",
-                "run",
-                "--locked",
-                "--example",
-                "runner",
-                "--",
+                binary,
                 "simulation_campaign",
                 "--seed",
                 str(seed),
