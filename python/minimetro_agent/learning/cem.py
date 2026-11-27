@@ -21,6 +21,7 @@ class CemTrainConfig(RunConfig):
     scenarios_per_candidate: int = 2
     elite_fraction: float = 0.25
     catalog_limit: int = 96
+    route_context: bool = False
 
     def __post_init__(self):
         super().__post_init__()
@@ -41,7 +42,7 @@ class CemTrainConfig(RunConfig):
             raise ValueError("elite_fraction must be in (0, 1)")
         if self.validation_mode != "deterministic":
             raise ValueError("CEM explores during training and has a deterministic deployed policy")
-        LinearConfig(catalog_limit=self.catalog_limit)
+        LinearConfig(catalog_limit=self.catalog_limit, route_context=self.route_context)
 
 
 class CemLearner:

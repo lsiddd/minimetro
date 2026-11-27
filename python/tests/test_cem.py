@@ -6,7 +6,7 @@ from minimetro_agent.artifacts.checkpoints import CheckpointStore
 from minimetro_agent.engine.native import NativeBatch
 from minimetro_agent.learning.cem import CemLearner, CemTrainConfig
 from minimetro_agent.policy.linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
-from minimetro_agent.policy.loading import export_policy, load_policy
+from minimetro_agent.policy.loading import export_policy, load_policy, model_payload
 from minimetro_agent.runtime.training import train
 
 
@@ -89,8 +89,6 @@ def test_interrupted_generation_resumes_through_training_and_deployment(tmp_path
 def test_inference_export_reloads_only_actor_and_deployment_conditions(tmp_path):
     model = LinearPlanModel(LinearConfig())
     model.weights.fill_(2.0)
-    from minimetro_agent.policy.loading import model_payload
-
     raw = {
         "schema_version": 2,
         **model_payload(model),
@@ -108,3 +106,25 @@ def test_inference_export_reloads_only_actor_and_deployment_conditions(tmp_path)
     assert output.stat().st_size < source.stat().st_size
     with pytest.raises(FileExistsError):
         export_policy(source, output)
+
+
+def test_route_context_weights_learn_either_preference_and_old_checkpoints_still_load(tmp_path):
+    old = LinearPlanModel(LinearConfig())
+    payload = {"schema_version": 2, **model_payload(old)}
+    del payload["model_config"]["route_context"]
+    encoded = tmp_path / "old.pt"
+    torch.save(payload, encoded)
+    restored, _ = load_policy(encoded)
+    assert not restored.model.config.route_context
+    enhanced = LinearPlanModel(LinearConfig(route_context=True))
+    with NativeBatch([1]) as batch:
+        observation = batch.observe()[0]
+        wait = old.candidates(observation)[0]
+    choices = [
+        {**wait, "public_cost": {"estimated_additional_tunnels": count, "tunnel_budget": 1}}
+        for count in (0, 3)
+    ]
+    torch.testing.assert_close(restored.model(observation, choices), enhanced(observation, choices))
+    for weight, preferred in ((1.0, 1), (-1.0, 0)):
+        enhanced.weights[-1] = weight
+        assert int(enhanced(observation, choices).argmax()) == preferred

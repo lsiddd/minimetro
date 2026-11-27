@@ -47,7 +47,7 @@ def model_config(value):
 
 def training_model_config(config):
     if config.algorithm == "cem":
-        return LinearConfig(catalog_limit=config.catalog_limit)
+        return LinearConfig(catalog_limit=config.catalog_limit, route_context=config.route_context)
     if config.algorithm == "world_model":
         from .world_model import WorldModelConfig
 
