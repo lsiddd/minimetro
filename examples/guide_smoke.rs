@@ -58,6 +58,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     let stage = flow.step(&[
         "resize window",
         "await compact camera",
+        "open options",
+        "release options click",
         "apply OpenGuide",
         "release Left",
         "capture guide compact",
@@ -106,8 +108,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .resolution
                 .set(640., 480.);
         }
+        "open options" => await_click!(flow, world, SessionAction::OpenOptions),
         "apply OpenGuide" => await_click!(flow, world, SessionAction::OpenGuide),
-        "release Left" | "release Left (2)" | "release Left (3)" | "release Left (4)"
+        "release options click" | "release Left" | "release Left (2)" | "release Left (3)" | "release Left (4)"
         | "release Left (6)" | "release Left (7)" | "release Left (8)" => {
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
