@@ -283,7 +283,7 @@ def compare_runs(first, second, *, output=None, objective="score_until_terminal"
 def benchmark(*, ticks=1200, environments=2, seed=42, workers=None):
     started = time.perf_counter()
     workers = default_worker_count() if workers is None else workers
-    with ParallelBatch([seed + index for index in range(environments)], workers=workers) as batch:
+    with ParallelBatch(range(seed, seed + environments), workers=workers) as batch:
         construction = time.perf_counter() - started
         observations = batch.observe()
         initial = [int(value.get("tick", 0)) for value in observations]

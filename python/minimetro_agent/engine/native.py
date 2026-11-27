@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import os
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any
 
 from minimetro_agent.contracts import MAX_STEP_TICKS, plan, public_observation
@@ -36,7 +37,8 @@ def default_worker_count():
 
 
 def _seeds(values):
-    values = list(values)
+    # One extra item distinguishes a full batch from an oversized iterable.
+    values = list(islice(values, 257))
     if not 1 <= len(values) <= 256 or any(
         type(value) is not int or not 0 <= value < 2**64 for value in values
     ):
