@@ -15,7 +15,7 @@ use mini_metro::{
         geometry::TrackPath,
         network::Network,
         passengers::{Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue},
-        simulation::{RailLeg, Train},
+        simulation::{RailLeg, STATION_DWELL, Train},
         state::{GameClock, GameState, SessionStatus},
         stations::{Shape, Station},
         terrain::Terrain,
@@ -40,8 +40,8 @@ pub fn scenario_main() {
             enabled: false,
             ..default()
         })
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1. / 60.,
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
         )))
         .init_resource::<Scenario>()
         .add_systems(PreUpdate, drive.after(InputSystems).run_if(scenario::ready))
@@ -54,7 +54,7 @@ fn spawn_vehicle(
     distance: f32,
     dwell: f32,
     carriages: usize,
-    riders: usize,
+    passengers: Vec<Passenger>,
 ) -> Entity {
     let (from, to) = edge;
     let a = world.get::<Station>(ids[from]).unwrap().position;
@@ -90,7 +90,7 @@ fn spawn_vehicle(
             },
             RollingStock { carriages },
             Onboard {
-                passengers: vec![Passenger::new(Shape::Square); riders],
+                passengers,
                 capacity: 6 * (1 + carriages),
             },
             trail,
@@ -186,8 +186,26 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             ]
             .map(|(shape, position)| world.spawn(Station { shape, position }).id());
             world.resource_mut::<Network>().lines[0].stops = ids.to_vec();
-            let leader = spawn_vehicle(world, &ids, (1, 2), 0., 3., 2, 6);
-            let follower = spawn_vehicle(world, &ids, (0, 1), 140., 0., 0, 2);
+            // The leader unloads at the middle station long enough for the
+            // following train to brake behind the last of its two carriages.
+            let leader = spawn_vehicle(
+                world,
+                &ids,
+                (1, 2),
+                0.,
+                STATION_DWELL,
+                2,
+                vec![Passenger::new(Shape::Triangle); 6],
+            );
+            let follower = spawn_vehicle(
+                world,
+                &ids,
+                (0, 1),
+                140.,
+                0.,
+                0,
+                vec![Passenger::new(Shape::Square); 2],
+            );
             world.resource_mut::<PassengerStats>().generated = 8;
             let mut scenario = world.resource_mut::<Scenario>();
             scenario.ids = ids.to_vec();
