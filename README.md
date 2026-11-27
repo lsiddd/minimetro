@@ -179,5 +179,14 @@ python scripts/test_campaign.py --profile short
 Pass `--profile nightly` for the full graphical suite. To keep screenshots and logs,
 pass `--artifacts DIRECTORY`.
 
+The pinned Linux test image also runs the short campaign on Intel and ARM hosts. Mount the
+checkout read-only and give Cargo a separate target directory inside the container.
+
+```sh
+docker build -f Dockerfile.tests -t minimetro-tests .
+docker run --rm --mount "type=bind,src=$PWD,dst=/workspace,readonly" \
+  --mount type=volume,dst=/workspace/target minimetro-tests
+```
+
 On Linux with PulseAudio or PipeWire's PulseAudio server and the ALSA PulseAudio plugin,
 `python scripts/audio_capture_smoke.py` checks playback, mute and pause using a private sink.

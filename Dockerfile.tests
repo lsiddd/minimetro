@@ -1,5 +1,5 @@
-# linux/amd64 Rust 1.97.1, immutable official manifest; Debian packages use a dated snapshot.
-FROM rust:1.97.1-bookworm@sha256:408fe88047cef61a2087653b0c5255fa51c0f2d6d94ddedd7a2562a9b91a46f6
+# Pinned official Rust image index selects the native architecture on each host.
+FROM rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
 RUN rustup component add clippy rustfmt
 RUN rm /etc/apt/sources.list.d/debian.sources
 RUN printf 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20260815T000000Z bookworm main\ndeb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20260815T000000Z bookworm-security main\n' > /etc/apt/sources.list
@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
     libx11-dev libxcursor-dev libxi-dev libxrandr-dev libx11-xcb1 \
     libvulkan1 mesa-vulkan-drivers xvfb xauth python3 pkg-config \
+    pulseaudio pulseaudio-utils libasound2-plugins \
     && rm -rf /var/lib/apt/lists/*
 ENV CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=/workspace/target/container \
     RUST_TEST_THREADS=2 LP_NUM_THREADS=2 MINIMETRO_DISABLE_AUDIO=1
