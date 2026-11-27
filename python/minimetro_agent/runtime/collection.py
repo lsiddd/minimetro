@@ -27,7 +27,7 @@ def option_safe_prefixes(traces, metrics, *, cap, decision_ticks, model):
     """
     if len(traces) != len(metrics):
         raise ValueError("provide one result per collected trace")
-    prefixes, results, usage = [], [], []
+    prefixes, results, cutoffs = [], [], []
     for trace, metric in zip(traces, metrics):
         prefix, result, cutoff = trace, metric, None
         start = int(trace[0]["observation"]["tick"]) if trace else 0
@@ -56,12 +56,23 @@ def option_safe_prefixes(traces, metrics, *, cap, decision_ticks, model):
                     "metric_scope": "retained_learning_prefix_at_predictable_option_cutoff",
                 }
                 break
+        prefixes.append(prefix)
+        results.append(result)
+        cutoffs.append(cutoff)
+    usage = collection_usage(
+        metrics, traces, prefixes, cutoffs, scope="outcome-independent option-safe prefixes"
+    )
+    return prefixes, results, usage
+
+
+def collection_usage(metrics, traces, retained, cutoffs, *, scope):
+    """Account for every simulated tick, including interactions excluded from learning."""
+    usage = []
+    for metric, trace, prefix, cutoff in zip(metrics, traces, retained, cutoffs, strict=True):
         used = sum(item["executed_ticks"] for item in prefix)
         consumed = int(metric["ticks"])
         if not 0 <= used <= consumed:
             raise RuntimeError("retained ticks exceed the collected interaction budget")
-        prefixes.append(prefix)
-        results.append(result)
         usage.append(
             {
                 "episode": metric.get("episode"),
@@ -86,15 +97,7 @@ def option_safe_prefixes(traces, metrics, *, cap, decision_ticks, model):
             "discarded_tail_decisions",
         )
     }
-    return (
-        prefixes,
-        results,
-        {
-            **totals,
-            "episodes": usage,
-            "scope": "training collection only; outcome-independent option-safe prefixes",
-        },
-    )
+    return {**totals, "episodes": usage, "scope": f"training collection only; {scope}"}
 
 
 def step_decisions(engine, observations, decisions, limits, decision_ticks):
@@ -210,6 +213,7 @@ def play_episode(
     deterministic=False,
     engine_factory=NativeBatch,
     record_behavior=False,
+    score_only=False,
 ):
     validate_episode_horizon(decision_ticks, max_ticks)
     engine = engine_factory([seed])
@@ -227,6 +231,7 @@ def play_episode(
             deterministic=deterministic,
             batched=False,
             record_behavior=record_behavior,
+            score_only=score_only,
         )
         return results[0], traces[0]
     finally:
@@ -249,6 +254,7 @@ def play_batch(
     retain_inputs=True,
     catalog_workers=1,
     record_behavior=False,
+    score_only=False,
 ):
     from minimetro_agent.engine.native import ParallelBatch
 
@@ -282,6 +288,7 @@ def play_batch(
                 retain_inputs=retain_inputs,
                 batched=True,
                 record_behavior=record_behavior,
+                score_only=score_only,
             )
             return metrics, traces, engine
     except BaseException:
@@ -314,6 +321,7 @@ class _Episode:
     seed: int
     start_tick: int
     record_behavior: bool
+    score_only: bool
     previous_plan: dict = field(default_factory=plan)
     trace: list[dict] = field(default_factory=list)
     latencies: list[float] = field(default_factory=list)
@@ -348,18 +356,22 @@ class _Episode:
         # Individual recordings expose the live observation. Accelerated batch
         # traces may carry an input snapshot retained by the training policy.
         observation = decision.training.get("observation", before) if batched else before
-        self.trace.append(
-            {
-                "observation": observation,
-                "next_observation": after,
-                "decision": decision,
-                "reward": float(after.get("score", 0)) - float(before.get("score", 0)),
-                "rejected": refused,
-                "outcomes": outcome,
-                "executed_ticks": executed,
-                "reward_segments": segments,
-            }
-        )
+        # A population learner ranks final game scores. Keep only durations
+        # for its tick ledger; large catalogs can die after each decision.
+        transition = {"executed_ticks": executed}
+        if not self.score_only:
+            transition.update(
+                {
+                    "observation": observation,
+                    "next_observation": after,
+                    "decision": decision,
+                    "reward": float(after.get("score", 0)) - float(before.get("score", 0)),
+                    "rejected": refused,
+                    "outcomes": outcome,
+                    "reward_segments": segments,
+                }
+            )
+        self.trace.append(transition)
         if store:
             store.append(
                 self.filename,
@@ -424,10 +436,11 @@ def _collect_episodes(
     batched,
     retain_inputs=True,
     record_behavior=False,
+    score_only=False,
 ):
     """Advance all active slots, keeping each episode's feedback and records together."""
     slots = [
-        _Episode(number, seed, int(observation.get("tick", 0)), record_behavior)
+        _Episode(number, seed, int(observation.get("tick", 0)), record_behavior, score_only)
         for number, seed, observation in zip(episodes, seeds, observations, strict=True)
     ]
     started = time.perf_counter()
@@ -517,14 +530,24 @@ class Collector:
     def collect(self, episodes, cap, store, callback=None):
         from minimetro_agent.policy.loading import policy_for_model
 
-        if self.engine is not None and self.size != len(episodes):
-            self.close()
         version = self.model.parameter_version
         seeds = [int(self.rng.integers(1, 2**62)) for _ in episodes]
         policies = [
             policy_for_model(self.model, seed=int(self.rng.integers(2**32)), retain_inputs=True)
             for _ in episodes
         ]
+        metrics, traces = self.collect_policies(
+            policies, seeds, episodes, cap, store, callback, retain_inputs=True
+        )
+        if version != self.model.parameter_version:
+            raise RuntimeError("model weights changed during collection")
+        return metrics, traces
+
+    def collect_policies(
+        self, policies, seeds, episodes, cap, store, callback=None, *, retain_inputs=False
+    ):
+        if self.engine is not None and self.size != len(episodes):
+            self.close()
         metrics, traces, self.engine = play_batch(
             policies,
             seeds=seeds,
@@ -537,10 +560,10 @@ class Collector:
             simulation_workers=self.config.simulation_workers,
             catalog_workers=self.config.catalog_workers,
             record_behavior=self.config.record_behavior,
+            retain_inputs=retain_inputs,
+            score_only=self.config.algorithm == "cem",
         )
         self.size = len(episodes)
-        if version != self.model.parameter_version:
-            raise RuntimeError("model weights changed during collection")
         return metrics, traces
 
     def close(self):

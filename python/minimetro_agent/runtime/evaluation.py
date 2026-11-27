@@ -78,7 +78,9 @@ def evaluate(
         and getattr(policy.model.config, "actor_distribution", "hierarchical") == "hierarchical"
     ):
         policy.model.lazy_inference = lazy_inference
-    effective_lazy = bool(getattr(getattr(policy, "model", None), "lazy_inference", lazy_inference))
+    model = getattr(policy, "model", None)
+    effective_lazy = bool(getattr(model, "lazy_inference", False))
+    forecast_enabled = getattr(getattr(model, "config", None), "architecture_version", 0) == 8
     planner_config = PlannerConfig(
         decision_ticks=decision_ticks,
         use_value=use_value and continuation_value_valid(value_calibration),
@@ -114,6 +116,7 @@ def evaluate(
         extra["budget_ms"] = budget_ms if budget_ms is not None else 200
     else:
         extra["record_behavior"] = record_behavior
+        extra["score_only"] = not forecast_enabled
     try:
         if checkpoint_bytes is not None:
             (store.path / "model.pt").write_bytes(checkpoint_bytes)
@@ -133,8 +136,7 @@ def evaluate(
                 **extra,
             )
             results.append(metrics)
-            model = getattr(policy, "model", None)
-            if trace and getattr(getattr(model, "config", None), "architecture_version", 0) == 8:
+            if trace and forecast_enabled:
                 from minimetro_agent.policy.world_model import forecast_metrics
 
                 forecast = forecast_metrics(model, trace, decision_ticks)

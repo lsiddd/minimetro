@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 
-from minimetro_agent.learning.config import TrainConfig
+from minimetro_agent.learning.config import RunConfig, TrainConfig
 
 
 def resolve_config(overrides=None, *, resume=None, continuous_default=False):
@@ -18,9 +18,19 @@ def resolve_config(overrides=None, *, resume=None, continuous_default=False):
         # Older checkpoints stored an unused truncation length for recurrent prefixes.
         previous.pop("burn_in", None)
     algorithm = overrides.get("algorithm", previous.get("algorithm", "recurrent_ppo"))
-    if algorithm not in {"recurrent_ppo", "world_model"}:
+    if previous and algorithm != previous.get("algorithm", "recurrent_ppo"):
+        raise ValueError("resume config differs at algorithm; start a new run")
+    config_type: type[RunConfig]
+    if algorithm == "cem":
+        from minimetro_agent.learning.cem import CemTrainConfig
+
+        config_type = CemTrainConfig
+    elif algorithm == "world_model":
+        config_type = WorldTrainConfig
+    elif algorithm == "recurrent_ppo":
+        config_type = TrainConfig
+    else:
         raise ValueError("unknown training algorithm")
-    config_type = WorldTrainConfig if algorithm == "world_model" else TrainConfig
     values = {**asdict(config_type()), **previous}
     unknown = overrides.keys() - values.keys()
     if unknown:

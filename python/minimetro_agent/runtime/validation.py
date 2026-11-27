@@ -31,6 +31,7 @@ def _calibration_episodes(model, config, seeds, stop_event, deterministic):
                 engine=engine,
                 simulation_workers=config.simulation_workers,
                 retain_inputs=False,
+                score_only=config.algorithm == "cem",
                 catalog_workers=config.catalog_workers,
             )
             size = len(selected)
@@ -45,6 +46,7 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
     scores, decisions, refused = [], 0, 0
     completed = 0
     forecasts = []
+    score_only = config.algorithm == "cem"
     for metrics, trace in _calibration_episodes(model, config, seeds, stop_event, deterministic):
         scores.append(metrics["score"])
         decisions += metrics["decisions"]
@@ -56,6 +58,8 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
         if not metrics["terminal"]:
             continue
         completed += 1
+        if score_only:
+            continue
         running = 0.0
         from minimetro_agent.learning.ppo import transition_reward
 
@@ -78,20 +82,13 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
     # evaluation, but supplies no uncensored return for value calibration.
     evaluation_complete = bool(seeds) and len(scores) == len(seeds)
     all_terminal = evaluation_complete and completed == len(seeds)
-    return {
-        **({"world_forecast": combine_forecasts(forecasts)} if forecasts else {}),
-        "validated": all_terminal and better_than_baselines,
+    report = {
         "completed_episodes": completed,
         "seeds": list(seeds),
-        "samples": len(errors),
         "evaluated_episodes": len(scores),
         "terminal_episodes": completed,
         "censored_episodes": len(scores) - completed,
         "evaluation_complete": evaluation_complete,
-        "rmse": rmse,
-        "zero_predictor_rmse": zero_rmse,
-        "constant_predictor_rmse": constant_rmse,
-        "mean_return": statistics.fmean(targets) if targets else None,
         "mean_score": statistics.fmean(scores) if scores else None,
         "median_score": statistics.median(scores) if scores else None,
         "score_std": statistics.pstdev(scores) if scores else None,
@@ -104,10 +101,22 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
         "scores": scores,
         "rejected_fraction": refused / max(1, decisions),
         "deterministic": deterministic,
-        "gamma": config.gamma,
         "decision_ticks": config.decision_ticks,
         "exploration": 0.0,
         "purpose": "validation_only_not_final_test",
+    }
+    if score_only:
+        return {**report, "validated": False, "reason": "policy_has_no_value_estimate"}
+    return {
+        **report,
+        **({"world_forecast": combine_forecasts(forecasts)} if forecasts else {}),
+        "validated": all_terminal and better_than_baselines,
+        "samples": len(errors),
+        "rmse": rmse,
+        "zero_predictor_rmse": zero_rmse,
+        "constant_predictor_rmse": constant_rmse,
+        "mean_return": statistics.fmean(targets) if targets else None,
+        "gamma": config.gamma,
     }
 
 
