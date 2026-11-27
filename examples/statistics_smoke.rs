@@ -37,7 +37,7 @@ pub fn scenario_main() {
         )
         .run();
 }
-fn capture(world: &mut World, night: bool) {
+fn capture_result(world: &mut World, night: bool) {
     if crate::case_args().any(|arg| arg == "--small") {
         let mut cameras =
             world.query_filtered::<&Camera, With<mini_metro::presentation::scene::MapCamera>>();
@@ -50,12 +50,6 @@ fn capture(world: &mut World, night: bool) {
             "Viewport was not compact: {size:?}"
         );
     }
-    assert!(
-        world
-            .query::<&Text2d>()
-            .iter(world)
-            .any(|text| text.0 == "EVOLUÇÃO DA REDE")
-    );
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
             artifacts::save(
@@ -103,10 +97,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "verify resumed statistics",
         "verify recorded days",
         "capture daytime statistics",
-        "next statistic",
         "enable night",
         "open night comparison",
-        "release night comparison key",
+        "release night comparison button",
+        "next statistic",
         "capture night comparison",
         "close night comparison",
         "capture night statistics",
@@ -158,10 +152,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             stats.delivered_transfers = (day * (day + 1) / 2) as u64;
             stats.generated = delivered + waiting as u64;
         }
-        "open comparison by key" | "open night comparison" => world
+        "open comparison by key" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyG),
-        "release comparison key" | "release night comparison key" => world
+        "release comparison key" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::KeyG),
         "verify comparison modal" => {
@@ -205,7 +199,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             world,
             SessionAction::ToggleStatistic(mini_metro::game::statistics::GraphMetric::Transfers),
         ),
-        "release transfers toggle" | "release trips toggle" | "release comparison close" => world
+        "release transfers toggle"
+        | "release trips toggle"
+        | "release comparison close"
+        | "release night comparison button" => world
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left),
         "click trips toggle" => await_click!(
@@ -301,18 +298,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .resource_mut::<NextState<GameState>>()
                 .set(GameState::GameOver);
         }
-        "capture daytime statistics" => capture(world, false),
-        "next statistic" => {
-            world.write_message(SessionAction::NextStatistic);
-        }
-        "enable night" => world.resource_mut::<Appearance>().night = true,
-        "capture night comparison" => {
-            capture_comparison(world, "mini-metro-statistics-comparison-night.png")
-        }
-        "close night comparison" => {
-            world.write_message(SessionAction::CloseStatistics);
-        }
-        "capture night statistics" => {
+        "capture daytime statistics" | "capture night statistics" => {
             await_equal!(
                 flow,
                 *world.resource::<State<GameState>>().get(),
@@ -323,13 +309,24 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 world
                     .query::<&Text2d>()
                     .iter(world)
-                    .any(|t| t.0 == "EVOLUÇÃO DA REDE")
+                    .any(|text| text.0 == "30 passageiros transportados")
             );
-            capture(world, true);
+            capture_result(world, stage == "capture night statistics");
+        }
+        "open night comparison" => await_click!(flow, world, SessionAction::OpenStatistics),
+        "next statistic" => {
+            world.write_message(SessionAction::NextStatistic);
+        }
+        "enable night" => world.resource_mut::<Appearance>().night = true,
+        "capture night comparison" => {
+            capture_comparison(world, "mini-metro-statistics-comparison-night.png")
+        }
+        "close night comparison" => {
+            world.write_message(SessionAction::CloseStatistics);
         }
         "restart statistics session" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 4);
-            world.write_message(SessionAction::NewGame);
+            world.write_message(SessionAction::RestartCurrent);
         }
         "verify clean statistics" => {
             let history = world.resource::<SessionHistory>();
