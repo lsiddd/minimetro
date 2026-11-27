@@ -112,20 +112,20 @@ pub fn capture_terrain(world: &mut World, city: CityMap, menu: bool, output: Str
             .iter()
             .all(|station| point.distance(*station) > 45.)
     };
-    let water = grid()
+    // In a compact thumbnail the antialiased bank covers several world units.
+    // Check the fill in the deepest visible water, away from shores and islands.
+    let (water, _) = grid()
         .filter(unobstructed)
-        .find(|point| {
-            [
-                Vec2::ZERO,
-                Vec2::X * 8.,
-                -Vec2::X * 8.,
-                Vec2::Y * 8.,
-                -Vec2::Y * 8.,
-            ]
-            .iter()
-            .all(|offset| river.contains(*point + *offset))
+        .filter(|point| river.contains(*point))
+        .map(|point| {
+            let clearance = river
+                .banks()
+                .map(|(a, b)| point.distance_squared(Segment2d::new(a, b).closest_point(point)))
+                .fold(f32::INFINITY, f32::min);
+            (point, clearance)
         })
-        .unwrap();
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("Visible water inside the map sample area");
     let land = grid()
         .filter(unobstructed)
         .find(|point| terrain.is_land(*point, if menu { 45. } else { 22. }))
