@@ -18,6 +18,15 @@ pub const ALTERNATIVE: [Color; 7] = [
     Color::srgb(163. / 255., 35. / 255., 36. / 255.),
     Color::srgb(177. / 255., 168. / 255., 184. / 255.),
 ];
+pub const LONDON_NIGHT: [Color; 7] = [
+    Color::srgb_u8(254, 201, 9),
+    Color::srgb_u8(233, 81, 41),
+    Color::srgb_u8(43, 97, 169),
+    Color::srgb_u8(60, 163, 213),
+    Color::srgb_u8(56, 137, 49),
+    Color::srgb_u8(245, 147, 175),
+    Color::srgb_u8(142, 85, 43),
+];
 /// City colours approximated from identified gameplay and press references.
 pub fn standard(city: crate::game::maps::CityMap) -> [Color; 7] {
     use crate::game::maps::CityMap;
@@ -204,16 +213,7 @@ pub(crate) fn apply_theme(
         if alternative {
             ALTERNATIVE
         } else if night && city == crate::game::maps::CityMap::London {
-            [
-                (254, 201, 9),
-                (233, 81, 41),
-                (43, 97, 169),
-                (60, 163, 213),
-                (56, 137, 49),
-                (245, 147, 175),
-                (142, 85, 43),
-            ]
-            .map(|(r, g, b)| Color::srgb_u8(r, g, b))
+            LONDON_NIGHT
         } else {
             standard(city)
         }

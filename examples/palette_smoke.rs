@@ -5,11 +5,16 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
-use mini_metro::presentation::appearance::ThemeRole;
 use mini_metro::{
     application::{session::SessionAction, settings::Appearance},
-    game::{network::Network, state::GameState, stations::Station},
-    presentation::scene::MapCamera,
+    game::{
+        maps::{CityMap, MapSelection},
+        network::Network,
+        state::GameState,
+        stations::Station,
+        terrain::Terrain,
+    },
+    presentation::{appearance::ThemeRole, palette, scene::MapCamera},
 };
 #[derive(Resource, Default)]
 struct Scenario {
@@ -28,20 +33,25 @@ pub fn scenario_main() {
         )
         .run();
 }
-fn capture(world: &mut World, alternative: bool) {
-    let city = world
-        .resource::<mini_metro::game::maps::MapSelection>()
-        .active;
+fn capture(world: &mut World, alternative: bool, night: bool) {
+    let city = world.resource::<MapSelection>().active;
     let appearance = *world.resource::<Appearance>();
-    let river_points = if city == mini_metro::game::maps::CityMap::London {
-        let river = world
-            .resource::<mini_metro::game::terrain::Terrain>()
-            .river
-            .as_ref()
+    assert_eq!(appearance.alternative_lines, alternative);
+    assert_eq!(appearance.night, night);
+    let river_points = if city == CityMap::London {
+        let river = world.resource::<Terrain>().river.as_ref().unwrap();
+        // The Thames has two traced banks, including bends with several crossings at one X.
+        let anchor = Vec2::new(-240., -130.);
+        let (index, center) = river
+            .centers
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                a.distance_squared(anchor)
+                    .total_cmp(&b.distance_squared(anchor))
+            })
             .unwrap();
-        let x = -300.;
-        let y = river.center_y(x);
-        Some([Vec2::new(x, y), Vec2::new(x, y + river.width_at(x))])
+        Some([*center, river.section(index)[0]])
     } else {
         None
     };
@@ -58,7 +68,12 @@ fn capture(world: &mut World, alternative: bool) {
                     |e| world_ref.get::<Station>(e).map(|s| s.position),
                 )
                 .unwrap();
-                path.sample(path.length() * 0.5).0
+                let point = path.sample(path.length() * 0.5).0;
+                assert!(
+                    world_ref.resource::<Terrain>().is_land(point, 4.),
+                    "Palette probe falls on a tunnel at {point:?}"
+                );
+                point
             })
             .collect::<Vec<_>>()
     };
@@ -83,10 +98,19 @@ fn capture(world: &mut World, alternative: bool) {
     let scale = windows.single(world).unwrap().scale_factor();
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
+            let path = match (alternative, night) {
+                (true, false) => "mini-metro-alternative-colors.png",
+                (true, true) => "mini-metro-alternative-colors-night.png",
+                (false, false) => "mini-metro-standard-colors.png",
+                (false, true) => "mini-metro-standard-colors-night.png",
+            };
+            artifacts::save(&event.image, path);
             let colors = if alternative {
-                mini_metro::presentation::palette::ALTERNATIVE
+                palette::ALTERNATIVE
+            } else if night && city == CityMap::London {
+                palette::LONDON_NIGHT
             } else {
-                mini_metro::presentation::palette::standard(city)
+                palette::standard(city)
             };
             for (index, point) in points.iter().enumerate() {
                 let point = *point * scale;
@@ -111,7 +135,7 @@ fn capture(world: &mut World, alternative: bool) {
                         .get_color_at(point.x as u32, point.y as u32)
                         .unwrap()
                         .to_srgba();
-                    let expected = role.color(appearance.night, city).to_srgba();
+                    let expected = role.color(night, city).to_srgba();
                     assert!(
                         (actual.red - expected.red).abs() < 0.08
                             && (actual.green - expected.green).abs() < 0.08
@@ -120,14 +144,6 @@ fn capture(world: &mut World, alternative: bool) {
                     );
                 }
             }
-            artifacts::save(
-                &event.image,
-                if alternative {
-                    "mini-metro-alternative-colors.png"
-                } else {
-                    "mini-metro-standard-colors.png"
-                },
-            );
             scenario.captures += 1;
         },
     );
@@ -154,18 +170,12 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
     match stage {
         "apply fixture change" => {
             if crate::case_args().any(|argument| argument == "--paris") {
-                world
-                    .resource_mut::<mini_metro::game::maps::MapSelection>()
-                    .active = mini_metro::game::maps::CityMap::Paris;
-                *world.resource_mut::<mini_metro::game::terrain::Terrain>() =
-                    mini_metro::game::maps::CityMap::Paris.terrain();
+                world.resource_mut::<MapSelection>().active = CityMap::Paris;
+                *world.resource_mut::<Terrain>() = CityMap::Paris.terrain();
             }
             if crate::case_args().any(|argument| argument == "--london") {
-                world
-                    .resource_mut::<mini_metro::game::maps::MapSelection>()
-                    .active = mini_metro::game::maps::CityMap::London;
-                *world.resource_mut::<mini_metro::game::terrain::Terrain>() =
-                    mini_metro::game::maps::CityMap::London.terrain();
+                world.resource_mut::<MapSelection>().active = CityMap::London;
+                *world.resource_mut::<Terrain>() = CityMap::London.terrain();
             }
             world
                 .resource_mut::<mini_metro::game::passengers::PassengerDemand>()
@@ -176,9 +186,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 stations.iter_mut(world).enumerate()
             {
                 station.position = [
-                    Vec2::new(-280., 0.),
-                    Vec2::new(280., 0.),
-                    Vec2::new(0., 180.),
+                    Vec2::new(-280., 140.),
+                    Vec2::new(280., 140.),
+                    Vec2::new(0., -160.),
                 ][index];
                 transform.translation.x = station.position.x;
                 transform.translation.y = station.position.y;
@@ -195,13 +205,14 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "verify state" => {
             await_condition!(flow, world.resource::<Appearance>().alternative_lines);
-            capture(world, true);
+            capture(world, true, false);
         }
         "apply ToggleNight" | "apply ToggleNight (2)" => {
             world.write_message(SessionAction::ToggleNight);
         }
-        "capture scene" => capture(world, true),
-        "capture scene (2)" | "capture scene (3)" => capture(world, false),
+        "capture scene" => capture(world, true, true),
+        "capture scene (2)" => capture(world, false, true),
+        "capture scene (3)" => capture(world, false, false),
         "verify state (2)" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 4);
             flow.finish();
