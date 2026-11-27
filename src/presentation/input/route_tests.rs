@@ -345,7 +345,7 @@ fn each_colour_consumes_a_tunnel_budget_rejects_excess_and_removal_returns_stock
     );
     assert_eq!(
         f.app.world().resource::<PointerState>().error,
-        Some(TunnelError {
+        Some(TunnelError::Insufficient {
             required: 4,
             total: 3
         })

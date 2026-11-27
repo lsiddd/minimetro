@@ -111,13 +111,14 @@ pub(super) fn update_text(
                 } else if pointer.0.tool == crate::presentation::input::MapTool::Interchange {
                     "Solte sobre uma estação para criar uma integração · Esc cancela".into()
                 } else if let Some(error) = pointer.0.error {
-                    if error.required == usize::MAX {
-                        "Rota inválida: autocruzamento ou mais de quatro linhas no trecho".into()
-                    } else {
-                        format!(
-                            "Túneis insuficientes: {} necessários, {} disponíveis no total",
-                            error.required, error.total
-                        )
+                    use crate::game::terrain::TunnelError;
+                    match error {
+                        TunnelError::InvalidRoute => {
+                            "Rota inválida: autocruzamento ou mais de quatro linhas no trecho".into()
+                        }
+                        TunnelError::Insufficient { required, total } => format!(
+                            "Túneis insuficientes: {required} necessários, {total} disponíveis no total"
+                        ),
                     }
                 } else if pointer
                     .0

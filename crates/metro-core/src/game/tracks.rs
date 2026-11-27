@@ -31,13 +31,18 @@ pub fn valid_route_geometry(
     positions: &std::collections::HashMap<Entity, Vec2>,
 ) -> bool {
     let mut proposed = network.clone();
-    proposed.lines[index] = line.clone();
-    let paths = line
-        .connections()
-        .filter_map(|(a, b)| {
-            path_for(&proposed, index, a, b, |e| positions.get(&e).copied()).map(|p| (a, b, p))
-        })
-        .collect::<Vec<_>>();
+    let Some(replacement) = proposed.lines.get_mut(index) else {
+        return false;
+    };
+    *replacement = line.clone();
+    let layout = TrackLayout::new(&proposed, |id| positions.get(&id).copied());
+    let mut paths = Vec::new();
+    for (a, b) in line.connections() {
+        let Some(path) = layout.path_for(index, a, b) else {
+            return false;
+        };
+        paths.push((a, b, path));
+    }
     for (i, (a, b, left)) in paths.iter().enumerate() {
         for (c, d, right) in paths.iter().skip(i + 1) {
             if a == c || a == d || b == c || b == d {
@@ -67,6 +72,24 @@ pub fn valid_route_geometry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn geometry_requires_an_existing_line_and_positions_for_each_stop() {
+        let network = Network::default();
+        let a = Entity::from_bits(1);
+        let b = Entity::from_bits(2);
+        let route = Line {
+            stops: vec![a, b],
+            closed: false,
+        };
+        let positions = std::collections::HashMap::from([(a, Vec2::ZERO)]);
+        assert!(!valid_route_geometry(&network, 0, &route, &positions));
+        assert!(!valid_route_geometry(
+            &network,
+            network.lines.len(),
+            &route,
+            &positions
+        ));
+    }
     #[test]
     fn parallel_lanes_stay_separate_reverse_exactly_and_meet_station_centres() {
         let a = Entity::from_bits(1);

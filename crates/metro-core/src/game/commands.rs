@@ -504,9 +504,7 @@ impl Stage {
                     &self.positions,
                     &self.occupied,
                 )
-                .map_err(|e| {
-                    format!("Route needs {} tunnels; {} available", e.required, e.total)
-                })?;
+                .map_err(|error| error.to_string())?;
                 self.network.lines[*line] = route;
                 Ok(Prepared::Line)
             }

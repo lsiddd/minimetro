@@ -223,26 +223,17 @@ impl TunnelBudget {
         positions: &HashMap<Entity, Vec2>,
         occupied: &[(usize, Entity, Entity, TrackPath)],
     ) -> Result<(), TunnelError> {
-        if index >= network.lines.len() {
-            return Err(TunnelError {
-                required: usize::MAX,
-                total: self.total,
-            });
-        }
         if network
             .validate_line_edit(index, line, GameMode::Normal)
             .is_err()
             || !crate::game::tracks::valid_route_geometry(network, index, line, positions)
         {
-            return Err(TunnelError {
-                required: usize::MAX,
-                total: self.total,
-            });
+            return Err(TunnelError::InvalidRoute);
         }
         let required =
             allocations(terrain, network, Some((index, line)), positions, occupied).len();
         if required > self.total {
-            Err(TunnelError {
+            Err(TunnelError::Insufficient {
                 required,
                 total: self.total,
             })
@@ -263,9 +254,19 @@ pub struct TunnelUsage {
     pub available: usize,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TunnelError {
-    pub required: usize,
-    pub total: usize,
+pub enum TunnelError {
+    InvalidRoute,
+    Insufficient { required: usize, total: usize },
+}
+impl std::fmt::Display for TunnelError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidRoute => f.write_str("Invalid route geometry"),
+            Self::Insufficient { required, total } => {
+                write!(f, "Route needs {required} tunnels; {total} available")
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -583,7 +584,7 @@ mod tests {
         };
         assert_eq!(
             app.world_mut().run_system_once(test).unwrap(),
-            Err(TunnelError {
+            Err(TunnelError::Insufficient {
                 required: 2,
                 total: 1
             })
