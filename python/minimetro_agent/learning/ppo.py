@@ -101,6 +101,7 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
     """Optimize all games against their recorded behavior probabilities and values."""
     if len(traces) != len(metrics):
         raise ValueError("provide one result per trajectory")
+    sequence_length = min(config.sequence_length, config.minibatch_size)
     chunks, all_advantages, all_targets = [], [], []
     value_samples = 0
     frozen_values = []
@@ -138,8 +139,8 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
         all_advantages.extend(advantages)
         all_targets.extend(returns)
         value_samples += len(trace)
-        for start in range(0, len(trace), config.sequence_length):
-            stop = start + config.sequence_length
+        for start in range(0, len(trace), sequence_length):
+            stop = start + sequence_length
             chunks.append(
                 {
                     "trace": trace,
@@ -176,7 +177,7 @@ def _fit_batch(model, optimizer, traces, metrics, config, *, diagnostics=True):
     model.train()
     for epoch in range(config.ppo_epochs):
         order = torch.randperm(len(chunks)).tolist()
-        per_minibatch = max(1, config.minibatch_size // config.sequence_length)
+        per_minibatch = config.minibatch_size // sequence_length
         for offset in range(0, len(order), per_minibatch):
             selected = [chunks[index] for index in order[offset : offset + per_minibatch]]
             items = [item for chunk in selected for item in chunk["items"]]

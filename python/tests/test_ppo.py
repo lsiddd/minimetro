@@ -137,6 +137,16 @@ def test_single_retained_decision_keeps_its_actor_gradient(advantage):
     assert result["entropy"] is None and result["exploration_bonus"] is None
 
 
+def test_minibatch_limit_applies_to_long_recurrent_sequences():
+    model, trace = trajectory()
+    config = TrainConfig(sequence_length=32, minibatch_size=2, ppo_epochs=1)
+    result = fit_batch(
+        model, torch.optim.AdamW(model.parameters(), lr=1e-5),
+        [trace], [{"terminal": True}], config,
+    )
+    assert result["value_samples"] == 5
+    assert result["optimizer_steps"] == 3
+
 
 def test_entropy_bonus_does_not_push_balanced_policy_into_largest_family():
     model = PlanPolicyValue(ModelConfig(width=8))
