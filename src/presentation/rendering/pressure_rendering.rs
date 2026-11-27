@@ -75,14 +75,17 @@ pub(super) fn animate_pressure(
         Ref<Overcrowding>,
         Option<Ref<crate::game::interchanges::Interchange>>,
     )>,
-    mut rings: Query<(&PressureVisual, &mut Visibility, &mut Transform)>,
+    mut rings: Query<(Ref<PressureVisual>, &mut Visibility, &mut Transform)>,
     preferences: Option<Res<crate::application::settings::UserPreferences>>,
 ) {
     for (ring_visual, mut visibility, mut transform) in &mut rings {
         let Ok((pressure, facility)) = stations.get(ring_visual.station) else {
             continue;
         };
-        if pressure.is_changed() || facility.as_ref().is_some_and(|i| i.is_added()) {
+        if ring_visual.is_added()
+            || pressure.is_changed()
+            || facility.as_ref().is_some_and(|i| i.is_added())
+        {
             if let Some(mut mesh) = meshes.get_mut(&ring_visual.mesh) {
                 *mesh = ring(pressure.fraction());
             }
@@ -127,6 +130,41 @@ pub(super) fn reveal_stations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn newly_created_ring_displays_existing_pressure_while_time_is_frozen() {
+        let mut app = App::new();
+        app.add_plugins(crate::test_support::minimal_plugins())
+            .init_resource::<Assets<Mesh>>()
+            .add_systems(Update, animate_pressure);
+        let station = app.world_mut().spawn(Overcrowding { seconds: 8. }).id();
+        app.update();
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(ring(0.));
+        let visual = app
+            .world_mut()
+            .spawn((
+                PressureVisual {
+                    station,
+                    mesh: mesh.clone(),
+                },
+                Visibility::Hidden,
+                Transform::default(),
+            ))
+            .id();
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(visual),
+            Some(&Visibility::Inherited)
+        );
+        assert!(
+            app.world()
+                .resource::<Assets<Mesh>>()
+                .get(&mesh)
+                .unwrap()
+                .count_vertices()
+                > 4
+        );
+    }
+
     #[test]
     fn station_appearance_freezes_for_a_photo_and_finishes_after_return() {
         let mut app = App::new();

@@ -6,12 +6,14 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
-use mini_metro::presentation::appearance::AppearancePalette;
+use mini_metro::presentation::appearance::ThemeRole;
 use mini_metro::{
     application::settings::Appearance,
     game::{
+        maps::MapSelection,
         state::{GameState, OVERCROWDING_SECONDS, Overcrowding},
         stations::{Shape, Station},
+        terrain::Terrain,
     },
     presentation::scene::MapCamera,
 };
@@ -23,19 +25,25 @@ pub fn scenario_main() {
     mini_metro::build_app()
         .add_plugins(scenario::SupportPlugin)
         .insert_state(GameState::Paused)
+        .insert_resource(Terrain::default())
         .init_resource::<Scenario>()
         .add_systems(Update, drive.run_if(scenario::ready))
         .run();
 }
 fn capture(world: &mut World, night: bool) {
+    // Sample between the station outline (radius 10.15) and the sector edge (22).
+    let offset = 12.;
     let probes = [
-        (Vec2::new(-180. + 20., 20.), true),
-        (Vec2::new(-180. - 20., 20.), false),
-        (Vec2::new(-180., 0.), false),
-        (Vec2::new(20., -20.), true),
-        (Vec2::new(-20., 20.), false),
-        (Vec2::new(180. - 20., 20.), true),
-        (Vec2::new(180., 0.), false),
+        (Vec2::new(-180. + offset, offset), None),
+        (
+            Vec2::new(-180. - offset, offset),
+            Some(ThemeRole::MapBackground),
+        ),
+        (Vec2::new(-180., 0.), Some(ThemeRole::StationInterior)),
+        (Vec2::new(offset, -offset), None),
+        (Vec2::new(-offset, offset), Some(ThemeRole::MapBackground)),
+        (Vec2::new(180. - offset, offset), None),
+        (Vec2::new(180., 0.), Some(ThemeRole::StationInterior)),
     ];
     let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MapCamera>>();
     let (camera, transform) = cameras.single(world).unwrap();
@@ -48,28 +56,9 @@ fn capture(world: &mut World, night: bool) {
     let mut windows = world.query::<&Window>();
     let scale = windows.single(world).unwrap().scale_factor();
     let appearance = *world.resource::<Appearance>();
-    let background = appearance.background().to_srgba();
+    let city = world.resource::<MapSelection>().active;
     world.spawn(Screenshot::primary_window()).observe(
         move |event: On<ScreenshotCaptured>, mut scenario: ResMut<Scenario>| {
-            for (p, filled) in probes {
-                let p = p * scale;
-                let color = event
-                    .image
-                    .get_color_at(p.x as u32, p.y as u32)
-                    .unwrap()
-                    .to_srgba();
-                let difference = (color.red - background.red).abs()
-                    + (color.green - background.green).abs()
-                    + (color.blue - background.blue).abs();
-                if filled {
-                    assert!(difference > 0.3, "Missing sector: {p:?} {color:?}");
-                } else {
-                    assert!(
-                        difference < 0.07,
-                        "Sector obscures free area/station: {p:?} {color:?}"
-                    );
-                }
-            }
             artifacts::save(
                 &event.image,
                 if night {
@@ -78,6 +67,29 @@ fn capture(world: &mut World, night: bool) {
                     "mini-metro-pressure-day.png"
                 },
             );
+            for (p, surface) in probes {
+                let p = p * scale;
+                let color = event
+                    .image
+                    .get_color_at(p.x as u32, p.y as u32)
+                    .unwrap()
+                    .to_srgba();
+                let expected = surface
+                    .unwrap_or(ThemeRole::MapBackground)
+                    .color(appearance.night, city)
+                    .to_srgba();
+                let difference = (color.red - expected.red).abs()
+                    + (color.green - expected.green).abs()
+                    + (color.blue - expected.blue).abs();
+                if surface.is_none() {
+                    assert!(difference > 0.3, "Missing sector: {p:?} {color:?}");
+                } else {
+                    assert!(
+                        difference < 0.07,
+                        "Sector obscures free area/station: {p:?} {color:?}"
+                    );
+                }
+            }
             scenario.captures += 1;
         },
     );
