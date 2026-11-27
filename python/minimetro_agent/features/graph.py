@@ -1,6 +1,6 @@
 """Weight-independent public graph representation."""
 
-from minimetro_agent.features.actions import UPGRADE_TYPES
+from minimetro_agent.features.actions import UPGRADE_TYPES, adjacent_stops
 
 SHAPES = (
     "circle",
@@ -14,7 +14,10 @@ SHAPES = (
     "egg",
     "gem",
 )
-FEATURE_SCHEMA = 2
+# London/Normal, the original training environment, is the reference category.
+OTHER_CITIES = ("Procedural", "Paris", "NewYork", "Lisbon", "Osaka", "Shanghai", "Lagos")
+OTHER_MODES = ("Endless", "Extreme", "Creative")
+FEATURE_SCHEMA = 3
 VISIBLE_QUEUE_LIMIT = 24
 TOKEN_DIM = 40 + VISIBLE_QUEUE_LIMIT * len(SHAPES) + len(SHAPES) + 2
 EDGE_DIM = 8
@@ -100,8 +103,12 @@ def encode_objects(observation):
         global_row[29 + offset] = float(stock.get(name, 0)) / 8
     global_row[-1] = float(stock.get("shinkansens", 0)) / 8
     offers = [str(value).lower() for value in observation.get("upgrade_offers") or []]
-    for offset, name in enumerate(UPGRADE_TYPES):
-        global_row[34 + offset] = offers.count(name)
+    # The global token reuses station-only slots for city and mode.
+    global_row[6:13] = [float(observation.get("map") == city) for city in OTHER_CITIES]
+    global_row[16:19] = [float(observation.get("mode") == mode) for mode in OTHER_MODES]
+    # Preserve the original four offer slots and the existing presence bit.
+    for slot, name in zip((34, 35, 36, 37, 39, 40), UPGRADE_TYPES, strict=True):
+        global_row[slot] = offers.count(name)
     global_row[38] = float(bool(offers))
     global_index = identities[("global", 0)]
     for index in range(len(rows)):
@@ -130,11 +137,3 @@ def encode_objects(observation):
             edge(train_index, train_line, 3)
             edge(train_line, train_index, 3)
     return rows, identities, edges
-
-
-def adjacent_stops(stops, closed=False):
-    """Form adjacency before resolving visible nodes; unknown stops are gaps."""
-    pairs = list(zip(stops, stops[1:]))
-    if closed and len(stops) > 2:
-        pairs.append((stops[-1], stops[0]))
-    return pairs

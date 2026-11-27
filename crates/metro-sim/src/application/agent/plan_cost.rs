@@ -104,6 +104,10 @@ pub fn public_plan_costs(
         let mut valid = !plan.actions.is_empty() && plan.actions.len() <= 3;
         let mut peak = initial_cost;
         for action in &plan.actions {
+            if action.validate_mode(observation.mode).is_err() {
+                valid = false;
+                break;
+            }
             if let GameCommand::SetLine {
                 line,
                 stops,

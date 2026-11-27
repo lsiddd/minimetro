@@ -24,7 +24,15 @@ ACTION_TYPES = (
     "install_interchange",
     "choose_upgrade",
 )
-UPGRADE_TYPES = ("line", "carriage", "tunnels", "interchange")
+UPGRADE_TYPES = ("line", "carriage", "tunnels", "interchange", "locomotives", "shinkansen")
+
+
+def adjacent_stops(stops, closed=False):
+    """Form adjacency before resolving visible nodes; unknown stops are gaps."""
+    pairs = list(zip(stops, stops[1:]))
+    if closed and len(stops) > 2:
+        pairs.append((stops[-1], stops[0]))
+    return pairs
 
 
 def action_key(action: Action) -> str:
@@ -212,13 +220,18 @@ def action_features(
     if stations is None:
         stations = {station["id"]: station for station in observation.get("stations", [])}
     route = [stations[station] for station in stops if station in stations]
-    if route:
-        features[12] = route[0]["x"] / 1000
-        features[13] = route[0]["y"] / 1000
-        features[14] = route[-1]["x"] / 1000
-        features[15] = route[-1]["y"] / 1000
+    if stops:
+        first, last = stations.get(stops[0]), stations.get(stops[-1])
+        if first is not None:
+            features[12:14] = [first["x"] / 1000, first["y"] / 1000]
+        if last is not None:
+            features[14:16] = [last["x"] / 1000, last["y"] / 1000]
         features[16] = (
-            sum(math.hypot(a["x"] - b["x"], a["y"] - b["y"]) for a, b in zip(route, route[1:]))
+            sum(
+                math.hypot(stations[a]["x"] - stations[b]["x"], stations[a]["y"] - stations[b]["y"])
+                for a, b in adjacent_stops(stops, action.get("closed", False))
+                if a in stations and b in stations
+            )
             / 2000
         )
     target = stations.get(action.get("station"))
@@ -232,7 +245,7 @@ def action_features(
             offered = str(offers[index]).lower()
             # Route coordinate slots are unused for upgrade actions. Encode
             # the actual offered resource as well as its displayed position.
-            features[12:16] = [float(offered == kind) for kind in UPGRADE_TYPES]
+            features[12:18] = [float(offered == kind) for kind in UPGRADE_TYPES]
     features[19] = float(action.get("index", 0)) / 4
     context = action_context(observation) if context is None else context
     lines, fleets, covered, served = context
@@ -255,14 +268,14 @@ def action_features(
             len(previous) / 32,
             (len(stops) - len(previous)) / 32 if action["type"] == "set_line" else 0.0,
             len({value.get("shape") for value in route}) / 10,
-            len(set(stops) - covered) / max(1, len(stations)),
-            len(set(previous) - set(stops) - other) / max(1, len(stations))
+            len((set(stops) - covered) & stations.keys()) / max(1, len(stations)),
+            len((set(previous) - set(stops) - other) & stations.keys()) / max(1, len(stations))
             if action["type"] == "set_line"
             else 0.0,
             sum(len(value.get("queue", [])) for value in route) / 96,
             max((value.get("pressure", 0) for value in route), default=0),
-            len(covered) / max(1, len(stations)),
-            len(served) / max(1, len(stations)),
+            len(covered & stations.keys()) / max(1, len(stations)),
+            len(served & stations.keys()) / max(1, len(stations)),
             queued / 96,
             pressure,
             len(observation.get("trains", [])) / 8,

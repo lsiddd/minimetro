@@ -6,9 +6,9 @@ from minimetro_agent.features.actions import (
     action_aggregates,
     action_context,
     action_features,
+    adjacent_stops,
     preview,
 )
-from minimetro_agent.features.graph import adjacent_stops
 from minimetro_agent.features.plans import commands, object_key
 
 
@@ -71,19 +71,13 @@ def reference_plan_features(observation, actions, identity):
             indices = indices or [identity[("global", 0)]]
             command_sources.extend(indices)
             source_commands.extend([len(descriptors)] * len(indices))
-            pairs = [
-                (identity[("station", a)], identity[("station", b)])
-                for a, b in adjacent_stops(action.get("stops", []), action.get("closed", False))
-                if ("station", a) in identity and ("station", b) in identity
-            ]
-            if pairs:
-                starts, ends = zip(*pairs)
-                segment_starts.extend(starts)
-                segment_ends.extend(ends)
-                segment_positions.extend(
-                    (i / len(pairs), (i + 1) / len(pairs)) for i in range(len(pairs))
-                )
-                segment_commands.extend([len(descriptors)] * len(pairs))
+            pairs = adjacent_stops(action.get("stops", []), action.get("closed", False))
+            for i, (a, b) in enumerate(pairs):
+                if ("station", a) in identity and ("station", b) in identity:
+                    segment_starts.append(identity[("station", a)])
+                    segment_ends.append(identity[("station", b)])
+                    segment_positions.append((i / len(pairs), (i + 1) / len(pairs)))
+                    segment_commands.append(len(descriptors))
             path = (*prefix, id(action))
             if path not in feature_cache:
                 if prefix not in contexts:

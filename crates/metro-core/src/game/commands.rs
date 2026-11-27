@@ -194,6 +194,21 @@ pub enum GameCommand {
     },
 }
 
+impl GameCommand {
+    /// Mode rules that do not depend on vehicle state or route geometry.
+    pub fn validate_mode(&self, mode: GameMode) -> Result<(), &'static str> {
+        if mode == GameMode::Extreme {
+            match self {
+                Self::RecallTrain { .. } => return Err("Extreme mode forbids recalling trains"),
+                Self::MoveTrain { .. } => return Err("Extreme mode forbids moving trains"),
+                Self::MoveCarriage { .. } => return Err("Extreme mode forbids moving carriages"),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionPlan {
@@ -467,6 +482,7 @@ impl Stage {
         if !self.editable() {
             return Err("Session does not allow edits".into());
         }
+        action.validate_mode(self.mode)?;
         match action {
             GameCommand::SetLine {
                 line,
@@ -532,9 +548,6 @@ impl Stage {
                 Ok(Prepared::Spawn { id, placed })
             }
             GameCommand::RecallTrain { line } => {
-                if self.mode == GameMode::Extreme {
-                    return Err("Extreme mode forbids recalling trains".into());
-                }
                 let train = self
                     .vehicles
                     .iter_mut()
@@ -562,9 +575,6 @@ impl Stage {
                 Ok(Prepared::Attach(train.id))
             }
             GameCommand::MoveTrain { train, line } => {
-                if self.mode == GameMode::Extreme {
-                    return Err("Extreme mode forbids moving trains".into());
-                }
                 let source = self
                     .vehicles
                     .iter()
@@ -596,9 +606,6 @@ impl Stage {
                 index,
                 target,
             } => {
-                if self.mode == GameMode::Extreme {
-                    return Err("Extreme mode forbids moving carriages".into());
-                }
                 let source = self
                     .vehicles
                     .iter()

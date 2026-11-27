@@ -109,6 +109,14 @@ impl Action {
     fn stops(&self) -> &[u64] {
         self.stops.as_deref().unwrap_or(&[])
     }
+    fn segments(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let stops = self.stops();
+        let closing = self.closed == Some(true) && stops.len() > 2;
+        stops
+            .windows(2)
+            .map(|pair| (pair[0], pair[1]))
+            .chain(closing.then(|| (stops[stops.len() - 1], stops[0])))
+    }
     fn object(&self) -> (&'static str, u64) {
         if let Some(n) = self.line {
             ("line", n as u64)

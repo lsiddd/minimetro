@@ -39,12 +39,14 @@ def test_plan_cost_reports_additional_demand_without_masking_uncertain_geometry(
     assert extending["public_cost"]["exact"] is False
 
 
-def test_tiny_native_catalog_has_a_baseline_even_when_wait_is_not_selected():
+def test_tiny_native_catalog_preserves_a_playable_wait_with_its_baseline_cost():
     from minimetro_agent.engine.native import NativeBatch
     with NativeBatch([42]) as engine:
         visible = engine.observe()[0]
         visible["lines"][0]["stops"] = [station["id"] for station in visible["stations"]]
         candidates = plan_catalog(visible, limit=3)
     assert candidates
-    assert all(item["family"] != "wait" for item in candidates)
+    assert len(candidates) <= 3
+    wait = next(item for item in candidates if item["family"] == "wait")
+    assert wait["duration"] == 1 and wait["public_cost"]["estimated_additional_tunnels"] == 0
     assert all('estimated_additional_tunnels' in item['public_cost'] for item in candidates)

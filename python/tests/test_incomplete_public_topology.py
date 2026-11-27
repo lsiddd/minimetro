@@ -81,3 +81,37 @@ def test_public_features_follow_transfers_at_offscreen_station_ids():
     }
     # All visible stations are covered, even though the routes list four IDs.
     assert state_summary(visible)[24] == 1.0
+
+
+@pytest.mark.parametrize("generate", [plan_catalog, reference_plan_catalog])
+def test_extreme_route_can_extend_while_retaining_an_offscreen_stop(generate):
+    observation = public_observation([[1, 99]])
+    observation["mode"] = "Extreme"
+    observation["trains"] = [
+        {"id": 101, "line": 0, "x": 0., "y": 0., "angle": 0., "carriages": 1, "passengers": []}
+    ]
+    candidates = generate(observation)
+    assert any(row["actions"] == [set_line(0, [1, 99, 2])] for row in candidates)
+    assert {row["family"] for row in candidates} == {"extend", "wait"}
+
+
+def test_partial_route_geometry_preserves_endpoints_positions_and_visible_coverage():
+    import torch
+    from minimetro_agent.features.graph import encode_objects
+    from minimetro_agent.features.plan_features import plan_features, reference_plan_features
+
+    observation = public_observation([[1, 99, 2]])
+    observation["stations"].append({**observation["stations"][0], "id": 3, "x": 200.})
+    observation["trains"] = [{"id": 101, "line": 0}]
+    _, identities, _ = encode_objects(observation)
+    rows = [{"type": "plan", "family": "extend", "actions": [set_line(0, stops)]}
+            for stops in ([1, 99, 2, 3], [99, 2], [2, 99])]
+    for prepare in (plan_features, reference_plan_features):
+        tensors = prepare(observation, rows, identities)
+        descriptors = tensors["descriptors"]
+        # Only the B-C segment has coordinates, at its original position in A-X-B-C.
+        assert descriptors[0, 16].item() == pytest.approx((400**2 + 600**2)**0.5 / 2000)
+        torch.testing.assert_close(tensors["segment_positions"], torch.tensor([[2/3, 1.]]))
+        assert descriptors[1, 12:14].tolist() == [0., 0.]
+        assert descriptors[2, 14:16].tolist() == [0., 0.]
+        assert descriptors[0, 28:30].tolist() == pytest.approx([2/3, 2/3])

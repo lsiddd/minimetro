@@ -208,7 +208,6 @@ fn atomic(obs: &Observation, limit: usize, mut rng: Random) -> Vec<Action> {
 type GroupKey = (String, (String, u64));
 struct Proposals<'a> {
     obs: &'a Observation,
-    known: HashSet<u64>,
     seen: HashSet<String>,
     groups: Vec<(GroupKey, Vec<(String, Candidate)>)>,
 }
@@ -216,7 +215,6 @@ impl<'a> Proposals<'a> {
     fn new(obs: &'a Observation) -> Self {
         Self {
             obs,
-            known: obs.stations.iter().map(|s| s.id).collect(),
             seen: HashSet::new(),
             groups: Vec::new(),
         }
@@ -231,7 +229,6 @@ impl<'a> Proposals<'a> {
                         .line
                         .is_none_or(|n| n >= self.obs.stock.unlocked_lines)
                     || stops.iter().collect::<HashSet<_>>().len() != stops.len()
-                    || stops.iter().any(|n| !self.known.contains(n))
                 {
                     return;
                 }
@@ -466,6 +463,12 @@ pub fn generate(
             }
         }
     }
+    // Structural validation can discard any proposed edit. Even a very small
+    // sampled catalog must leave the actor the option to keep its current network.
+    if !result.iter().any(|plan| plan.family == "wait") {
+        result.pop();
+        result.push(Candidate::new(vec![Action::new("wait")], "wait", 1));
+    }
     Ok(result)
 }
 
@@ -475,7 +478,7 @@ pub fn costs(source: Value, candidates: &mut Vec<Candidate>) -> Result<(), Strin
         game::commands::ActionPlan,
     };
     let obs: PublicObservation = serde_json::from_value(source).map_err(|e| e.to_string())?;
-    let mut plans: Vec<ActionPlan> = candidates
+    let plans: Vec<ActionPlan> = candidates
         .iter()
         .map(|c| serde_json::from_value(serde_json::json!({"actions":c.actions})))
         .collect::<Result<_, _>>()
@@ -483,12 +486,7 @@ pub fn costs(source: Value, candidates: &mut Vec<Candidate>) -> Result<(), Strin
     let wait = candidates
         .iter()
         .position(|c| c.family == "wait")
-        .unwrap_or_else(|| {
-            plans.push(ActionPlan {
-                actions: vec![metro_sim::game::commands::GameCommand::Wait],
-            });
-            plans.len() - 1
-        });
+        .expect("nonterminal play catalogs always contain a wait");
     let costs = plans
         .chunks(256)
         .map(|chunk| public_plan_costs(&obs, chunk))

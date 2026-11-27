@@ -35,17 +35,22 @@ fn descriptor(
         .iter()
         .filter_map(|id| stations.get(id).copied())
         .collect::<Vec<_>>();
-    if let (Some(first), Some(last)) = (route.first(), route.last()) {
+    if let Some(first) = stops.first().and_then(|id| stations.get(id)) {
         f[12] = first.x / 1000.;
         f[13] = first.y / 1000.;
+    }
+    if let Some(last) = stops.last().and_then(|id| stations.get(id)) {
         f[14] = last.x / 1000.;
         f[15] = last.y / 1000.;
-        f[16] = route
-            .windows(2)
-            .map(|s| (s[0].x - s[1].x).hypot(s[0].y - s[1].y))
-            .sum::<f64>()
-            / 2000.;
     }
+    f[16] = action
+        .segments()
+        .filter_map(|(a, b)| {
+            let (a, b) = (stations.get(&a)?, stations.get(&b)?);
+            Some((a.x - b.x).hypot(a.y - b.y))
+        })
+        .sum::<f64>()
+        / 2000.;
     if let Some(target) = action.station.and_then(|id| stations.get(&id)) {
         f[17] = target.queue.len() as f64 / 24.;
         f[18] = target.pressure;
@@ -53,11 +58,18 @@ fn descriptor(
     if action.kind == "choose_upgrade"
         && let Some(offer) = obs.upgrade_offers.get(action.index.unwrap_or(0))
     {
-        for (i, kind) in ["line", "carriage", "tunnels", "interchange"]
-            .iter()
-            .enumerate()
+        for (i, kind) in [
+            "line",
+            "carriage",
+            "tunnels",
+            "interchange",
+            "locomotives",
+            "shinkansen",
+        ]
+        .iter()
+        .enumerate()
         {
-            f[12 + i] = f64::from(offer.to_lowercase() == *kind);
+            f[12 + i] = f64::from(offer.eq_ignore_ascii_case(kind));
         }
     }
     f[19] = action.index.unwrap_or(0) as f64 / 4.;
@@ -96,14 +108,18 @@ fn descriptor(
         f[22] = (stops.len() as f64 - previous.len() as f64) / 32.;
     }
     f[23] = route.iter().map(|s| &s.shape).collect::<HashSet<_>>().len() as f64 / 10.;
-    f[24] = distinct.difference(&covered).count() as f64 / size;
+    f[24] = distinct
+        .difference(&covered)
+        .filter(|n| stations.contains_key(n))
+        .count() as f64
+        / size;
     if action.kind == "set_line" {
         f[25] = previous
             .iter()
             .copied()
             .collect::<HashSet<_>>()
             .iter()
-            .filter(|n| !distinct.contains(n) && !other.contains(n))
+            .filter(|n| stations.contains_key(n) && !distinct.contains(n) && !other.contains(n))
             .count() as f64
             / size;
     }
@@ -113,8 +129,8 @@ fn descriptor(
         .map(|s| s.pressure)
         .reduce(f64::max)
         .unwrap_or(0.);
-    f[28] = covered.len() as f64 / size;
-    f[29] = served.len() as f64 / size;
+    f[28] = covered.iter().filter(|n| stations.contains_key(n)).count() as f64 / size;
+    f[29] = served.iter().filter(|n| stations.contains_key(n)).count() as f64 / size;
     f[30] = stations.values().map(|s| s.queue.len()).sum::<usize>() as f64 / 96.;
     f[31] = stations
         .values()
@@ -219,32 +235,22 @@ pub fn prepare(
                 .unwrap()
                 .extend(std::iter::repeat_n(command_count, sources.len()));
             ints.get_mut("command_sources").unwrap().extend(sources);
-            let stops = action.stops();
-            let mut raw_pairs = stops
-                .windows(2)
-                .map(|pair| (pair[0], pair[1]))
-                .collect::<Vec<_>>();
-            if action.closed.unwrap_or(false) && stops.len() >= 3 {
-                raw_pairs.push((*stops.last().unwrap(), stops[0]));
-            }
-            let pairs = raw_pairs
-                .into_iter()
-                .filter_map(|(a, b)| {
-                    Some((
-                        *identity.get(&("station".into(), a))?,
-                        *identity.get(&("station".into(), b))?,
-                    ))
-                })
-                .collect::<Vec<_>>();
-            for (i, (from, to)) in pairs.iter().enumerate() {
+            let segment_count = action.segments().count() as f64;
+            for (i, (a, b)) in action.segments().enumerate() {
+                let (Some(from), Some(to)) = (
+                    identity.get(&("station".into(), a)),
+                    identity.get(&("station".into(), b)),
+                ) else {
+                    continue;
+                };
                 ints.get_mut("segment_starts").unwrap().push(*from);
                 ints.get_mut("segment_ends").unwrap().push(*to);
                 ints.get_mut("segment_commands")
                     .unwrap()
                     .push(command_count);
                 floats.get_mut("segment_positions").unwrap().extend([
-                    (i as f64 / pairs.len() as f64) as f32,
-                    ((i + 1) as f64 / pairs.len() as f64) as f32,
+                    (i as f64 / segment_count) as f32,
+                    ((i + 1) as f64 / segment_count) as f32,
                 ]);
             }
             floats.get_mut("descriptors").unwrap().extend(descriptor(

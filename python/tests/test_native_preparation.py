@@ -108,3 +108,21 @@ def test_mismatched_rules_are_rejected_without_replacing_the_live_session():
         with pytest.raises(RuntimeError, match="rules mismatch"):
             engine.replace_scenarios(incompatible, [71])
         assert engine.observe() == original
+
+
+def test_osaka_rolling_stock_offers_are_identifiable_in_both_encoders():
+    from minimetro_agent.features.graph import encode_objects
+    from minimetro_agent.features.plan_features import plan_features
+
+    raw = {**observation(4, 71), "map": "Osaka", "mode": "Normal",
+           "upgrade_offers": ["Locomotives", "Shinkansen"]}
+    nodes, identity, _ = encode_objects(raw)
+    global_node = nodes[identity[("global", 0)]]
+    other_nodes, _, _ = encode_objects({**raw, "upgrade_offers": ["Shinkansen", "Shinkansen"]})
+    assert global_node != other_nodes[identity[("global", 0)]]
+    for different in ({"map": "London"}, {"mode": "Extreme"}):
+        assert nodes != encode_objects({**raw, **different})[0]
+    plans = plan_catalog(raw)
+    for prepare in (reference_plan_features, plan_features):
+        features = prepare(raw, plans, identity)
+        assert features["descriptors"][:, 16:18].tolist() == [[1., 0.], [0., 1.]]

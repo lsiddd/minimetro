@@ -20,6 +20,7 @@ def public_valid(observation, actions):
     if not 1 <= len(actions) <= 3:
         return False
     known = {row["id"] for row in observation.get("stations", [])}
+    known.update(stop for line in observation.get("lines", []) for stop in line.get("stops", []))
     unlocked = observation.get("stock", {}).get("unlocked_lines", 3)
     return _public_valid(actions, known, unlocked)
 
@@ -48,7 +49,7 @@ def reference_plan_catalog(observation, *, limit=192, seed=None):
     stations = sorted(row["id"] for row in observation.get("stations", []))
     stock = observation.get("stock", {})
     trains = observation.get("trains", [])
-    known = set(stations)
+    known = set(stations).union(stop for line in lines.values() for stop in line.get("stops", []))
     unlocked = stock.get("unlocked_lines", 3)
 
     def add(actions, kind, duration=1):
@@ -214,6 +215,8 @@ def reference_plan_catalog(observation, *, limit=192, seed=None):
                 del by_family[kind]
             if len(result) == limit:
                 break
+    if not any(row["family"] == "wait" for row in result):
+        result[-1] = groups[("wait", ("global", 0))][0]
     return _attach_public_costs(observation, result)
 
 
