@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     input::InputSystems,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
@@ -262,6 +261,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             world.resource_mut::<Fleet>().locomotives = 4;
         }
         "verify state (2)" => {
+            scenario::advance_journeys(world);
             let ids = world.resource::<Scenario>().ids.clone();
             let mut trains = world.query::<(&Train, &RailLeg, &Transform)>();
             let (train, leg, transform) = trains
@@ -271,6 +271,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             await_equal!(flow, (leg.from, leg.to), (ids[0], ids[2]));
             await_equal!(flow, train.dwell, 0.);
             await_condition!(flow, transform.translation.x > -40.);
+            world.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                50,
+            )));
         }
         "apply DeployTrain" => await_click!(flow, world, SessionAction::DeployTrain),
         "apply fixture change (2)" => {
@@ -289,17 +292,40 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .release(MouseButton::Left);
         }
-        "begin drag" => press(world, Vec2::new(60., -86.)),
+        "begin drag" => {
+            let lane = path(world, 2, 4, 3);
+            let mut obstacles = world
+                .query::<&Station>()
+                .iter(world)
+                .map(|station| station.position)
+                .collect::<Vec<_>>();
+            obstacles.extend(
+                world
+                    .query_filtered::<&Transform, With<Train>>()
+                    .iter(world)
+                    .map(|transform| transform.translation.truncate()),
+            );
+            let point = (1..40)
+                .map(|index| lane.sample(lane.length() * index as f32 / 40.).0)
+                .find(|point| {
+                    obstacles
+                        .iter()
+                        .all(|obstacle| point.distance(*obstacle) > 40.)
+                });
+            let Some(point) = point else {
+                return;
+            };
+            press(world, point);
+        }
         "press Escape" => {
-            await_equal!(
-                flow,
+            assert_eq!(
                 world
                     .resource::<PointerState>()
                     .draft
                     .as_ref()
-                    .unwrap()
-                    .line,
-                2
+                    .map(|draft| draft.line),
+                Some(2),
+                "Dragging the unoccupied partial lane must edit the blue line"
             );
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
@@ -312,15 +338,13 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "press Digit2" => {
             let mut trains = world.query::<(&Train, &RailLeg)>();
-            let old = trains
+            let (_, leg) = trains
                 .iter(world)
                 .find(|(train, _)| train.line == 1)
-                .unwrap()
-                .1
-                .path
-                .points()
-                .to_vec();
-            world.resource_mut::<Scenario>().old_local = Some(old);
+                .unwrap();
+            let ids = &world.resource::<Scenario>().ids;
+            await_equal!(flow, (leg.from, leg.to), (ids[1], ids[2]));
+            world.resource_mut::<Scenario>().old_local = Some(leg.path.points().to_vec());
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Digit2);
@@ -381,6 +405,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .release(KeyCode::Backspace);
         }
         "capture partial edited" => {
+            scenario::advance_journeys(world);
             await_equal!(flow, world.resource::<PassengerStats>().delivered, 8);
             await_condition!(flow, world.resource::<Network>().lines[2].stops.is_empty());
             let mut trains = world.query::<&Train>();
@@ -394,7 +419,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "verify state (5)" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

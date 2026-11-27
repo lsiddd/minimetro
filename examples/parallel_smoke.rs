@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     input::InputSystems,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
@@ -291,7 +290,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .translation
                 .truncate();
             let blue = path(world, 2, 0, 1);
-            let distance = blue.project(yellow).0;
+            let (distance, separation) = blue.project(yellow);
+            // At the common terminus the three rails meet under the same trains.
+            // Drop next to the yellow locomotive where the blue lane is distinct.
+            await_condition!(flow, separation > 11. && separation < 20.);
             point(world, blue.sample(distance).0);
         }
         "verify state (2)" => {
@@ -423,8 +425,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .as_ref()
                 .unwrap()
                 .clone();
-            let candidates =
-                [0.35, 0.4, 0.45].map(|fraction| old.sample(old.length() * fraction).0);
+            let candidates = (2..=8).map(|index| old.sample(old.length() * index as f32 / 10.).0);
             let mut stations = world.query::<&Station>();
             let route = &world.resource::<Network>().lines[2];
             let current = route
@@ -438,11 +439,11 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 })
                 .collect::<Vec<_>>();
             let probes = candidates
-                .into_iter()
                 .filter(|point| {
-                    stations
-                        .iter(world)
-                        .all(|station| station.position.distance(*point) > 35.)
+                    world.resource::<Terrain>().is_land(*point, 20.)
+                        && stations
+                            .iter(world)
+                            .all(|station| station.position.distance(*point) > 35.)
                         && current.iter().all(|path| path.project(*point).1 > 12.)
                 })
                 .map(|point| (point, None))
@@ -452,7 +453,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "verify passengers" => {
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
-            world.write_message(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }
