@@ -160,6 +160,7 @@ cargo fmt --all --check
 uv run --no-sync cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --exclude minimetro-native --locked --lib --tests
 cargo test --workspace --exclude minimetro-native --locked --doc
+cargo test --locked --example runner
 uv run --no-sync ruff check python scripts
 uv run --no-sync ruff format --check python/minimetro_agent
 uv run --no-sync mypy
@@ -179,7 +180,8 @@ python scripts/test_campaign.py --profile short
 ```
 
 Pass `--profile nightly` for the full graphical suite. To keep screenshots and logs,
-pass `--artifacts DIRECTORY`.
+pass `--artifacts DIRECTORY`. The manual CI workflow offers the same full campaign
+and checks audio playback when `full_campaign` is enabled.
 
 The pinned Linux test image also runs the short campaign on Intel and ARM hosts. Mount the
 checkout read-only and give Cargo a separate target directory inside the container.

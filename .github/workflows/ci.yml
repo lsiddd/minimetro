@@ -3,6 +3,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      full_campaign:
+        description: Run both million-step simulations, every graphical scenario and audio capture
+        type: boolean
+        default: false
 
 jobs:
   checks:
@@ -42,10 +47,11 @@ jobs:
           uv run --no-sync cargo clippy --workspace --locked --all-targets -- -D warnings
           cargo test --workspace --exclude minimetro-native --locked --lib --tests -- --test-threads=2
           cargo test --workspace --exclude minimetro-native --locked --doc
+          cargo test --locked --example runner
       - name: Map interaction on a virtual display
         run: |
           cargo build --locked --example runner
-          for scenario in edit_smoke vehicle_drag_smoke view_smoke; do
+          for scenario in edit_smoke vehicle_drag_smoke view_smoke allocation_smoke direction_smoke; do
             echo "Running $scenario"
             python scripts/graphics_smoke.py --no-build --timeout 360 "$scenario"
           done
@@ -64,3 +70,32 @@ jobs:
           uv pip install --python "$wheel_env/bin/python" --no-deps "$RUNNER_TEMP/distributions"/*.whl
           cd "$RUNNER_TEMP"
           "$wheel_env/bin/minimetro-agent" benchmark --environments 2 --ticks 60
+
+  full-campaign:
+    if: github.event_name == 'workflow_dispatch' && inputs.full_campaign
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the pinned Linux test image
+        run: docker build -f Dockerfile.tests -t minimetro-tests .
+      - name: Run the full campaign and capture playback
+        run: |
+          mkdir -p "$RUNNER_TEMP/campaign"
+          docker run --rm --mount "type=bind,src=$PWD,dst=/workspace,readonly" \
+            --mount type=volume,dst=/workspace/target \
+            --mount "type=bind,src=$RUNNER_TEMP/campaign,dst=/artifacts" \
+            minimetro-tests sh -ec '
+              python3 scripts/test_campaign.py --profile nightly --artifacts /artifacts
+              pulseaudio --daemonize=yes --exit-idle-time=-1
+              python3 scripts/audio_capture_smoke.py
+            '
+      - name: Keep diagnostic logs and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: campaign-diagnostics
+          path: |
+            ${{ runner.temp }}/campaign/**/*.log
+            ${{ runner.temp }}/campaign/**/*.png
+          retention-days: 7
