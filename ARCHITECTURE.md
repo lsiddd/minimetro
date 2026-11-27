@@ -29,7 +29,8 @@ minimetro-native (PyO3) ──► metro-sim
 
 ## A route edit
 
-1. Desktop input builds a draft. The network validates the stop sequence, the number of
+1. Desktop input hit-tests the displayed HUD before rebuilding it. On the map it builds
+   a draft. The network validates the stop sequence, the number of
    lines sharing a connection and the game mode. The tunnel budget checks the proposed
    geometry and accounts for trains still occupying the former track.
 2. An agent submits an `ActionPlan` through the command API. The core stages actions
@@ -46,13 +47,15 @@ minimetro-native (PyO3) ──► metro-sim
 ## A training decision
 
 1. `runtime` obtains public observations through `engine.native`. PyO3 dispatches
-   active slots to Rust threads. Each thread owns and eventually drops its Bevy worlds.
+   active slots to Rust threads. Each thread owns and drops its Bevy worlds. A scenario
+   replacement is staged on every owning thread before the batch publishes new worlds
+   and invalidates earlier checkpoints.
 2. `features` prepares public inputs, `policy` chooses a plan and `learning` updates
    the model from collected transitions. The runtime controls decision budgets and
    training, evaluation and resume. Real-time evaluation joins its inference worker
    before releasing background belief and the engine.
-3. Individual and batched accelerated collection use `runtime.episode_records` to
-   construct records. Individual collection records the live observation. Batched
+3. Individual and batched accelerated collection share the episode loop in
+   `runtime.collection` and use `runtime.episode_records` to construct records. Individual collection records the live observation. Batched
    collection uses the retained training observation when available and includes
    decision latency. Real-time evaluation uses its own timing and record format.
 4. `artifacts.store` appends JSONL and publishes run metadata. `artifacts.checkpoints`

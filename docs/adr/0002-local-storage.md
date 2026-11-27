@@ -6,7 +6,9 @@ Desktop session saves and preferences need the same configuration directory and
 recovery operation. Both plugins use the private `platform::local_files` module.
 The directory precedence is `MINIMETRO_CONFIG_DIR`, then the Mini Metro directory
 under `XDG_CONFIG_HOME`, then the Mini Metro directory under `HOME/.config`.
-Each plugin retains ownership of its filename, format, retry policy and notifications.
+The shared writer creates an exclusive temporary file beside the destination, syncs its
+contents, and publishes it by rename. Each plugin owns its filename, format, retry policy
+and notifications.
 
 Training run metadata and checkpoint commits share `artifacts.atomic` for atomic JSON
 publication and directory synchronization. `RunStore` retains its lazy checkpoint import.

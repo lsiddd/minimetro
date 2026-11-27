@@ -34,14 +34,15 @@ boundaries checked in CI.
 
 ```sh
 cargo run --locked
-uv sync --frozen --extra dev
+uv sync --python 3.11 --frozen --extra dev
 uv run --no-sync minimetro-agent train --print-config
 uv run --no-sync minimetro-agent train --run-dir artifacts/agents/demo --episodes 50
 uv run --no-sync minimetro-agent train --resume artifacts/agents/demo --episodes 100
 uv run --no-sync minimetro-agent evaluate --checkpoint artifacts/agents/demo --seeds 10001:10011
 ```
 
-`uv sync` builds the native extension. To rebuild it explicitly during Rust development:
+`uv sync` builds the native extension and rebuilds it after changes to its Rust sources.
+To request a release build explicitly:
 
 ```sh
 uv run --with maturin maturin develop --release
@@ -70,6 +71,8 @@ The queue length excludes passengers hidden by the display cutoff or clipped by 
 Observations also include Shinkansen attributes and public resource stock. Unknown stops break adjacency instead of
 creating fictitious track segments. Public geometry participates in the revision used to reject
 stale decisions. Policy inputs contain only public fields, and cached feature inputs are frozen.
+The recurrent learner reconstructs each prefix from the episode boundary. Older checkpoints
+with the retired `burn_in` setting resume using the same calculation.
 Preparation caches have byte and entry limits; learned recurrent prefixes are invalidated by an
 explicit parameter version after updates.
 
@@ -149,13 +152,13 @@ Use Python 3.11 and include the dashboard extra to exercise its tests alongside 
 
 ```sh
 uv sync --python 3.11 --frozen --extra dev --extra dashboard
-cargo build --workspace --locked
-cargo check --workspace --locked --all-targets
+uv run --no-sync cargo build --workspace --locked
+uv run --no-sync cargo check --workspace --locked --all-targets
 cargo fmt --all --check
-cargo clippy --workspace --locked --all-targets -- -D warnings
+uv run --no-sync cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --exclude minimetro-native --locked --lib --tests
 cargo test --workspace --exclude minimetro-native --locked --doc
-uv run --no-sync ruff check python/minimetro_agent
+uv run --no-sync ruff check python scripts
 uv run --no-sync ruff format --check python/minimetro_agent
 uv run --no-sync mypy
 python scripts/check_architecture.py
