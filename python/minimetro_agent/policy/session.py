@@ -174,10 +174,7 @@ class NeuralPolicy(PlanSession):
                     observations, choices, hidden, contexts=[policy.context for policy in policies]
                 )
             if retain:
-                retained = [i for i, policy in enumerate(policies) if policy.retain_inputs]
-                model.remember_inputs(
-                    [observations[i] for i in retained], [choices[i] for i in retained]
-                )
+                model.remember_inputs()
         decisions = []
         for offset, (policy, actions) in enumerate(zip(policies, choices)):
             policy.hidden = next_hidden[offset : offset + 1].detach()

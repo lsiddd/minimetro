@@ -124,6 +124,7 @@ def test_vtrace_terminal_and_time_limit_are_distinct():
 
 def test_replay_preserves_support_but_not_stale_memory(real_data):
     config, model, traces, metrics = real_data
+    assert not model._collected_features.entries
     replay = EpisodeReplay(capacity=100, max_bytes=1000000, seed=5)
     replay.append(traces[0], metrics[0])
     rows = replay.decode(replay.episodes[0])

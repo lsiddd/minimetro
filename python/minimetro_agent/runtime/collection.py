@@ -121,6 +121,12 @@ def step_decisions(engine, observations, decisions, limits, decision_ticks):
         [min(decision_ticks, target) for target in targets],
     )
     outcomes = result.get("outcomes", [[] for _ in decisions])
+    # The live host acknowledges a refused command at its next decision. End
+    # only that slot's hold so collection can choose an alternative then too.
+    targets = [
+        min(target, decision_ticks) if rejected(outcome) else target
+        for target, outcome in zip(targets, outcomes, strict=True)
+    ]
     starts = [int(value.get("tick", 0)) for value in observations]
     segments = [
         [
@@ -554,11 +560,16 @@ class Collector:
         version = self.model.parameter_version
         seeds = [int(self.rng.integers(1, 2**62)) for _ in episodes]
         policies = [
-            policy_for_model(self.model, seed=int(self.rng.integers(2**32)), retain_inputs=True)
-            for _ in episodes
+            policy_for_model(self.model, seed=int(self.rng.integers(2**32))) for _ in episodes
         ]
         metrics, traces = self.collect_policies(
-            policies, seeds, episodes, cap, store, callback, retain_inputs=True
+            policies,
+            seeds,
+            episodes,
+            cap,
+            store,
+            callback,
+            retain_inputs=self.config.algorithm == "recurrent_ppo",
         )
         if version != self.model.parameter_version:
             raise RuntimeError("model weights changed during collection")

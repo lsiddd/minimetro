@@ -149,6 +149,21 @@ def test_option_applies_commands_once_and_interrupts_on_public_station_spawn():
     assert transition_reward({"reward_segments": result["reward_segments"][0]}, TrainConfig()) == 4
 
 
+def test_refused_option_ends_while_other_slots_keep_their_holds():
+    class Engine:
+        ticks = [0, 0]
+
+        def step(self, plans, ticks):
+            self.ticks = [before + duration for before, duration in zip(self.ticks, ticks)]
+            states = [{**observation(), "tick": tick} for tick in self.ticks]
+            return {"observations": states, "outcomes": [{"accepted": False}, {"accepted": True}]}
+
+    option = Decision(plan({"type": "deploy_train", "line": 0}), {"duration": 4})
+    result = step_decisions(Engine(), [observation(), observation()], [option, option], [240, 240], 60)
+    assert result["executed_ticks"] == [60, 240]
+    assert [len(segments) for segments in result["reward_segments"]] == [1, 4]
+
+
 
 
 def test_value_gate_uses_the_actual_continuation_mode_and_discount():

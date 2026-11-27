@@ -85,7 +85,7 @@ class PlanPolicyValue(nn.Module):
         self._feature_caches: PreparedFeatures | None = None
         self._collected_features = PreparedFeatures(max_bytes=32 * 1024 * 1024, max_entries=2048)
 
-    def remember_inputs(self, observations, actions):
+    def remember_inputs(self):
         if self._feature_caches is not None:
             self._collected_features.transfer_from(
                 self._feature_caches, {"graphs", "plans", "operands", "candidate_group"}
