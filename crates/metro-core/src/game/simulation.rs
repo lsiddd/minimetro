@@ -125,37 +125,24 @@ pub fn next_stop(line: &Line, current: Entity, direction: &mut i8) -> Option<Ent
 pub(crate) fn spawn_train(
     commands: &mut Commands,
     network: &Network,
-    placement: (usize, usize, i8),
+    line: usize,
+    assigned: usize,
     stations: &Query<&Station>,
-    dwell: f32,
+    facilities: &Query<(), With<crate::game::interchanges::Interchange>>,
+    arrivals: &mut MessageWriter<TrainArrived>,
 ) -> Option<Entity> {
-    let (line, start, mut direction) = placement;
-    let route = network.lines.get(line)?;
-    let from = *route.stops.get(start)?;
-    let to = next_stop(route, from, &mut direction)?;
-    let a = stations.get(from).ok()?;
-    let path = crate::game::tracks::path_for(network, line, from, to, |entity| {
-        stations.get(entity).ok().map(|station| station.position)
-    })?;
-    let (_, angle) = path.sample(0.0);
-    let mut trail = TrainTrail::default();
-    trail.record(0.0, a.position, angle);
-    Some(
-        commands
-            .spawn((
-                Train {
-                    line,
-                    distance: 0.0,
-                    direction,
-                    dwell,
-                },
-                RailLeg { from, to, path },
-                trail,
-                Transform::from_translation(a.position.extend(4.0))
-                    .with_rotation(Quat::from_rotation_z(angle)),
-            ))
-            .id(),
-    )
+    let target = crate::game::transfers::RailPlacement::for_line(network, line, assigned)?;
+    let placed = target.resolve(
+        network,
+        |id| stations.get(id).ok().map(|station| station.position),
+        |id| facilities.contains(id),
+    )?;
+    let train = commands.spawn(placed.into_bundle()).id();
+    arrivals.write(TrainArrived {
+        train,
+        station: target.from,
+    });
+    Some(train)
 }
 fn sync_trains(
     mut commands: Commands,
@@ -200,21 +187,17 @@ fn sync_trains(
         {
             continue;
         }
-        if let Some(entity) = spawn_train(
+        if spawn_train(
             &mut commands,
             &network,
-            (index, 0, 1),
+            index,
+            0,
             &stations,
-            if facilities.contains(line.stops[0]) {
-                crate::game::interchanges::INTERCHANGE_DWELL
-            } else {
-                STATION_DWELL
-            },
-        ) {
-            arrivals.write(TrainArrived {
-                train: entity,
-                station: line.stops[0],
-            });
+            &facilities,
+            &mut arrivals,
+        )
+        .is_some()
+        {
             fleet.serviced.insert(index);
             used += 1;
             load.reserve(index);

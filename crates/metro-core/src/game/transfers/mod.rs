@@ -1,7 +1,6 @@
 //! Transactional vehicle placement. Loaded stock changes ownership only at a station.
 use crate::game::{
     fleet::{Fleet, RollingStock, TrainTrail},
-    geometry::TrackPath,
     network::Network,
     passengers::{Onboard, PassengerService, TRAIN_CAPACITY},
     simulation::{RailLeg, RetiringTrain, SimulationSet, Train, TrainMotion},
@@ -20,15 +19,62 @@ pub struct RailPlacement {
     pub distance: f32,
 }
 impl RailPlacement {
-    pub fn valid(&self, network: &Network) -> bool {
-        if self.line >= network.unlocked
-            || self.line >= network.lines.len()
-            || !self.distance.is_finite()
-            || self.distance < 0.0
-        {
-            return false;
+    /// Alternate departures between the first and middle stations on an open line.
+    pub(crate) fn for_line(network: &Network, line: usize, assigned: usize) -> Option<Self> {
+        let route = network.lines.get(line)?;
+        let alternate = assigned % 2 == 1;
+        let start = if alternate { route.stops.len() / 2 } else { 0 };
+        let mut direction = if alternate && !route.closed { -1 } else { 1 };
+        let from = *route.stops.get(start)?;
+        let to = crate::game::simulation::next_stop(route, from, &mut direction)?;
+        Some(Self {
+            line,
+            from,
+            to,
+            distance: 0.,
+        })
+    }
+
+    pub(crate) fn resolve(
+        self,
+        network: &Network,
+        position: impl Fn(Entity) -> Option<Vec2>,
+        interchange: impl Fn(Entity) -> bool,
+    ) -> Option<PlacedTrain> {
+        let direction = self.valid_direction(network)?;
+        let path = crate::game::tracks::path_for(network, self.line, self.from, self.to, position)?;
+        if self.distance > path.length() + 0.01 {
+            return None;
         }
-        self.direction(network).is_some()
+        let dwell = if self.distance >= 0.001 {
+            0.
+        } else if interchange(self.from) {
+            crate::game::interchanges::INTERCHANGE_DWELL
+        } else {
+            crate::game::simulation::STATION_DWELL
+        };
+        Some(PlacedTrain {
+            train: Train {
+                line: self.line,
+                distance: self.distance.min(path.length()),
+                direction,
+                dwell,
+            },
+            leg: RailLeg {
+                from: self.from,
+                to: self.to,
+                path,
+            },
+        })
+    }
+    pub fn valid(&self, network: &Network) -> bool {
+        self.valid_direction(network).is_some()
+    }
+    fn valid_direction(&self, network: &Network) -> Option<i8> {
+        if self.line >= network.unlocked || !self.distance.is_finite() || self.distance < 0. {
+            return None;
+        }
+        self.direction(network)
     }
     pub fn direction(&self, network: &Network) -> Option<i8> {
         let line = network.lines.get(self.line)?;
@@ -49,6 +95,26 @@ impl RailPlacement {
         }
     }
 }
+/// The same resolved position initializes new rolling stock and relocated vehicles.
+pub(crate) struct PlacedTrain {
+    pub train: Train,
+    pub leg: RailLeg,
+}
+impl PlacedTrain {
+    pub(crate) fn into_bundle(self) -> impl Bundle {
+        let (point, angle) = self.leg.path.sample(self.train.distance);
+        let mut trail = TrainTrail::default();
+        trail.record(0., point, angle);
+        (
+            self.train,
+            self.leg,
+            trail,
+            Transform::from_translation(point.extend(4.))
+                .with_rotation(Quat::from_rotation_z(angle)),
+        )
+    }
+}
+
 #[derive(Component, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum PendingTransfer {
     Locomotive(Option<RailPlacement>),
@@ -132,18 +198,16 @@ fn can_attach(world: &mut World, target: Entity) -> bool {
         && world.get::<PendingTransfer>(target).is_none()
         && world.get::<RollingStock>(target).is_some()
 }
-fn placement_path(world: &World, target: RailPlacement) -> Option<TrackPath> {
-    if !target.valid(world.resource::<Network>()) {
-        return None;
-    }
-    let path = crate::game::tracks::path_for(
+fn resolve_placement(world: &World, target: RailPlacement) -> Option<PlacedTrain> {
+    target.resolve(
         world.resource::<Network>(),
-        target.line,
-        target.from,
-        target.to,
-        |entity| world.get::<Station>(entity).map(|station| station.position),
-    )?;
-    (target.distance <= path.length() + 0.01).then_some(path)
+        |id| world.get::<Station>(id).map(|station| station.position),
+        |id| {
+            world
+                .get::<crate::game::interchanges::Interchange>(id)
+                .is_some()
+        },
+    )
 }
 pub(crate) fn accept_requests(world: &mut World) {
     let requests = world.resource_scope(|world, mut cursor: Mut<Requests>| {
@@ -177,41 +241,10 @@ pub(crate) fn accept_requests(world: &mut World) {
                 {
                     continue;
                 }
-                let Some(path) = placement_path(world, target) else {
+                let Some(placed) = resolve_placement(world, target) else {
                     continue;
                 };
-                let (p, a) = path.sample(target.distance);
-                let direction = target.direction(world.resource::<Network>()).unwrap();
-                let mut trail = TrainTrail::default();
-                trail.record(0.0, p, a);
-                let dwell = if target.distance < 0.001 {
-                    if world
-                        .get::<crate::game::interchanges::Interchange>(target.from)
-                        .is_some()
-                    {
-                        crate::game::interchanges::INTERCHANGE_DWELL
-                    } else {
-                        crate::game::simulation::STATION_DWELL
-                    }
-                } else {
-                    0.0
-                };
-                world.spawn((
-                    Train {
-                        line: target.line,
-                        distance: target.distance,
-                        direction,
-                        dwell,
-                    },
-                    RailLeg {
-                        from: target.from,
-                        to: target.to,
-                        path,
-                    },
-                    trail,
-                    Transform::from_translation(p.extend(4.0))
-                        .with_rotation(Quat::from_rotation_z(a)),
-                ));
+                world.spawn(placed.into_bundle());
                 world.resource_mut::<Fleet>().serviced.insert(target.line);
             }
             VehicleCommand::Attach(target) => {
@@ -239,7 +272,7 @@ pub(crate) fn accept_requests(world: &mut World) {
                     continue;
                 }
                 if target.is_some_and(|t| {
-                    placement_path(world, t).is_none()
+                    resolve_placement(world, t).is_none()
                         || !crate::game::allocation::available(world, t.line, Some(source))
                 }) {
                     continue;
@@ -305,8 +338,8 @@ fn resolve_transfers(world: &mut World) {
         };
         match transfer {
             PendingTransfer::Locomotive(target) => {
-                let path = target.and_then(|t| placement_path(world, t));
-                if target.is_some() && path.is_none()
+                let placed = target.and_then(|t| resolve_placement(world, t));
+                if target.is_some() && placed.is_none()
                     || target.is_some_and(|target| {
                         !crate::game::allocation::available(world, target.line, Some(source))
                     })
@@ -324,23 +357,7 @@ fn resolve_transfers(world: &mut World) {
                 }
                 let old_line = world.get::<Train>(source).unwrap().line;
                 world.resource_mut::<Fleet>().serviced.insert(old_line);
-                if let (Some(target), Some(path)) = (target, path) {
-                    let (p, a) = path.sample(target.distance);
-                    let direction = target.direction(world.resource::<Network>()).unwrap();
-                    let mut trail = TrainTrail::default();
-                    trail.record(0.0, p, a);
-                    let dwell = if target.distance < 0.001 {
-                        if world
-                            .get::<crate::game::interchanges::Interchange>(target.from)
-                            .is_some()
-                        {
-                            crate::game::interchanges::INTERCHANGE_DWELL
-                        } else {
-                            crate::game::simulation::STATION_DWELL
-                        }
-                    } else {
-                        0.0
-                    };
+                if let (Some(target), Some(placed)) = (target, placed) {
                     let shinkansen = world.get::<TrainMotion>(source).and_then(|m| m.shinkansen);
                     let kind = world.get::<TrainMotion>(source).and_then(|m| m.kind);
                     world
@@ -348,25 +365,12 @@ fn resolve_transfers(world: &mut World) {
                         .remove::<(PendingTransfer, RetiringTrain)>()
                         .insert(crate::game::passengers::PassengerStop::default())
                         .insert((
-                            Train {
-                                line: target.line,
-                                distance: target.distance,
-                                direction,
-                                dwell,
-                            },
+                            placed.into_bundle(),
                             TrainMotion {
                                 shinkansen,
                                 kind,
                                 ..default()
                             },
-                            RailLeg {
-                                from: target.from,
-                                to: target.to,
-                                path,
-                            },
-                            trail,
-                            Transform::from_translation(p.extend(4.0))
-                                .with_rotation(Quat::from_rotation_z(a)),
                         ));
                     world.resource_mut::<Fleet>().serviced.insert(target.line);
                 } else {

@@ -4,7 +4,7 @@
 //! validates a small staging model first; publication never advances time.
 use crate::game::{
     allocation::LineLoad,
-    fleet::{Fleet, RollingStock, StockReservations, TrainTrail},
+    fleet::{Fleet, RollingStock, StockReservations},
     geometry::TrackPath,
     interchanges::{INTERCHANGE_DWELL, Interchange, InterchangeStock},
     maps::{CityMap, MapSelection},
@@ -16,7 +16,7 @@ use crate::game::{
     state::{GameResult, GameState, command_state},
     stations::Station,
     terrain::{Terrain, TunnelBudget, TunnelError},
-    transfers::{PendingTransfer, RailPlacement},
+    transfers::{PendingTransfer, PlacedTrain, RailPlacement},
 };
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -272,12 +272,7 @@ struct Stage {
 
 enum Prepared {
     Line,
-    Spawn {
-        id: ObjectId,
-        train: Train,
-        leg: RailLeg,
-        trail: TrainTrail,
-    },
+    Spawn { id: ObjectId, placed: PlacedTrain },
     Recall(ObjectId),
     Attach(ObjectId),
     Transfer(Entity, PendingTransfer),
@@ -433,45 +428,16 @@ impl Stage {
     fn can_attach(&self, train: &Vehicle) -> bool {
         self.active_line(train.line) && !train.retiring && train.pending.is_none()
     }
-    fn placement(&self, line: usize, count: usize) -> Result<(Train, RailLeg, TrainTrail), String> {
-        if !self.active_line(line) {
-            return Err("Line has fewer than two stations".into());
-        }
-        let route = &self.network.lines[line];
-        let start = if count % 2 == 1 {
-            route.stops.len() / 2
-        } else {
-            0
-        };
-        let mut direction = if !route.closed && count % 2 == 1 {
-            -1
-        } else {
-            1
-        };
-        let from = route.stops[start];
-        let to = crate::game::simulation::next_stop(route, from, &mut direction)
-            .ok_or("Invalid train placement")?;
-        let path = crate::game::tracks::path_for(&self.network, line, from, to, |entity| {
-            self.positions.get(&entity).copied()
-        })
-        .ok_or("Missing station geometry")?;
-        let (point, angle) = path.sample(0.);
-        let mut trail = TrainTrail::default();
-        trail.record(0., point, angle);
-        Ok((
-            Train {
-                line,
-                distance: 0.,
-                direction,
-                dwell: if self.installed.contains(&from) {
-                    INTERCHANGE_DWELL
-                } else {
-                    STATION_DWELL
-                },
-            },
-            RailLeg { from, to, path },
-            trail,
-        ))
+    fn placement(&self, line: usize, count: usize) -> Result<PlacedTrain, String> {
+        let target = RailPlacement::for_line(&self.network, line, count)
+            .ok_or("Line has fewer than two stations")?;
+        target
+            .resolve(
+                &self.network,
+                |entity| self.positions.get(&entity).copied(),
+                |entity| self.installed.contains(&entity),
+            )
+            .ok_or_else(|| "Missing station geometry".into())
     }
     fn prepare(&mut self, action: &GameCommand) -> Result<Prepared, String> {
         if matches!(action, GameCommand::Wait) {
@@ -551,7 +517,8 @@ impl Stage {
                     return Err("No locomotive or line slot available".into());
                 }
                 let count = self.vehicles.iter().filter(|v| v.line == *line).count();
-                let (train, leg, trail) = self.placement(*line, count)?;
+                let placed = self.placement(*line, count)?;
+                let leg = &placed.leg;
                 let id = self.ids.allocate()?;
                 self.occupied
                     .push((*line, leg.from, leg.to, leg.path.clone()));
@@ -564,12 +531,7 @@ impl Stage {
                     pending: None,
                 });
                 self.fleet.serviced.insert(*line);
-                Ok(Prepared::Spawn {
-                    id,
-                    train,
-                    leg,
-                    trail,
-                })
+                Ok(Prepared::Spawn { id, placed })
             }
             GameCommand::RecallTrain { line } => {
                 if self.mode == GameMode::Extreme {
@@ -616,12 +578,12 @@ impl Stage {
                     return Err("Target line is full".into());
                 }
                 let entity = source.entity.unwrap();
-                let (placement, leg, _) = self.placement(*line, 0)?;
+                let placed = self.placement(*line, 0)?;
                 let target = RailPlacement {
                     line: *line,
-                    from: leg.from,
-                    to: leg.to,
-                    distance: placement.distance,
+                    from: placed.leg.from,
+                    to: placed.leg.to,
+                    distance: placed.train.distance,
                 };
                 let transfer = PendingTransfer::Locomotive(Some(target));
                 self.vehicles
@@ -772,24 +734,9 @@ pub fn apply_plan(world: &mut World, plan: &ActionPlan) -> CommandOutcome {
     }
     for operation in prepared {
         match operation {
-            Prepared::Spawn {
-                id,
-                train,
-                leg,
-                trail,
-            } => {
-                let station = leg.from;
-                let (point, angle) = leg.path.sample(0.);
-                let entity = world
-                    .spawn((
-                        id,
-                        train,
-                        leg,
-                        trail,
-                        Transform::from_translation(point.extend(4.))
-                            .with_rotation(Quat::from_rotation_z(angle)),
-                    ))
-                    .id();
+            Prepared::Spawn { id, placed } => {
+                let station = placed.leg.from;
+                let entity = world.spawn((id, placed.into_bundle())).id();
                 world.write_message(TrainArrived {
                     train: entity,
                     station,

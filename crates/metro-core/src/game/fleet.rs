@@ -209,32 +209,17 @@ fn apply_commands(
                     .filter(|(_, t, _, _, _, _)| t.line == line)
                     .count()
                     + deployments[line];
-                let route = &network.lines[line];
-                let start = if count % 2 == 1 {
-                    route.stops.len() / 2
-                } else {
-                    0
-                };
-                let direction = if !route.closed && count % 2 == 1 {
-                    -1
-                } else {
-                    1
-                };
-                if let Some(entity) = spawn_train(
+                if spawn_train(
                     &mut commands,
                     &network,
-                    (line, start, direction),
+                    line,
+                    count,
                     &stations,
-                    if facilities.contains(route.stops[start]) {
-                        crate::game::interchanges::INTERCHANGE_DWELL
-                    } else {
-                        crate::game::simulation::STATION_DWELL
-                    },
-                ) {
-                    arrivals.write(TrainArrived {
-                        train: entity,
-                        station: route.stops[start],
-                    });
+                    &facilities,
+                    &mut arrivals,
+                )
+                .is_some()
+                {
                     deployments[line] += 1;
                     load.reserve(line);
                 }
