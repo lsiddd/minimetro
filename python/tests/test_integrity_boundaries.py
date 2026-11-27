@@ -1,4 +1,5 @@
 """Integrity failures must be visible and isolated to the affected request."""
+import argparse
 import json
 import socket
 import struct
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from minimetro_agent.cli import seed_list
 from minimetro_agent.contracts import Decision, plan, public_observation
 from minimetro_agent.runtime.evaluation import paired_comparison
 from minimetro_agent.artifacts.store import read_jsonl
@@ -27,6 +29,12 @@ def test_partial_tail_requires_explicit_live_reader(tmp_path):
     with pytest.raises(ValueError):
         read_jsonl(path)
     assert read_jsonl(path, allow_partial_tail=True) == [{"episode": 1}]
+
+
+def test_seed_ranges_are_bounded_before_expansion():
+    assert seed_list(f"{2**64 - 1}:{2**64}") == [2**64 - 1]
+    with pytest.raises(argparse.ArgumentTypeError, match="unsigned 64-bit seeds"):
+        seed_list(f"0:{2**64}")
 
 
 def test_duplicate_seeds_are_not_silently_overwritten():

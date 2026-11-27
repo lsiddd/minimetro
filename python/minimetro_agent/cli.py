@@ -8,12 +8,15 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 
 def seed_list(value):
     try:
         if ":" in value:
             first, last = map(int, value.split(":"))
+            if not 0 <= first < last <= 2**64 or last - first > 10000:
+                raise argparse.ArgumentTypeError("provide 1–10000 unsigned 64-bit seeds")
             values = list(range(first, last))
         else:
             values = [int(part) for part in value.split(",")]
@@ -58,7 +61,7 @@ def training_arguments(command):
     for name, value in defaults.items():
         flag = "--" + name.replace("_", "-")
         group = duration if name in {"episodes", "forever", "training_tick_budget"} else command
-        options = {"default": argparse.SUPPRESS}
+        options: dict[str, Any] = {"default": argparse.SUPPRESS}
         if isinstance(value, bool):
             options["action"] = argparse.BooleanOptionalAction
         elif name in {"workers", "simulation_workers", "catalog_workers"}:
