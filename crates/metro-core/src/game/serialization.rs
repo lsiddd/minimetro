@@ -80,7 +80,7 @@ pub(crate) mod ribbon {
 pub(crate) mod trail {
     use super::*;
     pub fn serialize<S: Serializer>(
-        v: &VecDeque<(f32, Vec2, f32)>,
+        v: &VecDeque<(f64, Vec2, f32)>,
         s: S,
     ) -> Result<S::Ok, S::Error> {
         v.iter()
@@ -90,8 +90,8 @@ pub(crate) mod trail {
     }
     pub fn deserialize<'de, D: Deserializer<'de>>(
         d: D,
-    ) -> Result<VecDeque<(f32, Vec2, f32)>, D::Error> {
-        Ok(Vec::<(f32, Vector, f32)>::deserialize(d)?
+    ) -> Result<VecDeque<(f64, Vec2, f32)>, D::Error> {
+        Ok(Vec::<(f64, Vector, f32)>::deserialize(d)?
             .into_iter()
             .map(|(a, b, c)| (a, b.0, c))
             .collect())

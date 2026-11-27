@@ -54,9 +54,9 @@ pub enum FleetCommand {
 /// A short distance-indexed history lets coupled carriages follow corners.
 #[derive(Component, Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TrainTrail {
-    distance: f32,
+    distance: f64,
     #[serde(with = "crate::game::serialization::trail")]
-    samples: VecDeque<(f32, Vec2, f32)>,
+    samples: VecDeque<(f64, Vec2, f32)>,
 }
 impl TrainTrail {
     pub(crate) fn save_valid(&self) -> bool {
@@ -90,16 +90,16 @@ impl TrainTrail {
         self.record_retaining(travelled, position, angle, retention);
     }
     fn record_retaining(&mut self, travelled: f32, position: Vec2, angle: f32, retention: f32) {
-        self.distance += travelled;
+        self.distance += f64::from(travelled);
         if travelled > 0.0001 || self.samples.is_empty() {
             self.samples.push_back((self.distance, position, angle));
         }
-        while self.samples.len() > 2 && self.samples[1].0 < self.distance - retention {
+        while self.samples.len() > 2 && self.samples[1].0 < self.distance - f64::from(retention) {
             self.samples.pop_front();
         }
     }
     pub fn pose(&self, offset: f32, fallback: Vec2, angle: f32) -> (Vec2, f32) {
-        let target = self.distance - offset;
+        let target = self.distance - f64::from(offset);
         let Some(first) = self.samples.front() else {
             return (fallback, angle);
         };
@@ -108,7 +108,7 @@ impl TrainTrail {
         }
         for (a, b) in self.samples.iter().zip(self.samples.iter().skip(1)) {
             if target <= b.0 {
-                let t = (target - a.0) / (b.0 - a.0);
+                let t = ((target - a.0) / (b.0 - a.0)) as f32;
                 let delta = (b.2 - a.2 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
                     - std::f32::consts::PI;
                 return (a.1.lerp(b.1, t), a.2 + delta * t);
@@ -314,5 +314,22 @@ fn update_usage(
     };
     if *usage != updated {
         *usage = updated;
+    }
+}
+
+#[cfg(test)]
+mod trail_tests {
+    use super::*;
+
+    #[test]
+    fn small_movements_still_advance_the_trail_after_a_long_journey() {
+        let mut trail = TrainTrail::default();
+        trail.record(100_000., Vec2::ZERO, 0.);
+        trail.record(0.001, Vec2::X, 0.);
+        assert!(trail.save_valid());
+        assert_eq!(trail.pose(0., Vec2::ZERO, 0.).0, Vec2::X);
+        let restored: TrainTrail = ron::from_str(&ron::to_string(&trail).unwrap()).unwrap();
+        let midpoint = restored.pose(0.0005, Vec2::ZERO, 0.).0;
+        assert!(midpoint.distance(Vec2::X * 0.5) < 1e-5);
     }
 }
