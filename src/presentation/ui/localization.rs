@@ -2,6 +2,47 @@
 use super::*;
 use crate::application::settings::{Language, UserPreferences};
 const LABELS: &[(&str, &str)] = &[
+    (
+        "Velocidade · Tab alterna entre 1× e 2×",
+        "Speed · Tab switches between 1× and 2×",
+    ),
+    (
+        "Relógio · Clique ou use Espaço para pausar e continuar",
+        "Clock · Click or press Space to pause and resume",
+    ),
+    (
+        "Menu · A partida fica suspensa",
+        "Menu · Suspends the current game",
+    ),
+    (
+        "Túneis livres · Travessias são usadas ao cruzar a água",
+        "Free tunnels · Water crossings use tunnels",
+    ),
+    (
+        "Locomotiva · Arraste até uma linha ou use L para alocar",
+        "Locomotive · Drag to a line or press L to deploy",
+    ),
+    (
+        "Vagão · Arraste até um trem ou use C para acoplar",
+        "Carriage · Drag to a train or press C to attach",
+    ),
+    (
+        "Recolher trem da linha selecionada · X",
+        "Recall a train from the selected line · X",
+    ),
+    (
+        "Integração · Selecione e solte sobre uma estação · I",
+        "Interchange · Select and release over a station · I",
+    ),
+    (
+        "Rota inválida: autocruzamento ou mais de quatro linhas no trecho",
+        "Invalid route: self-intersection or more than four lines on a segment",
+    ),
+    ("ROTAS", "ROUTES"),
+    ("ADICIONAR", "ADD"),
+    ("FORMATO", "SHAPE"),
+    ("REMOVER", "REMOVE"),
+    ("FLUXO", "FLOW"),
     ("SEG", "MON"),
     ("TER", "TUE"),
     ("QUA", "WED"),

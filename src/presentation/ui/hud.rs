@@ -156,33 +156,24 @@ pub(super) fn draw(
             -std::f32::consts::FRAC_PI_4,
         );
     });
-    for (index, (_x, action, counter)) in [
+    for (index, action, counter) in [
         (
-            -260.,
+            0,
             SessionAction::DeployTrain,
             Some(DynamicText::Locomotives),
         ),
         (
-            -205.,
+            1,
             SessionAction::AttachCarriage,
             Some(DynamicText::Carriages),
         ),
-        (320., SessionAction::RecallTrain, None),
+        (4, SessionAction::RecallTrain, None),
         (
-            -150.,
+            2,
             SessionAction::PlaceInterchange,
             Some(DynamicText::Interchanges),
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let index = match index {
-            0 => 0,
-            1 => 1,
-            2 => 4,
-            _ => 2,
-        };
+    ] {
         let point = layout.resource(index);
         if action == SessionAction::RecallTrain && mode == GameMode::Extreme {
             continue;
