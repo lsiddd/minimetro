@@ -16,6 +16,8 @@ use mini_metro::{
     },
     presentation::scene::MapCamera,
 };
+const FRAME_DURATION: std::time::Duration = std::time::Duration::from_millis(250);
+
 #[derive(Resource, Default)]
 struct Scenario {
     initial: Vec<Entity>,
@@ -41,9 +43,7 @@ pub fn scenario_main() {
             ..default()
         })
         .insert_resource(CityGenerator::seeded(42))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_millis(250),
-        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME_DURATION))
         .init_resource::<Scenario>()
         .add_systems(
             Update,
@@ -221,7 +221,14 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             world.resource_mut::<Scenario>().previous = previous;
         }
         "observe live square replacement" => {
+            // Special stations arrive over multiple game weeks. Run the normal
+            // fixed schedule one day per rendered frame until the replacement.
+            let day = std::time::Duration::from_secs_f64(DAY_SECONDS);
+            let mut time = world.resource_mut::<Time<Virtual>>();
+            time.set_max_delta(day);
+            time.set_relative_speed_f64(DAY_SECONDS / FRAME_DURATION.as_secs_f64());
             await_condition!(flow, world.resource::<Scenario>().replacement.is_some());
+            world.resource_mut::<Time<Virtual>>().set_relative_speed(1.);
         }
         "observe growth past 24 stations" => {
             await_condition!(flow, positions(world).len() > 24);
