@@ -1,5 +1,7 @@
 from concurrent.futures import Future
 
+import pytest
+
 from minimetro_agent.contracts import Decision, plan
 from minimetro_agent.runtime import realtime as realtime
 
@@ -77,20 +79,21 @@ def test_pending_inference_does_not_stop_transport_or_hide_deadline(monkeypatch)
     assert not Engine.instances[0].commits
 
 
+class ImmediatePool:
+    def __init__(self, **kwargs):
+        pass
+
+    def submit(self, function, *args):
+        future = Future()
+        future.set_result(function(*args))
+        return future
+
+    def shutdown(self, **kwargs):
+        pass
+
+
 def test_current_completed_response_is_applied_at_its_actual_tick(monkeypatch):
     setup_clock(monkeypatch)
-
-    class ImmediatePool:
-        def __init__(self, **kwargs):
-            pass
-
-        def submit(self, function, *args):
-            future = Future()
-            future.set_result(function(*args))
-            return future
-
-        def shutdown(self, **kwargs):
-            pass
 
     monkeypatch.setattr(realtime, "ThreadPoolExecutor", ImmediatePool)
     metrics, _ = realtime.play_realtime_episode(Policy(), seed=1, max_ticks=6,
@@ -127,3 +130,19 @@ def test_geometry_changed_during_inference_discards_the_response(monkeypatch):
                                                budget_ms=200, engine_factory=Engine)
     assert metrics["stale_decisions"] == 1
     assert not Engine.instances[0].commits
+
+
+def test_unresolved_upgrade_ends_realtime_evaluation(monkeypatch):
+    setup_clock(monkeypatch)
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", ImmediatePool)
+
+    class UpgradeEngine(Engine):
+        def observe(self):
+            return [{**super().observe()[0], "upgrade_offers": ["Line", "Carriage"]}]
+
+        def step(self, plans, n_ticks):
+            assert len(self.commits) < 32, "the evaluation failed to detect the stall"
+            return super().step(plans, n_ticks)
+
+    with pytest.raises(RuntimeError, match="unresolved for 32 decisions"):
+        realtime.play_realtime_episode(Policy(), seed=1, max_ticks=6, engine_factory=UpgradeEngine)

@@ -14,6 +14,7 @@ from contextlib import ExitStack
 
 from minimetro_agent.contracts import plan, public_observation, rejected
 from minimetro_agent.engine.native import NativeBatch
+from minimetro_agent.runtime.budget import validate_episode_horizon
 
 
 def _decide(policy, observation, history, previous_plan, background, deterministic=True):
@@ -48,6 +49,7 @@ def play_realtime_episode(
     engine_factory=NativeBatch,
     **_,
 ):
+    validate_episode_horizon(decision_ticks, max_ticks)
     if budget_ms is None:
         budget_ms = 200
     if not math.isfinite(budget_ms) or budget_ms <= 0:
@@ -84,9 +86,9 @@ def play_realtime_episode(
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-evaluation")
         resources.callback(pool.shutdown, wait=True, cancel_futures=True)
         pending = None
-        source = None
         submitted = 0.0
         expired = False
+        stalled_upgrades = 0
         last_request_tick = -decision_ticks
         last_plan = plan()
         history = []
@@ -130,9 +132,10 @@ def play_realtime_episode(
             if pending is not None and now - submitted > budget_ms / 1000 and not expired:
                 expired = True
                 timeouts += 1
-            if pending is not None and pending.done():
+            if pending is not None and pending[0].done():
+                future, source = pending
                 latency = (time.perf_counter() - submitted) * 1000
-                decision = pending.result()
+                decision = future.result()
                 latencies.append(latency)
                 decisions += 1
                 planning_ticks += decision.diagnostics.get("simulated_ticks", 0)
@@ -168,14 +171,25 @@ def play_realtime_episode(
                             },
                         },
                     )
+                if source.get("upgrade_offers") and observation.get("upgrade_offers"):
+                    stalled_upgrades += 1
+                    if stalled_upgrades >= 32:
+                        raise RuntimeError("pending upgrade was unresolved for 32 decisions")
+                else:
+                    stalled_upgrades = 0
                 pending = None
             tick = int(observation.get("tick", 0))
             due = tick - last_request_tick >= decision_ticks or bool(
                 observation.get("upgrade_offers")
             )
-            if pending is None and due and not observation.get("terminal"):
+            if (
+                pending is None
+                and due
+                and not observation.get("terminal")
+                and tick - initial_tick < max_ticks
+            ):
                 source = public_observation(observation)
-                pending = pool.submit(
+                future = pool.submit(
                     _decide,
                     policy,
                     source,
@@ -184,6 +198,7 @@ def play_realtime_episode(
                     background,
                     deterministic,
                 )
+                pending = (future, source)
                 submitted = time.perf_counter()
                 expired = False
                 last_request_tick = tick
