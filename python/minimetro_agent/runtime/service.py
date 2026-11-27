@@ -49,6 +49,32 @@ def send_frame(stream, value):
     stream.sendall(struct.pack("!I", len(payload)) + payload)
 
 
+def confirm_host_action(policy, observation, previous_plan, previous_outcome, previous=None):
+    """Report what the host did with its previous proposal, including dropped responses."""
+    if previous_outcome not in (None, "accepted", "rejected", "discarded"):
+        raise ValueError("invalid previous_outcome")
+    confirm = getattr(policy, "confirm_previous", None)
+    if confirm is not None:
+        if previous_outcome is None:
+            confirm(observation, previous_plan)
+        else:
+            confirm(observation, previous_plan, previous_outcome)
+    elif previous is not None and previous_outcome in {"accepted", "rejected"}:
+        # Policies using simulator transition feedback (e.g. the feasible
+        # baseline) receive the outcome of the proposal actually attempted.
+        observe = getattr(policy, "observe_transition", None)
+        if observe is not None:
+            before, decision = previous
+            executed = max(0, observation.get("tick", 0) - before.get("tick", 0))
+            observe(
+                before,
+                decision,
+                observation,
+                {"accepted": previous_outcome == "accepted"},
+                executed,
+            )
+
+
 class BackgroundBelief:
     """The first live proposal never waits for sixteen new simulation Apps."""
 
@@ -209,6 +235,7 @@ def serve(
                 # Reconnection starts a new recurrent session even when a host
                 # reuses its local epoch after restarting.
                 epoch, last_tick = object(), -1
+                previous = None
                 while True:
                     try:
                         request = receive_frame(stream)
@@ -239,11 +266,15 @@ def serve(
                             )
                             session_generation += 1
                             policy.reset()
+                            previous = None
                         history = request.get("history") or []
-                        if hasattr(policy, "confirm_previous"):
-                            policy.confirm_previous(
-                                observation, request.get("previous_plan", plan())
-                            )
+                        confirm_host_action(
+                            policy,
+                            observation,
+                            request.get("previous_plan", plan()),
+                            request.get("previous_outcome"),
+                            previous,
+                        )
                         for value in history:
                             tick = int(value.get("tick", -1))
                             if last_tick < tick < int(observation.get("tick", 0)) and hasattr(
@@ -270,6 +301,7 @@ def serve(
                         else:
                             decision = policy.act(observation, deterministic=True)
                         last_tick = int(observation.get("tick", 0))
+                        previous = (observation, decision)
                         response.update(
                             plan=decision.plan,
                             diagnostics={
@@ -287,6 +319,7 @@ def serve(
                         if code == "policy_failure":
                             LOG.exception("agent policy failed")
                             policy.reset()
+                        previous = None
                         response.update(
                             plan=plan(),
                             diagnostics={

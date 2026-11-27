@@ -91,6 +91,82 @@ class ImmediatePool:
         pass
 
 
+def test_structural_wakeup_retries_discard_without_delaying_heartbeat(monkeypatch):
+    clock = setup_clock(monkeypatch)
+    requests = []
+    feedback = []
+
+    class Track(Policy):
+        def confirm_previous(self, obs, previous, previous_outcome=None):
+            feedback.append(previous_outcome)
+
+        def act(self, obs, **kwargs):
+            requests.append(obs["tick"])
+            return Decision(plan())
+
+    class NewStation(Engine):
+        def observe(self):
+            obs = super().observe()[0]
+            if self.tick:
+                obs.update(revision=2, stations=[{"id": 7, "x": 2, "y": 1, "shape": "Circle",
+                                                 "pressure": 0, "queue": []}])
+            return [obs]
+
+        def step(self, proposals, n_ticks):
+            result = super().step(proposals, n_ticks)
+            if not n_ticks:
+                result["outcomes"] = [{"accepted": False, "applied": 0}]
+            return result
+
+    class Pool(ImmediatePool):
+        def submit(self, fn, *args):
+            future = super().submit(fn, *args)
+            if len(requests) == 1:
+                future.done = lambda: clock.now >= 0.035
+            return future
+
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", Pool)
+    metrics, _ = realtime.play_realtime_episode(Track(), seed=22, decision_ticks=300,
+                                                max_ticks=62, engine_factory=NewStation)
+    assert requests == [0, 6, 60]
+    assert feedback == [None, "discarded", "rejected"]
+    assert metrics["stale_decisions"] == 1 and metrics["rejected_decisions"] == 2
+
+
+def test_native_zoom_updates_preserve_inflight_responses_and_regular_heartbeats(monkeypatch):
+    from minimetro_agent.engine.native import NativeBatch
+
+    clock = setup_clock(monkeypatch)
+    ticks = []
+
+    class Track(Policy):
+        def act(self, observation, **kwargs):
+            ticks.append(observation["tick"])
+            return Decision(plan())
+
+    class Delayed(ImmediatePool):
+        def submit(self, fn, *args):
+            future = super().submit(fn, *args)
+            ready = clock.now + 0.042  # several genuine simulation ticks pass during inference
+            future.done = lambda: clock.now >= ready
+            return future
+
+    def growing_city(seeds):
+        batch = NativeBatch(seeds)
+        first = batch.step([plan()], 1203)["observations"][0]
+        next_obs = batch.step([plan()], 6)["observations"][0]
+        assert first["revision"] != next_obs["revision"]
+        assert realtime.native.public_structure_compatible(first, next_obs)
+        return batch
+
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", Delayed)
+    metrics, _ = realtime.play_realtime_episode(
+        Track(), seed=801337, decision_ticks=300, max_ticks=67, engine_factory=growing_city,
+    )
+    assert ticks == [1209, 1269]
+    assert metrics["decisions"] == 2 and metrics["stale_decisions"] == 0
+
+
 def test_current_completed_response_is_applied_at_its_actual_tick(monkeypatch):
     setup_clock(monkeypatch)
 

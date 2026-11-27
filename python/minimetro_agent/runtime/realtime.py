@@ -19,14 +19,24 @@ from minimetro_agent.contracts import (
     reset_episode_policy,
     validate_episode_horizon,
 )
+from minimetro_agent.engine import native
 from minimetro_agent.engine.native import NativeBatch
 from minimetro_agent.runtime.collection import open_episode_engine
+from minimetro_agent.runtime.service import confirm_host_action, prepare_background_belief
 
 
-def _decide(policy, observation, history, previous_plan, background, deterministic=True):
+def _decide(
+    policy,
+    observation,
+    history,
+    previous_plan,
+    previous_outcome,
+    previous,
+    background,
+    deterministic=True,
+):
     inner = getattr(policy, "policy", policy)
-    if hasattr(inner, "confirm_previous"):
-        inner.confirm_previous(observation, previous_plan)
+    confirm_host_action(inner, observation, previous_plan, previous_outcome, previous)
     consume = getattr(inner, "consume", None)
     if consume:
         for item in history:
@@ -35,8 +45,6 @@ def _decide(policy, observation, history, previous_plan, background, determinist
     if hasattr(policy, "last_plan"):
         policy.last_plan = previous_plan
     if background is not None:
-        from minimetro_agent.runtime.service import prepare_background_belief
-
         prepare_background_belief(policy, background, 0, observation, previous_plan)
         return policy.act(observation, deterministic=deterministic, update_belief=False)
     return policy.act(observation, deterministic=deterministic)
@@ -99,9 +107,11 @@ def play_realtime_episode(
         # The desktop asks at least once per simulated second. A slow learned
         # option still sees public interruptions between its regular decisions.
         poll_ticks = min(60, decision_ticks)
-        last_request_tick = -poll_ticks
-        last_request_revision = None
+        next_poll_tick = initial_tick
+        last_request_observation = None
         last_plan = plan()
+        last_outcome = None
+        previous = None
         history = []
         latencies = []
         refusals = timeouts = stale = decisions = planning_ticks = 0
@@ -158,7 +168,6 @@ def play_realtime_episode(
                 planning_ticks += decision.diagnostics.get("simulated_ticks", 0)
                 actual_plan = plan()
                 reason = None
-                outcome = {"accepted": False, "applied": 0, "reason": "expired"}
                 if latency > budget_ms and not expired:
                     # Advancing the city may have crossed the deadline during
                     # this iteration, after the loop's initial clock sample.
@@ -166,16 +175,21 @@ def play_realtime_episode(
                     timeouts += 1
                 if expired:
                     reason = "deadline"
-                elif source.get("revision") != observation.get("revision"):
+                elif not native.public_structure_compatible(source, observation):
                     stale += 1
                     reason = "structural_revision"
+                if reason:
+                    outcome = {"accepted": False, "applied": 0, "reason": reason}
+                    last_outcome = "discarded"
                 else:
                     actual_plan = decision.plan
                     committed = engine.step([actual_plan], 0)
                     outcome = committed["outcomes"][0]
                     observation = committed["observations"][0]
                     refusals += int(rejected(outcome))
+                    last_outcome = "accepted" if outcome.get("accepted") else "rejected"
                 last_plan = actual_plan if outcome.get("accepted") else plan()
+                previous = (source, decision)
                 if store:
                     store.append(
                         filename,
@@ -184,7 +198,9 @@ def play_realtime_episode(
                             "tick": observation["tick"],
                             "observation_tick": source["tick"],
                             "plan": actual_plan,
+                            **({"proposed_plan": decision.plan} if reason else {}),
                             "observation": source,
+                            "disposition": last_outcome,
                             "outcomes": outcome,
                             "diagnostics": {
                                 **decision.diagnostics,
@@ -201,19 +217,17 @@ def play_realtime_episode(
                     stalled_upgrades = 0
                 pending = None
             tick = int(observation.get("tick", 0))
-            due = tick - last_request_tick >= poll_ticks or (
-                sensor_due
+            heartbeat = tick >= next_poll_tick
+            public_event = (
+                pending is None
+                and sensor_due
                 and (
-                    observation.get("revision") != last_request_revision
-                    or bool(observation.get("upgrade_offers"))
+                    bool(observation.get("upgrade_offers"))
+                    or last_request_observation is None
+                    or not native.public_structure_compatible(last_request_observation, observation)
                 )
             )
-            if (
-                pending is None
-                and due
-                and not observation.get("terminal")
-                and tick - initial_tick < max_ticks
-            ):
+            if pending is None and (heartbeat or public_event):
                 source = public_observation(observation)
                 submitted = time.perf_counter()
                 future = pool.submit(
@@ -222,15 +236,20 @@ def play_realtime_episode(
                     source,
                     copy.deepcopy(history),
                     copy.deepcopy(last_plan),
+                    last_outcome,
+                    previous,
                     background,
                     deterministic,
                 )
                 pending = (future, source)
                 expired = False
-                last_request_tick = tick
-                last_request_revision = observation.get("revision")
+                if heartbeat:
+                    # Revision/upgrade wakeups do not shift the regular policy clock.
+                    next_poll_tick += ((tick - next_poll_tick) // poll_ticks + 1) * poll_ticks
+                last_request_observation = source
                 history.clear()
                 last_plan = plan()
+                last_outcome = None
             # A short cooperative wait limits CPU spin; transport/physics are
             # still advanced by the elapsed wall time on the following pass.
             time.sleep(0.001)

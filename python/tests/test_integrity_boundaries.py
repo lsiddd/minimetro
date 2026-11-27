@@ -60,6 +60,27 @@ def test_frame_shape_and_size_are_bounded(monkeypatch):
     stream.sendall.assert_not_called()
 
 
+def test_service_forwards_host_feedback_without_marking_a_discard_as_a_refusal():
+    policy = Mock()
+    obs, actual = {"tick": 23}, plan()
+    service.confirm_host_action(policy, obs, actual, "discarded")
+    policy.confirm_previous.assert_called_once_with(obs, actual, "discarded")
+    service.confirm_host_action(policy, obs, actual, None)
+    policy.confirm_previous.assert_called_with(obs, actual)
+    with pytest.raises(ValueError, match="previous_outcome"):
+        service.confirm_host_action(policy, obs, actual, "unknown")
+
+
+def test_transition_only_baseline_receives_engine_refusals_and_ignores_discarded_proposals():
+    before, after = {"tick": 7}, {"tick": 12}
+    candidate = Decision(plan([{"type": "deploy_train", "line": 1}]))
+    policy = Mock(spec=["observe_transition"])
+    service.confirm_host_action(policy, after, plan(), "discarded", (before, candidate))
+    policy.observe_transition.assert_not_called()
+    service.confirm_host_action(policy, after, plan(), "rejected", (before, candidate))
+    policy.observe_transition.assert_called_once_with(before, candidate, after, {"accepted": False}, 5)
+
+
 @pytest.mark.parametrize("agent", ["random", "planner"])
 def test_service_accepts_another_client_after_broken_pipe(tmp_path, agent):
     policy = Mock()
