@@ -204,9 +204,8 @@ class RunController:
             "learning_ledger": dict(self.ledger),
             "best_validation": self.best,
             "protected_checkpoints": self.protected,
+            "elapsed_training_seconds": self.elapsed_seconds(),
         }
-        if self.config.algorithm == "world_model" or self.config.wall_seconds is not None:
-            state["elapsed_training_seconds"] = self.elapsed_seconds()
         if isinstance(self.learner, WorldLearner):
             state["world_learner"] = self.learner.state_dict()
             if self.config.device == "mps":

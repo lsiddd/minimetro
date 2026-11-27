@@ -117,3 +117,13 @@ def test_explicit_duration_switch_does_not_keep_a_hidden_resume_tick_budget(tmp_
     assert limited.training_tick_budget == 31 and not limited.forever
     with pytest.raises(SystemExit):
         cli.parser().parse_args(["train", "--episodes", "12", "--training-tick-budget", "31"])
+
+def test_adding_wall_budget_on_resume_counts_time_already_trained(tmp_path, collector):
+    original = config(6)
+    training.train(original, directory=tmp_path)
+    spent = checkpoint(tmp_path)["elapsed_training_seconds"]
+    assert spent > 0
+    calls = list(collector.calls)
+    training.train(replace(original, wall_seconds=spent / 2, training_tick_budget=12), resume=tmp_path)
+    assert collector.calls == calls
+    assert checkpoint(tmp_path)["elapsed_training_seconds"] >= spent
