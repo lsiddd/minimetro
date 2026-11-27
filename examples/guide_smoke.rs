@@ -59,31 +59,31 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "resize window",
         "await compact camera",
         "open options",
-        "release options click",
-        "apply OpenGuide",
-        "release Left",
+        "release click",
+        "open guide",
+        "release click",
         "capture guide compact",
-        "apply GuidePage",
-        "release Left (2)",
-        "verify state",
-        "apply GuidePage (2)",
-        "release Left (3)",
-        "verify state (2)",
-        "apply CloseGuide",
-        "release Left (4)",
-        "apply NewGame",
+        "next guide page",
+        "release click",
+        "verify second page",
+        "previous guide page",
+        "release click",
+        "verify first page",
+        "close guide",
+        "release click",
+        "start game",
         "press KeyH",
-        "release Left (5)",
-        "verify state (3)",
-        "apply GuidePage (3)",
-        "release Left (6)",
-        "apply GuidePage (4)",
-        "release Left (7)",
-        "apply GuidePage (5)",
-        "release Left (8)",
+        "release KeyH",
+        "record time on guide",
+        "next guide page",
+        "release click",
+        "next guide page",
+        "release click",
+        "next guide page",
+        "release click",
         "press Escape",
         "release Escape",
-        "verify state (4)",
+        "verify game resumed",
     ]);
 
     // Release between clicks, allowing Bevy's InputPlugin to clear edge flags.
@@ -109,9 +109,8 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .set(640., 480.);
         }
         "open options" => await_click!(flow, world, SessionAction::OpenOptions),
-        "apply OpenGuide" => await_click!(flow, world, SessionAction::OpenGuide),
-        "release options click" | "release Left" | "release Left (2)" | "release Left (3)" | "release Left (4)"
-        | "release Left (6)" | "release Left (7)" | "release Left (8)" => {
+        "open guide" => await_click!(flow, world, SessionAction::OpenGuide),
+        "release click" => {
             world
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .release(MouseButton::Left);
@@ -126,15 +125,12 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 .spawn(Screenshot::primary_window())
                 .observe(artifacts::capture("mini-metro-guide-compact.png"));
         }
-        "apply GuidePage"
-        | "apply GuidePage (3)"
-        | "apply GuidePage (4)"
-        | "apply GuidePage (5)" => await_click!(flow, world, SessionAction::GuidePage(true)),
-        "verify state" => await_equal!(flow, world.resource::<Guide>().page, 1),
-        "apply GuidePage (2)" => await_click!(flow, world, SessionAction::GuidePage(false)),
-        "verify state (2)" => await_equal!(flow, world.resource::<Guide>().page, 0),
-        "apply CloseGuide" => await_click!(flow, world, SessionAction::CloseGuide),
-        "apply NewGame" => {
+        "next guide page" => await_click!(flow, world, SessionAction::GuidePage(true)),
+        "verify second page" => await_equal!(flow, world.resource::<Guide>().page, 1),
+        "previous guide page" => await_click!(flow, world, SessionAction::GuidePage(false)),
+        "verify first page" => await_equal!(flow, world.resource::<Guide>().page, 0),
+        "close guide" => await_click!(flow, world, SessionAction::CloseGuide),
+        "start game" => {
             await_equal!(
                 flow,
                 *world.resource::<State<GameState>>().get(),
@@ -145,17 +141,10 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "press KeyH" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyH),
-        "release Left (5)" => {
-            {
-                world
-                    .resource_mut::<ButtonInput<MouseButton>>()
-                    .release(MouseButton::Left);
-            }
-            world
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .release(KeyCode::KeyH)
-        }
-        "verify state (3)" => {
+        "release KeyH" => world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyH),
+        "record time on guide" => {
             await_equal!(
                 flow,
                 *world.resource::<State<GameState>>().get(),
@@ -180,7 +169,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "release Escape" => world
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::Escape),
-        "verify state (4)" => {
+        "verify game resumed" => {
             await_equal!(
                 flow,
                 *world.resource::<State<GameState>>().get(),

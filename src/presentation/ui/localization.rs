@@ -163,7 +163,6 @@ pub(super) fn translate(value: String, language: Language) -> String {
     let prefixes = [
         ("Semana ", "Week "),
         ("GUIA  ", "GUIDE  "),
-        ("RECORDE PESSOAL  ", "PERSONAL BEST  "),
     ];
     for (pt, en) in prefixes {
         if let Some(tail) = value.strip_prefix(pt).or_else(|| value.strip_prefix(en)) {

@@ -52,6 +52,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 assert!(world.resource::<Appearance>().night);
                 assert!(world.resource::<Appearance>().alternative_lines);
             }
+            world.write_message(SessionAction::ShowCities);
         }
         "capture restored record menu" => {
             await_equal!(
@@ -67,7 +68,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 world
                     .query::<&Text2d>()
                     .iter(world)
-                    .any(|text| text.0 == "RECORDE PESSOAL  123")
+                    .any(|text| text.0 == "Melhor 123")
             );
             world
                 .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
