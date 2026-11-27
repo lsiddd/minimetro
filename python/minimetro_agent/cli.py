@@ -260,11 +260,10 @@ def main(argv=None):
 
             print(json.dumps(compare_runs(**arguments), indent=2))
         elif command == "replay":
-            from minimetro_agent.artifacts.store import read_jsonl
-
             episode = Path(arguments["episode"]).resolve()
-            rows = read_jsonl(episode)
-            if not rows or rows[0].get("type") != "episode":
+            with episode.open(encoding="utf-8") as stream:
+                header = next((json.loads(line) for line in stream if line.strip()), None)
+            if not isinstance(header, dict) or header.get("type") != "episode":
                 raise ValueError("not an episode JSONL file")
             module = Path(__file__).resolve()
             project = module.parents[2]
