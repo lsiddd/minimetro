@@ -82,9 +82,8 @@ class SampledPlanner:
         self.policy = policy
         self.config = config or PlannerConfig()
         self.rng = random.Random(seed)
-        self._owned_factory = ScenarioPool(workers=self.config.workers) if factory is None else None
         self._external_factory = factory
-        self.factory = self._owned_factory if factory is None else factory
+        self.factory = ScenarioPool(workers=self.config.workers) if factory is None else factory
         self.budget_ms = budget_ms
         self.belief = belief or PublicBelief(
             particles=self.config.particles, seed=seed, factory=factory, workers=self.config.workers
@@ -110,8 +109,8 @@ class SampledPlanner:
         self.last_plan = plan()
 
     def close(self):
-        if self._owned_factory is not None:
-            self._owned_factory.close()
+        if self._external_factory is None:
+            self.factory.close()
         if hasattr(self.belief, "close"):
             self.belief.close()
 
@@ -156,7 +155,7 @@ class SampledPlanner:
                 observation, candidates, ids, seeds, deadline, paired_seeds, batch
             )
         finally:
-            if self._owned_factory is None and hasattr(batch, "close"):
+            if self._external_factory is not None and hasattr(batch, "close"):
                 batch.close()
 
     def _run_rollouts(self, observation, candidates, ids, seeds, deadline, paired_seeds, batch):
@@ -276,7 +275,7 @@ class SampledPlanner:
             if self.config.use_value and not state.get("terminal") and hasattr(evaluator, "value"):
                 value += max(0.0, evaluator.value(state, memory=getattr(policy, "hidden", None)))
             values.append(None if bad or not math.isfinite(value) else value)
-        output = {index: {} for index in ids}
+        output: dict[int, dict[int, float | None]] = {index: {} for index in ids}
         for offset, index in enumerate(ids):
             for seed_index, seed in enumerate(seeds):
                 output[index][seed] = values[offset * len(seeds) + seed_index]
@@ -352,7 +351,9 @@ class SampledPlanner:
         candidates = self.candidate_plans(
             observation, reference.plan, reference.training.get("hidden"), deadline
         )
-        returns = {index: {} for index in range(len(candidates))}
+        returns: dict[int, dict[int, float | None]] = {
+            index: {} for index in range(len(candidates))
+        }
         active = list(returns)
         rollouts = 0
         simulated_ticks = 0
@@ -391,9 +392,9 @@ class SampledPlanner:
         for index in active:
             values = returns[index]
             paired = [
-                value - returns[1][seed]
+                value - reference_value
                 for seed, value in values.items()
-                if value is not None and returns[1].get(seed) is not None
+                if value is not None and (reference_value := returns[1].get(seed)) is not None
             ]
             if len(paired) < 2:
                 continue

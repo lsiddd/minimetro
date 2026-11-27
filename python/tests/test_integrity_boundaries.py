@@ -63,9 +63,12 @@ def test_frame_shape_and_size_are_bounded(monkeypatch):
     stream.sendall.assert_not_called()
 
 
-def test_service_accepts_another_client_after_broken_pipe(tmp_path):
+@pytest.mark.parametrize("agent", ["random", "planner"])
+def test_service_accepts_another_client_after_broken_pipe(tmp_path, agent):
     policy = Mock()
     policy.act.return_value = Decision(plan())
+    planner = Mock()
+    planner.act.return_value = Decision(plan())
     server = Mock()
     streams = [Mock() for _ in range(2)]
     for stream in streams:
@@ -75,11 +78,16 @@ def test_service_accepts_another_client_after_broken_pipe(tmp_path):
     request = {"protocol_version": 1, "session_epoch": 1, "request_id": 1,
                "observation_tick": 0, "structural_revision": 0, "observation": {"tick": 0}}
     with patch.object(service, "make_policy", return_value=policy), \
+         patch.object(service, "SampledPlanner", return_value=planner), \
+         patch.object(service, "BackgroundBelief"), \
+         patch.object(service, "prepare_background_belief") as prepare_belief, \
          patch.object(service.socket, "socket", return_value=server), \
          patch.object(service, "receive_frame", side_effect=[request, request, EOFError()]), \
          patch.object(service, "send_frame", side_effect=[BrokenPipeError(), None]) as send:
         with pytest.raises(KeyboardInterrupt):
-            service.serve(socket_path=tmp_path / "agent.sock", agent="random")
+            service.serve(socket_path=tmp_path / "agent.sock", agent=agent)
         assert send.call_count == 2
         assert policy.reset.call_count == 2
+        if agent == "planner":
+            assert len({call.args[2] for call in prepare_belief.call_args_list}) == 2
         server.close.assert_called_once()

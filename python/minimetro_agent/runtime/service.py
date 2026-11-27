@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from minimetro_agent.contracts import plan, public_observation
+from minimetro_agent.contracts import Action, Observation, plan, public_observation
 from minimetro_agent.policy.baselines import make_policy
 from minimetro_agent.runtime.belief import PublicBelief
 from minimetro_agent.runtime.planner import PlannerConfig, SampledPlanner, continuation_value_valid
@@ -53,7 +53,9 @@ class BackgroundBelief:
     """The first live proposal never waits for sixteen new simulation Apps."""
 
     def __init__(self):
-        self.jobs = queue.Queue(maxsize=1)
+        self.jobs: queue.Queue[tuple[object, Observation, Action | None] | None] = queue.Queue(
+            maxsize=1
+        )
         self.lock = threading.Lock()
         self.snapshot = None
         self.closed = False
@@ -192,7 +194,7 @@ def serve(
         raise FileExistsError(f"socket already exists: {path}")
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     bound = False
-    epoch, last_tick = None, -1
+    session_generation = 0
     try:
         server.bind(str(path))
         bound = True
@@ -205,7 +207,7 @@ def serve(
                 stream.settimeout(read_timeout)
                 # Reconnection starts a new recurrent session even when a host
                 # reuses its local epoch after restarting.
-                epoch, last_tick = None, -1
+                epoch, last_tick = object(), -1
                 while True:
                     try:
                         request = receive_frame(stream)
@@ -234,6 +236,7 @@ def serve(
                                 request.get("session_epoch"),
                                 -1,
                             )
+                            session_generation += 1
                             policy.reset()
                         history = request.get("history") or []
                         if hasattr(policy, "confirm_previous"):
@@ -247,13 +250,13 @@ def serve(
                             ):
                                 policy.consume(public_observation(value))
                                 last_tick = tick
-                        if background:
+                        if planner is not None and background is not None:
                             # This field comes from commands the host actually
                             # accepted. A previous proposal may have expired.
                             prepare_background_belief(
                                 planner,
                                 background,
-                                epoch,
+                                session_generation,
                                 observation,
                                 request.get("previous_plan", plan()),
                             )

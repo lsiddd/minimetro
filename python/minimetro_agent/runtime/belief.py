@@ -29,12 +29,14 @@ class PublicBelief:
     def __init__(self, *, particles=16, seed=0, factory=None, workers=1):
         if not 1 <= particles <= 256:
             raise ValueError("belief needs 1..256 particles")
+        self.factory = ScenarioPool(workers=workers) if factory is None else factory
+        self._owns_factory = factory is None
+        self._start(particles, seed)
+
+    def _start(self, particles, seed):
         self.rng = random.Random(seed)
         self.seeds = [self.rng.randrange(1, 2**63) for _ in range(particles)]
         self.weights = [1 / particles] * particles
-        self.workers = workers
-        self._owned_factory = ScenarioPool(workers=workers) if factory is None else None
-        self.factory = self._owned_factory if factory is None else factory
         self.predictions = None
         self.last_observation = None
         self.updates = 0
@@ -42,13 +44,12 @@ class PublicBelief:
 
     def reset(self):
         particles, seed = len(self.seeds), self.rng.randrange(2**32)
-        factory = None if self._owned_factory is not None else self.factory
         self.close()
-        self.__init__(particles=particles, seed=seed, factory=factory, workers=self.workers)
+        self._start(particles, seed)
 
     def close(self):
-        if self._owned_factory is not None:
-            self._owned_factory.close()
+        if self._owns_factory:
+            self.factory.close()
         elif self.predictions is not None and hasattr(self.predictions, "close"):
             self.predictions.close()
         self.predictions = None
@@ -104,7 +105,7 @@ class PublicBelief:
     def scenario_seeds(self, count):
         # Weighted sampling is shared across candidate actions, not across the
         # real game and the planner. There is no collector/game seed here.
-        weights = {}
+        weights: dict[int, float] = {}
         for seed, weight in zip(self.seeds, self.weights):
             weights[seed] = weights.get(seed, 0) + weight
         selected = []
