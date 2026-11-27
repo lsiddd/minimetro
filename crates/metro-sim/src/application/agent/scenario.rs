@@ -3,20 +3,19 @@
 //! This bootstrap prior is deliberately not advertised as an exact conditional
 //! posterior. A belief filter can provide multiple public-history hypotheses;
 //! their worlds may be checkpointed internally, never copied from the real game.
+mod trains;
+
 use super::{
     Simulator,
     observation::{PublicObservation, canonical_view_size, view_scale},
 };
 use crate::game::{
     commands::{ObjectId, sync_object_ids},
-    fleet::{Fleet, RollingStock, TrainTrail},
+    fleet::Fleet,
     interchanges::{Interchange, InterchangeStock},
     modes::{Efficiency, GameMode},
-    motion::{MAX_SPEED, TrainMotion},
     network::{Line, Network},
-    passengers::{
-        Onboard, Passenger, PassengerDemand, PassengerStats, StationQueue, TRAIN_CAPACITY,
-    },
+    passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue, TRAIN_CAPACITY},
     progression::{Upgrade, WEEK_SECONDS, WeeklyProgress},
     random::Random,
     simulation::{RailLeg, Train},
@@ -94,91 +93,7 @@ impl ScenarioFactory {
         }
         world.insert_resource(network);
         for train in &observation.trains {
-            let point = Vec2::new(train.x, train.y);
-            let heading = Vec2::from_angle(train.angle);
-            let mut best = None;
-            let line = &world.resource::<Network>().lines[train.line];
-            let edges = line.connections().collect::<Vec<_>>();
-            for (a, b) in edges {
-                for (from, to, direction) in [(a, b, 1), (b, a, -1)] {
-                    let Some(path) = crate::game::tracks::path_for(
-                        world.resource::<Network>(),
-                        train.line,
-                        from,
-                        to,
-                        |id| world.get::<Station>(id).map(|s| s.position),
-                    ) else {
-                        continue;
-                    };
-                    let (distance, error) = path.project(point);
-                    let (_, angle) = path.sample(distance);
-                    let mismatch = error + (1. - heading.dot(Vec2::from_angle(angle))) * 30.;
-                    if best
-                        .as_ref()
-                        .is_none_or(|(score, _, _, _, _, _)| mismatch < *score)
-                    {
-                        best = Some((mismatch, from, to, distance, direction, path));
-                    }
-                }
-            }
-            let Some((_, from, to, distance, direction, path)) = best else {
-                continue;
-            };
-            let at_station = distance < 1. || path.length() - distance < 1.;
-            let mut trail = TrainTrail::default();
-            trail.record(0., point, train.angle);
-            world.spawn((
-                ObjectId(train.id),
-                Train {
-                    line: train.line,
-                    distance,
-                    direction,
-                    dwell: if at_station {
-                        random.unit() * crate::game::simulation::STATION_DWELL
-                    } else {
-                        0.
-                    },
-                },
-                TrainMotion {
-                    speed: if at_station {
-                        0.
-                    } else {
-                        random.unit()
-                            * if train.shinkansen {
-                                metro_core::game::motion::VehicleKind::Shinkansen
-                                    .definition()
-                                    .max_speed
-                            } else {
-                                MAX_SPEED
-                            }
-                    },
-                    stop_at_next: false,
-                    shinkansen: Some(train.shinkansen),
-                    kind: None,
-                },
-                RailLeg { from, to, path },
-                RollingStock {
-                    carriages: train.carriages,
-                },
-                Onboard {
-                    capacity: TRAIN_CAPACITY * (train.carriages + 1),
-                    passengers: train
-                        .passengers
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(unit, seats)| {
-                            seats.iter().map(move |&destination| {
-                                let mut passenger = Passenger::new(destination);
-                                passenger.unit = Some(unit);
-                                passenger
-                            })
-                        })
-                        .collect(),
-                },
-                trail,
-                Transform::from_xyz(train.x, train.y, 4.)
-                    .with_rotation(Quat::from_rotation_z(train.angle)),
-            ));
+            trains::restore(world, train, &mut random)?;
         }
         let used_trains = observation.trains.len();
         let carriages = observation
@@ -325,12 +240,25 @@ fn add_offscreen_stops(
     ids: &mut HashMap<u64, Entity>,
     random: &mut Random,
 ) -> Result<(), String> {
-    let missing: BTreeSet<_> = obs
+    let mut missing: BTreeSet<_> = obs
         .lines
         .iter()
         .flat_map(|line| line.stops.iter().copied())
         .filter(|id| !ids.contains_key(id))
         .collect();
+    // A train can remain visible on an occupied rail after its route is erased.
+    // Its latent endpoints may both be outside the viewport.
+    if !obs.trains.is_empty() && ids.len() + missing.len() < 2 {
+        let vehicle_ids: HashSet<_> = obs.trains.iter().map(|train| train.id).collect();
+        for candidate in 1.. {
+            if !ids.contains_key(&candidate) && !vehicle_ids.contains(&candidate) {
+                missing.insert(candidate);
+            }
+            if ids.len() + missing.len() == 2 {
+                break;
+            }
+        }
+    }
     if missing.is_empty() {
         return Ok(());
     }

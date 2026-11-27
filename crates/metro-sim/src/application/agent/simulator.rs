@@ -514,6 +514,36 @@ mod tests {
     }
 
     #[test]
+    fn a_reconstructed_deleted_line_keeps_its_last_train_until_unloading() {
+        use crate::application::agent::ScenarioFactory;
+        let mut live = Simulator::new(42);
+        connect(&mut live);
+        live.advance_ticks(200);
+        let outcome = live.apply_plan(&ActionPlan {
+            actions: vec![GameCommand::SetLine {
+                line: 0,
+                stops: Vec::new(),
+                closed: false,
+            }],
+        });
+        assert!(outcome.accepted);
+        let observed = live.observe();
+        assert_eq!(observed.trains.len(), 1);
+        for hide_stations in [false, true] {
+            let mut input = observed.clone();
+            if hide_stations {
+                input.stations.clear();
+            }
+            let mut scenario = ScenarioFactory::from_public(&input, 11).unwrap();
+            let rebuilt = scenario.observe();
+            assert_eq!(rebuilt.stations.len(), input.stations.len());
+            assert_eq!(rebuilt.trains, input.trains);
+            assert_eq!(rebuilt.stock, input.stock);
+            assert_eq!(scenario.advance_ticks(1).executed_ticks, 1);
+        }
+    }
+
+    #[test]
     fn public_scenario_preserves_passengers_in_each_train_unit() {
         let mut simulator = Simulator::new(42);
         connect(&mut simulator);
