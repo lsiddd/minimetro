@@ -281,7 +281,7 @@ fn apply_commands(
         }
     }
 }
-fn update_usage(
+pub(super) fn update_usage(
     fleet: Res<Fleet>,
     vehicles: Query<(
         Entity,

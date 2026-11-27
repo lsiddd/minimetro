@@ -463,6 +463,7 @@ impl Campaign {
         save_session(self.app.world_mut(), &path).expect("Save checkpoint");
         let mut restored = fixture(self.config.seed);
         assert!(load_session(restored.world_mut(), &path).expect("Load checkpoint"));
+        assert_invariants(restored.world_mut());
         assert_eq!(
             signature(restored.world_mut()),
             expected,

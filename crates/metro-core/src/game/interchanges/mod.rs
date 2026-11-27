@@ -82,7 +82,7 @@ fn install(
         }
     }
 }
-fn update_usage(
+pub(super) fn update_usage(
     stock: Res<InterchangeStock>,
     installed: Query<(), With<Interchange>>,
     mut usage: ResMut<InterchangeUsage>,

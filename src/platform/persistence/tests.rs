@@ -1,9 +1,9 @@
 //! Save files cross real app/world boundaries; IDs and presentation cannot be reused.
 use super::*;
 use crate::game::{
-    fleet::{Fleet, FleetPlugin, RollingStock, TrainTrail},
+    fleet::{Fleet, FleetPlugin, FleetUsage, RollingStock, TrainTrail},
     geometry::TrackPath,
-    interchanges::Interchange,
+    interchanges::{Interchange, InterchangeStock, InterchangeUsage},
     network::Network,
     passengers::{
         Onboard, Passenger, PassengerDemand, PassengerStats, PassengersPlugin, StationQueue,
@@ -12,7 +12,7 @@ use crate::game::{
     simulation::{RailLeg, SimulationPlugin, Train},
     state::{GameState, GameStatePlugin, Overcrowding},
     stations::{CityGenerator, Shape, Station, StationsPlugin},
-    terrain::Terrain,
+    terrain::{River, Terrain, TerrainPlugin, TunnelUsage},
     transfers::{PendingTransfer, TransfersPlugin},
 };
 use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
@@ -311,8 +311,14 @@ fn a_second_world_restores_occupied_old_rails_trails_riders_and_pending_transfer
     world.resource_mut::<Network>().lines[0].stops = stations[..3].to_vec();
     world.resource_mut::<Network>().lines[1].stops = vec![stations[1], stations[3]];
     world.resource_mut::<PassengerDemand>().enabled = false;
-    world.resource_mut::<Terrain>().river = None;
-    world.resource_mut::<Fleet>().carriages = 1;
+    // Only the occupied old rail dips across this river.
+    world.resource_mut::<Terrain>().river = Some(River {
+        centers: vec![Vec2::new(-400., -40.), Vec2::new(400., -40.)],
+        half_width: 5.,
+        ..default()
+    });
+    world.resource_mut::<InterchangeStock>().total = 3;
+    world.resource_mut::<Fleet>().carriages = 3;
     world.resource_mut::<Fleet>().serviced.extend([0, 1]);
     let old_path = TrackPath::from_points(vec![
         Vec2::new(-150., 0.),
@@ -398,15 +404,20 @@ fn a_second_world_restores_occupied_old_rails_trails_riders_and_pending_transfer
     write(world, &path);
 
     let mut second = fixture();
+    second.add_plugins(TerrainPlugin);
     second.update();
     for _ in 0..32 {
         second.world_mut().spawn_empty();
     }
-    file::load(&path)
-        .unwrap()
-        .unwrap()
-        .restore(second.world_mut());
+    assert!(load_session(second.world_mut(), &path).unwrap());
     let world = second.world_mut();
+    let fleet = world.resource::<FleetUsage>();
+    assert_eq!((fleet.locomotives_free, fleet.carriages_free), (1, 2));
+    assert_eq!(fleet.pending_transfers, 1);
+    assert_eq!(&fleet.line_load.0[..2], &[1, 1]);
+    assert_eq!(world.resource::<InterchangeUsage>().free, 2);
+    let tunnels = world.resource::<TunnelUsage>();
+    assert_eq!((tunnels.used, tunnels.available), (1, 2));
     assert_eq!(population(world), 2);
     assert_eq!(world.resource::<GameClock>().elapsed, 37.5);
     assert_eq!(world.resource::<Time<Virtual>>().relative_speed(), 2.);

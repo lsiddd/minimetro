@@ -18,7 +18,10 @@ use crate::game::{
     transfers::PendingTransfer,
 };
 use bevy::{
-    ecs::entity::{EntityHashMap, EntityMapper, SceneEntityMapper},
+    ecs::{
+        entity::{EntityHashMap, EntityMapper, SceneEntityMapper},
+        system::RunSystemOnce,
+    },
     prelude::*,
 };
 use serde::{Deserialize, Serialize};
@@ -473,6 +476,19 @@ impl Snapshot {
         world.insert_resource(GameResult::default());
         world.insert_resource(crate::game::fleet::StockReservations::default());
         world.insert_resource(crate::game::pathfinding::Routing::default());
+        // Callers can query stock before the next PostUpdate, including on an exact fork.
+        world.init_resource::<super::fleet::FleetUsage>();
+        world.init_resource::<super::interchanges::InterchangeUsage>();
+        world.init_resource::<super::terrain::TunnelUsage>();
+        world
+            .run_system_once(super::fleet::update_usage)
+            .expect("restored fleet resources");
+        world
+            .run_system_once(super::interchanges::update_usage)
+            .expect("restored interchange resources");
+        world
+            .run_system_once(super::terrain::update_usage)
+            .expect("restored terrain resources");
         world
             .resource_mut::<crate::game::state::SessionStatus>()
             .started = true;
