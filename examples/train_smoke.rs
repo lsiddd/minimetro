@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     ecs::system::SystemParam,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
@@ -32,14 +31,14 @@ struct View<'w, 's> {
 
 pub fn scenario_main() {
     mini_metro::build_app()
-        .add_plugins(scenario::SupportPlugin)
+        .add_plugins(scenario::media_support)
         .insert_state(mini_metro::game::state::GameState::Playing)
         .insert_resource(CityGenerator::seeded(42))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1.0 / 60.0,
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
         )))
         .init_resource::<Check>()
-        .add_systems(Update, check_simulation.run_if(scenario::ready))
+        .add_systems(Update, check_simulation.run_if(scenario::observing_media))
         .run();
 }
 
@@ -106,7 +105,7 @@ fn check_simulation(
                 .unwrap()
                 * window.scale_factor();
             commands.spawn(Screenshot::primary_window()).observe(
-                move |capture: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
+                move |capture: On<ScreenshotCaptured>, mut flow: ResMut<scenario::Flow>| {
                     let image = &capture.image;
                     artifacts::save(image, "mini-metro-train.png");
                     let mut dark = 0;
@@ -129,7 +128,7 @@ fn check_simulation(
                         dark > 10,
                         "Train should be visible at its simulated position"
                     );
-                    exit.write(AppExit::Success);
+                    flow.finish();
                 },
             );
         }
