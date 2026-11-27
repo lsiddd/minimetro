@@ -104,28 +104,37 @@ fn station_hover_tracks_position_tool_color_and_cursor_exit_without_rebuilding_r
     app.update();
     let hovered = |app: &mut App| {
         let world = app.world_mut();
-        let mut rings = world
-            .query_filtered::<(&Transform, &MeshMaterial2d<ColorMaterial>), With<HoverVisual>>()
-            .iter(world)
-            .map(|(transform, material)| {
-                (transform.translation, transform.scale.x, material.0.id())
-            })
-            .collect::<Vec<_>>();
-        rings.sort_by(|a, b| a.0.z.total_cmp(&b.0.z));
-        rings
+        let mut rings = world.query_filtered::<
+            (&Transform, &Mesh2d, &MeshMaterial2d<ColorMaterial>),
+            With<HoverVisual>,
+        >();
+        let (transform, mesh, material) = rings.single(world).unwrap();
+        let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let radii = positions.iter().map(|p| Vec3::from(*p).length());
+        let inner = radii.clone().fold(f32::INFINITY, f32::min);
+        let outer = radii.fold(0., f32::max);
+        (
+            transform.translation.truncate(),
+            [inner.round(), outer.round()],
+            material.0.id(),
+        )
     };
     let normal = hovered(&mut app);
-    assert_eq!(normal.len(), 2);
-    assert_eq!(normal[0].0.truncate(), Vec2::new(130., 0.));
-    assert_eq!(normal[0].1, 21.);
+    assert_eq!(normal.0, Vec2::new(130., 0.));
+    assert_eq!(normal.1, [18., 21.]);
     app.world_mut().resource_mut::<PointerState>().tool = MapTool::Interchange;
     app.update();
     let interchange = hovered(&mut app);
-    assert_eq!(interchange[0].1, 33.);
-    assert_ne!(normal[0].2, interchange[0].2);
+    assert_eq!(interchange.1, [30., 33.]);
+    assert_ne!(normal.2, interchange.2);
     app.world_mut().get_mut::<Station>(ids[1]).unwrap().position = Vec2::new(140., 0.);
     app.update();
-    assert_eq!(hovered(&mut app)[0].0.truncate(), Vec2::new(140., 0.));
+    assert_eq!(hovered(&mut app).0, Vec2::new(140., 0.));
     let moved_rails = visuals(&mut app);
     assert_ne!(
         moved_rails, rails,
@@ -133,7 +142,14 @@ fn station_hover_tracks_position_tool_color_and_cursor_exit_without_rebuilding_r
     );
     app.world_mut().resource_mut::<PointerState>().hovered = None;
     app.update();
-    assert!(hovered(&mut app).is_empty());
+    let world = app.world_mut();
+    assert_eq!(
+        world
+            .query_filtered::<Entity, With<HoverVisual>>()
+            .iter(world)
+            .count(),
+        0
+    );
     assert_eq!(visuals(&mut app), moved_rails);
 }
 

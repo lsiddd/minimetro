@@ -2,7 +2,6 @@
 use crate::artifacts;
 use crate::scenario;
 use bevy::{
-    app::AppExit,
     ecs::system::SystemParam,
     input::InputSystems,
     prelude::*,
@@ -16,7 +15,7 @@ use mini_metro::{
         passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue},
         progression::{Upgrade, WEEK_SECONDS, WeeklyProgress},
         state::{GameClock, GameState, Overcrowding, SessionStatus},
-        stations::{Shape, Station},
+        stations::{STATION_RADIUS, Shape, Station},
         terrain::Terrain,
     },
     presentation::{interaction::UiButton, scene::MapCamera},
@@ -123,12 +122,12 @@ fn capture(
                 if *dark {
                     assert!(
                         c.red < 0.45 && c.green < 0.45 && c.blue < 0.45,
-                        "Expected enlarged station or original circle outline"
+                        "Expected a dark station outline at {p:?}, observed {c:?}"
                     );
                 } else {
                     assert!(
                         c.red > 0.9 && c.green > 0.9 && c.blue > 0.9,
-                        "Old circle outline should disappear after shape change"
+                        "Expected clear space beyond the station at {p:?}, observed {c:?}"
                     );
                 }
             }
@@ -140,7 +139,6 @@ fn drive(
     mut scenario: ResMut<Scenario>,
     mut scene: Scene,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
     mut flow: ResMut<scenario::Flow>,
 ) {
     scene.window.bypass_change_detection().focused = true;
@@ -167,6 +165,9 @@ fn drive(
 
     let origin = Vec2::new(-360.0, 120.0);
     let extra = Vec2::new(0.0, 260.0);
+    // Probe the middle of the stroke, on the side away from waiting passengers.
+    let circle_outline = Vec2::NEG_X * (STATION_RADIUS * 0.85);
+    let interchange_outline = circle_outline * 1.5;
     match stage {
         "configure city" => {
             for (e, _, _, _) in &scene.stations {
@@ -222,7 +223,10 @@ fn drive(
                 &mut commands,
                 "mini-metro-special-shapes.png",
                 centers,
-                vec![(screen(&scene, extra + Vec2::new(13.0, 0.0)), true)],
+                vec![
+                    (screen(&scene, extra + circle_outline), true),
+                    (screen(&scene, origin + interchange_outline), false),
+                ],
             );
         }
         "acknowledge locomotive 1" => {
@@ -290,7 +294,7 @@ fn drive(
                 &mut commands,
                 "mini-metro-interchange.png",
                 vec![screen(&scene, origin)],
-                vec![(screen(&scene, origin + Vec2::new(20.0, 0.0)), true)],
+                vec![(screen(&scene, origin + interchange_outline), true)],
             );
         }
         "apply fixture change (3)" => {
@@ -305,7 +309,7 @@ fn drive(
             &mut commands,
             "mini-metro-shape-change.png",
             vec![screen(&scene, extra)],
-            vec![(screen(&scene, extra + Vec2::new(13.0, 0.0)), false)],
+            vec![(screen(&scene, extra + circle_outline), false)],
         ),
         "verify passengers (2)" => {
             await_equal!(flow, scenario.captures, 3);
@@ -320,7 +324,7 @@ fn drive(
                     .len(),
                 10
             );
-            exit.write(AppExit::Success);
+            flow.finish();
         }
         _ => return,
     }

@@ -39,6 +39,8 @@ pub(super) struct TrainUnit {
 struct VectorAssets {
     circle: Handle<Mesh>,
     connection_ring: Handle<Mesh>,
+    hover_ring: Handle<Mesh>,
+    interchange_hover_ring: Handle<Mesh>,
     direction: Handle<Mesh>,
     shapes: HashMap<Shape, Handle<Mesh>>,
     outlines: HashMap<Shape, Handle<Mesh>>,
@@ -122,6 +124,8 @@ fn setup_assets(
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
     commands.insert_resource(VectorAssets {
+        hover_ring: meshes.add(Annulus::new(18., 21.)),
+        interchange_hover_ring: meshes.add(Annulus::new(30., 33.)),
         connection_ring: meshes.add(crate::presentation::shapes::stroked(
             Shape::Circle,
             22.,

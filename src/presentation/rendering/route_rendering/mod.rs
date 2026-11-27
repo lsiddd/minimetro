@@ -139,23 +139,6 @@ struct RouteHistory<'w, 's> {
     removed_legs: RemovedComponents<'w, 's, RailLeg>,
 }
 
-fn dot(
-    commands: &mut Commands,
-    assets: &VectorAssets,
-    p: Vec2,
-    radius: f32,
-    material: &Handle<ColorMaterial>,
-    z: f32,
-) {
-    commands.spawn((
-        HoverVisual,
-        bevy::camera::visibility::RenderLayers::layer(1),
-        Mesh2d(assets.circle.clone()),
-        MeshMaterial2d(material.clone()),
-        Transform::from_translation(p.extend(z)).with_scale(Vec3::new(radius, radius, 1.0)),
-    ));
-}
-
 fn segment(
     commands: &mut Commands,
     cache: &mut RouteCache,
@@ -539,34 +522,18 @@ fn draw_hover(
     }
     *last = preview;
     if let Some(position) = last.position {
-        dot(
-            &mut commands,
-            &assets,
-            position,
-            if pointer.tool == crate::presentation::input::MapTool::Interchange {
-                33.0
-            } else {
-                21.0
-            },
-            if pointer.tool == crate::presentation::input::MapTool::Interchange {
-                &assets.lines[3]
-            } else {
-                &assets.lines[network.selected]
-            },
-            3.0,
-        );
-        dot(
-            &mut commands,
-            &assets,
-            position,
-            if pointer.tool == crate::presentation::input::MapTool::Interchange {
-                30.0
-            } else {
-                18.0
-            },
-            &assets.background,
-            3.1,
-        );
+        let (mesh, color) = if last.tool == MapTool::Interchange {
+            (&assets.interchange_hover_ring, &assets.lines[3])
+        } else {
+            (&assets.hover_ring, &assets.lines[network.selected])
+        };
+        commands.spawn((
+            HoverVisual,
+            bevy::camera::visibility::RenderLayers::layer(1),
+            Mesh2d(mesh.clone()),
+            MeshMaterial2d(color.clone()),
+            Transform::from_translation(position.extend(3.)),
+        ));
     }
 }
 
