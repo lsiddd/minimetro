@@ -172,6 +172,36 @@ impl Fixture {
 }
 
 #[test]
+fn a_click_in_overlapping_touch_targets_uses_only_the_visible_button() {
+    use crate::{application::session::SessionAction, presentation::interaction::UiButton};
+    let mut f = Fixture::new();
+    for (x, action) in [
+        (140., SessionAction::ToggleNight),
+        (156., SessionAction::ToggleAudio),
+    ] {
+        f.app.world_mut().spawn((
+            UiButton {
+                action,
+                size: Vec2::splat(14.),
+            },
+            Transform::from_xyz(x, 160., 52.),
+        ));
+    }
+    f.app.world_mut().run_schedule(PostUpdate);
+    let mut cursor = f
+        .app
+        .world()
+        .resource::<Messages<SessionAction>>()
+        .get_cursor_current();
+    f.pointer(Vec2::new(154., 160.), Some(true));
+    let actions: Vec<_> = cursor
+        .read(f.app.world().resource::<Messages<SessionAction>>())
+        .copied()
+        .collect();
+    assert_eq!(actions, [SessionAction::ToggleAudio]);
+}
+
+#[test]
 fn rebuilding_the_hud_does_not_place_click_targets_at_the_map_origin() {
     use crate::application::{session::SessionAction, settings::Appearance};
     let mut f = Fixture::new();
@@ -210,6 +240,40 @@ fn releasing_inside_the_station_hit_area_finishes_a_route() {
         f.pointer(f.point(a), Some(true));
         f.pointer(f.point(b) - Vec2::X * offset, Some(false));
         assert_eq!(f.app.world().resource::<Network>().lines[0].stops, [a, b]);
+    }
+}
+
+#[test]
+fn cancel_gestures_do_not_also_remove_a_stop_from_the_committed_line() {
+    use crate::game::creative::{CreativeEditor, EditorTool};
+    use crate::presentation::creative_input::CreativeInputPlugin;
+    for creative in [false, true] {
+        let mut f = Fixture::new();
+        let [a, b, _, _] = f.stations;
+        f.app.world_mut().resource_mut::<Network>().lines[0].stops = vec![a, b];
+        if creative {
+            f.app.add_plugins(CreativeInputPlugin);
+            f.app
+                .world_mut()
+                .resource_mut::<crate::game::modes::ModeSelection>()
+                .active = GameMode::Creative;
+            f.app.world_mut().resource_mut::<CreativeEditor>().tool = EditorTool::Add;
+            f.pointer(f.point(b), None);
+        } else {
+            f.pointer(f.point(b), Some(true));
+            assert!(f.app.world().resource::<PointerState>().draft.is_some());
+        }
+        f.app
+            .world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        f.app.world_mut().run_schedule(Update);
+        assert_eq!(f.app.world().resource::<Network>().lines[0].stops, [a, b]);
+        assert_eq!(
+            f.app.world().resource::<CreativeEditor>().tool,
+            EditorTool::Routes
+        );
+        assert!(f.app.world().resource::<PointerState>().draft.is_none());
     }
 }
 
@@ -349,6 +413,18 @@ fn each_colour_consumes_a_tunnel_budget_rejects_excess_and_removal_returns_stock
             required: 4,
             total: 3
         })
+    );
+    f.app
+        .world_mut()
+        .resource_mut::<crate::application::settings::UserPreferences>()
+        .language = crate::application::settings::Language::English;
+    f.pointer(f.point(b), None);
+    let world = f.app.world_mut();
+    assert!(
+        world
+            .query::<&Text2d>()
+            .iter(world)
+            .any(|label| { label.0 == "Not enough tunnels: 4 required, 3 available in total" })
     );
     // Use the production keyboard route deletion, with no trains occupying rails.
     f.app.world_mut().resource_mut::<Network>().selected = 1;

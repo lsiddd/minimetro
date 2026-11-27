@@ -266,14 +266,14 @@ fn edit_routes(
         return;
     }
     if mouse.just_pressed(MouseButton::Right) {
-        if pointer.draft.is_some() {
+        pointer.highlight_line = false;
+        pointer.error = None;
+        if pointer.draft.take().is_some() {
             cues.write(crate::application::audio::InteractionCue(
                 crate::application::audio::AudioCue::Cancel,
             ));
+            return;
         }
-        pointer.highlight_line = false;
-        pointer.draft = None;
-        pointer.error = None;
         let selected = network.selected;
         if let Some(station) = pointer.hovered
             && network.lines[selected].stops.contains(&station)

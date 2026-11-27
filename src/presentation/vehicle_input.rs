@@ -11,7 +11,7 @@ use crate::{
         stations::Station,
         transfers::{PendingTransfer, RailPlacement, VehicleCommand},
     },
-    presentation::interaction::UiButton,
+    presentation::interaction::{Buttons, button_at},
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 
@@ -88,7 +88,7 @@ struct Scene<'w, 's> {
         (&'static Camera, &'static GlobalTransform),
         With<crate::presentation::scene::MapCamera>,
     >,
-    buttons: Query<'w, 's, (&'static UiButton, &'static GlobalTransform)>,
+    buttons: Buttons<'w, 's>,
     tooltips: Query<
         'w,
         's,
@@ -116,22 +116,6 @@ struct Scene<'w, 's> {
     mode: Res<'w, crate::game::modes::ModeSelection>,
     maps: Res<'w, crate::game::maps::MapSelection>,
     editor: Res<'w, crate::game::creative::CreativeEditor>,
-}
-fn stock_button(scene: &Scene, p: Vec2) -> Option<SessionAction> {
-    scene
-        .buttons
-        .iter()
-        .find(|(b, t)| {
-            matches!(
-                b.action,
-                SessionAction::DeployTrain | SessionAction::AttachCarriage
-            ) && b.contains_minimum(
-                t,
-                p,
-                crate::presentation::input::world_units_per_pixel(scene.camera.0, scene.camera.1),
-            )
-        })
-        .map(|(b, _)| b.action)
 }
 fn rail(scene: &Scene, p: Vec2, reverse: bool) -> Option<RailPlacement> {
     let mut best: Option<(RailPlacement, f32, bool)> = None;
@@ -297,11 +281,12 @@ fn drag_vehicles(
         let (c, g) = *scene.camera;
         c.viewport_to_world_2d(g, p).ok()
     });
-    if !allowed
-        || !scene.window.focused
-        || keys.just_pressed(KeyCode::Escape)
-        || mouse.just_pressed(MouseButton::Right)
-    {
+    let Some(position) = position.filter(|_| {
+        allowed
+            && scene.window.focused
+            && !keys.just_pressed(KeyCode::Escape)
+            && !mouse.just_pressed(MouseButton::Right)
+    }) else {
         state.consumed = state.drag.take().is_some();
         if state.consumed {
             cues.write(crate::application::audio::InteractionCue(
@@ -309,41 +294,31 @@ fn drag_vehicles(
             ));
         }
         return;
-    }
-    if position.is_none() {
-        state.consumed = state.drag.take().is_some();
-        if state.consumed {
-            cues.write(crate::application::audio::InteractionCue(
-                crate::application::audio::AudioCue::Cancel,
-            ));
-        }
+    };
+    if !mouse.just_pressed(MouseButton::Left) && state.drag.is_none() {
         return;
     }
+    let units = crate::presentation::input::world_units_per_pixel(scene.camera.0, scene.camera.1);
+    let button = button_at(&scene.buttons, position, units).map(|(_, action)| action);
+    let stock = button.filter(|action| {
+        matches!(
+            action,
+            SessionAction::DeployTrain | SessionAction::AttachCarriage
+        )
+    });
+    let over_ui = button.is_some()
+        || scene
+            .tooltips
+            .iter()
+            .any(|(tooltip, transform)| tooltip.contains(transform, position));
     if scene.pointer.tool != crate::presentation::input::MapTool::Routes
         && state.drag.is_none()
-        && position.is_none_or(|p| stock_button(&scene, p).is_none())
+        && stock.is_none()
     {
         return;
     }
-    if mouse.just_pressed(MouseButton::Left)
-        && let Some(p) = position
-    {
-        let stock = stock_button(&scene, p);
-        if stock.is_none()
-            && (scene.buttons.iter().any(|(button, transform)| {
-                button.contains_minimum(
-                    transform,
-                    p,
-                    crate::presentation::input::world_units_per_pixel(
-                        scene.camera.0,
-                        scene.camera.1,
-                    ),
-                )
-            }) || scene
-                .tooltips
-                .iter()
-                .any(|(tooltip, transform)| tooltip.contains(transform, p)))
-        {
+    if mouse.just_pressed(MouseButton::Left) {
+        if stock.is_none() && over_ui {
             state.consumed = true;
             return;
         }
@@ -358,13 +333,13 @@ fn drag_vehicles(
                 state.consumed = true;
                 None
             }
-            _ => pick_vehicle(&scene, p),
+            _ => pick_vehicle(&scene, position),
         };
         if let Some(source) = source {
             state.drag = Some(VehicleDrag {
                 source,
-                start: p,
-                position: p,
+                start: position,
+                position,
                 target: None,
                 moved: false,
             });
@@ -374,20 +349,16 @@ fn drag_vehicles(
         return;
     };
     state.consumed = true;
-    if let Some(p) = position {
-        drag.position = p;
-        drag.moved |= p.distance(drag.start)
-            > 6. * crate::presentation::input::world_units_per_pixel(
-                scene.camera.0,
-                scene.camera.1,
-            );
-    }
-    drag.target = if stock_button(&scene, drag.position).is_some()
+    drag.position = position;
+    drag.moved |= position.distance(drag.start) > 6. * units;
+    drag.target = if stock.is_some()
         && matches!(
             drag.source,
             VehicleSource::Locomotive(_) | VehicleSource::Carriage { .. }
         ) {
         Some(VehicleTarget::Stock)
+    } else if over_ui {
+        None
     } else {
         match drag.source {
             VehicleSource::StockLocomotive | VehicleSource::Locomotive(_) => {

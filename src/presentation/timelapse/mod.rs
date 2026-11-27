@@ -112,20 +112,6 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         .id();
     commands.insert_resource(Target { camera, image });
 }
-fn clean(world: &World) -> bool {
-    world
-        .resource::<crate::presentation::input::PointerState>()
-        .draft
-        .is_none()
-        && world
-            .resource::<crate::presentation::vehicle_input::VehicleDragState>()
-            .drag
-            .is_none()
-        && world
-            .resource::<crate::game::creative::CreativeEditor>()
-            .tool
-            == crate::game::creative::EditorTool::Routes
-}
 fn camera_active(world: &mut World, camera: Entity, active: bool) {
     if world.get::<Camera>(camera).unwrap().is_active != active {
         world.get_mut::<Camera>(camera).unwrap().is_active = active;
@@ -150,7 +136,7 @@ fn update(world: &mut World) {
         .offers
         .is_none();
     if requested && allowed {
-        if !clean(world) {
+        if super::interaction::editing_map(world) {
             world
                 .resource_mut::<Photo>()
                 .notify("Conclua ou cancele a edição antes de salvar a animação".into());
@@ -222,7 +208,7 @@ fn update(world: &mut World) {
                 .notify("Falha ao salvar animação: a captura excedeu o tempo de espera".into());
         }
     }
-    if world.resource::<Timelapse>().capture.is_some() && !clean(world) {
+    if world.resource::<Timelapse>().capture.is_some() && super::interaction::editing_map(world) {
         world.resource_mut::<Timelapse>().capture = None;
         camera_active(world, camera, false);
         return;
@@ -249,7 +235,7 @@ fn update(world: &mut World) {
     }
     let final_frame = world.resource::<Timelapse>().requested;
     let due = allowed
-        && clean(world)
+        && !super::interaction::editing_map(world)
         && (final_frame
             || (state == GameState::Playing
                 && world

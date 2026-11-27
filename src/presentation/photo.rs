@@ -88,19 +88,7 @@ fn update(world: &mut World) {
             .offers
             .is_none()
     {
-        let busy = world
-            .resource::<crate::presentation::input::PointerState>()
-            .draft
-            .is_some()
-            || world
-                .resource::<crate::presentation::vehicle_input::VehicleDragState>()
-                .drag
-                .is_some()
-            || world
-                .resource::<crate::game::creative::CreativeEditor>()
-                .tool
-                != crate::game::creative::EditorTool::Routes;
-        if busy {
+        if super::interaction::editing_map(world) {
             let mut photo = world.resource_mut::<Photo>();
             photo.notice = Some("Conclua ou cancele a edição antes de fotografar".into());
             photo.notice_time = 6.;

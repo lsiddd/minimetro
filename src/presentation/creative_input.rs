@@ -19,7 +19,7 @@ struct Scene<'w, 's> {
     state: crate::game::state::CommandState<'w>,
     editor: ResMut<'w, CreativeEditor>,
     keys: Res<'w, ButtonInput<KeyCode>>,
-    mouse: Res<'w, ButtonInput<MouseButton>>,
+    mouse: ResMut<'w, ButtonInput<MouseButton>>,
 }
 pub struct CreativeInputPlugin;
 impl Plugin for CreativeInputPlugin {
@@ -45,6 +45,8 @@ fn edit(
     {
         scene.editor.tool = EditorTool::Routes;
         scene.editor.notice.clear();
+        // This gesture belongs to the editor. Route input runs later this frame.
+        scene.mouse.clear_just_pressed(MouseButton::Right);
         *armed = None;
         return;
     }
@@ -55,13 +57,10 @@ fn edit(
         .cursor_position()
         .and_then(|p| camera.viewport_to_world_2d(global, p).ok());
     let over_ui = position.is_some_and(|position| {
-        scene.buttons.iter().any(|(button, transform)| {
-            button.contains_minimum(
-                transform,
-                position,
-                crate::presentation::input::world_units_per_pixel(camera, global),
-            )
-        })
+        scene
+            .buttons
+            .iter()
+            .any(|(button, transform)| button.contains_minimum(transform, position, units))
     });
     if scene.mouse.just_pressed(MouseButton::Left) {
         *armed = position.filter(|_| !over_ui);

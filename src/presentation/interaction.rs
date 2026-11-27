@@ -12,6 +12,15 @@ use crate::{
     },
 };
 
+use bevy::prelude::*;
+
+/// Photo and timelapse exports require a stable, committed map.
+pub(crate) fn editing_map(world: &World) -> bool {
+    world.resource::<PointerState>().draft.is_some()
+        || world.resource::<VehicleDragState>().drag.is_some()
+        || world.resource::<CreativeEditor>().tool != EditorTool::Routes
+}
+
 /// Transient interaction state and reset handling; usable without a window.
 pub struct InteractionPlugin;
 impl Plugin for InteractionPlugin {
@@ -69,7 +78,6 @@ fn reset_interaction(
         carriages: drag.reserved_carriage(),
     };
 }
-use bevy::prelude::*;
 
 #[derive(Component)]
 pub struct UiButton {
@@ -99,6 +107,28 @@ impl UiButton {
         )
     }
 }
+pub(crate) type Buttons<'w, 's> =
+    Query<'w, 's, (Entity, &'static UiButton, &'static GlobalTransform)>;
+
+/// Expanded touch targets may overlap on a compact screen. Prefer a visible
+/// button under the pointer and resolve the remaining hits by centre distance.
+pub(crate) fn button_at(
+    buttons: &Buttons,
+    point: Vec2,
+    units: f32,
+) -> Option<(Entity, SessionAction)> {
+    buttons
+        .iter()
+        .filter(|(_, button, transform)| button.contains_minimum(transform, point, units))
+        .map(|(entity, button, transform)| {
+            let outside = !button.contains(transform, point);
+            let distance = point.distance_squared(transform.translation().truncate());
+            (outside, distance, entity, button.action)
+        })
+        .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)))
+        .map(|(_, _, entity, action)| (entity, action))
+}
+
 fn contains_rect(transform: &GlobalTransform, point: Vec2, size: Vec2) -> bool {
     let local = transform
         .affine()
