@@ -4,7 +4,9 @@ use bevy::prelude::*;
 mod geography;
 pub(crate) mod london;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum CityMap {
     #[default]
     Procedural,

@@ -3,11 +3,45 @@ use super::PublicObservation;
 use crate::game::{
     commands::{ActionPlan, GameCommand, validate_line_edit},
     geometry::TrackPath,
+    maps::CityMap,
     network::{Line, Network},
+    terrain::TunnelQuery,
 };
 use bevy::prelude::*;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
+
+type CrossingKey = (CityMap, [u32; 2], [u32; 2]);
+thread_local! {
+    // Successive catalogs often revisit an edge after the trains move. Cache only
+    // the pure public geometry predicate. IDs, routes, stock and world ownership
+    // can all change between requests. Each catalog worker owns a bounded table.
+    static CROSSINGS: RefCell<HashMap<CrossingKey, bool>> = RefCell::default();
+}
+
+fn crosses_water(city: CityMap, query: &TunnelQuery, start: Vec2, end: Vec2) -> bool {
+    let bits = |v: Vec2| [v.x.to_bits(), v.y.to_bits()];
+    let (start, end) = if bits(start) <= bits(end) {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let key = (city, bits(start), bits(end));
+    CROSSINGS.with_borrow_mut(|cache| {
+        if let Some(&crosses) = cache.get(&key) {
+            return crosses;
+        }
+        if cache.len() >= 4096 {
+            cache.clear();
+        }
+        let crosses = query.needs_tunnel(&TrackPath::between(start, end));
+        cache.insert(key, crosses);
+        crosses
+    })
+}
 
 #[derive(Debug, Serialize)]
 pub struct PublicPlanCost {
@@ -64,44 +98,32 @@ pub fn public_plan_costs(
         };
     }
     let terrain = observation.map.terrain();
-    let tunnel_query = crate::game::terrain::TunnelQuery::new(&terrain);
-    // Share the game's centerline geometry and river intersection code. Full
-    // lane layouts per proposal exceed the live decision budget. These public
-    // estimates deliberately omit lane offsets/old rails and are never masks.
-    let mut crossings = HashMap::new();
-    // Only requested edges need geometry; avoid quadratic work in station count.
-    let mut estimate = |network: &Network| {
-        network
-            .lines
-            .iter()
-            .map(|line| {
-                let mut counted = std::collections::HashSet::new();
-                line.connections()
-                    .filter(|(from, to)| {
-                        let (Some(start), Some(end)) = (positions.get(from), positions.get(to))
-                        else {
-                            return false;
-                        };
-                        let key = if from.to_bits() < to.to_bits() {
-                            (*from, *to)
-                        } else {
-                            (*to, *from)
-                        };
-                        counted.insert(key)
-                            && *crossings.entry(key).or_insert_with(|| {
-                                let path = TrackPath::between(*start, *end);
-                                tunnel_query.needs_tunnel(&path)
-                            })
-                    })
-                    .count()
+    let tunnel_query = TunnelQuery::new(&terrain);
+    // Track centerlines omit occupied old rails and parallel lane offsets.
+    let estimate = |line: &Line| {
+        let mut counted = HashSet::new();
+        line.connections()
+            .filter(|(from, to)| {
+                let (Some(start), Some(end)) = (positions.get(from), positions.get(to)) else {
+                    return false;
+                };
+                let key = if from < to {
+                    (*from, *to)
+                } else {
+                    (*to, *from)
+                };
+                counted.insert(key) && crosses_water(observation.map, &tunnel_query, *start, *end)
             })
-            .sum::<usize>()
+            .count()
     };
-    let initial_cost = estimate(&base);
+    let base_costs = base.lines.each_ref().map(estimate);
+    let initial_cost = base_costs.iter().sum::<usize>();
     let mut output = Vec::with_capacity(plans.len());
     for plan in plans {
         let mut network = base.clone();
         let mut valid = !plan.actions.is_empty() && plan.actions.len() <= 3;
+        let mut line_costs = base_costs;
+        let mut total = initial_cost;
         let mut peak = initial_cost;
         for action in &plan.actions {
             if action.validate_mode(observation.mode).is_err() {
@@ -124,8 +146,11 @@ pub fn public_plan_costs(
                     valid = false;
                     break;
                 }
+                let replacement = estimate(&route);
+                total = total - line_costs[*line] + replacement;
+                peak = peak.max(total);
+                line_costs[*line] = replacement;
                 network.lines[*line] = route;
-                peak = peak.max(estimate(&network));
             }
         }
         output.push(PublicPlanCost {
@@ -291,6 +316,60 @@ mod tests {
         assert!(!costs[0].structural_valid);
         assert!(costs[1].structural_valid);
         assert!(costs.iter().all(|cost| !cost.complete_geometry));
+    }
+
+    #[test]
+    fn public_crossing_cache_tracks_coordinates_and_city_across_catalogs() {
+        let mut observation = public_fixture(&[vec![1, 2]]);
+        let wait = ActionPlan {
+            actions: vec![GameCommand::Wait],
+        };
+        // Same IDs in different worlds, then the same world after camera quantization changes.
+        for city in CityMap::ALL {
+            observation.map = city;
+            let terrain = city.terrain();
+            for (start, end) in [
+                (Vec2::new(-200., -300.), Vec2::new(-200., 300.)),
+                (Vec2::new(-200., -300.), Vec2::new(200., -300.)),
+                (Vec2::new(200., -300.), Vec2::new(-200., -300.)),
+            ] {
+                observation.stations[0].x = start.x;
+                observation.stations[0].y = start.y;
+                observation.stations[1].x = end.x;
+                observation.stations[1].y = end.y;
+                let costs = public_plan_costs(&observation, std::slice::from_ref(&wait)).unwrap();
+                assert_eq!(
+                    costs[0].estimated_tunnels,
+                    usize::from(terrain.needs_tunnel(&TrackPath::between(start, end))),
+                    "{city:?} {start:?} {end:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compound_plans_track_peak_cost_across_edits_to_the_same_or_different_lines() {
+        let observation = public_fixture(&[vec![1, 2], vec![]]);
+        let plans = [
+            ActionPlan {
+                actions: vec![route(0, &[]), route(1, &[1, 2])],
+            },
+            ActionPlan {
+                actions: vec![route(1, &[1, 2]), route(0, &[])],
+            },
+            ActionPlan {
+                actions: vec![route(0, &[]), route(0, &[1, 2])],
+            },
+        ];
+        let costs = public_plan_costs(&observation, &plans).unwrap();
+        assert!(costs.iter().all(|cost| cost.structural_valid));
+        assert_eq!(
+            costs
+                .iter()
+                .map(|c| c.estimated_tunnels)
+                .collect::<Vec<_>>(),
+            [1, 2, 1]
+        );
     }
 
     #[test]
