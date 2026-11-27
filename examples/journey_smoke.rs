@@ -148,12 +148,19 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                 };
             world.resource_mut::<Scenario>().expected_distance = expected;
             let mut trains = Vec::new();
+            // For overflow the local approaches from the intermediate station.
+            // Its passengers can choose it after the express has actually filled.
+            let local_route = if overflow() {
+                (0, ids[1], ids[0], -1)
+            } else {
+                (0, ids[0], ids[1], 1)
+            };
             let express_route = if overflow() {
                 (1, ids[0], ids[2], 1)
             } else {
                 (1, ids[2], ids[0], -1)
             };
-            for (line, from, to, direction) in [(0, ids[0], ids[1], 1), express_route] {
+            for (line, from, to, direction) in [local_route, express_route] {
                 let path = path_for(world.resource::<Network>(), line, from, to, |entity| {
                     world.get::<Station>(entity).map(|station| station.position)
                 })
@@ -182,11 +189,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                                 line,
                                 distance,
                                 direction,
-                                dwell: if line == 0 || overflow() {
-                                    STATION_DWELL
-                                } else {
-                                    0.
-                                },
+                                dwell: if approaching { 0. } else { STATION_DWELL },
                             },
                             motion,
                             RailLeg { from, to, path },
@@ -212,6 +215,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         }
         "capture initial boarding choice" => {
             if overflow() {
+                scenario::advance_journeys(world);
                 let origin = world.resource::<Scenario>().origin.unwrap();
                 let local = world.resource::<Scenario>().local.unwrap();
                 let express = world.resource::<Scenario>().express.unwrap();
@@ -233,6 +237,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     world.get::<Onboard>(express).unwrap().passengers.len(),
                     6
                 );
+                // Keep both loaded trains in view during the two GPU readbacks.
+                let tick = world.resource::<Time<Fixed>>().timestep();
+                world.insert_resource(TimeUpdateStrategy::ManualDuration(tick));
                 capture(
                     world,
                     "mini-metro-journey-overflow.png",
@@ -285,13 +292,11 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         "verify all deliveries and distance" => {
             scenario::advance_journeys(world);
             await_equal!(flow, world.resource::<PassengerStats>().delivered, total());
-            await_condition!(
-                flow,
-                (world.resource::<PassengerStats>().delivered_distance
-                    - world.resource::<Scenario>().expected_distance)
-                    .abs()
-                    < 0.15,
-                "Completed trip distances differ from the actual tracks"
+            let distance = world.resource::<PassengerStats>().delivered_distance;
+            let expected = world.resource::<Scenario>().expected_distance;
+            assert!(
+                (distance - expected).abs() < 0.15,
+                "Delivered passenger-distance {distance} differs from track distance {expected}"
             );
             await_equal!(flow, world.resource::<Scenario>().captures, 2);
             flow.finish();
