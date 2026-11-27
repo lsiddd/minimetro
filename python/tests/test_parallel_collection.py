@@ -84,6 +84,13 @@ def test_batched_collection_preserves_hidden_slots_and_bootstraps_before_trainin
             raise AssertionError("successful persistent engine remains owned by caller")
 
     engine = Engine()
+    def interrupted(*args):
+        raise RuntimeError("collection interrupted")
+
+    with pytest.raises(RuntimeError, match="collection interrupted"):
+        play_batch([Policy(1)], seeds=[1], engine=engine, callbacks=[interrupted],
+                   decision_ticks=1, max_ticks=2)
+    calls.clear()
     metrics, traces, returned = play_batch([Policy(1), Policy(2)], seeds=[1, 2], engine=engine,
                                           decision_ticks=1, max_ticks=2)
     assert returned is engine and calls == [[1, 2], [2]]

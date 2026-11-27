@@ -136,6 +136,11 @@ def play_realtime_episode(
                     default=0,
                 ),
             )
+            if (
+                observation.get("terminal")
+                or observation.get("tick", 0) - initial_tick >= max_ticks
+            ):
+                break
             sensor_due = now - last_sensor >= min(0.1, poll_ticks / 60)
             if sensor_due:
                 history.append(public_observation(observation))
@@ -154,7 +159,12 @@ def play_realtime_episode(
                 actual_plan = plan()
                 reason = None
                 outcome = {"accepted": False, "applied": 0, "reason": "expired"}
-                if expired or latency > budget_ms:
+                if latency > budget_ms and not expired:
+                    # Advancing the city may have crossed the deadline during
+                    # this iteration, after the loop's initial clock sample.
+                    expired = True
+                    timeouts += 1
+                if expired:
                     reason = "deadline"
                 elif source.get("revision") != observation.get("revision"):
                     stale += 1

@@ -311,7 +311,8 @@ def play_batch(
             )
             return metrics, traces, engine
     except BaseException:
-        engine.close()
+        if created:
+            engine.close()
         raise
 
 

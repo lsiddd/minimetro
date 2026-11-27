@@ -120,6 +120,54 @@ def test_realtime_requests_the_selected_city(monkeypatch):
     assert metrics["map"] == "Lagos"
 
 
+def test_late_policy_completion_during_a_slow_simulation_step_counts_as_a_miss(monkeypatch):
+    clock = setup_clock(monkeypatch)
+
+    class SlowStep(Engine):
+        def step(self, plans, ticks):
+            if ticks and not self.tick:
+                clock.now += 0.08
+            return super().step(plans, ticks)
+
+    class ReadyDuringStep:
+        def done(self):
+            return clock.now >= 0.05
+
+        def result(self):
+            return Decision(plan())
+
+    class Pool(ImmediatePool):
+        def submit(self, *args):
+            return ReadyDuringStep()
+
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", Pool)
+    metrics, _ = realtime.play_realtime_episode(Policy(), seed=1, max_ticks=5,
+                                                budget_ms=50, engine_factory=SlowStep)
+    assert metrics["decisions"] == 1
+    assert metrics["deadline_misses"] == 1
+    assert not Engine.instances[0].commits
+
+
+def test_a_pending_action_cannot_be_applied_after_the_episode_horizon(monkeypatch):
+    setup_clock(monkeypatch)
+
+    class ReadyAtHorizon:
+        def done(self):
+            return Engine.instances[0].tick == 2
+
+        def result(self):
+            return Decision(plan())
+
+    class Pool(ImmediatePool):
+        def submit(self, *args):
+            return ReadyAtHorizon()
+
+    monkeypatch.setattr(realtime, "ThreadPoolExecutor", Pool)
+    metrics, _ = realtime.play_realtime_episode(Policy(), seed=1, max_ticks=2, engine_factory=Engine)
+    assert metrics["ticks"] == 2 and metrics["pending_at_end"]
+    assert not Engine.instances[0].commits
+
+
 def test_geometry_changed_during_inference_discards_the_response(monkeypatch):
     clock = setup_clock(monkeypatch)
     Engine.change_revision = True
