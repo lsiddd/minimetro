@@ -71,12 +71,20 @@ def test_parallel_catalogs_preserve_decisions_likelihoods_rng_and_input_order(mo
         assert parallel_policy.candidate_executor is None
 
 
-def test_catalog_failure_drains_siblings_before_closing_and_restores_execution_context(monkeypatch):
+@pytest.mark.parametrize("borrowed", [True, False])
+def test_catalog_failure_drains_siblings_and_closes_only_owned_engines(monkeypatch, borrowed):
     selected = policies()
     barrier = threading.Barrier(len(selected))
     finished = set()
     engine = Engine()
     original = NeuralPolicy.available_candidates
+
+    def open_engine(seeds, **options):
+        initial = engine.reset(seeds)
+        engine.observe = lambda: initial
+        return engine
+
+    monkeypatch.setattr("minimetro_agent.engine.native.ParallelBatch", open_engine)
 
     def candidates(policy, observation):
         barrier.wait(timeout=3)
@@ -89,8 +97,9 @@ def test_catalog_failure_drains_siblings_before_closing_and_restores_execution_c
 
     monkeypatch.setattr(NeuralPolicy, "available_candidates", candidates)
     with pytest.raises(RuntimeError, match="catalog failed"):
-        play_batch(selected, seeds=[1, 2, 3, 4], engine=engine, catalog_workers=4)
-    assert finished == {1, 2, 3, 4} and engine.closed
+        play_batch(selected, seeds=[1, 2, 3, 4], engine=engine if borrowed else None, catalog_workers=4)
+    assert finished == {1, 2, 3, 4}
+    assert engine.closed == (not borrowed)
     assert all(policy.candidate_executor is None for policy in selected)
 
 
