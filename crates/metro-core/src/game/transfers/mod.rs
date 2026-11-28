@@ -70,6 +70,31 @@ impl RailPlacement {
     pub fn valid(&self, network: &Network) -> bool {
         self.valid_direction(network).is_some()
     }
+
+    /// A locomotive already on its current or following directed link ignores that drop.
+    /// Read the physical leg even when an edit has replaced the route underneath it.
+    pub fn follows_train(
+        self,
+        network: &Network,
+        line: usize,
+        (from, to): (Entity, Entity),
+        mut direction: i8,
+    ) -> bool {
+        if self.line != line {
+            return false;
+        }
+        if (self.from, self.to) == (from, to) {
+            return true;
+        }
+        self.from == to
+            && self.to
+                == network
+                    .lines
+                    .get(line)
+                    .and_then(|route| crate::game::simulation::next_stop(route, to, &mut direction))
+                    .unwrap_or(from)
+    }
+
     fn valid_direction(&self, network: &Network) -> Option<i8> {
         if self.line >= network.unlocked || !self.distance.is_finite() || self.distance < 0. {
             return None;
@@ -101,6 +126,15 @@ pub(crate) struct PlacedTrain {
     pub leg: RailLeg,
 }
 impl PlacedTrain {
+    pub(crate) fn placement(&self) -> RailPlacement {
+        RailPlacement {
+            line: self.train.line,
+            from: self.leg.from,
+            to: self.leg.to,
+            distance: self.train.distance,
+        }
+    }
+
     pub(crate) fn into_bundle(self) -> impl Bundle {
         let (point, angle) = self.leg.path.sample(self.train.distance);
         let mut trail = TrainTrail::default();
@@ -268,17 +302,28 @@ pub(crate) fn accept_requests(world: &mut World) {
                 world.get_mut::<Onboard>(target).unwrap().capacity = TRAIN_CAPACITY * (1 + count);
             }
             VehicleCommand::MoveLocomotive { source, target } => {
-                if world.get::<Train>(source).is_none()
-                    || world.get::<PendingTransfer>(source).is_some()
+                let Some(train) = world.get::<Train>(source) else {
+                    continue;
+                };
+                if world.get::<PendingTransfer>(source).is_some()
                     || world.get::<RetiringTrain>(source).is_some()
                 {
                     continue;
                 }
-                if target.is_some_and(|t| {
-                    resolve_placement(world, t).is_none()
-                        || !crate::game::allocation::available(world, t.line, Some(source))
-                }) {
-                    continue;
+                if let Some(target) = target {
+                    let Some(leg) = world.get::<RailLeg>(source) else {
+                        continue;
+                    };
+                    if target.follows_train(
+                        world.resource::<Network>(),
+                        train.line,
+                        (leg.from, leg.to),
+                        train.direction,
+                    ) || resolve_placement(world, target).is_none()
+                        || !crate::game::allocation::available(world, target.line, Some(source))
+                    {
+                        continue;
+                    }
                 }
                 world
                     .entity_mut(source)

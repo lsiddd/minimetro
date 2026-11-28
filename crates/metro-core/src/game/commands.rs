@@ -188,7 +188,7 @@ pub enum GameCommand {
         train: u64,
         line: usize,
     },
-    /// Drag an existing locomotive, including to another position on its own line.
+    /// Drag an existing locomotive to a directed segment outside its current and next legs.
     MoveTrainTo {
         train: u64,
         line: usize,
@@ -288,6 +288,8 @@ struct Vehicle {
     entity: Option<Entity>,
     id: ObjectId,
     line: usize,
+    leg: (Entity, Entity),
+    direction: i8,
     carriages: usize,
     retiring: bool,
     pending: Option<PendingTransfer>,
@@ -396,6 +398,8 @@ impl Stage {
                 entity: Some(entity),
                 id: *id,
                 line: train.line,
+                leg: (leg.from, leg.to),
+                direction: train.direction,
                 carriages: stock.carriages,
                 retiring: retiring.is_some(),
                 pending: pending.copied(),
@@ -600,6 +604,8 @@ impl Stage {
                     entity: None,
                     id,
                     line: *line,
+                    leg: (leg.from, leg.to),
+                    direction: placed.train.direction,
                     carriages: 0,
                     retiring: false,
                     pending: None,
@@ -652,13 +658,12 @@ impl Stage {
                     return Err("Target line is full".into());
                 }
                 let entity = source.entity.unwrap();
-                let placed = self.placement(*line, 0, action.rail_position())?;
-                let target = RailPlacement {
-                    line: *line,
-                    from: placed.leg.from,
-                    to: placed.leg.to,
-                    distance: placed.train.distance,
-                };
+                let target = self
+                    .placement(*line, 0, action.rail_position())?
+                    .placement();
+                if target.follows_train(&self.network, source.line, source.leg, source.direction) {
+                    return Err("Train already follows the selected directed segment".into());
+                }
                 let transfer = PendingTransfer::Locomotive(Some(target));
                 self.vehicles
                     .iter_mut()
@@ -911,8 +916,8 @@ pub fn public_action_mask(world: &mut World) -> ActionMask {
         let free_carriages = stage.vehicles.iter().map(|v| v.carriages).sum::<usize>()
             + stage.held.carriages
             < stage.fleet.carriages;
-        let movable_lines = (0..stage.network.unlocked)
-            .filter(|line| stage.placement(*line, 0, None).is_ok())
+        let move_targets = (0..stage.network.unlocked)
+            .filter_map(|line| stage.placement(line, 0, None).ok().map(|p| p.placement()))
             .collect::<Vec<_>>();
         for line in 0..stage.network.unlocked {
             let count = stage.vehicles.iter().filter(|v| v.line == line).count();
@@ -945,10 +950,18 @@ pub fn public_action_mask(world: &mut World) -> ActionMask {
                 .iter()
                 .filter(|v| !v.retiring && v.pending.is_none())
             {
-                let lines = movable_lines
+                let lines = move_targets
                     .iter()
-                    .copied()
-                    .filter(|line| stage.load_allows(*line, Some(train)))
+                    .filter(|target| {
+                        stage.load_allows(target.line, Some(train))
+                            && !target.follows_train(
+                                &stage.network,
+                                train.line,
+                                train.leg,
+                                train.direction,
+                            )
+                    })
+                    .map(|target| target.line)
                     .collect::<Vec<_>>();
                 if !lines.is_empty() {
                     mask.move_train.push(TrainMoveMask {

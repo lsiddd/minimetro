@@ -6,7 +6,7 @@ use crate::{
     game::{
         fleet::{FleetCommand, FleetUsage, RollingStock, TrainTrail},
         network::Network,
-        simulation::{RetiringTrain, Train},
+        simulation::{RailLeg, RetiringTrain, Train},
         state::GameState,
         stations::Station,
         transfers::{PendingTransfer, RailPlacement, VehicleCommand},
@@ -72,6 +72,7 @@ type VehicleViews<'w, 's> = Query<
     (
         Entity,
         &'static Train,
+        &'static RailLeg,
         &'static RollingStock,
         &'static TrainTrail,
         &'static Transform,
@@ -192,7 +193,7 @@ fn pick_vehicle(scene: &Scene, p: Vec2) -> Option<VehicleSource> {
     let mut best = None;
     let mut error = f32::INFINITY;
     let minimum = units * 22.;
-    for (entity, _, stock, trail, transform, pending, retiring) in &scene.vehicles {
+    for (entity, _, _, stock, trail, transform, pending, retiring) in &scene.vehicles {
         if pending.is_some() || retiring.is_some() {
             continue;
         }
@@ -225,7 +226,7 @@ fn pick_vehicle(scene: &Scene, p: Vec2) -> Option<VehicleSource> {
 fn carriage_target(scene: &Scene, p: Vec2, source: VehicleSource) -> Option<Entity> {
     let line = rail(scene, p, false).map(|rail| rail.line);
     let mut best: Option<(Entity, bool, f32)> = None;
-    for (entity, train, stock, trail, transform, pending, retiring) in &scene.vehicles {
+    for (entity, train, _, stock, trail, transform, pending, retiring) in &scene.vehicles {
         if pending.is_some()
             || retiring.is_some()
             || matches!(source, VehicleSource::Carriage { train, .. } if train == entity)
@@ -365,7 +366,7 @@ fn drag_vehicles(
                         .vehicles
                         .get(entity)
                         .ok()
-                        .map(|(_, train, _, _, _, _, _)| train.line)
+                        .map(|(_, train, leg, _, _, _, _, _)| (train, leg))
                 } else {
                     None
                 };
@@ -373,7 +374,7 @@ fn drag_vehicles(
                     scene
                         .vehicles
                         .iter()
-                        .map(|(entity, train, _, _, _, pending, _)| {
+                        .map(|(entity, train, _, _, _, _, pending, _)| {
                             (entity, train.line, pending.copied())
                         }),
                     None,
@@ -384,7 +385,22 @@ fn drag_vehicles(
                     keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight),
                 )
                 .filter(|target| {
-                    load.allows_for_city(target.line, source, scene.mode.active, scene.maps.active)
+                    let cancels_drop = mouse.just_released(MouseButton::Left)
+                        && source.is_some_and(|(train, leg)| {
+                            target.follows_train(
+                                &scene.network,
+                                train.line,
+                                (leg.from, leg.to),
+                                train.direction,
+                            )
+                        });
+                    !cancels_drop
+                        && load.allows_for_city(
+                            target.line,
+                            source.map(|(train, _)| train.line),
+                            scene.mode.active,
+                            scene.maps.active,
+                        )
                 })
                 .map(VehicleTarget::Rail)
             }

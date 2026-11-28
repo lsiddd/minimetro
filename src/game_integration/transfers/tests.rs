@@ -217,6 +217,153 @@ fn public_same_line_drop_waits_for_the_loaded_train_to_unload_at_its_next_stop()
 }
 
 #[test]
+fn dropping_a_moving_train_on_its_current_or_next_directed_rail_cancels_the_move() {
+    use crate::game::commands::{
+        ActionPlan, GameCommand, apply_plan, object_id, public_action_mask, sync_object_ids,
+        validate_plan,
+    };
+    let (mut app, [a, b, c, d], source, other) = fixture();
+    load(&mut app, a);
+    let world = app.world_mut();
+    sync_object_ids(world);
+    let source_id = object_id(world, source).unwrap();
+    let mask = public_action_mask(world);
+    let defaults = &mask
+        .move_train
+        .iter()
+        .find(|m| m.train == source_id)
+        .unwrap()
+        .lines;
+    assert!(!defaults.contains(&0));
+    assert!(defaults.contains(&1));
+    let initial_distance = world.get::<Train>(source).unwrap().distance;
+    let initial_passengers = world.get::<Onboard>(source).unwrap().clone();
+    // A→B is moving towards B→C. The two-station line B→D reflects towards D→B.
+    for (train, line, from, to, fraction) in [
+        (source, 0, a, b, 0.),
+        (source, 0, a, b, 1.),
+        (source, 0, b, c, 0.5),
+        (other, 1, d, b, 1.),
+    ] {
+        let plan = ActionPlan {
+            actions: vec![GameCommand::MoveTrainTo {
+                train: object_id(world, train).unwrap(),
+                line,
+                from: object_id(world, from).unwrap(),
+                to: object_id(world, to).unwrap(),
+                fraction,
+            }],
+        };
+        assert!(!validate_plan(world, &plan).accepted);
+        assert_eq!(apply_plan(world, &plan).applied, 0);
+        let path =
+            crate::game::tracks::path_for(world.resource::<Network>(), line, from, to, |id| {
+                world.get::<Station>(id).map(|station| station.position)
+            })
+            .unwrap();
+        world.write_message(VehicleCommand::MoveLocomotive {
+            source: train,
+            target: Some(RailPlacement {
+                line,
+                from,
+                to,
+                distance: path.length() * fraction,
+            }),
+        });
+        accept_requests(world);
+        assert!(world.get::<PendingTransfer>(train).is_none());
+    }
+    assert_eq!(
+        world.get::<Train>(source).unwrap().distance,
+        initial_distance
+    );
+    assert_eq!(world.get::<Onboard>(source).unwrap(), &initial_passengers);
+
+    // B→A is the reverse of the current segment, but this is a through station.
+    let reverse = RailPlacement {
+        line: 0,
+        from: b,
+        to: a,
+        distance: 20.,
+    };
+    world.write_message(VehicleCommand::MoveLocomotive {
+        source,
+        target: Some(reverse),
+    });
+    accept_requests(world);
+    assert!(
+        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t))) if *t == reverse)
+    );
+}
+
+#[test]
+fn staged_redraw_checks_the_physical_train_and_the_next_segment_of_the_edited_route() {
+    use crate::game::commands::{
+        ActionPlan, GameCommand, apply_plan, object_id, sync_object_ids, validate_plan,
+    };
+    let (mut app, [a, b, c, d], source, _) = fixture();
+    let world = app.world_mut();
+    sync_object_ids(world);
+    let train = object_id(world, source).unwrap();
+    let [pa, pb, pc, pd] = [a, b, c, d].map(|e| object_id(world, e).unwrap());
+    let prior = world.resource::<Network>().lines[0].clone();
+    let leg = world.get::<RailLeg>(source).unwrap();
+    assert_eq!((leg.from, leg.to), (a, b));
+    let check = |stops: &[u64], closed, from, to| ActionPlan {
+        actions: vec![
+            GameCommand::SetLine {
+                line: 0,
+                stops: stops.to_vec(),
+                closed,
+            },
+            GameCommand::MoveTrainTo {
+                train,
+                line: 0,
+                from,
+                to,
+                fraction: 1.,
+            },
+        ],
+    };
+    for blocked in [
+        check(&[pd, pa, pb, pc], false, pa, pb), // physical A→B after a prepend
+        check(&[pb, pd, pa], false, pb, pd),     // B→D after A→B is removed
+        check(&[pd, pa, pb], true, pb, pd),      // close the loop from B back to D
+    ] {
+        assert!(!validate_plan(world, &blocked).accepted);
+        let outcome = apply_plan(world, &blocked);
+        assert!(!outcome.accepted && outcome.applied == 0, "{outcome:?}");
+        assert_eq!(world.resource::<Network>().lines[0], prior);
+        assert!(world.get::<PendingTransfer>(source).is_none());
+    }
+    let shared_track = ActionPlan {
+        actions: vec![
+            GameCommand::SetLine {
+                line: 1,
+                stops: vec![pa, pb],
+                closed: false,
+            },
+            GameCommand::MoveTrainTo {
+                train,
+                line: 1,
+                from: pa,
+                to: pb,
+                fraction: 1.,
+            },
+        ],
+    };
+    assert!(validate_plan(world, &shared_track).accepted);
+    let allowed = check(&[pb, pd, pa], false, pd, pa);
+    assert!(validate_plan(world, &allowed).accepted);
+    assert_eq!(apply_plan(world, &allowed).applied, 2);
+    assert!(
+        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t))) if (t.from,t.to)==(d,a))
+    );
+    let leg = world.get::<RailLeg>(source).unwrap();
+    assert_eq!((leg.from, leg.to), (a, b));
+}
+
+#[test]
 fn moving_carriage_unloads_its_six_riders_and_resizes_both_vehicles() {
     assert_carriage_transferred_at_first_stop(1);
 }
@@ -755,7 +902,7 @@ fn loaded_transfer_reserves_the_last_slot_against_both_deployment_apis() {
     conserved(&mut app);
 }
 #[test]
-fn full_destination_rejects_a_loaded_move_but_same_line_repositioning_is_allowed() {
+fn a_full_line_still_allows_its_own_train_to_move_to_an_eligible_segment() {
     let (mut app, ids, source, _) = fixture();
     load(&mut app, ids[0]);
     planning_with_stock(&mut app);
@@ -797,7 +944,7 @@ fn full_destination_rejects_a_loaded_move_but_same_line_repositioning_is_allowed
             source,
             target: Some(RailPlacement {
                 line: 0,
-                from: ids[0],
+                from: ids[2],
                 to: ids[1],
                 distance: 60.,
             }),

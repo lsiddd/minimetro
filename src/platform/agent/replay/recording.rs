@@ -198,14 +198,21 @@ mod tests {
 
     #[test]
     fn reject_mismatched_rules_in_a_header_or_a_legacy_decision_observation() {
-        let wrong_header = r#"{"type":"episode","schema_version":1,"rules_version":2,"seed":42}"#;
-        let legacy = r#"{"type":"decision","tick":3,"plan":[{"type":"wait"}],"observation":{"rules_version":2}}"#;
-        for source in [wrong_header.to_owned(), [HEADER, legacy].join("\n")] {
-            assert!(
-                ReplayData::read(source.as_bytes())
-                    .unwrap_err()
-                    .contains("requires simulation rules 2")
-            );
+        for old_rules in [2, 3] {
+            let wrong_header = serde_json::json!({
+                "type": "episode", "schema_version": 1, "rules_version": old_rules, "seed": 42,
+            });
+            let legacy = serde_json::json!({
+                "type": "decision", "tick": 3, "plan": [{"type": "wait"}],
+                "observation": {"rules_version": old_rules},
+            });
+            for source in [wrong_header.to_string(), format!("{HEADER}\n{legacy}")] {
+                assert!(
+                    ReplayData::read(source.as_bytes())
+                        .unwrap_err()
+                        .contains(&format!("requires simulation rules {old_rules}"))
+                );
+            }
         }
         let current = serde_json::json!({
             "type": "episode", "schema_version": 1, "rules_version": crate::game::RULES_VERSION,

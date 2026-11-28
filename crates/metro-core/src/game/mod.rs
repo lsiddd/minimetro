@@ -97,5 +97,5 @@ pub mod snapshot;
 #[cfg(feature = "test-support")]
 pub mod testing;
 
-/// London Normal and Extreme passenger schedules are independent of station service.
-pub const RULES_VERSION: u32 = 3;
+/// An in-service locomotive cannot be moved onto its current or next directed segment.
+pub const RULES_VERSION: u32 = 4;

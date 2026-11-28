@@ -33,6 +33,12 @@ fn route(line: usize, stops: &[u64]) -> GameCommand {
 
 #[test]
 fn directed_deployment_matches_a_reversed_pointer_drop_on_a_curved_closing_segment() {
+    for directed_fraction in [0.75, 1.] {
+        assert_reversed_pointer_drop(directed_fraction);
+    }
+}
+
+fn assert_reversed_pointer_drop(directed_fraction: f32) {
     use crate::game::transfers::{RailPlacement, VehicleCommand};
     let (mut app, ids) = fixture();
     let entities = ids[..3]
@@ -59,7 +65,7 @@ fn directed_deployment_matches_a_reversed_pointer_drop_on_a_curved_closing_segme
                     line: 0,
                     from: ids[0],
                     to: ids[2],
-                    fraction: 0.75,
+                    fraction: directed_fraction,
                 },
             ],
         },
@@ -77,7 +83,7 @@ fn directed_deployment_matches_a_reversed_pointer_drop_on_a_curved_closing_segme
         })
         .unwrap();
     assert!(forward_path.points().len() > 3);
-    let cursor = forward_path.sample(forward_path.length() * 0.25).0;
+    let cursor = forward_path.sample(forward_path.length() * (1. - directed_fraction)).0;
     let (distance, _) = forward_path.project(cursor);
     // Shift in vehicle_input::rail reverses the canonical traversal.
     world.write_message(VehicleCommand::Deploy(RailPlacement {
