@@ -36,6 +36,12 @@ The desktop agent service loads the v3 actor with this command.
 cargo run --locked -- --agent-model models/london-afterstate.pt --agent-city London
 ```
 
+## Reconstructing occupied tracks
+
+A train that is still moving along a removed rail can keep its tunnel occupied. On the 16 v3 development recordings, the public geometry preview left 209 refusals among 1,553 proposals. Independently reconstructing the public train poses detected all 204 tunnel refusals. The reconstruction also excluded 11 of 1,344 accepted commands. The five remaining refusals involved pending train movements.
+
+With `--verify-occupied-tracks`, the actor submits the four highest ranked candidates that pass the geometry preview to the same public reconstruction. It returns the first candidate that passes the game's command validator. The preview advances zero ticks and uses its own deterministic hypothesis seed. On the same 16 development seeds, the eight-generation actor improved from 362.6875 to 436.25 passengers and the simulator refused four proposals. At 300 ticks per decision the median of the per-game p95 decision times was 43.9 ms on the development machine.
+
 ## Running the training pipeline
 
 The regular training pipeline uses one public proposal per decision during data collection as well as evaluation. The first 12 episodes fit the rollout critic. Each subsequent group of 28 episodes completes one actor generation. Run directories support resuming in either phase.

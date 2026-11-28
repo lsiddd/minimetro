@@ -59,7 +59,9 @@ def training_model_config(config):
     if config.algorithm == "dispatch":
         return DispatchConfig()
     if config.algorithm == "afterstate":
-        return AfterstateConfig(catalog_limit=config.catalog_limit)
+        return AfterstateConfig(
+            catalog_limit=config.catalog_limit, verify_occupied_tracks=config.verify_occupied_tracks
+        )
     if config.algorithm == "cem":
         return LinearConfig(catalog_limit=config.catalog_limit, route_context=config.route_context)
     if config.algorithm == "world_model":

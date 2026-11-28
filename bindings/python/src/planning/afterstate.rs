@@ -341,3 +341,21 @@ pub fn afterstate_features<'py>(
         .map_err(PyValueError::new_err)?;
     Ok(PyByteArray::new(py, &data))
 }
+
+/// Return the first plan accepted by an independently reconstructed public scenario.
+#[pyfunction]
+pub fn public_scenario_choice(
+    py: Python<'_>,
+    observation: &Bound<'_, PyAny>,
+    plans: &Bound<'_, PyAny>,
+    own_seed: u64,
+) -> PyResult<Option<usize>> {
+    use metro_sim::application::agent::ScenarioFactory;
+    let source = crate::objects::extract(observation)?;
+    let proposals = crate::objects::plans(plans)?;
+    py.detach(move || -> Result<_, String> {
+        let obs = serde_json::from_value(source).map_err(|error| error.to_string())?;
+        ScenarioFactory::first_valid_plan(&obs, own_seed, &proposals)
+    })
+    .map_err(PyValueError::new_err)
+}

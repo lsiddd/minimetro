@@ -26,12 +26,15 @@ CATALOG_SEED = 53911057
 class AfterstateConfig:
     architecture_version: int = 10
     catalog_limit: int = 384
+    verify_occupied_tracks: bool = False
 
     def __post_init__(self):
         if self.architecture_version != 10:
             raise ValueError("the afterstate policy requires architecture 10")
         if type(self.catalog_limit) is not int or not 3 <= self.catalog_limit <= 65536:
             raise ValueError("catalog_limit must be an integer in 3..65536")
+        if type(self.verify_occupied_tracks) is not bool:
+            raise ValueError("verify_occupied_tracks must be a boolean")
 
 
 def afterstate_features(observation, candidates):
@@ -83,14 +86,21 @@ class AfterstatePolicy(PlanSession):
         candidates = self.filter_candidates(observation, self.candidates(observation))
         ranking, diagnostics = self.ranked(observation, candidates)
         ranked = [candidates[i] for i in ranking]
-        valid = native_module().public_route_choices(
-            observation, [as_plan(c) for c in ranked], limit=1
+        plans = [as_plan(c) for c in ranked]
+        check_rails = self.model.config.verify_occupied_tracks and not observation["upgrade_offers"]
+        allowed = native_module().public_route_choices(
+            observation, plans, limit=4 if check_rails else 1
         )
-        choice = (
-            valid[0]
-            if valid
-            else next((i for i, c in enumerate(ranked) if c["family"] == "wait"), 0)
-        )
+        choice = allowed[0] if allowed else None
+        if check_rails and allowed:
+            # A moving train can still occupy a tunnel on the route it just left.
+            # One independent public reconstruction checks every alternative at this tick.
+            preview = native_module().public_scenario_choice(
+                observation, [plans[i] for i in allowed], 285747
+            )
+            choice = allowed[preview] if preview is not None else None
+        if choice is None:
+            choice = next((i for i, c in enumerate(ranked) if c["family"] == "wait"), 0)
         index = int(ranking[choice])
         selected = candidates[index]
         decision = as_plan(selected)

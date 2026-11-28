@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import torch
 from minimetro_agent.artifacts.checkpoints import CheckpointStore
-from minimetro_agent.engine.native import NativeBatch
+from minimetro_agent.engine.native import NativeBatch, native_module
 from minimetro_agent.features.service_plans import service_plans
 from minimetro_agent.learning.afterstate import AfterstateTrainConfig
 from minimetro_agent.policy.afterstate import AfterstatePolicy, afterstate_features
@@ -103,3 +103,21 @@ def test_resume_carries_counterfactual_data_through_an_actor_generation(tmp_path
     )
     replayed = service_plans(observation, limit=32, seed=13)
     assert len(replayed) <= 32 and any(c["family"] == "wait" for c in replayed)
+
+
+def test_public_rail_preview_matches_independent_zero_tick_commands():
+    with NativeBatch([22]) as city:
+        obs = city.observe()[0]
+        ids = [s["id"] for s in obs["stations"]]
+
+        def route(stops):
+            return {"actions": [{"type": "set_line", "line": 0, "stops": stops, "closed": False}]}
+
+        plans = [route([ids[0], ids[0]]), route(ids[:2]), {"actions": [{"type": "wait"}]}]
+        with NativeBatch.scenarios(obs, [285747] * len(plans)) as scenarios:
+            result = scenarios.step(plans, 0)
+        expected = [i for i, outcome in enumerate(result["outcomes"]) if outcome["accepted"]]
+        assert expected[0] == 1
+        assert native_module().public_scenario_choice(obs, plans, 285747) == expected[0]
+        assert native_module().public_scenario_choice(obs, plans[:1], 285747) is None
+        assert city.observe()[0] == obs

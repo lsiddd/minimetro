@@ -25,6 +25,7 @@ class AfterstateTrainConfig(PopulationTrainConfig):
     training_seed_start: int = 3_000_001
     population_size: int = 14
     catalog_limit: int = 384
+    verify_occupied_tracks: bool = False
     max_ticks: int = 1_000_000
     bootstrap_episodes: int = 12
     bootstrap_catalog: int = 96
@@ -35,7 +36,9 @@ class AfterstateTrainConfig(PopulationTrainConfig):
         super().__post_init__()
         if self.algorithm != "afterstate":
             raise ValueError("afterstate configuration requires algorithm afterstate")
-        AfterstateConfig(catalog_limit=self.catalog_limit)
+        AfterstateConfig(
+            catalog_limit=self.catalog_limit, verify_occupied_tracks=self.verify_occupied_tracks
+        )
         AfterstateConfig(catalog_limit=self.bootstrap_catalog)
         if type(self.bootstrap_episodes) is not int or self.bootstrap_episodes < 0:
             raise ValueError("bootstrap_episodes must be nonnegative")

@@ -10,7 +10,7 @@ use super::{
     observation::{PublicObservation, canonical_view_size, view_scale},
 };
 use crate::game::{
-    commands::{ObjectId, sync_object_ids},
+    commands::{ActionPlan, ObjectId, sync_object_ids, validate_plan},
     fleet::Fleet,
     interchanges::{Interchange, InterchangeStock},
     modes::{Efficiency, GameMode},
@@ -34,6 +34,19 @@ impl ScenarioFactory {
     pub fn validate_public(observation: &PublicObservation) -> Result<(), String> {
         validate(observation).map(|_| ())
     }
+    /// Check ranked alternatives against one hypothesis of the trains' occupied rails.
+    /// Each staged command sees the same unmodified reconstruction at the observation tick.
+    pub fn first_valid_plan(
+        observation: &PublicObservation,
+        own_seed: u64,
+        plans: &[ActionPlan],
+    ) -> Result<Option<usize>, String> {
+        let mut scenario = Self::from_public(observation, own_seed)?;
+        Ok(plans
+            .iter()
+            .position(|plan| validate_plan(scenario.app.world_mut(), plan).accepted))
+    }
+
     /// Own seed controls all latent assumptions. No live World or checkpoint is accepted.
     pub fn from_public(
         observation: &PublicObservation,
