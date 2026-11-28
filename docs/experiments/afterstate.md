@@ -17,6 +17,25 @@ The published checkpoint used 12 sequential critic-fitting games followed by eig
 
 All games reached terminal overcrowding. On the 32 certification seeds the actor delivered 127.625 additional passengers per game on average and won 31 paired games. The original actor had SHA-256 `a98ea085fccbee103b008d3e6540c442d3a22ec3c188ee3286a6176c747daeb7`. The v2 export had SHA-256 `84ddbcee0bf1774db2e0cbfe5add3933d89251f9bbdd82e6b267b9792cd242b8`. [Weights](../../models/london-afterstate-v2.pt) · [Individual certification scores](afterstate-london-v2.json)
 
+## Transfer to corrected London Normal rules v3
+
+The v3 export retains every learned coefficient of the v2 actor. Its rules version identifies the corrected Normal-mode demand used for these games. The original policy was also evaluated with its weights held fixed on this engine.
+
+| Frozen evaluation | Games | Mean delivered | Median | Range |
+| --- | ---: | ---: | ---: | ---: |
+| Production development, seeds 850001–850016 | 16 | 362.6875 | 370.5 | 104–593 |
+| Independent confirmation, seeds 870001–870032 | 32 | 370.5 | 399 | 94–536 |
+| Fixed certification, seeds 890001–890032 | 32 | 335.4375 | 372.5 | 99–506 |
+| Original London policy, same certification games and engine | 32 | 140.8125 | 142 | 54–319 |
+
+All games reached terminal overcrowding. The transferred actor beat the original on every certification seed, averaging 194.625 additional passengers. Its SHA-256 is `552a0b84173bbacb260884cb2ac3097960f3c5b5910ee694ebbf1aab456fffdd`. [Weights](../../models/london-afterstate.pt) · [Individual certification scores](afterstate-london-v3.json)
+
+The desktop agent service loads the v3 actor with this command.
+
+```sh
+cargo run --locked -- --agent-model models/london-afterstate.pt --agent-city London
+```
+
 ## Running the training pipeline
 
 The regular training pipeline uses one public proposal per decision during data collection as well as evaluation. The first 12 episodes fit the rollout critic. Each subsequent group of 28 episodes completes one actor generation. Run directories support resuming in either phase.
