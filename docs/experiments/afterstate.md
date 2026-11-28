@@ -28,9 +28,9 @@ The v3 export retains every learned coefficient of the v2 actor. Its rules versi
 | Fixed certification, seeds 890001–890032 | 32 | 335.4375 | 372.5 | 99–506 |
 | Original London policy, same certification games and engine | 32 | 140.8125 | 142 | 54–319 |
 
-All games reached terminal overcrowding. The transferred actor beat the original on every certification seed, averaging 194.625 additional passengers. Its SHA-256 is `552a0b84173bbacb260884cb2ac3097960f3c5b5910ee694ebbf1aab456fffdd`. [Weights](../../models/london-afterstate.pt) · [Individual certification scores](afterstate-london-v3.json)
+All games reached terminal overcrowding. The transferred actor beat the original on every certification seed, averaging 194.625 additional passengers. Its SHA-256 is `552a0b84173bbacb260884cb2ac3097960f3c5b5910ee694ebbf1aab456fffdd`. [Generation-eight weights](../../models/london-afterstate-g08-v3.pt) · [Individual certification scores](afterstate-london-v3.json)
 
-The desktop agent service loads the v3 actor with this command.
+The desktop agent service loads the current v3 afterstate actor with this command.
 
 ```sh
 cargo run --locked -- --agent-model models/london-afterstate.pt --agent-city London
@@ -43,6 +43,18 @@ A train that is still moving along a removed rail can keep its tunnel occupied. 
 With `--verify-occupied-tracks`, the actor submits the four highest ranked candidates that pass the geometry preview to the same public reconstruction. It returns the first candidate that passes the game's command validator. The preview advances zero ticks and uses its own deterministic hypothesis seed. On the same 16 development seeds, the eight-generation actor improved from 362.6875 to 436.25 passengers and the simulator refused four proposals. At 300 ticks per decision the median of the per-game p95 decision times was 43.9 ms on the development machine.
 
 With `--verify-occupied-tracks --occupancy-shortlist 0`, the reconstructed simulator tests candidates in ranked order until one passes. In a London development game at a 60-tick decision interval, all 143 waits selected by the four-candidate preview had a feasible command further down the ranking. Expanding the search raised that seed from 35 to 700. Across the 16 development seeds the mean rose from 694.8125 to 761.3125 with the same weights.
+
+## Additional training and decision frequency
+
+A later checkpoint used 12 critic-fitting games and 16 generations of 28 games under rules v2, for 460 training games. A frozen transfer with occupied-track checks averaged 442.25 on the 16 v3 development seeds at its training interval of 300 ticks. The same coefficients averaged 687.875 with a 150-tick interval and 694.8125 with a 60-tick interval. The 150-tick variant reached at least 418 on every development seed. In the 60-tick variant the minimum was 35.
+
+| Frozen 150-tick actor under rules v3 | Games | Mean delivered | Median | Range |
+| --- | ---: | ---: | ---: | ---: |
+| Production development, seeds 850001–850016 | 16 | 687.875 | 699 | 418–928 |
+| Independent confirmation, seeds 870001–870032 | 32 | 587.875 | 594 | 216–927 |
+| Fixed certification, seeds 890001–890032 | 32 | 570.28125 | 608 | 29–946 |
+
+All 32 certification games ended at overcrowding, including the game with 29 deliveries on seed 890032. The new actor won 28 paired games against the eight-generation actor, with a mean gain of 234.84375 deliveries. The checkpoint records its training interval of 300 ticks and deployment interval of 150 ticks. Its SHA-256 is `9a66b6fc87d2515dfc766b7a4e7e03987963e5f67f7f7ccac4f8ee486ff4b19f`. [Current afterstate weights](../../models/london-afterstate.pt) · [Individual certification scores](afterstate-london-150-v3.json)
 
 ## Running the training pipeline
 
