@@ -42,6 +42,8 @@ A train that is still moving along a removed rail can keep its tunnel occupied. 
 
 With `--verify-occupied-tracks`, the actor submits the four highest ranked candidates that pass the geometry preview to the same public reconstruction. It returns the first candidate that passes the game's command validator. The preview advances zero ticks and uses its own deterministic hypothesis seed. On the same 16 development seeds, the eight-generation actor improved from 362.6875 to 436.25 passengers and the simulator refused four proposals. At 300 ticks per decision the median of the per-game p95 decision times was 43.9 ms on the development machine.
 
+With `--verify-occupied-tracks --occupancy-shortlist 0`, the reconstructed simulator tests candidates in ranked order until one passes. In a London development game at a 60-tick decision interval, all 143 waits selected by the four-candidate preview had a feasible command further down the ranking. Expanding the search raised that seed from 35 to 700. Across the 16 development seeds the mean rose from 694.8125 to 761.3125 with the same weights.
+
 ## Running the training pipeline
 
 The regular training pipeline uses one public proposal per decision during data collection as well as evaluation. The first 12 episodes fit the rollout critic. Each subsequent group of 28 episodes completes one actor generation. Run directories support resuming in either phase.
@@ -50,3 +52,5 @@ The regular training pipeline uses one public proposal per decision during data 
 uv run --no-sync minimetro-agent train --algorithm afterstate --city London --episodes 236 --workers 2 --simulation-workers 2 --run-dir artifacts/agents/afterstate
 uv run --no-sync minimetro-agent export-policy artifacts/agents/afterstate artifacts/agents/afterstate-policy.pt
 ```
+
+A fresh v3 run with seed 508, 236 London games and 5,178,818 real simulation ticks finished at 280.625 on the 16 development seeds. The mean on the first eight development games was 339.375 after the 12 critic-fitting games, 198.875 after 68 games, 288.625 after 124 and 239.875 after 236. Each point evaluates the frozen actor on the same seeds.

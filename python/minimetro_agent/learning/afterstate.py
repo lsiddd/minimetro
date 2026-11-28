@@ -26,6 +26,7 @@ class AfterstateTrainConfig(PopulationTrainConfig):
     population_size: int = 14
     catalog_limit: int = 384
     verify_occupied_tracks: bool = False
+    occupancy_shortlist: int = 4
     max_ticks: int = 1_000_000
     bootstrap_episodes: int = 12
     bootstrap_catalog: int = 96
@@ -37,7 +38,9 @@ class AfterstateTrainConfig(PopulationTrainConfig):
         if self.algorithm != "afterstate":
             raise ValueError("afterstate configuration requires algorithm afterstate")
         AfterstateConfig(
-            catalog_limit=self.catalog_limit, verify_occupied_tracks=self.verify_occupied_tracks
+            catalog_limit=self.catalog_limit,
+            verify_occupied_tracks=self.verify_occupied_tracks,
+            occupancy_shortlist=self.occupancy_shortlist,
         )
         AfterstateConfig(catalog_limit=self.bootstrap_catalog)
         if type(self.bootstrap_episodes) is not int or self.bootstrap_episodes < 0:

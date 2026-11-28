@@ -8,7 +8,12 @@ from minimetro_agent.artifacts.checkpoints import CheckpointStore
 from minimetro_agent.engine.native import NativeBatch, native_module
 from minimetro_agent.features.service_plans import service_plans
 from minimetro_agent.learning.afterstate import AfterstateTrainConfig
-from minimetro_agent.policy.afterstate import AfterstatePolicy, afterstate_features
+from minimetro_agent.policy.afterstate import (
+    AfterstateConfig,
+    AfterstateModel,
+    AfterstatePolicy,
+    afterstate_features,
+)
 from minimetro_agent.policy.loading import export_policy, load_policy
 from minimetro_agent.runtime.configuration import resolve_config
 from minimetro_agent.runtime.training import train
@@ -121,3 +126,36 @@ def test_public_rail_preview_matches_independent_zero_tick_commands():
         assert native_module().public_scenario_choice(obs, plans, 285747) == expected[0]
         assert native_module().public_scenario_choice(obs, plans[:1], 285747) is None
         assert city.observe()[0] == obs
+
+
+def test_complete_occupancy_search_reaches_a_valid_edit_beyond_the_shortlist():
+    with NativeBatch([23]) as engine:
+        obs = engine.observe()[0]
+    ids = [station["id"] for station in obs["stations"]]
+    edit = {"type": "set_line", "line": 0, "stops": ids[:2], "closed": False}
+    candidates = [
+        {
+            "type": "plan",
+            "family": "recall_train",
+            "actions": [{"type": "recall_train", "line": i}],
+            "duration": 1,
+        }
+        for i in range(4)
+    ] + [
+        {"type": "plan", "family": "extend", "actions": [edit], "duration": 1},
+        {"type": "plan", "family": "wait", "actions": [{"type": "wait"}], "duration": 1},
+    ]
+
+    class FixedRanking(AfterstatePolicy):
+        def candidates(self, observation):
+            return candidates
+
+        def ranked(self, observation, options):
+            return list(range(len(options))), {}
+
+    restricted = FixedRanking(AfterstateModel(AfterstateConfig(verify_occupied_tracks=True)))
+    complete = FixedRanking(
+        AfterstateModel(AfterstateConfig(verify_occupied_tracks=True, occupancy_shortlist=0))
+    )
+    assert restricted.act(obs).plan["actions"] == [{"type": "wait"}]
+    assert complete.act(obs).plan["actions"] == [edit]

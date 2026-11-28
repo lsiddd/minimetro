@@ -27,6 +27,7 @@ class AfterstateConfig:
     architecture_version: int = 10
     catalog_limit: int = 384
     verify_occupied_tracks: bool = False
+    occupancy_shortlist: int = 4
 
     def __post_init__(self):
         if self.architecture_version != 10:
@@ -35,6 +36,8 @@ class AfterstateConfig:
             raise ValueError("catalog_limit must be an integer in 3..65536")
         if type(self.verify_occupied_tracks) is not bool:
             raise ValueError("verify_occupied_tracks must be a boolean")
+        if type(self.occupancy_shortlist) is not int or not 0 <= self.occupancy_shortlist <= 65536:
+            raise ValueError("occupancy_shortlist must be an integer in 0..65536")
 
 
 def afterstate_features(observation, candidates):
@@ -88,17 +91,22 @@ class AfterstatePolicy(PlanSession):
         ranked = [candidates[i] for i in ranking]
         plans = [as_plan(c) for c in ranked]
         check_rails = self.model.config.verify_occupied_tracks and not observation["upgrade_offers"]
-        allowed = native_module().public_route_choices(
-            observation, plans, limit=4 if check_rails else 1
-        )
-        choice = allowed[0] if allowed else None
-        if check_rails and allowed:
-            # A moving train can still occupy a tunnel on the route it just left.
-            # One independent public reconstruction checks every alternative at this tick.
-            preview = native_module().public_scenario_choice(
-                observation, [plans[i] for i in allowed], 285747
+        depth = self.model.config.occupancy_shortlist
+        if check_rails and depth == 0:
+            # The game validator in this public reconstruction checks geometry and resources too.
+            choice = native_module().public_scenario_choice(observation, plans, 285747)
+        else:
+            allowed = native_module().public_route_choices(
+                observation, plans, limit=depth if check_rails else 1
             )
-            choice = allowed[preview] if preview is not None else None
+            choice = allowed[0] if allowed else None
+            if check_rails and allowed:
+                # A moving train can still occupy a tunnel on the route it just left.
+                # One public reconstruction checks every alternative at this tick.
+                preview = native_module().public_scenario_choice(
+                    observation, [plans[i] for i in allowed], 285747
+                )
+                choice = allowed[preview] if preview is not None else None
         if choice is None:
             choice = next((i for i, c in enumerate(ranked) if c["family"] == "wait"), 0)
         index = int(ranking[choice])
