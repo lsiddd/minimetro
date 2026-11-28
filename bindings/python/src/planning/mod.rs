@@ -231,20 +231,27 @@ pub fn plan_catalog(
 
 /// Indices of plans passing the quantized public route preview, preserving
 /// caller priority. A bounded result can stop at the first playable proposal.
-#[pyfunction(signature = (observation, plans, *, limit = None, fast = false))]
+/// `fast` uses rounded centerlines. `occupied` retains visible train crossings
+/// on two-stop lines during the proposed edits.
+#[pyfunction(signature = (observation, plans, *, limit = None, fast = false, occupied = false))]
 pub fn public_route_choices(
     py: Python<'_>,
     observation: &Bound<'_, PyAny>,
     plans: &Bound<'_, PyAny>,
     limit: Option<usize>,
     fast: bool,
+    occupied: bool,
 ) -> PyResult<Vec<usize>> {
     use metro_sim::application::agent::plan_cost::PublicRoutePreview;
     let source = crate::objects::extract(observation)?;
     let plans = crate::objects::plans(plans)?;
     py.detach(move || -> Result<_, String> {
         let view = serde_json::from_value(source).map_err(|e| e.to_string())?;
-        let preview = PublicRoutePreview::new(&view)?;
+        let preview = if occupied {
+            PublicRoutePreview::with_visible_occupied_tracks(&view)?
+        } else {
+            PublicRoutePreview::new(&view)?
+        };
         Ok(plans
             .iter()
             .enumerate()

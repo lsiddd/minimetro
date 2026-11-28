@@ -7,7 +7,7 @@ use crate::game::{
     modes::GameMode,
     network::{Line, Network},
     terrain::{Terrain, TunnelQuery, active_tunnel_count},
-    tracks::valid_route_geometry,
+    tracks::{connects, path_for, valid_route_geometry},
 };
 use bevy::prelude::*;
 use serde::Serialize;
@@ -132,6 +132,7 @@ pub struct PublicRoutePreview {
     base_costs: OnceCell<[usize; 7]>,
     centerlines: RefCell<Centerlines>,
     crossings: RefCell<HashMap<Vec<[u32; 2]>, bool>>,
+    occupied_crossings: Vec<(usize, Entity, Entity)>,
     mode: GameMode,
 }
 
@@ -149,8 +150,59 @@ impl PublicRoutePreview {
             base_costs: OnceCell::new(),
             centerlines: RefCell::default(),
             crossings: RefCell::default(),
+            occupied_crossings: Vec::new(),
             mode: observation.mode,
         })
+    }
+
+    /// Include a crossing when a visible train is on the only displayed leg
+    /// of its line. A removed crossing stays occupied until that train leaves.
+    /// Public pixel quantization and old rails can still make an estimate differ.
+    pub fn with_visible_occupied_tracks(observation: &PublicObservation) -> Result<Self, String> {
+        let mut preview = Self::new(observation)?;
+        if !preview.view.complete {
+            return Ok(preview);
+        }
+        for (index, line) in preview.view.base.lines.iter().enumerate() {
+            let [a, b] = line.stops.as_slice() else {
+                continue;
+            };
+            let mut trains = observation
+                .trains
+                .iter()
+                .filter(|t| t.line == index)
+                .peekable();
+            if trains.peek().is_none() {
+                continue;
+            }
+            let Some(path) = path_for(&preview.view.base, index, *a, *b, |id| {
+                preview.view.positions.get(&id).copied()
+            }) else {
+                continue;
+            };
+            // Both path endpoints and train positions have been rounded onto
+            // the public pixel grid. A train well away may be on a former leg.
+            if trains.any(|t| path.project(Vec2::new(t.x, t.y)).1 <= 3.)
+                && public_tunnel_query(preview.city).needs_tunnel(&path)
+            {
+                preview.occupied_crossings.push((index, *a, *b));
+            }
+        }
+        Ok(preview)
+    }
+
+    fn retained_crossings(&self, network: &Network, index: usize, replacement: &Line) -> usize {
+        self.occupied_crossings
+            .iter()
+            .filter(|&&(line, a, b)| {
+                let route = if line == index {
+                    replacement
+                } else {
+                    &network.lines[line]
+                };
+                !connects(route, a, b)
+            })
+            .count()
     }
 
     fn tunnels(&self, network: &Network) -> usize {
@@ -205,7 +257,8 @@ impl PublicRoutePreview {
                     };
                 }
             }
-            if total > self.free_tunnels.saturating_add(base_costs.iter().sum())
+            if total + self.retained_crossings(network, index, &line)
+                > self.free_tunnels.saturating_add(base_costs.iter().sum())
                 || screen.self_crossing(&line)
             {
                 return None;
@@ -220,7 +273,7 @@ impl PublicRoutePreview {
                 self.free_tunnels
                     .saturating_add(self.tunnels(&self.view.base))
             });
-            if self.tunnels(&proposed) > *budget {
+            if self.tunnels(&proposed) + self.retained_crossings(network, index, &line) > *budget {
                 return None;
             }
         }
@@ -456,6 +509,33 @@ mod tests {
             assert!(!check(&preview, 0, &[1, 99, 1], false));
             assert!(!check(&preview, 0, &[3, 88], false));
         }
+    }
+
+    #[test]
+    fn a_train_on_a_two_stop_crossing_keeps_its_tunnel_through_edits() {
+        let mut observation = public_fixture(&[vec![1, 2]]);
+        observation.trains.push(
+            serde_json::from_value(serde_json::json!({
+                "id": 20, "line": 0, "x": -200., "y": 0., "angle": 0.,
+                "carriages": 0, "passengers": [[]]
+            }))
+            .unwrap(),
+        );
+        let edit = ActionPlan {
+            actions: vec![route(0, &[]), route(0, &[2, 3])],
+        };
+        assert!(PublicRoutePreview::new(&observation).unwrap().allows(&edit));
+        let preview = PublicRoutePreview::with_visible_occupied_tracks(&observation).unwrap();
+        for check in [PublicRoutePreview::allows, PublicRoutePreview::fast_allows] {
+            assert!(!check(&preview, &edit));
+        }
+        assert!(preview.allows_line(0, &[2, 1], false));
+        observation.trains[0].x = 350.;
+        assert!(
+            PublicRoutePreview::with_visible_occupied_tracks(&observation)
+                .unwrap()
+                .allows(&edit)
+        );
     }
 
     #[test]
