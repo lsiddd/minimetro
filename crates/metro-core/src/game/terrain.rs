@@ -300,6 +300,39 @@ pub fn allocations(
     }
     result
 }
+fn visit_active_tracks(
+    network: &Network,
+    positions: &HashMap<Entity, Vec2>,
+    mut visit: impl FnMut(usize, Entity, Entity, TrackPath),
+) {
+    let layout =
+        crate::game::tracks::TrackLayout::new(network, |entity| positions.get(&entity).copied());
+    for (index, line) in network.lines.iter().enumerate() {
+        for (from, to) in line.connections() {
+            if let Some(path) = layout.path_for(index, from, to) {
+                visit(index, from, to, path);
+            }
+        }
+    }
+}
+
+/// Count allocations on the displayed rails, without occupied former rails.
+/// Public edit previews can reuse the pure water predicate for identical paths.
+pub fn active_tunnel_count(
+    network: &Network,
+    positions: &HashMap<Entity, Vec2>,
+    mut needs_tunnel: impl FnMut(&TrackPath) -> bool,
+) -> usize {
+    let mut keys = std::collections::HashSet::new();
+    visit_active_tracks(network, positions, |index, from, to, path| {
+        let key = TunnelKey::new(index, from, to);
+        if !keys.contains(&key) && needs_tunnel(&path) {
+            keys.insert(key);
+        }
+    });
+    keys.len()
+}
+
 /// Physical crossings include both a new lane and any old occupied path.
 pub fn crossing_paths(
     terrain: &Terrain,
@@ -332,15 +365,7 @@ pub fn crossing_paths(
             result.push((key, path));
         }
     };
-    let layout =
-        crate::game::tracks::TrackLayout::new(&effective, |entity| positions.get(&entity).copied());
-    for (index, line) in effective.lines.iter().enumerate() {
-        for (from, to) in line.connections() {
-            if let Some(path) = layout.path_for(index, from, to) {
-                add(index, from, to, path);
-            }
-        }
-    }
+    visit_active_tracks(&effective, positions, &mut add);
     for (line, from, to, path) in occupied {
         add(*line, *from, *to, path.clone());
     }

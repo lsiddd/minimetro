@@ -228,6 +228,31 @@ pub fn plan_catalog(
     Ok(crate::objects::convert(py, result)?.unbind())
 }
 
+/// Indices of plans passing the quantized public route preview, preserving
+/// caller priority. A bounded result can stop at the first playable proposal.
+#[pyfunction(signature = (observation, plans, *, limit = None))]
+pub fn public_route_choices(
+    py: Python<'_>,
+    observation: &Bound<'_, PyAny>,
+    plans: &Bound<'_, PyAny>,
+    limit: Option<usize>,
+) -> PyResult<Vec<usize>> {
+    use metro_sim::application::agent::plan_cost::PublicRoutePreview;
+    let source = crate::objects::extract(observation)?;
+    let plans = crate::objects::plans(plans)?;
+    py.detach(move || -> Result<_, String> {
+        let view = serde_json::from_value(source).map_err(|e| e.to_string())?;
+        let preview = PublicRoutePreview::new(&view)?;
+        Ok(plans
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| preview.allows(p).then_some(i))
+            .take(limit.unwrap_or(usize::MAX))
+            .collect())
+    })
+    .map_err(PyValueError::new_err)
+}
+
 #[pyfunction(signature = (observation, candidates, identities, *, route_context = false))]
 pub fn plan_features(
     py: Python<'_>,

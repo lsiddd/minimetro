@@ -4,8 +4,10 @@ use crate::game::{
     commands::{ActionPlan, GameCommand, validate_line_edit},
     geometry::TrackPath,
     maps::CityMap,
+    modes::GameMode,
     network::{Line, Network},
-    terrain::TunnelQuery,
+    terrain::{Terrain, TunnelQuery, active_tunnel_count},
+    tracks::valid_route_geometry,
 };
 use bevy::prelude::*;
 use serde::Serialize;
@@ -43,6 +45,176 @@ fn crosses_water(city: CityMap, query: &TunnelQuery, start: Vec2, end: Vec2) -> 
     })
 }
 
+struct PublicNetwork {
+    ids: HashMap<u64, Entity>,
+    positions: HashMap<Entity, Vec2>,
+    base: Network,
+    complete: bool,
+}
+
+impl PublicNetwork {
+    fn new(observation: &PublicObservation) -> Result<Self, String> {
+        let mut ids = HashMap::new();
+        let mut positions = HashMap::new();
+        for (index, station) in observation.stations.iter().enumerate() {
+            if !station.x.is_finite() || !station.y.is_finite() {
+                return Err("public positions must be finite".into());
+            }
+            let entity = Entity::from_bits(index as u64 + 1);
+            ids.insert(station.id, entity);
+            positions.insert(entity, Vec2::new(station.x, station.y));
+        }
+        let mut base = Network::default();
+        base.unlocked = observation.stock.unlocked_lines.min(7);
+        let mut complete = true;
+        for line in &observation.lines {
+            if line.index >= base.lines.len() {
+                return Err("public line index is out of range".into());
+            }
+            // Public line lists retain offscreen station IDs. Keep those vertices
+            // for topology checks: deleting X from [A, X, B] invents an AB edge.
+            // Handles without coordinates participate in structural validation,
+            // while their incident edges have no public geometry estimate.
+            let stops: Vec<_> = line
+                .stops
+                .iter()
+                .map(|id| {
+                    let next = ids.len() as u64 + 1;
+                    *ids.entry(*id).or_insert_with(|| Entity::from_bits(next))
+                })
+                .collect();
+            complete &= stops.iter().all(|stop| positions.contains_key(stop));
+            base.lines[line.index] = Line {
+                stops,
+                closed: line.closed,
+            };
+        }
+        Ok(Self {
+            ids,
+            positions,
+            base,
+            complete,
+        })
+    }
+
+    fn route(&self, stops: &[u64], closed: bool) -> Option<Line> {
+        Some(Line {
+            stops: stops
+                .iter()
+                .map(|id| self.ids.get(id).copied())
+                .collect::<Option<_>>()?,
+            closed,
+        })
+    }
+}
+
+/// Project edit previews from the same public map, train-independent stock and
+/// quantized station coordinates that a player can see. The ordinary geometry
+/// validator includes parallel lanes and rounded bends. An occupied former
+/// rail can still differ from this projection when a proposal reaches the game.
+pub struct PublicRoutePreview {
+    view: PublicNetwork,
+    terrain: Terrain,
+    budget: usize,
+    crossings: RefCell<HashMap<Vec<[u32; 2]>, bool>>,
+    mode: GameMode,
+}
+
+impl PublicRoutePreview {
+    pub fn new(observation: &PublicObservation) -> Result<Self, String> {
+        if observation.stations.len() > 4096 {
+            return Err("public geometry request exceeds its budget".into());
+        }
+        let view = PublicNetwork::new(observation)?;
+        let terrain = observation.map.terrain();
+        let mut preview = Self {
+            view,
+            terrain,
+            budget: observation.stock.tunnels,
+            crossings: RefCell::default(),
+            mode: observation.mode,
+        };
+        if preview.view.complete {
+            preview.budget = preview
+                .budget
+                .saturating_add(preview.tunnels(&preview.view.base));
+        }
+        Ok(preview)
+    }
+
+    fn tunnels(&self, network: &Network) -> usize {
+        // Candidate routes usually share most rendered paths. Cache the exact
+        // path bytes, so a lane displaced by a neighbouring track is repriced.
+        let query = TunnelQuery::new(&self.terrain);
+        let mut cache = self.crossings.borrow_mut();
+        active_tunnel_count(network, &self.view.positions, |path| {
+            let key = path
+                .points()
+                .iter()
+                .map(|p| [p.x.to_bits(), p.y.to_bits()])
+                .collect::<Vec<_>>();
+            if cache.len() >= 2048 {
+                cache.clear();
+            }
+            *cache.entry(key).or_insert_with(|| query.needs_tunnel(path))
+        })
+    }
+
+    fn route_in(
+        &self,
+        network: &Network,
+        index: usize,
+        stops: &[u64],
+        closed: bool,
+    ) -> Option<Line> {
+        let line = self.view.route(stops, closed)?;
+        validate_line_edit(network, index, &line, self.mode).ok()?;
+        if self.view.complete {
+            if !valid_route_geometry(network, index, &line, &self.view.positions) {
+                return None;
+            }
+            let mut proposed = network.clone();
+            proposed.lines[index] = line.clone();
+            if self.tunnels(&proposed) > self.budget {
+                return None;
+            }
+        }
+        Some(line)
+    }
+
+    /// A single edit. Unknown incident coordinates leave geometric feasibility open.
+    pub fn allows_line(&self, line: usize, stops: &[u64], closed: bool) -> bool {
+        self.route_in(&self.view.base, line, stops, closed)
+            .is_some()
+    }
+
+    /// Multi-command edits are checked in execution order. Fleet availability
+    /// and hidden pending transfers remain the responsibility of the game.
+    pub fn allows(&self, plan: &ActionPlan) -> bool {
+        if plan.actions.is_empty() || plan.actions.len() > 3 {
+            return false;
+        }
+        let mut network = self.view.base.clone();
+        for action in &plan.actions {
+            if action.validate_mode(self.mode).is_err() {
+                return false;
+            }
+            if let GameCommand::SetLine {
+                line,
+                stops,
+                closed,
+            } = action
+            {
+                let Some(replacement) = self.route_in(&network, *line, stops, *closed) else {
+                    return false;
+                };
+                network.lines[*line] = replacement;
+            }
+        }
+        true
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct PublicPlanCost {
     pub structural_valid: bool,
@@ -62,41 +234,12 @@ pub fn public_plan_costs(
     if plans.len() > 256 || observation.stations.len() > 4096 {
         return Err("public geometry request exceeds its budget".into());
     }
-    let mut ids = HashMap::new();
-    let mut positions = HashMap::new();
-    for (index, station) in observation.stations.iter().enumerate() {
-        if !station.x.is_finite() || !station.y.is_finite() {
-            return Err("public positions must be finite".into());
-        }
-        let entity = Entity::from_bits(index as u64 + 1);
-        ids.insert(station.id, entity);
-        positions.insert(entity, Vec2::new(station.x, station.y));
-    }
-    let mut base = Network::default();
-    base.unlocked = observation.stock.unlocked_lines.min(7);
-    let mut complete = true;
-    for line in &observation.lines {
-        if line.index >= base.lines.len() {
-            return Err("public line index is out of range".into());
-        }
-        // Public line lists retain offscreen station IDs. Keep those vertices
-        // for topology checks: deleting X from [A, X, B] invents an AB edge.
-        // Handles without coordinates participate in structural validation,
-        // while their incident edges have no public geometry estimate.
-        let stops: Vec<_> = line
-            .stops
-            .iter()
-            .map(|id| {
-                let next = ids.len() as u64 + 1;
-                *ids.entry(*id).or_insert_with(|| Entity::from_bits(next))
-            })
-            .collect();
-        complete &= stops.iter().all(|stop| positions.contains_key(stop));
-        base.lines[line.index] = Line {
-            stops,
-            closed: line.closed,
-        };
-    }
+    let PublicNetwork {
+        ids,
+        positions,
+        base,
+        complete,
+    } = PublicNetwork::new(observation)?;
     let terrain = observation.map.terrain();
     let tunnel_query = TunnelQuery::new(&terrain);
     // Track centerlines omit occupied old rails and parallel lane offsets.
@@ -199,6 +342,43 @@ mod tests {
             stops: stops.to_vec(),
             closed: false,
         }
+    }
+
+    #[test]
+    fn action_preview_uses_rounded_track_and_available_tunnels() {
+        let mut observation = public_fixture(&[vec![1, 2], vec![]]);
+        // The first line already consumes the only crossing. Removing it can
+        // free one tunnel in this projection before a second line uses it.
+        let release = route(0, &[]);
+        let crossing = route(1, &[1, 2]);
+        let preview = PublicRoutePreview::new(&observation).unwrap();
+        assert!(!preview.allows_line(1, &[1, 2], false));
+        assert!(preview.allows_line(1, &[1, 3], false));
+        assert!(preview.allows(&ActionPlan {
+            actions: vec![release.clone(), crossing.clone()]
+        }));
+        assert!(!preview.allows(&ActionPlan {
+            actions: vec![crossing, release]
+        }));
+        // A self-intersecting route fails even when tunnels are abundant.
+        let mut fourth = observation.stations[0].clone();
+        fourth.id = 4;
+        fourth.x = 200.;
+        fourth.y = 300.;
+        observation.stations.push(fourth);
+        observation.stock.tunnels = 20;
+        let preview = PublicRoutePreview::new(&observation).unwrap();
+        assert!(!preview.allows_line(1, &[1, 4, 2, 3], false));
+        assert!(preview.allows_line(1, &[1, 3, 4, 2], false));
+    }
+
+    #[test]
+    fn action_preview_preserves_offscreen_legs_but_checks_known_topology() {
+        let observation = public_fixture(&[vec![1, 99], vec![]]);
+        let preview = PublicRoutePreview::new(&observation).unwrap();
+        assert!(preview.allows_line(0, &[3, 1, 99], false));
+        assert!(!preview.allows_line(0, &[1, 99, 1], false));
+        assert!(!preview.allows_line(0, &[3, 88], false));
     }
 
     #[test]
