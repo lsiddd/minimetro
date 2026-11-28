@@ -27,6 +27,9 @@ def benchmark_result(run: Path) -> dict:
         raise ValueError("a completed evaluation is required")
     if any(config.get(k) != v for k, v in required.items()):
         raise ValueError("evaluation settings differ from the London protocol")
+    rules = config.get("rules_version")
+    if type(rules) is not int or rules < 1:
+        raise ValueError("the evaluation must identify its simulation rules")
     digest = hashlib.sha256((run / "model.pt").read_bytes()).hexdigest()
     if digest != config["checkpoint_sha256"]:
         raise ValueError("the evaluated checkpoint digest differs from the stored copy")
@@ -38,6 +41,7 @@ def benchmark_result(run: Path) -> dict:
     for index, row in enumerate(rows):
         with (run / "episodes" / f"{index:06d}.jsonl").open() as stream:
             header = json.loads(next(stream))
+            first = json.loads(next(stream))
         if (header["type"], header["map"], header["mode"], header["seed"]) != (
             "episode",
             "London",
@@ -45,6 +49,10 @@ def benchmark_result(run: Path) -> dict:
             row["seed"],
         ):
             raise ValueError(f"wrong game or seed at episode {index}")
+        # Older collectors put the engine version on the observation alone.
+        observed_rules = first.get("observation", {}).get("rules_version")
+        if observed_rules != rules or header.get("rules_version", observed_rules) != rules:
+            raise ValueError(f"simulation rules differ from the manifest in episode {index}")
         if row["map"] != "London" or row["terminal"] is not True or row["truncated"] is not False:
             raise ValueError(f"episode {index} did not reach game over in London")
         score = row["score"]
@@ -53,6 +61,7 @@ def benchmark_result(run: Path) -> dict:
         scores.append(int(score))
     mean = statistics.fmean(scores)
     return {
+        "rules_version": rules,
         "checkpoint_sha256": digest,
         "seeds": list(SEEDS),
         "scores": scores,
