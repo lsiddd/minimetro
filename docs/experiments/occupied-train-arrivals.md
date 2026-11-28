@@ -45,3 +45,11 @@ A logistic model predicted timely placement from the train's load, line, distanc
 | 8 seconds | 122 | 0.197 | 0.159 | 0.755 | 0.848 |
 
 The table measures placement predictions on requests the frozen actor actually issued. These labels include the effect of later route edits by that actor. [Evaluation summary](occupied-train-arrivals-london-v3.json)
+
+## Keeping an outstanding pickup request alive on rules v3
+
+We captured the last six decisions in each of 16 additional training cities where the dispatcher proposed to erase a rail that a locomotive had been sent to. Each decision occurred after 650 delivered passengers and at least 720 ticks after the previous sample. From each saved position we replayed the unchanged dispatcher to natural overcrowding and verified its terminal score and tick against the original game. In the alternatives the dispatcher could continue other work while it kept the requested rail for at most three or ten seconds, releasing it earlier if the train arrived. [Controlled outcomes and development scores](occupied-train-arrivals-london-v3.json)
+
+Ten-second protection improved the terminal score in 41 of 96 cases, tied in 18 and reduced it in 37. The observed changes ranged from −97 to +385. On training seed 3545001, at tick 55,860, simply waiting one decision gave the same 1,457 final deliveries as ordinary dispatch. Keeping the requested rail for up to three seconds yielded 1,637 and allowing up to ten yielded 1,842. A full replay from an empty city reproduced 1,842. The correlation of the ten-second score change with the final score change across all 96 cases was 0.21.
+
+A policy trained to choose one such intervention after 1,300 deliveries averaged 1,591.9375 over 16 complete development games. The same dispatcher without that intervention averaged 1,593.9375. Another policy acted at the first conflict when a public-state model predicted at most 200 remaining deliveries. On 11 fresh training cities with the conflict selected prospectively, it lost 20.91 deliveries on average. These scores describe the v3 transfer rules and the fixed 60-tick dispatcher. [Per-city comparisons](occupied-train-arrivals-london-v3.json)

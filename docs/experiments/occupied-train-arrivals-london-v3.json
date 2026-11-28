@@ -106,6 +106,124 @@
       "11": 1
     }
   },
+  "protecting_a_requested_segment": {
+    "rules_version": 3,
+    "dispatcher_sha256": "557f638509ebb6f45f6064d75b96a0c119bcca4f271cf1d853eb759fa91db7d9",
+    "training_seeds": [
+      3545001,
+      3545016
+    ],
+    "sample": "Last six conflicting decisions per city after 650 passengers, separated by at least 720 ticks. The continuation uses the frozen dispatcher. Each unchanged control reproduced its city terminal score and tick.",
+    "outcomes": [
+      {
+        "duration": 180,
+        "sample": 96,
+        "gain_equal_loss": [
+          39,
+          18,
+          39
+        ],
+        "mean_gain": 17.6875,
+        "min_gain": -97,
+        "max_gain": 318,
+        "early_final_correlation": 0.19256496760048938,
+        "early_ties": 38,
+        "max_abs_final_when_tied": 227
+      },
+      {
+        "duration": 600,
+        "sample": 96,
+        "gain_equal_loss": [
+          41,
+          18,
+          37
+        ],
+        "mean_gain": 18.59375,
+        "min_gain": -97,
+        "max_gain": 385,
+        "early_final_correlation": 0.20715451156025327,
+        "early_ties": 38,
+        "max_abs_final_when_tied": 138
+      }
+    ],
+    "example": {
+      "seed": 3545001,
+      "tick": 55860,
+      "observed_score": 1326,
+      "train_id": 477,
+      "requested_pickup": 306,
+      "terminal_score": {
+        "unchanged": 1457,
+        "wait_one_decision": 1457,
+        "short_hold": 1637,
+        "long_hold": 1842
+      },
+      "long_hold_replay_from_tick_zero": {
+        "score": 1842,
+        "ticks": 65532
+      }
+    },
+    "once_per_game_dev": {
+      "seed_start": 850001,
+      "baseline": [
+        1490,
+        1219,
+        1488,
+        2002,
+        1589,
+        1678,
+        1495,
+        1631,
+        1578,
+        1919,
+        1620,
+        1258,
+        1795,
+        1431,
+        1471,
+        1839
+      ],
+      "policy": [
+        1466,
+        1219,
+        1439,
+        1906,
+        1589,
+        1632,
+        1490,
+        1663,
+        1799,
+        1978,
+        1595,
+        1258,
+        1676,
+        1459,
+        1471,
+        1831
+      ],
+      "baseline_mean": 1593.9375,
+      "policy_mean": 1591.9375
+    },
+    "prospective_threshold_200": {
+      "training_seeds": [
+        3550001,
+        3550011
+      ],
+      "long_hold_final_score_delta": [
+        54,
+        6,
+        -24,
+        -50,
+        8,
+        -31,
+        36,
+        22,
+        -14,
+        -239,
+        2
+      ]
+    }
+  },
   "seeds": [
     {"seed": 3510001, "passenger_gains": [231, 166, 0, 0, 65, 63, 0, 63, 0, 65, 63], "arrival_targets_by_lead_seconds": [[81, 66, 14], [80, 65, 19], [80, 65, 23], [80, 65, 35], [72, 57, 37]], "held_out_eta": [0, 0.0, 0.0], "redeployment": [12, 6, 6, 0, 4]},
     {"seed": 3510002, "passenger_gains": [213, 130, 4, 0, 79, 78, 0, 78, 0, 78, 79], "arrival_targets_by_lead_seconds": [[84, 75, 19], [84, 75, 19], [84, 75, 28], [83, 74, 45], [77, 67, 47]], "held_out_eta": [0, 0.0, 0.0], "redeployment": [12, 6, 6, 0, 2]},
