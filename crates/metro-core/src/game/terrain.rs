@@ -1,4 +1,5 @@
 //! River geometry and tunnel allocation use the exact same rendered track paths.
+mod allocation_cache;
 mod intersections;
 use crate::game::{
     geometry::TrackPath,
@@ -7,6 +8,7 @@ use crate::game::{
     simulation::{RailLeg, Train},
     stations::Station,
 };
+pub use allocation_cache::TunnelAllocationCache;
 use bevy::{ecs::system::SystemParam, prelude::*};
 pub use intersections::TunnelQuery;
 use std::collections::HashMap;
@@ -354,31 +356,39 @@ pub struct RouteEnvironment<'w, 's> {
     pub facilities: Query<'w, 's, (), With<crate::game::interchanges::Interchange>>,
 }
 impl RouteEnvironment<'_, '_> {
+    fn positions(&self) -> HashMap<Entity, Vec2> {
+        self.stations
+            .iter()
+            .map(|(entity, station)| (entity, station.position))
+            .collect()
+    }
+    fn occupied(&self) -> Vec<(usize, Entity, Entity, TrackPath)> {
+        self.legs
+            .iter()
+            .map(|(train, leg)| (train.line, leg.from, leg.to, leg.path.clone()))
+            .collect()
+    }
     pub fn allocated(
         &self,
         network: &Network,
         replacement: Option<(usize, &Line)>,
     ) -> HashMap<TunnelKey, TrackPath> {
-        let positions = self.stations.iter().map(|(e, s)| (e, s.position)).collect();
-        let occupied = self
-            .legs
-            .iter()
-            .map(|(t, l)| (t.line, l.from, l.to, l.path.clone()))
-            .collect::<Vec<_>>();
-        allocations(&self.terrain, network, replacement, &positions, &occupied)
+        allocations(
+            &self.terrain,
+            network,
+            replacement,
+            &self.positions(),
+            &self.occupied(),
+        )
     }
     pub fn crossings(&self, network: &Network) -> Vec<(TunnelKey, TrackPath)> {
-        let positions = self
-            .stations
-            .iter()
-            .map(|(entity, station)| (entity, station.position))
-            .collect();
-        let occupied = self
-            .legs
-            .iter()
-            .map(|(train, leg)| (train.line, leg.from, leg.to, leg.path.clone()))
-            .collect::<Vec<_>>();
-        crossing_paths(&self.terrain, network, None, &positions, &occupied)
+        crossing_paths(
+            &self.terrain,
+            network,
+            None,
+            &self.positions(),
+            &self.occupied(),
+        )
     }
     pub fn validate(
         &self,
@@ -386,18 +396,14 @@ impl RouteEnvironment<'_, '_> {
         index: usize,
         line: &Line,
     ) -> Result<(), TunnelError> {
-        let positions = self
-            .stations
-            .iter()
-            .map(|(entity, station)| (entity, station.position))
-            .collect();
-        let occupied = self
-            .legs
-            .iter()
-            .map(|(train, leg)| (train.line, leg.from, leg.to, leg.path.clone()))
-            .collect::<Vec<_>>();
-        self.budget
-            .validate(network, index, line, &self.terrain, &positions, &occupied)
+        self.budget.validate(
+            network,
+            index,
+            line,
+            &self.terrain,
+            &self.positions(),
+            &self.occupied(),
+        )
     }
 }
 pub struct TerrainPlugin;
@@ -414,6 +420,7 @@ impl Plugin for TerrainPlugin {
 }
 pub(crate) fn update_usage(
     environment: RouteEnvironment,
+    mut cache: Local<TunnelAllocationCache>,
     network: Res<Network>,
     mut usage: ResMut<TunnelUsage>,
     mut removed: RemovedComponents<RailLeg>,
@@ -433,7 +440,12 @@ pub(crate) fn update_usage(
     {
         return;
     }
-    let used = environment.allocated(&network, None).len();
+    let used = cache.used(
+        &environment.terrain,
+        &network,
+        &environment.positions(),
+        &environment.occupied(),
+    );
     let updated = TunnelUsage {
         used,
         available: environment.budget.total.saturating_sub(used),

@@ -1,6 +1,7 @@
 //! Exact fixed-step controller for collectors and evaluation, without devices or sleeps.
-use super::observation::{ObservationTunnels, PublicObservation, observe_world_cached};
+use super::observation::{PublicObservation, observe_world_cached};
 use crate::game::snapshot::Snapshot;
+use crate::game::terrain::TunnelAllocationCache;
 use crate::{
     application::session::SessionAction,
     game::{
@@ -48,7 +49,7 @@ pub struct StepResult {
 
 pub struct Simulator {
     pub(crate) app: App,
-    observation_cache: ObservationTunnels,
+    observation_cache: TunnelAllocationCache,
 }
 impl Simulator {
     pub fn new(seed: u64) -> Self {
@@ -75,7 +76,7 @@ impl Simulator {
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
         Self {
             app,
-            observation_cache: ObservationTunnels::default(),
+            observation_cache: TunnelAllocationCache::default(),
         }
     }
     fn tick(&self) -> u64 {
