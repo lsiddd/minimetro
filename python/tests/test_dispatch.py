@@ -42,6 +42,49 @@ def test_dispatch_ranks_passenger_score_relative_to_each_training_map():
     assert torch.count_nonzero(model.weights) == 0
 
 
+def test_congestion_features_trade_visible_pressure_against_waiting():
+    model = DispatchModel(DispatchConfig(architecture_version=12, occupied_tunnels=True))
+    assert model.weights.shape == (48,)
+    with NativeBatch([42]) as engine:
+        observation = engine.observe()[0]
+    observation["stock"]["interchanges"] = 1
+    danger = observation["stations"][-1]
+    danger["pressure"] = 0.98
+    assert DispatchPolicy(model).act(observation).plan == plan()
+    # The coefficient of intervention urgency changes the chosen station
+    # without changing simulation rules or the price of an interchange.
+    model.weights[40] = 1
+    assert DispatchPolicy(model).act(observation).plan == plan(
+        [{"type": "install_interchange", "station": danger["id"]}]
+    )
+
+
+def test_zero_congestion_coefficients_preserve_the_existing_dispatcher():
+    original = DispatchModel(DispatchConfig(occupied_tunnels=True))
+    extended = DispatchModel(DispatchConfig(architecture_version=12, occupied_tunnels=True))
+    original.weights.copy_(torch.linspace(-0.5, 1.5, 33))
+    extended.weights[:33].copy_(original.weights)
+    sessions = [DispatchPolicy(original), DispatchPolicy(extended)]
+    for session in sessions:
+        session.reset_for_interval(60)
+    with NativeBatch([714]) as engine:
+        observation = engine.observe()[0]
+        for _ in range(32):
+            decisions = [s.act(observation) for s in sessions]
+            assert decisions[0].plan == decisions[1].plan
+            result = engine.step([decisions[0].plan], 60)
+            following = result["observations"][0]
+            for session, decision in zip(sessions, decisions, strict=True):
+                session.observe_transition(
+                    observation,
+                    decision,
+                    following,
+                    result["outcomes"][0],
+                    result["executed_ticks"][0],
+                )
+            observation = following
+
+
 def test_native_dispatch_rejects_nonfinite_parameters_and_malformed_fleet():
     with pytest.raises(ValueError, match="33 finite weights"):
         native_module().DispatchSession([float("nan")] * 33, 60)

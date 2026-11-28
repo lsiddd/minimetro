@@ -42,7 +42,7 @@ def build_model(config):
 
 
 def model_config(value):
-    if value.get("architecture_version") == 11:
+    if value.get("architecture_version") in (11, 12):
         return DispatchConfig(**value)
     if value.get("architecture_version") == 10:
         return AfterstateConfig(**value)
@@ -57,7 +57,10 @@ def model_config(value):
 
 def training_model_config(config):
     if config.algorithm == "dispatch":
-        return DispatchConfig()
+        return DispatchConfig(
+            architecture_version=12 if config.queue_urgency else 11,
+            occupied_tunnels=config.occupied_tunnels,
+        )
     if config.algorithm == "afterstate":
         return AfterstateConfig(
             catalog_limit=config.catalog_limit,

@@ -1,4 +1,5 @@
 //! Linear descriptors of a proposed pickup, its return trip and the service left behind.
+use super::pressure::Congestion;
 use metro_sim::application::agent::{
     PublicObservation, PublicTrain, plan_cost::PublicRoutePreview,
 };
@@ -27,10 +28,16 @@ enum Assignment {
 pub struct Memory {
     last_line_edit: [Option<u64>; 7],
     last_train_move: HashMap<u64, u64>,
+    last_pickup: HashMap<u64, u64>,
 }
 impl Memory {
     pub fn applied(&mut self, tick: u64, plan: &ActionPlan) {
         for action in &plan.actions {
+            if let GameCommand::DeployTrainAt { to, .. } | GameCommand::MoveTrainTo { to, .. } =
+                action
+            {
+                self.last_pickup.insert(*to, tick);
+            }
             match action {
                 GameCommand::SetLine { line, .. } | GameCommand::DeployTrainAt { line, .. }
                     if *line < self.last_line_edit.len() =>
@@ -61,6 +68,7 @@ struct DispatchOptions<'a> {
     choices: Vec<(f32, Assignment)>,
     fleet_sizes: Vec<usize>,
     nearest_train: Vec<f32>,
+    congestion: Option<Congestion>,
 }
 impl DispatchOptions<'_> {
     fn candidate(
@@ -93,7 +101,7 @@ impl DispatchOptions<'_> {
         let old_line = &self.observation.lines[line];
         let other_station = destination.map(|k| &self.observation.stations[k]);
         // Columns 0..20 of the trained checkpoint describe the origin and route.
-        // Columns 20..27 compare unmet_demand vehicles for exactly that same route.
+        // Columns 20..27 compare vehicles for the same pickup and route.
         let mut features = [0f32; 20];
         features[0] = 1.;
         features[1] = boardable / 4.;
@@ -129,6 +137,9 @@ impl DispatchOptions<'_> {
             .zip(weights)
             .map(|(&a, &b)| a * (b as f32))
             .sum::<f32>();
+        let base = self.congestion.as_ref().map_or(base, |c| {
+            c.service_score(base, origin, line, boardable, redraw)
+        });
         let mut push = |train: Option<usize>, extra: f32| {
             let score = base + extra;
             if score > 0. {
@@ -174,6 +185,9 @@ impl DispatchOptions<'_> {
                         0.
                     })
                 + weights[26] as f32 * boardable.min(6. * (1 + train.carriages) as f32) / 6.;
+            let extra = self.congestion.as_ref().map_or(extra, |c| {
+                c.vehicle_score(extra, origin, train.line, line, onboard, redraw)
+            });
             push(Some(index), extra);
         }
     }
@@ -239,6 +253,13 @@ pub fn choose(
     let fleet_sizes: Vec<_> = (0..lines.len())
         .map(|i| observation.trains.iter().filter(|t| t.line == i).count())
         .collect();
+    let congestion = Congestion::new(
+        &weights[DIM..],
+        observation,
+        &memory.last_pickup,
+        &lines,
+        &fleet_sizes,
+    );
     let mut options = DispatchOptions {
         observation,
         weights,
@@ -249,6 +270,7 @@ pub fn choose(
         choices: Vec::new(),
         fleet_sizes,
         nearest_train: vec![1000.; station_count],
+        congestion,
     };
     for (line_index, stops) in lines.iter().enumerate() {
         if stops.len() < 2 || options.fleet_sizes[line_index] == 0 {
@@ -326,10 +348,18 @@ pub fn choose(
         }
     }
     if observation.stock.interchanges > 0 {
-        for s in &observation.stations {
+        for (index, s) in observation.stations.iter().enumerate() {
             if !s.interchange {
                 let score = weights[31] as f32 * s.pressure
                     + weights[32] as f32 * (s.queue.len() as f32 / 6.);
+                let score = options.congestion.as_ref().map_or(score, |c| {
+                    c.interchange_score(
+                        score,
+                        index,
+                        observation.stock.interchanges,
+                        options.serving_lines[index] == 0,
+                    )
+                });
                 options
                     .choices
                     .push((score, Assignment::Interchange { station: s.id }));

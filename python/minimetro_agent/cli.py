@@ -52,6 +52,7 @@ def training_arguments(command):
     from minimetro_agent.learning.afterstate import AfterstateTrainConfig
     from minimetro_agent.learning.cem import CemTrainConfig
     from minimetro_agent.learning.config import TrainConfig
+    from minimetro_agent.learning.dispatch import DispatchTrainConfig
     from minimetro_agent.learning.world_config import WorldTrainConfig
 
     destination = command.add_mutually_exclusive_group()
@@ -62,6 +63,7 @@ def training_arguments(command):
     )
     duration = command.add_mutually_exclusive_group()
     defaults = {
+        **asdict(DispatchTrainConfig()),
         **asdict(AfterstateTrainConfig()),
         **asdict(CemTrainConfig()),
         **asdict(WorldTrainConfig()),

@@ -16,8 +16,8 @@ class DispatchConfig:
     occupied_tunnels: bool = False
 
     def __post_init__(self):
-        if self.architecture_version != 11:
-            raise ValueError("service dispatch requires architecture 11")
+        if self.architecture_version not in (11, 12):
+            raise ValueError("service dispatch requires architecture 11 or 12")
         if type(self.occupied_tunnels) is not bool:
             raise ValueError("occupied_tunnels must be a boolean")
 
@@ -28,7 +28,8 @@ class DispatchModel(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
-        self.register_buffer("weights", torch.zeros(33, dtype=torch.float64))
+        width = 48 if config.architecture_version == 12 else 33
+        self.register_buffer("weights", torch.zeros(width, dtype=torch.float64))
 
 
 class DispatchPolicy(PlanSession):

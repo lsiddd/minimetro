@@ -7,11 +7,12 @@ The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lo
 
 ## Watch the trained agent
 
-The included London policy learned from zero weights using passenger deliveries.
-It averaged **1,295.8 passengers** in the 32 fixed London Normal games and
-**1,235.7** in 32 independent confirmation games. It chooses a train, a pickup
-and a route from the visible map once per second of simulation. Start the desktop
-game with the exported policy.
+The included London policy learned from passenger deliveries, starting with zero
+weights. It averaged **1,583.4 passengers** in the 32 fixed London Normal games
+and **1,511.0** in 32 independent confirmation games. Once per second of
+simulation it can dispatch a train, redraw a route, allocate equipment or wait.
+It uses the visible overcrowding ring to estimate when a pickup or interchange
+can relieve a queue. Start the desktop game with the exported policy.
 
 ```sh
 uv sync --python 3.11 --frozen
@@ -19,7 +20,7 @@ cargo run --locked -- --agent-model models/london-normal.pt --agent-city London
 ```
 
 The experiment log describes training, the benchmark and the earlier policies.
-[Policy weights](models/london-normal.pt) · [Experiment log](docs/london-rl-experiments.md) · [Individual scores](docs/experiments/dispatch-london-v3.json)
+[Policy weights](models/london-normal.pt) · [Experiment log](docs/london-rl-experiments.md) · [Individual scores](docs/experiments/dispatch-urgency-london-v3.json)
 
 ## Layout and boundaries
 

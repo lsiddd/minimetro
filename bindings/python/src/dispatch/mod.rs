@@ -1,4 +1,5 @@
 //! Episode-local service dispatch over visible queues, fleet and route geometry.
+mod pressure;
 mod routes;
 
 use metro_sim::application::agent::{PublicObservation, plan_cost::PublicRoutePreview};
@@ -21,8 +22,12 @@ impl DispatchSession {
     #[new]
     #[pyo3(signature = (weights, interval, *, occupied_tunnels = false))]
     fn new(weights: Vec<f64>, interval: u64, occupied_tunnels: bool) -> PyResult<Self> {
-        if weights.len() != routes::DIM || weights.iter().any(|w| !w.is_finite()) {
-            return Err(PyValueError::new_err("dispatch requires 33 finite weights"));
+        if !(weights.len() == routes::DIM || weights.len() == routes::DIM + pressure::EXTRA_WEIGHTS)
+            || weights.iter().any(|w| !w.is_finite())
+        {
+            return Err(PyValueError::new_err(
+                "dispatch requires 33 finite weights or 48 with congestion features",
+            ));
         }
         if interval == 0 {
             return Err(PyValueError::new_err(
