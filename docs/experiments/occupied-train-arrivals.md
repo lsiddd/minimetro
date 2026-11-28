@@ -34,7 +34,7 @@ A ridge regression fitted to the first 40 training cities estimated the observat
 
 ## Predicting whether a requested train will reach its pickup
 
-The same recordings supplied 727 accepted locomotive moves with a consecutive public follow-up. We looked for the train on the requested line near the pickup, either within 22 units of the station or within 110 units while aligned with the requested segment. We observed 285 placements. In 441 cases the requested segment disappeared or the same train received another accepted move before a placement became visible. One request was still unresolved at 12 seconds. [Counts by city](occupied-train-arrivals-london-v3.json)
+The same recordings supplied 727 accepted locomotive moves with a consecutive public follow-up. We looked for the train on the requested line near the pickup, either within 22 units of the station or within 110 units while aligned with the requested segment. We observed 285 placements. In 441 cases the requested segment had disappeared before a placement became visible. The first observed disappearance came within two seconds in 192 cases and within four seconds in 348. One request was still unresolved at 12 seconds. [Counts by city](occupied-train-arrivals-london-v3.json)
 
 A logistic model predicted timely placement from the train's load, line, distance to the requested pickup, recent orders, platform demand and route edit. A second fit included the inferred live rail, its direction, proximity to its real endpoint, the passengers due to alight there, and the queue that might receive the others when the locomotive transfers. We fitted both models on 452 requests from the first 40 cities and tested them on 275 requests from the remaining 20.
 

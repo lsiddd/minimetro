@@ -90,6 +90,22 @@
       0.848
     ]
   },
+  "requested_segment_followup": {
+    "first_observed_request_failure": {
+      "segment_gone": 441
+    },
+    "seconds_to_observed_removal_histogram": {
+      "2": 192,
+      "3": 96,
+      "4": 60,
+      "5": 37,
+      "6": 30,
+      "7": 14,
+      "8": 5,
+      "9": 6,
+      "11": 1
+    }
+  },
   "seeds": [
     {"seed": 3510001, "passenger_gains": [231, 166, 0, 0, 65, 63, 0, 63, 0, 65, 63], "arrival_targets_by_lead_seconds": [[81, 66, 14], [80, 65, 19], [80, 65, 23], [80, 65, 35], [72, 57, 37]], "held_out_eta": [0, 0.0, 0.0], "redeployment": [12, 6, 6, 0, 4]},
     {"seed": 3510002, "passenger_gains": [213, 130, 4, 0, 79, 78, 0, 78, 0, 78, 79], "arrival_targets_by_lead_seconds": [[84, 75, 19], [84, 75, 19], [84, 75, 28], [83, 74, 45], [77, 67, 47]], "held_out_eta": [0, 0.0, 0.0], "redeployment": [12, 6, 6, 0, 2]},
