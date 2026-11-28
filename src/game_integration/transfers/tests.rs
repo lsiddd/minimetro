@@ -164,6 +164,58 @@ fn loaded_locomotive_moves_only_after_unloading_and_keeps_its_carriage() {
     );
     conserved(&mut app);
 }
+
+#[test]
+fn public_same_line_drop_waits_for_the_loaded_train_to_unload_at_its_next_stop() {
+    use crate::game::commands::{ActionPlan, GameCommand, apply_plan, object_id, sync_object_ids};
+    let (mut app, ids, source, _) = fixture();
+    load(&mut app, ids[0]);
+    sync_object_ids(app.world_mut());
+    let world = app.world_mut();
+    let old_distance = world.get::<Train>(source).unwrap().distance;
+    let passengers = world.get::<Onboard>(source).unwrap().clone();
+    let plan = ActionPlan {
+        actions: vec![GameCommand::MoveTrainTo {
+            train: object_id(world, source).unwrap(),
+            line: 0,
+            from: object_id(world, ids[2]).unwrap(),
+            to: object_id(world, ids[1]).unwrap(),
+            fraction: 0.6,
+        }],
+    };
+    let normal = crate::game::modes::GameMode::Normal;
+    let extreme = crate::game::modes::GameMode::Extreme;
+    world
+        .resource_mut::<crate::game::modes::ModeSelection>()
+        .active = extreme;
+    assert!(!apply_plan(world, &plan).accepted);
+    world
+        .resource_mut::<crate::game::modes::ModeSelection>()
+        .active = normal;
+    let outcome = apply_plan(world, &plan);
+    assert!(outcome.accepted, "{outcome:?}");
+    assert!(!apply_plan(world, &plan).accepted);
+    assert_eq!(world.get::<Train>(source).unwrap().distance, old_distance);
+    assert_eq!(world.get::<RailLeg>(source).unwrap().from, ids[0]);
+    assert_eq!(world.get::<Onboard>(source).unwrap(), &passengers);
+    finish(&mut app, source);
+    let world = app.world();
+    let train = world.get::<Train>(source).unwrap();
+    let leg = world.get::<RailLeg>(source).unwrap();
+    assert_eq!(
+        (train.line, leg.from, leg.to, train.direction),
+        (0, ids[2], ids[1], -1)
+    );
+    assert_eq!(train.distance, leg.path.length() * 0.6);
+    assert!(world.get::<Onboard>(source).unwrap().passengers.is_empty());
+    assert_eq!(world.get::<RollingStock>(source).unwrap().carriages, 1);
+    assert_eq!(
+        world.get::<StationQueue>(ids[1]).unwrap().passengers.len(),
+        12
+    );
+    conserved(&mut app);
+}
+
 #[test]
 fn moving_carriage_unloads_its_six_riders_and_resizes_both_vehicles() {
     assert_carriage_transferred_at_first_stop(1);

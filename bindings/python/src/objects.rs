@@ -121,6 +121,15 @@ pub fn plans(values: &Bound<'_, PyAny>) -> PyResult<Vec<ActionPlan>> {
                     },
                     2,
                 ),
+                "deploy_train_at" => (
+                    GameCommand::DeployTrainAt {
+                        line: get("line")?.extract()?,
+                        from: get("from")?.extract()?,
+                        to: get("to")?.extract()?,
+                        fraction: get("fraction")?.extract()?,
+                    },
+                    5,
+                ),
                 "recall_train" => (
                     GameCommand::RecallTrain {
                         line: get("line")?.extract()?,
@@ -139,6 +148,16 @@ pub fn plans(values: &Bound<'_, PyAny>) -> PyResult<Vec<ActionPlan>> {
                         line: get("line")?.extract()?,
                     },
                     3,
+                ),
+                "move_train_to" => (
+                    GameCommand::MoveTrainTo {
+                        train: get("train")?.extract()?,
+                        line: get("line")?.extract()?,
+                        from: get("from")?.extract()?,
+                        to: get("to")?.extract()?,
+                        fraction: get("fraction")?.extract()?,
+                    },
+                    6,
                 ),
                 "move_carriage" => (
                     GameCommand::MoveCarriage {

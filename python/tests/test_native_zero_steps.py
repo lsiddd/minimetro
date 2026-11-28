@@ -46,6 +46,30 @@ def test_idle_cache_refreshes_after_edits_reset_and_restore():
         assert batch.step([plan()], 0)["observations"] == reset
 
 
+def test_directed_drop_preserves_its_target_through_a_native_checkpoint():
+    with NativeBatch([42]) as batch:
+        stops = [station["id"] for station in batch.observe()[0]["stations"][:3]]
+        route = {"type": "set_line", "line": 0, "stops": stops, "closed": False}
+        target = {"line": 0, "from": stops[1], "to": stops[0], "fraction": 0.5}
+        deployed = batch.step([plan([route, {"type": "deploy_train_at", **target}])], 0)
+        assert deployed["outcomes"][0]["accepted"]
+        train, = deployed["observations"][0]["trains"]
+        move = {
+            "type": "move_train_to", "train": train["id"], "line": 0,
+            "from": stops[2], "to": stops[1], "fraction": 0.0,
+        }
+        pending = batch.step([plan([move])], 0)
+        assert pending["outcomes"][0]["accepted"]
+        assert pending["observations"][0]["trains"] == [train]
+        checkpoint = batch.checkpoint()
+        try:
+            completed = batch.step([plan()], 600)
+            batch.restore(checkpoint)
+            assert batch.step([plan()], 600) == completed
+        finally:
+            batch.release(checkpoint)
+
+
 def test_idle_cache_refreshes_after_public_scenario_replacement():
     with NativeBatch([42]) as source:
         first = source.observe()[0]

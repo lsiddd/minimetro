@@ -26,24 +26,41 @@ fn compare_replay(city: CityMap) {
         .iter()
         .map(|station| station.id)
         .collect::<Vec<_>>();
-    let first = ActionPlan {
+    let mut first = ActionPlan {
         actions: vec![GameCommand::SetLine {
             line: 0,
             stops: stops[..2].to_vec(),
             closed: false,
         }],
     };
-    let second = ActionPlan {
-        actions: vec![GameCommand::SetLine {
+    if city == CityMap::London {
+        first.actions.push(GameCommand::DeployTrainAt {
             line: 0,
-            stops,
-            closed: false,
-        }],
-    };
+            from: stops[1],
+            to: stops[0],
+            fraction: 0.4,
+        });
+    }
     // Some cities have too little stock for this route. Replaying a refused
     // decision must leave the same state as the accelerated collector, too.
     let first_outcome = simulator.apply_plan(&first);
     simulator.advance_ticks(120);
+    let mut second = ActionPlan {
+        actions: vec![GameCommand::SetLine {
+            line: 0,
+            stops: stops.clone(),
+            closed: false,
+        }],
+    };
+    if city == CityMap::London {
+        second.actions.push(GameCommand::MoveTrainTo {
+            train: simulator.observe().trains[0].id,
+            line: 0,
+            from: stops[2],
+            to: stops[1],
+            fraction: 0.0,
+        });
+    }
     let second_outcome = simulator.apply_plan(&second);
     if city == CityMap::London {
         assert!(first_outcome.accepted && second_outcome.accepted);

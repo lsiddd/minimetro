@@ -32,6 +32,122 @@ fn route(line: usize, stops: &[u64]) -> GameCommand {
 }
 
 #[test]
+fn directed_deployment_matches_a_reversed_pointer_drop_on_a_curved_closing_segment() {
+    use crate::game::transfers::{RailPlacement, VehicleCommand};
+    let (mut app, ids) = fixture();
+    let entities = ids[..3]
+        .iter()
+        .map(|id| entity_for(app.world_mut(), *id).unwrap())
+        .collect::<Vec<_>>();
+    for (&entity, position) in entities.iter().zip([
+        Vec2::new(-180., -100.),
+        Vec2::new(15., 120.),
+        Vec2::new(175., -27.),
+    ]) {
+        app.world_mut().get_mut::<Station>(entity).unwrap().position = position;
+    }
+    let outcome = apply_plan(
+        app.world_mut(),
+        &ActionPlan {
+            actions: vec![
+                GameCommand::SetLine {
+                    line: 0,
+                    stops: ids[..3].to_vec(),
+                    closed: true,
+                },
+                GameCommand::DeployTrainAt {
+                    line: 0,
+                    from: ids[0],
+                    to: ids[2],
+                    fraction: 0.75,
+                },
+            ],
+        },
+    );
+    assert!(outcome.accepted, "{outcome:?}");
+    let world = app.world_mut();
+    let agent = world
+        .query_filtered::<Entity, With<Train>>()
+        .single(world)
+        .unwrap();
+    let (from, to) = (entities[2], entities[0]);
+    let forward_path =
+        crate::game::tracks::path_for(world.resource::<Network>(), 0, from, to, |id| {
+            world.get::<Station>(id).map(|s| s.position)
+        })
+        .unwrap();
+    assert!(forward_path.points().len() > 3);
+    let cursor = forward_path.sample(forward_path.length() * 0.25).0;
+    let (distance, _) = forward_path.project(cursor);
+    // Shift in vehicle_input::rail reverses the canonical traversal.
+    world.write_message(VehicleCommand::Deploy(RailPlacement {
+        line: 0,
+        from: to,
+        to: from,
+        distance: forward_path.length() - distance,
+    }));
+    crate::game::testing::accept_requests(world);
+    let manual = world
+        .query_filtered::<Entity, With<Train>>()
+        .iter(world)
+        .find(|id| *id != agent)
+        .unwrap();
+    for id in [agent, manual] {
+        let train = world.get::<Train>(id).unwrap();
+        let leg = world.get::<RailLeg>(id).unwrap();
+        assert_eq!((leg.from, leg.to, train.direction), (to, from, -1));
+        assert_eq!(train.dwell, 0.);
+        assert!(
+            world
+                .get::<Transform>(id)
+                .unwrap()
+                .translation
+                .truncate()
+                .distance(cursor)
+                < 0.001
+        );
+    }
+    assert!(
+        (world.get::<Train>(agent).unwrap().distance
+            - world.get::<Train>(manual).unwrap().distance)
+            .abs()
+            < 0.001
+    );
+}
+
+#[test]
+fn invalid_public_rail_targets_leave_a_staged_route_and_stock_untouched() {
+    let (mut app, ids) = fixture();
+    for (from, to, fraction) in [
+        (ids[0], ids[0], 0.5),
+        (ids[0], ids[2], 0.5),
+        (ids[0], u64::MAX, 0.5),
+        (ids[0], ids[1], f32::NAN),
+        (ids[0], ids[1], -0.1),
+        (ids[0], ids[1], 1.1),
+    ] {
+        let plan = ActionPlan {
+            actions: vec![
+                route(0, &ids[..3]),
+                GameCommand::DeployTrainAt {
+                    line: 0,
+                    from,
+                    to,
+                    fraction,
+                },
+            ],
+        };
+        assert!(!validate_plan(app.world_mut(), &plan).accepted);
+        assert!(!apply_plan(app.world_mut(), &plan).accepted);
+        assert!(app.world().resource::<Network>().lines[0].stops.is_empty());
+        assert_eq!(
+            app.world_mut().query::<&Train>().iter(app.world()).count(),
+            0
+        );
+    }
+}
+
+#[test]
 fn invalid_later_action_leaves_all_game_edits_unpublished() {
     let (mut app, ids) = fixture();
     let before = app.world().resource::<Network>().lines.clone();

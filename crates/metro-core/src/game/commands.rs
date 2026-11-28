@@ -159,7 +159,7 @@ pub fn entity_for(world: &mut World, id: u64) -> Option<Entity> {
         .find_map(|(entity, object)| (object.0 == id).then_some(entity))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GameCommand {
     Wait,
@@ -171,6 +171,13 @@ pub enum GameCommand {
     DeployTrain {
         line: usize,
     },
+    /// Drag stock onto the directed segment, at a fraction of its track length.
+    DeployTrainAt {
+        line: usize,
+        from: u64,
+        to: u64,
+        fraction: f32,
+    },
     RecallTrain {
         line: usize,
     },
@@ -180,6 +187,14 @@ pub enum GameCommand {
     MoveTrain {
         train: u64,
         line: usize,
+    },
+    /// Drag an existing locomotive, including to another position on its own line.
+    MoveTrainTo {
+        train: u64,
+        line: usize,
+        from: u64,
+        to: u64,
+        fraction: f32,
     },
     MoveCarriage {
         train: u64,
@@ -200,16 +215,30 @@ impl GameCommand {
         if mode == GameMode::Extreme {
             match self {
                 Self::RecallTrain { .. } => return Err("Extreme mode forbids recalling trains"),
-                Self::MoveTrain { .. } => return Err("Extreme mode forbids moving trains"),
+                Self::MoveTrain { .. } | Self::MoveTrainTo { .. } => {
+                    return Err("Extreme mode forbids moving trains");
+                }
                 Self::MoveCarriage { .. } => return Err("Extreme mode forbids moving carriages"),
                 _ => {}
             }
         }
         Ok(())
     }
+
+    fn rail_position(&self) -> Option<(u64, u64, f32)> {
+        match *self {
+            Self::DeployTrainAt {
+                from, to, fraction, ..
+            }
+            | Self::MoveTrainTo {
+                from, to, fraction, ..
+            } => Some((from, to, fraction)),
+            _ => None,
+        }
+    }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionPlan {
     pub actions: Vec<GameCommand>,
@@ -287,7 +316,11 @@ struct Stage {
 
 enum Prepared {
     Line,
-    Spawn { id: ObjectId, placed: PlacedTrain },
+    Spawn {
+        id: ObjectId,
+        placed: PlacedTrain,
+        announce_arrival: bool,
+    },
     Recall(ObjectId),
     Attach(ObjectId),
     Transfer(Entity, PendingTransfer),
@@ -443,16 +476,42 @@ impl Stage {
     fn can_attach(&self, train: &Vehicle) -> bool {
         self.active_line(train.line) && !train.retiring && train.pending.is_none()
     }
-    fn placement(&self, line: usize, count: usize) -> Result<PlacedTrain, String> {
-        let target = RailPlacement::for_line(&self.network, line, count)
-            .ok_or("Line has fewer than two stations")?;
+    fn placement(
+        &self,
+        line: usize,
+        count: usize,
+        at: Option<(u64, u64, f32)>,
+    ) -> Result<PlacedTrain, String> {
+        let position = |entity| self.positions.get(&entity).copied();
+        let target = if let Some((from, to, fraction)) = at {
+            if !(0. ..=1.).contains(&fraction) {
+                return Err("Track fraction must be between zero and one".into());
+            }
+            let station = |id| {
+                self.stations
+                    .get(&id)
+                    .copied()
+                    .ok_or_else(|| format!("Unknown station {id}"))
+            };
+            let (from, to) = (station(from)?, station(to)?);
+            let length = crate::game::tracks::TrackLayout::new(&self.network, position)
+                .length_for(line, from, to)
+                .ok_or("Missing station geometry")?;
+            RailPlacement {
+                line,
+                from,
+                to,
+                distance: fraction * length,
+            }
+        } else {
+            RailPlacement::for_line(&self.network, line, count)
+                .ok_or("Line has fewer than two stations")?
+        };
         target
-            .resolve(
-                &self.network,
-                |entity| self.positions.get(&entity).copied(),
-                |entity| self.installed.contains(&entity),
-            )
-            .ok_or_else(|| "Missing station geometry".into())
+            .resolve(&self.network, position, |entity| {
+                self.installed.contains(&entity)
+            })
+            .ok_or_else(|| "Target must be on a connected segment of an unlocked line".into())
     }
     fn prepare(&mut self, action: &GameCommand) -> Result<Prepared, String> {
         if matches!(action, GameCommand::Wait) {
@@ -524,14 +583,15 @@ impl Stage {
                 self.network.lines[*line] = route;
                 Ok(Prepared::Line)
             }
-            GameCommand::DeployTrain { line } => {
+            GameCommand::DeployTrain { line } | GameCommand::DeployTrainAt { line, .. } => {
                 if self.vehicles.len() + self.held.locomotives >= self.fleet.locomotives
                     || !self.load_allows(*line, None)
                 {
                     return Err("No locomotive or line slot available".into());
                 }
                 let count = self.vehicles.iter().filter(|v| v.line == *line).count();
-                let placed = self.placement(*line, count)?;
+                let at = action.rail_position();
+                let placed = self.placement(*line, count, at)?;
                 let leg = &placed.leg;
                 let id = self.ids.allocate()?;
                 self.occupied
@@ -545,7 +605,12 @@ impl Stage {
                     pending: None,
                 });
                 self.fleet.serviced.insert(*line);
-                Ok(Prepared::Spawn { id, placed })
+                // Clicking stock announces a station arrival; a pointer drop simply places it.
+                Ok(Prepared::Spawn {
+                    id,
+                    placed,
+                    announce_arrival: at.is_none(),
+                })
             }
             GameCommand::RecallTrain { line } => {
                 let train = self
@@ -574,7 +639,8 @@ impl Stage {
                 train.carriages += 1;
                 Ok(Prepared::Attach(train.id))
             }
-            GameCommand::MoveTrain { train, line } => {
+            GameCommand::MoveTrain { train, line }
+            | GameCommand::MoveTrainTo { train, line, .. } => {
                 let source = self
                     .vehicles
                     .iter()
@@ -586,7 +652,7 @@ impl Stage {
                     return Err("Target line is full".into());
                 }
                 let entity = source.entity.unwrap();
-                let placed = self.placement(*line, 0)?;
+                let placed = self.placement(*line, 0, action.rail_position())?;
                 let target = RailPlacement {
                     line: *line,
                     from: placed.leg.from,
@@ -739,13 +805,19 @@ pub fn apply_plan(world: &mut World, plan: &ActionPlan) -> CommandOutcome {
     }
     for operation in prepared {
         match operation {
-            Prepared::Spawn { id, placed } => {
+            Prepared::Spawn {
+                id,
+                placed,
+                announce_arrival,
+            } => {
                 let station = placed.leg.from;
                 let entity = world.spawn((id, placed.into_bundle())).id();
-                world.write_message(TrainArrived {
-                    train: entity,
-                    station,
-                });
+                if announce_arrival {
+                    world.write_message(TrainArrived {
+                        train: entity,
+                        station,
+                    });
+                }
             }
             Prepared::Recall(id) => {
                 let entity = entity_for(world, id.0).expect("Validated train was published");
@@ -821,6 +893,7 @@ pub struct CarriageMoveMask {
     pub targets: Vec<u64>,
 }
 
+/// Deploy and move line masks cover both automatic and directed segment placement.
 /// Exact single-command availability. SetLine lists editable line indices;
 /// proposed stop sequences still require validate_plan, including tunnel checks.
 pub fn public_action_mask(world: &mut World) -> ActionMask {
@@ -839,13 +912,13 @@ pub fn public_action_mask(world: &mut World) -> ActionMask {
             + stage.held.carriages
             < stage.fleet.carriages;
         let movable_lines = (0..stage.network.unlocked)
-            .filter(|line| stage.placement(*line, 0).is_ok())
+            .filter(|line| stage.placement(*line, 0, None).is_ok())
             .collect::<Vec<_>>();
         for line in 0..stage.network.unlocked {
             let count = stage.vehicles.iter().filter(|v| v.line == line).count();
             if free_locomotives
                 && stage.load_allows(line, None)
-                && stage.placement(line, count).is_ok()
+                && stage.placement(line, count, None).is_ok()
             {
                 mask.deploy_train.push(line);
             }
