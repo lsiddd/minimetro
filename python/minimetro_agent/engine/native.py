@@ -10,10 +10,15 @@ from itertools import islice
 from threading import Lock
 from typing import Any
 
-from minimetro_agent.contracts import CITIES, MAX_STEP_TICKS, plan, public_observation
+from minimetro_agent.contracts import (
+    CITIES,
+    MAX_STEP_TICKS,
+    RULES_VERSION,
+    plan,
+    public_observation,
+)
 
 API_VERSION = 5
-RULES_VERSION = 2
 
 
 def native_module():

@@ -106,7 +106,7 @@ def test_mismatched_rules_are_rejected_without_replacing_the_live_session():
     with NativeBatch([42]) as engine:
         original = engine.observe()
         incompatible = deepcopy(original[0])
-        incompatible["rules_version"] = 1
+        incompatible["rules_version"] = 2
         with pytest.raises(RuntimeError, match="rules mismatch"):
             engine.replace_scenarios(incompatible, [71])
         assert engine.observe() == original

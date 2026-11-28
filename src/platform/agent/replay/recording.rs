@@ -26,6 +26,7 @@ pub struct ReplayData {
 enum Record {
     Episode {
         schema_version: u64,
+        rules_version: Option<u32>,
         seed: u64,
         map: Option<String>,
         mode: Option<String>,
@@ -33,12 +34,30 @@ enum Record {
     Decision {
         tick: u64,
         plan: RecordedPlan,
+        observation: Option<RecordedObservation>,
     },
     Result {
         tick: Option<u64>,
         ticks: Option<u64>,
         score: Option<serde_json::Number>,
     },
+}
+
+#[derive(Deserialize)]
+struct RecordedObservation {
+    rules_version: Option<u32>,
+}
+
+fn check_rules(version: Option<u32>, line: usize) -> Result<(), String> {
+    if let Some(version) = version
+        && version != crate::game::RULES_VERSION
+    {
+        return Err(format!(
+            "Replay line {line} requires simulation rules {version} (this engine uses {})",
+            crate::game::RULES_VERSION
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -69,6 +88,7 @@ impl ReplayData {
                     None,
                     Record::Episode {
                         schema_version,
+                        rules_version,
                         seed,
                         map,
                         mode,
@@ -77,6 +97,7 @@ impl ReplayData {
                     if schema_version != 1 {
                         return Err("Unsupported replay version".into());
                     }
+                    check_rules(rules_version, line)?;
                     if mode.is_some_and(|mode| !mode.eq_ignore_ascii_case("normal")) {
                         return Err("Replay requires a Normal-mode episode".into());
                     }
@@ -95,7 +116,16 @@ impl ReplayData {
                         expected_score: None,
                     });
                 }
-                (Some(data), Record::Decision { tick, plan }) if data.final_tick.is_none() => {
+                (
+                    Some(data),
+                    Record::Decision {
+                        tick,
+                        plan,
+                        observation,
+                    },
+                ) if data.final_tick.is_none() => {
+                    // Older recordings carry the simulation rules on each observation.
+                    check_rules(observation.and_then(|frame| frame.rules_version), line)?;
                     if data.decisions.back().is_some_and(|(last, _)| tick < *last) {
                         return Err(format!(
                             "Replay line {line}: decisions must be ordered by tick"
@@ -164,6 +194,25 @@ mod tests {
         assert_eq!(data.decisions[0].1.actions, [GameCommand::Wait]);
         let unfinished = ReplayData::read(HEADER.as_bytes()).unwrap();
         assert_eq!(unfinished.final_tick, None);
+    }
+
+    #[test]
+    fn reject_mismatched_rules_in_a_header_or_a_legacy_decision_observation() {
+        let wrong_header = r#"{"type":"episode","schema_version":1,"rules_version":2,"seed":42}"#;
+        let legacy = r#"{"type":"decision","tick":3,"plan":[{"type":"wait"}],"observation":{"rules_version":2}}"#;
+        for source in [wrong_header.to_owned(), [HEADER, legacy].join("\n")] {
+            assert!(
+                ReplayData::read(source.as_bytes())
+                    .unwrap_err()
+                    .contains("requires simulation rules 2")
+            );
+        }
+        let current = serde_json::json!({
+            "type": "episode", "schema_version": 1, "rules_version": crate::game::RULES_VERSION,
+            "seed": 42,
+        })
+        .to_string();
+        assert!(ReplayData::read(current.as_bytes()).is_ok());
     }
 
     #[test]

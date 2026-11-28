@@ -4,13 +4,14 @@ from copy import deepcopy
 
 import pytest
 import torch
+from minimetro_agent.contracts import RULES_VERSION
 from minimetro_agent.policy.loading import ModelConfig, NeuralPolicy, build_model
 from minimetro_agent.runtime.collection import play_batch
 from minimetro_agent.runtime.training import TrainConfig
 
 
 def visible(seed, tick=0):
-    return {"schema_version": 2, "rules_version": 2, "map": "London", "mode": "Normal", "tick": tick,
+    return {"schema_version": 2, "rules_version": RULES_VERSION, "map": "London", "mode": "Normal", "tick": tick,
             "elapsed_seconds": tick / 60, "score": seed, "terminal": bool(tick),
             "revision": tick, "upgrade_offers": [],
             "stations": [{"id": 1, "x": 0, "y": 0, "shape": "Circle", "queue": [], "pressure": 0.0, "interchange": False},

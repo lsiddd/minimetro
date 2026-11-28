@@ -97,5 +97,5 @@ pub mod snapshot;
 #[cfg(feature = "test-support")]
 pub mod testing;
 
-/// Fidelity rules: 20-second days, individual service and London schedules.
-pub const RULES_VERSION: u32 = 2;
+/// London Normal and Extreme passenger schedules are independent of station service.
+pub const RULES_VERSION: u32 = 3;

@@ -10,13 +10,14 @@ from pathlib import Path
 import pytest
 import torch
 from minimetro_agent.artifacts import store as runs
+from minimetro_agent.contracts import RULES_VERSION
 from minimetro_agent.runtime import collection
 from minimetro_agent.runtime import training as training
 from minimetro_agent.runtime.training import TrainConfig, train
 
 
 def public_observation():
-    return {"schema_version": 2, "rules_version": 2, "tick": 0, "elapsed_seconds": 0.0, "score": 0,
+    return {"schema_version": 2, "rules_version": RULES_VERSION, "tick": 0, "elapsed_seconds": 0.0, "score": 0,
             "terminal": False, "revision": 0, "upgrade_offers": [], "map": "London", "mode": "Normal",
             "stations": [{"id": 1, "x": 0.0, "y": 0.0, "shape": "Circle", "queue": [],
                           "pressure": 0.0, "interchange": False},

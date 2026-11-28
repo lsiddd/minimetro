@@ -2,14 +2,14 @@ import json
 from copy import deepcopy
 
 import pytest
-from minimetro_agent.contracts import plan
+from minimetro_agent.contracts import RULES_VERSION, plan
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.features.plans import plan_catalog
 from reference_catalog import _attach_public_costs, reference_plan_catalog
 
 
 def public_observation(routes):
-    return {"schema_version": 2, "rules_version": 2, "tick": 0, "elapsed_seconds": 0., "score": 0,
+    return {"schema_version": 2, "rules_version": RULES_VERSION, "tick": 0, "elapsed_seconds": 0., "score": 0,
             "terminal": False, "upgrade_offers": [], "map": "Procedural", "mode": "Normal", "revision": 0,
             "stations": [{"id": 1, "x": -200., "y": -300., "shape": "Circle",
                           "queue": [], "pressure": 0., "interchange": False},

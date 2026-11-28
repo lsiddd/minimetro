@@ -4,13 +4,16 @@ from minimetro_agent.contracts import SCHEMA_VERSION, Decision, Observation
 
 
 def episode_header(seed: int, observation: Observation) -> dict[str, object]:
-    return {
+    header = {
         "type": "episode",
         "schema_version": SCHEMA_VERSION,
         "seed": seed,
         "map": observation.get("map", "London"),
         "mode": observation.get("mode", "Normal"),
     }
+    if "rules_version" in observation:
+        header["rules_version"] = observation["rules_version"]
+    return header
 
 
 def recorded_behavior(decision: Decision) -> dict[str, object] | None:

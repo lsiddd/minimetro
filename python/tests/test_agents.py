@@ -6,7 +6,7 @@ import struct
 import time
 
 import pytest
-from minimetro_agent.contracts import Decision, plan, public_observation
+from minimetro_agent.contracts import RULES_VERSION, Decision, plan, public_observation
 from minimetro_agent.features.actions import catalog, preview
 from minimetro_agent.runtime.belief import PublicBelief
 from minimetro_agent.runtime.evaluation import paired_comparison
@@ -16,7 +16,7 @@ from minimetro_agent.runtime.service import MAX_FRAME_BYTES, receive_frame, send
 
 @pytest.fixture
 def observation():
-    return {"schema_version": 2, "rules_version": 2, "tick": 0, "elapsed_seconds": 0.0, "score": 0,
+    return {"schema_version": 2, "rules_version": RULES_VERSION, "tick": 0, "elapsed_seconds": 0.0, "score": 0,
             "terminal": False, "revision": 0, "upgrade_offers": [], "map": "London", "mode": "Normal",
             "stations": [{"id": 1, "x": 0.0, "y": 0.0, "shape": "Circle", "queue": [],
                           "pressure": 0.0, "interchange": False},

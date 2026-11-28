@@ -1,13 +1,13 @@
 """Bounded concurrency, slot ordering and frozen-policy collection contracts."""
 
 import pytest
-from minimetro_agent.contracts import Decision, plan
+from minimetro_agent.contracts import RULES_VERSION, Decision, plan
 from minimetro_agent.engine import native as native
 from minimetro_agent.runtime.collection import play_batch
 
 
 def observation(seed, tick=0, terminal=False):
-    return {"schema_version": 2, "rules_version": 2, "tick": tick, "score": seed, "terminal": terminal,
+    return {"schema_version": 2, "rules_version": RULES_VERSION, "tick": tick, "score": seed, "terminal": terminal,
             "stations": [], "lines": [], "trains": [], "stock": {}}
 
 

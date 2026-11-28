@@ -294,7 +294,7 @@ fn recalling_mid_service_returns_each_owned_passenger_once() {
 fn snapshots_require_the_current_simulation_rules() {
     let (mut app, _, _) = fixture(2, 3);
     let mut data = serde_json::to_value(Snapshot::capture(app.world_mut())).unwrap();
-    data["rules_version"] = 0.into();
+    data["rules_version"] = 2.into();
     assert!(
         serde_json::from_value::<Snapshot>(data.clone())
             .unwrap()

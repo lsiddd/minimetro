@@ -22,6 +22,7 @@ from minimetro_agent.contracts import (
 from minimetro_agent.engine import native
 from minimetro_agent.engine.native import NativeBatch
 from minimetro_agent.runtime.collection import open_episode_engine
+from minimetro_agent.runtime.episode_records import episode_header
 from minimetro_agent.runtime.service import confirm_host_action, prepare_background_belief
 
 
@@ -83,11 +84,7 @@ def play_realtime_episode(
             store.append(
                 filename,
                 {
-                    "type": "episode",
-                    "schema_version": 1,
-                    "seed": seed,
-                    "map": observation.get("map", "London"),
-                    "mode": observation.get("mode", "Normal"),
+                    **episode_header(seed, observation),
                     "evaluation_mode": "realtime",
                 },
             )

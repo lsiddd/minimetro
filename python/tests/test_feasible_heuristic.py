@@ -4,13 +4,13 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from minimetro_agent.contracts import plan
+from minimetro_agent.contracts import RULES_VERSION, plan
 from minimetro_agent.policy.baselines import FeasibleHeuristicPolicy, HeuristicPolicy, make_policy
 
 
 @pytest.fixture
 def observation():
-    return {"schema_version": 2, "rules_version": 2, "tick": 0, "elapsed_seconds": 0., "score": 0,
+    return {"schema_version": 2, "rules_version": RULES_VERSION, "tick": 0, "elapsed_seconds": 0., "score": 0,
             "terminal": False, "revision": 0, "upgrade_offers": [], "map": "London", "mode": "Normal",
             "stations": [{"id": index + 1, "x": x, "y": y, "shape": shape,
                           "queue": [], "pressure": 0., "interchange": False}

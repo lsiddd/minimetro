@@ -7,6 +7,7 @@ from copy import deepcopy
 import numpy as np
 import pytest
 import torch
+from minimetro_agent.contracts import RULES_VERSION
 from minimetro_agent.features.plans import family, object_key
 from minimetro_agent.policy.distribution import choose_interval, select_hierarchical
 from minimetro_agent.policy.loading import (
@@ -21,7 +22,7 @@ from minimetro_agent.policy.loading import (
 def inputs():
     shapes = ("Circle", "Square", "Triangle")
     observation = {
-        "schema_version": 2, "rules_version": 2, "map": "London", "mode": "Normal", "tick": 0,
+        "schema_version": 2, "rules_version": RULES_VERSION, "map": "London", "mode": "Normal", "tick": 0,
         "elapsed_seconds": 0.0, "score": 0, "terminal": False, "revision": 0,
         "upgrade_offers": [],
         "stations": [{"id": index, "x": index * 100 - 200, "y": (index % 2) * 200 - 100,

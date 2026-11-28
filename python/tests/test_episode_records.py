@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from minimetro_agent.artifacts.store import RunStore, read_jsonl
-from minimetro_agent.contracts import SCHEMA_VERSION, Decision, plan
+from minimetro_agent.contracts import RULES_VERSION, SCHEMA_VERSION, Decision, plan
 from minimetro_agent.runtime import collection
 
 
@@ -12,7 +12,7 @@ from minimetro_agent.runtime import collection
 def test_episode_records_preserve_each_collectors_observation_and_timing(
     tmp_path, monkeypatch, batched
 ):
-    before = {"tick": 3, "score": 2}
+    before = {"rules_version": RULES_VERSION, "tick": 3, "score": 2}
     retained = {**before, "retained": True}
     after = {"tick": 4, "score": 5, "terminal": True}
     outcome = {"accepted": True, "applied": 1}
@@ -62,6 +62,7 @@ def test_episode_records_preserve_each_collectors_observation_and_timing(
     assert header == {
         "type": "episode",
         "schema_version": SCHEMA_VERSION,
+        "rules_version": RULES_VERSION,
         "seed": 42,
         "map": "London",
         "mode": "Normal",

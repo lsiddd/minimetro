@@ -3,7 +3,11 @@ use super::{
     Passenger, PassengerDemand, PassengerStats, StationQueue, TopologyInvalidation, demand_profile,
 };
 use crate::game::{
-    creative::StationDemand, maps::MapSelection, stations::Shape, stations::Station,
+    creative::StationDemand,
+    maps::MapSelection,
+    modes::{GameMode, ModeSelection},
+    stations::Shape,
+    stations::Station,
 };
 use bevy::prelude::*;
 
@@ -98,6 +102,7 @@ pub(super) fn spawn_passengers(
     mut demand: ResMut<PassengerDemand>,
     mut stats: ResMut<PassengerStats>,
     maps: Option<Res<MapSelection>>,
+    mode: Res<ModeSelection>,
     mut stations: Query<&mut StationQueue, With<Station>>,
     topology: Res<DemandTopology>,
 ) {
@@ -116,7 +121,8 @@ pub(super) fn spawn_passengers(
             calendar,
             ..
         } = &mut *demand;
-        for (station, destination) in calendar.advance(*elapsed, random, &topology, passenger_scale)
+        for (station, destination) in
+            calendar.advance(*elapsed, random, &topology, passenger_scale, mode.active)
         {
             if let Ok(mut queue) = stations.get_mut(station) {
                 queue.passengers.push_back(Passenger::new(destination));
@@ -188,6 +194,7 @@ impl DemandCalendar {
         random: &mut crate::game::random::Random,
         topology: &DemandTopology,
         passenger_scale: f32,
+        mode: GameMode,
     ) -> Vec<(Entity, Shape)> {
         use crate::game::state::DAY_SECONDS;
         let day = (elapsed / DAY_SECONDS).floor() as u32;
@@ -211,7 +218,13 @@ impl DemandCalendar {
                     pending: Vec::new(),
                 });
                 let agenda = self.agendas.last_mut().unwrap();
-                agenda.schedule(day, elapsed, origin.weight as f32 * passenger_scale, random);
+                agenda.schedule(
+                    day,
+                    elapsed,
+                    origin.weight as f32 * passenger_scale,
+                    mode,
+                    random,
+                );
             }
         }
         let mut due = Vec::new();
@@ -227,7 +240,13 @@ impl DemandCalendar {
                 agenda.origin = origin.shape;
                 agenda.pending.clear();
                 agenda.day = day;
-                agenda.schedule(day, elapsed, origin.weight as f32 * passenger_scale, random);
+                agenda.schedule(
+                    day,
+                    elapsed,
+                    origin.weight as f32 * passenger_scale,
+                    mode,
+                    random,
+                );
             }
             while agenda.day < day {
                 agenda.day += 1;
@@ -235,6 +254,7 @@ impl DemandCalendar {
                     agenda.day,
                     f64::from(agenda.day) * DAY_SECONDS,
                     origin.weight as f32 * passenger_scale,
+                    mode,
                     random,
                 );
             }
@@ -261,12 +281,17 @@ impl StationAgenda {
         day: u32,
         now: f64,
         scale: f32,
+        mode: GameMode,
         random: &mut crate::game::random::Random,
     ) {
         use crate::game::state::DAY_SECONDS;
         let hour = ((now / DAY_SECONDS - f64::from(day)) * 24.).max(0.);
+        // Station.get_PeepSpawnScale uses the service multiplier only in Zen and Sandbox.
+        let scale = match mode {
+            GameMode::Endless | GameMode::Creative => scale * self.service,
+            GameMode::Normal | GameMode::Extreme => scale,
+        };
         // Match the first-week easing in StationSchedule.CreateSpawns.
-        let scale = scale * self.service;
         let scale = if scale > 1. && day <= 6 {
             1. + (scale - 1.) * (day as f32 / 7.).sin()
         } else {
@@ -327,6 +352,38 @@ impl PassengerDemand {
 mod tests {
     use super::*;
     use crate::game::{random::Random, state::DAY_SECONDS};
+
+    #[test]
+    fn station_service_changes_the_london_calendar_only_in_endless_and_creative() {
+        let births = |mode, service| {
+            let mut agenda = StationAgenda {
+                station: Entity::from_bits(1),
+                origin: Shape::Circle,
+                day: 7,
+                service,
+                pending: Vec::new(),
+            };
+            let mut random = Random::seeded(42);
+            for day in 7..14 {
+                agenda.schedule(day, f64::from(day) * DAY_SECONDS, 1., mode, &mut random);
+            }
+            agenda
+                .pending
+                .into_iter()
+                .map(|birth| (birth.at.to_bits(), birth.destination))
+                .collect::<Vec<_>>()
+        };
+        let base = births(GameMode::Normal, 1.);
+        for mode in [GameMode::Normal, GameMode::Extreme] {
+            assert_eq!(births(mode, 0.3), base);
+            assert_eq!(births(mode, 5.), base);
+        }
+        for mode in [GameMode::Endless, GameMode::Creative] {
+            assert_eq!(births(mode, 1.), base);
+            assert!(births(mode, 2.5).len() > base.len());
+        }
+    }
+
     #[test]
     fn monday_london_circle_births_follow_observed_native_hours_not_periodic_flows() {
         let station = Entity::from_bits(1);
@@ -337,7 +394,7 @@ mod tests {
             service: 1.,
             pending: Vec::new(),
         };
-        agenda.schedule(0, 0., 1., &mut Random::seeded(42));
+        agenda.schedule(0, 0., 1., GameMode::Normal, &mut Random::seeded(42));
         let square = agenda
             .pending
             .iter()
@@ -377,7 +434,7 @@ mod tests {
         let mut demand = PassengerDemand::seeded(713);
         demand
             .calendar
-            .advance(3., &mut demand.random, &topology, 1.);
+            .advance(3., &mut demand.random, &topology, 1., GameMode::Normal);
         let mut restored: PassengerDemand =
             ron::from_str(&ron::to_string(&demand).unwrap()).unwrap();
         assert!(restored.calendar.save_valid());
@@ -386,10 +443,14 @@ mod tests {
             assert_eq!(
                 demand
                     .calendar
-                    .advance(at, &mut demand.random, &topology, 1.),
-                restored
-                    .calendar
-                    .advance(at, &mut restored.random, &topology, 1.)
+                    .advance(at, &mut demand.random, &topology, 1., GameMode::Normal),
+                restored.calendar.advance(
+                    at,
+                    &mut restored.random,
+                    &topology,
+                    1.,
+                    GameMode::Normal
+                )
             );
         }
         restored.remap_calendar_entities(|entity| Some(Entity::from_bits(entity.to_bits() + 10)));

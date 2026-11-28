@@ -2,13 +2,14 @@
 import json
 from types import SimpleNamespace
 
+from minimetro_agent.contracts import RULES_VERSION
 from minimetro_agent.features.plans import plan_catalog
 from reference_catalog import reference_plan_catalog
 
 
 def test_plan_cost_reports_additional_demand_without_masking_uncertain_geometry(monkeypatch):
     observation = {
-        "schema_version": 2, "rules_version": 2, "map": "London", "tick": 0,
+        "schema_version": 2, "rules_version": RULES_VERSION, "map": "London", "tick": 0,
         "stations": [{"id": i} for i in (1, 2, 3)],
         "lines": [{"index": 0, "stops": [1, 2], "closed": False}],
         "stock": {"unlocked_lines": 1, "locomotives": 0, "tunnels": 0},
