@@ -123,6 +123,62 @@ fn finish(app: &mut App, source: Entity) {
     }
     panic!("Transfer did not finish");
 }
+
+#[test]
+fn an_empty_moving_locomotive_reaches_its_source_platform_before_transferring() {
+    use crate::game::{
+        commands::{ActionPlan, GameCommand, apply_plan, object_id, sync_object_ids},
+        simulation::TrainArrived,
+    };
+
+    let (mut app, [a, b, _, d], source, _) = fixture();
+    for _ in 0..600 {
+        app.update();
+        let train = app.world().get::<Train>(source).unwrap();
+        if train.distance > 20. {
+            break;
+        }
+    }
+    let world = app.world_mut();
+    let leg = world.get::<RailLeg>(source).unwrap();
+    assert_eq!((leg.from, leg.to), (a, b));
+    assert!(world.get::<Train>(source).unwrap().distance > 20.);
+    assert!(world.get::<TrainMotion>(source).unwrap().speed > 1.);
+    assert!(world.get::<Onboard>(source).unwrap().passengers.is_empty());
+    sync_object_ids(world);
+    let plan = ActionPlan {
+        actions: vec![GameCommand::MoveTrainTo {
+            train: object_id(world, source).unwrap(),
+            line: 1,
+            from: object_id(world, b).unwrap(),
+            to: object_id(world, d).unwrap(),
+            fraction: 1.,
+        }],
+    };
+    let mut arrivals = world
+        .resource::<Messages<TrainArrived>>()
+        .get_cursor_current();
+    assert!(apply_plan(world, &plan).accepted);
+    assert_eq!(world.get::<Train>(source).unwrap().line, 0);
+
+    let mut arrived_at_source_platform = false;
+    for _ in 0..600 {
+        app.update();
+        let world = app.world();
+        arrived_at_source_platform |= arrivals
+            .read(world.resource::<Messages<TrainArrived>>())
+            .any(|arrival| arrival.train == source && arrival.station == b);
+        if world.get::<Train>(source).unwrap().line == 1 {
+            assert!(arrived_at_source_platform);
+            assert!(world.get::<PendingTransfer>(source).is_none());
+            conserved(&mut app);
+            return;
+        }
+        assert!(world.get::<PendingTransfer>(source).is_some());
+    }
+    panic!("The source train never completed its transfer");
+}
+
 #[test]
 fn loaded_locomotive_moves_only_after_unloading_and_keeps_its_carriage() {
     let (mut app, ids, source, _) = fixture();

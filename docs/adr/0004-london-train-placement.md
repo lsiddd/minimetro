@@ -29,9 +29,20 @@ The stock locomotive records the city's current passenger pulse at creation (`0x
 
 The installed `resources.assets` has SHA-256 `99afbb42213952cfa62d9bc3f28c102603e72944a77452b9ee7d14b43f4e0b7c`. Its London audio configuration inherits the passenger-boarding module from `city`, selects four pulse subdivisions, and sets the boarding rhythm to two. `AudioLoadout.CreateModules` stores the ratio, rhythm and subdivision count at `0x53ce70`–`0x53cea0`. `Game.Update` anchors the pulse at the game hour times 5/6 seconds (`0x2e923c`–`0x2e925c`). `City.GetLatentPeepPulse` uses that scale and the ratio to calculate a nominal London passenger pulse every **25/60 simulated seconds** (`0x55b34c`–`0x55b35c`, `0x55b3cc`–`0x55b424`). The first boarding time also depends on the placement's phase, the scheduling look-ahead, pending activation and ordinary stop service. `AudioSystem.Start` has both a 0.15-second look-ahead branch and one derived from the audio environment (`0x54d8b4`–`0x54d8bc`, `0x54d938`–`0x54d948`). No frame-to-first-passenger latency was measured in the commercial game.
 
+The following control values are derived from the original clock for a normally paced, empty, unblocked train on an open two-station line, using the `AudioSystem.Start(isAudioRunning: false)` branch. Times are expressed in sixtieths of a simulated second. A stock placement records the current pulse without look-ahead. When the destination can first schedule, it considers the pulse at the current time plus nine ticks. The scheduled logical departure can execute only after activation and after its timestamp has arrived. These are clock test vectors. Physical arrival and boarding follow separately.
+
+| Order time | First active scheduling pass | Scheduled departure time | Earliest eligible departure |
+| ---: | ---: | ---: | ---: |
+| 3 | 3 | 25 | 25 |
+| 23 | 23 | 25 | 25 |
+| 3 | 59 | 50 | 59 |
+| 3 | 70 | 75 | 75 |
+
 ## Simulator behavior
 
 The simulator represents the original link comparison with a line ID and two ordered station IDs. It obtains the current pair from the physical `RailLeg`. A preceding `SetLine` in an atomic plan can change which station comes after that leg. The check follows the train's existing direction from the leg's destination through the edited route, including the return at an open terminus and the closing edge of a loop. A desktop drag onto either ineligible segment ends on release. The public API reports that move as unavailable, so `validate_plan` and `apply_plan` reject the full atomic plan before publishing changes. The line-only move mask checks its default placement. A specific directed target can be checked with `validate_plan`. A valid transfer can finish unloading even if the source subsequently approaches its chosen target.
+
+In both games an empty locomotive already travelling on an ordinary active line still reaches a source platform before its replacement becomes active. In the original, dragging marks the source `MOTHBALLED` at `0x2fedf8`. Its braking decision includes that state at `0x2c3974`. At a stop, `Train.ScheduleAudioEvents` schedules release when the source is empty (`0x2c6098`–`0x2c60dc`). The clock check in `Train.UpdatePosition` (`0x2c4f88`–`0x2c5008`) then allows `Line.Update` to remove the train (`0x57b2e4`) and release its twin. The simulator checks that the source is stationary at the end or start of a rail leg before resolving any transfer. The public-command regression fixture records the source's next platform arrival and verifies that it precedes the move to the destination line.
 
 The local desktop maps direction selection to Shift and exposes the same directed endpoints as the headless command. The original uses position and drag history to select direction. In the simulator a stock drop can be projected onto the arrival end of a curved segment at fraction 1. Normal simulation ticks run station service. The engine records the version in observations, snapshots and episode headers. Historical v3 scores and recordings belong to v3.
 
