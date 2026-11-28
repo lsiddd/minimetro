@@ -1,0 +1,54 @@
+{
+  "date_utc": "2026-11-28",
+  "platform": "Steam",
+  "game": "Mini Metro",
+  "board": "London",
+  "leaderboard_id": 325559,
+  "entries": 1224931,
+  "quantiles": [
+    {
+      "percentile": 25.0,
+      "rank": 918699,
+      "score": 636,
+      "entries": 1224931,
+      "source": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=918699&end=918699"
+    },
+    {
+      "percentile": 50.0,
+      "rank": 612466,
+      "score": 1041,
+      "entries": 1224931,
+      "source": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=612466&end=612466"
+    },
+    {
+      "percentile": 75.0,
+      "rank": 306233,
+      "score": 1430,
+      "entries": 1224931,
+      "source": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=306233&end=306233"
+    },
+    {
+      "percentile": 90.0,
+      "rank": 122494,
+      "score": 1895,
+      "entries": 1224931,
+      "source": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=122494&end=122494"
+    },
+    {
+      "percentile": 95.0,
+      "rank": 61248,
+      "score": 2261,
+      "entries": 1224931,
+      "source": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=61248&end=61248"
+    },
+    {
+      "percentile": 99.0,
+      "rank": 12250,
+      "score": 2987,
+      "entries": 1224931,
+      "source": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=12250&end=12250"
+    }
+  ],
+  "rank_method": "1 + round((1 - percentile/100) * (entries - 1)), ranked in descending score order",
+  "catalog_source": "https://steamcommunity.com/stats/287980/leaderboards/?xml=1"
+}

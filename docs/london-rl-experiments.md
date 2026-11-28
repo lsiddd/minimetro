@@ -2,7 +2,9 @@
 
 The targets are means of 1,000, 1,500 and 2,000 delivered passengers over the same 32 London Normal games. Certification uses seeds 890001 through 890032 inclusive. Each frozen policy plays from a fresh city to game over. A game that reaches the one-million-tick safety horizon invalidates the measurement. All seeds count, including immediate losses. Report the frozen checkpoint digest, mean, median, range, individual scores and decision interval.
 
-New policies select parameters on separate development seeds (850001–850016). Seeds 870001–870032 are reserved for independent confirmation. Training receives public game observations and command outcomes. Seed identifiers and future demand stay outside the policy. The 2,000-passenger goal is an absolute benchmark. A percentile relative to human players would require comparable human results.
+New policies select parameters on separate development seeds (850001–850016). Seeds 870001–870032 are reserved for independent confirmation. Training receives public game observations and command outcomes. Seed identifiers and future demand stay outside the policy. The 2,000-passenger goal is an absolute benchmark.
+
+For context, the original game's Steam London leaderboard had 1,224,931 entries on November 28, 2026. Its median was 1,041, its 75th percentile was 1,430, its 90th was 1,895 and its 95th was 2,261. Steam stores one entry per account on a leaderboard. A direct comparison of typical gameplay would require people to play the same seeds under the simulator protocol. [Sampled ranks and score queries](experiments/london-steam-2026-11-28.json) · [Official London leaderboard](https://steamcommunity.com/stats/287980/leaderboards/325559/) · [Steam leaderboard documentation](https://partner.steamgames.com/doc/features/leaderboards)
 
 From the repository root, use an unused run directory to evaluate a frozen model. Running the command again without `--evaluate` audits the stored run and its checkpoint.
 
