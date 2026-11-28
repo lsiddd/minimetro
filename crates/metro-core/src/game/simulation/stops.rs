@@ -101,18 +101,7 @@ pub(super) fn plan_stops(
     });
     let queues = stations
         .iter()
-        .map(|(id, _, queue)| {
-            (
-                id,
-                crate::game::stations::Shape::ALL.map(|shape| {
-                    queue
-                        .passengers
-                        .iter()
-                        .filter(|p| p.destination == shape)
-                        .count()
-                }),
-            )
-        })
+        .map(|(id, _, queue)| (id, queue.passengers.len()))
         .collect::<Vec<_>>();
     let journeys = cache.refresh_with_queues(&network, &map, &facilities, &services, &queues);
     for (id, next, direction) in candidates {

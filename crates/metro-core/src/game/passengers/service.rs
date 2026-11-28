@@ -429,12 +429,21 @@ pub(super) fn service_trains(
         mode.active,
         crate::game::modes::GameMode::Endless | crate::game::modes::GameMode::Creative
     );
-    if trains.is_empty() {
+    let mut stopped = Vec::new();
+    for (id, train, leg, _, motion, _, mut stop, ..) in &mut trains {
+        if motion.speed > 0.001 || (train.distance > 0.001 && train.distance < leg.path.length()) {
+            if stop.station.is_some() {
+                *stop = PassengerStop::default();
+            }
+        } else {
+            stopped.push(id);
+        }
+    }
+    if stopped.is_empty() {
         return;
     }
+    stopped.sort_by_key(|id| id.to_bits());
     let dt = time.delta_secs();
-    let mut ids = trains.iter().map(|(id, ..)| id).collect::<Vec<_>>();
-    ids.sort_by_key(|id| id.to_bits());
     let map = stations
         .iter()
         .map(|(id, s, _)| (id, s.shape, s.position))
@@ -488,50 +497,39 @@ pub(super) fn service_trains(
             },
         ),
     );
-    let mut services = ids
+    let mut services = trains
         .iter()
-        .filter_map(|id| {
-            let (_, t, l, o, m, _, _, retiring, transfer) = trains.get(*id).ok()?;
-            if retiring.is_some() || transfer.is_some() || network.lines[t.line].stops.len() < 2 {
-                return None;
-            }
-            let mut service = crate::game::journeys::Service::new(*id, t, l, m, o);
-            service.dwell = holds.get(id).copied().unwrap_or(t.dwell);
-            Some(service)
-        })
+        .filter_map(
+            |(id, train, leg, onboard, motion, _, _, retiring, transfer)| {
+                if retiring.is_some()
+                    || transfer.is_some()
+                    || network.lines[train.line].stops.len() < 2
+                {
+                    return None;
+                }
+                let mut service =
+                    crate::game::journeys::Service::new(id, train, leg, motion, onboard);
+                service.dwell = holds.get(&id).copied().unwrap_or(train.dwell);
+                Some(service)
+            },
+        )
         .collect::<Vec<_>>();
+    services.sort_by_key(|service| service.entity.to_bits());
     let interchanges = facilities.iter().collect();
     let queues = stations
         .iter()
-        .map(|(id, _, queue)| {
-            (
-                id,
-                Shape::ALL.map(|shape| {
-                    queue
-                        .passengers
-                        .iter()
-                        .filter(|p| p.destination == shape)
-                        .count()
-                }),
-            )
-        })
+        .map(|(id, _, queue)| (id, queue.passengers.len()))
         .collect::<Vec<_>>();
     let journeys = cache.refresh_with_queues(&network, &map, &interchanges, &services, &queues);
     // Operations due in this tick are processed in phase order, then stable train
     // order. Transfers therefore reach the platform before any boarding decision.
     let mut due = Vec::new();
-    for id in &ids {
+    for id in &stopped {
         let Ok((_, mut train, leg, mut onboard, motion, stock, mut stop, retiring, transfer)) =
             trains.get_mut(*id)
         else {
             continue;
         };
-        if motion.speed > 0.001 || (train.distance > 0.001 && train.distance < leg.path.length()) {
-            if stop.station.is_some() {
-                *stop = PassengerStop::default();
-            }
-            continue;
-        }
         if onboard.passengers.iter().any(|p| p.unit.is_none()) {
             onboard.assign_units();
         }
@@ -819,14 +817,7 @@ pub(super) fn service_trains(
         // Release forecasts see the newly occupied/freed seat in the same tick.
         if let Some(s) = services.iter_mut().find(|s| s.entity == id) {
             s.full = onboard.passengers.len() >= onboard.capacity;
-            s.load = Shape::ALL.map(|shape| {
-                onboard
-                    .passengers
-                    .iter()
-                    .filter(|p| p.destination == shape)
-                    .count()
-            });
-            s.capacity = onboard.capacity;
+            s.load = onboard.passengers.len();
             s.unload_destinations =
                 Shape::ALL.map(|shape| onboard.passengers.iter().any(|p| p.destination == shape));
             journeys.refresh_services(&services);

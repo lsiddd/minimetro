@@ -84,8 +84,7 @@ fn sample(
         vehicle: crate::game::motion::VehicleKind::Locomotive.definition(),
         full: false,
         unload_destinations: [false; 10],
-        load: [0; 10],
-        capacity: 6,
+        load: 0,
     }
 }
 #[test]
@@ -287,8 +286,7 @@ fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats()
         vehicle: crate::game::motion::VehicleKind::Locomotive.definition(),
         full: false,
         unload_destinations: [false; 10],
-        load: [0; 10],
-        capacity: 6,
+        load: 0,
     };
     let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[service]);
     assert!(
@@ -502,8 +500,7 @@ fn future_loading_uses_native_depth_buckets_while_live_service_keeps_its_pending
         .refresh_with_queues(&network, &map, &HashSet::new(), &[service], &[])
         .rides[&a][0]
         .departure;
-    let loaded =
-        cache.refresh_with_queues(&network, &map, &HashSet::new(), &[service], &[(b, [6; 10])]);
+    let loaded = cache.refresh_with_queues(&network, &map, &HashSet::new(), &[service], &[(b, 60)]);
     assert_eq!(loaded.rides[&a][0].departure, first);
     assert!((expected - service.dwell - service.travel_time(130., 0.)).abs() < 1e-6);
 }

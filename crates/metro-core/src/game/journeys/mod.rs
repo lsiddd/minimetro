@@ -24,8 +24,7 @@ pub(crate) struct Service {
     pub vehicle: crate::game::motion::VehicleDefinition,
     pub full: bool,
     pub unload_destinations: [bool; 10],
-    pub load: [usize; 10],
-    pub capacity: usize,
+    pub load: usize,
 }
 impl Service {
     pub fn new(
@@ -49,14 +48,7 @@ impl Service {
             full: onboard.passengers.len() >= onboard.capacity,
             unload_destinations: Shape::ALL
                 .map(|shape| onboard.passengers.iter().any(|p| p.destination == shape)),
-            load: Shape::ALL.map(|shape| {
-                onboard
-                    .passengers
-                    .iter()
-                    .filter(|p| p.destination == shape)
-                    .count()
-            }),
-            capacity: onboard.capacity,
+            load: onboard.passengers.len(),
         }
     }
 
@@ -95,7 +87,7 @@ impl Ride {
 pub(crate) struct Journeys {
     rides: HashMap<Entity, Vec<Ride>>,
     shapes: HashMap<Entity, Shape>,
-    platforms: HashMap<Entity, [usize; 10]>,
+    platforms: HashMap<Entity, usize>,
     // Fixed topology for this service step; capacity changes only refresh rides.
     lines: [Line; 7],
     interchanges: HashSet<Entity>,
@@ -132,7 +124,7 @@ impl JourneyCache {
         stations: &[(Entity, Shape, Vec2)],
         interchanges: &HashSet<Entity>,
         services: &[Service],
-        queues: &[(Entity, [usize; 10])],
+        queues: &[(Entity, usize)],
     ) -> &mut Journeys {
         let rebuild = self.unlocked != network.unlocked
             || self.stations != stations
@@ -272,12 +264,8 @@ impl Journeys {
                 // Native Train.EstimatedTimeAtStation is intentionally a coarse
                 // forecast. Actual platform work is timed per passenger and its
                 // remaining time is already carried by service.dwell above.
-                let queue = self
-                    .platforms
-                    .get(&to)
-                    .map_or(0, |counts| counts.iter().sum());
-                let dwell =
-                    forecast_loading_delay(depth + 1, queue + service.load.iter().sum::<usize>());
+                let queue = self.platforms.get(&to).copied().unwrap_or(0);
+                let dwell = forecast_loading_delay(depth + 1, queue + service.load);
                 departure += service.travel_time(length, 0.) + dwell;
                 from = to;
                 let Some(next) = next_stop(line, from, &mut direction) else {
