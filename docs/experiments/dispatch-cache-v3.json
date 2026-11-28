@@ -1,0 +1,46 @@
+{
+  "protocol": "Replay complete public observations, proposals and outcomes from frozen London Normal games. Alternate the order of old and new native calls. Each implementation must independently reproduce every recorded action. Measure local process CPU time only inside choose.",
+  "rules_version": 3,
+  "platform": "Apple Silicon, arm64 Darwin, release Rust extension, CPython 3.11",
+  "digest_order": [
+    "previous",
+    "optimized"
+  ],
+  "sha256": [
+    "415458b7663c03d1c7f0548161fd1519dcd2e24ef3f50c7bc9550e7ecd90eef0",
+    "e0234acffcf55e6f6e431503c96cab78a23c340a0594d06ad1c35320857a3526"
+  ],
+  "groups": {
+    "48 weights": {
+      "seeds": [
+        890001,
+        890003,
+        890005,
+        890007,
+        890009,
+        890011
+      ],
+      "decisions": 6227,
+      "before_cpu_seconds": 16.83594,
+      "after_cpu_seconds": 15.429997,
+      "speedup": 1.091117516095434,
+      "cpu_reduction_fraction": 0.0835084349314621
+    },
+    "33 weights": {
+      "seeds": [
+        890001,
+        890004,
+        890007,
+        890010,
+        890013,
+        890016
+      ],
+      "decisions": 5797,
+      "before_cpu_seconds": 12.008963000000001,
+      "after_cpu_seconds": 10.810044000000001,
+      "speedup": 1.1109078741955167,
+      "cpu_reduction_fraction": 0.09983534798133697
+    }
+  },
+  "decisions": 12024
+}

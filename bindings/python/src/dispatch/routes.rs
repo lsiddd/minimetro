@@ -1,8 +1,6 @@
 //! Linear descriptors of a proposed pickup, its return trip and the service left behind.
 use super::pressure::Congestion;
-use metro_sim::application::agent::{
-    PublicObservation, PublicTrain, plan_cost::PublicRoutePreview,
-};
+use metro_sim::application::agent::{PublicObservation, plan_cost::PublicRoutePreview};
 use metro_sim::game::commands::{ActionPlan, GameCommand};
 use metro_sim::game::stations::Shape;
 use std::collections::{HashMap, HashSet};
@@ -55,14 +53,50 @@ impl Memory {
         }
     }
 }
-fn passengers(t: &PublicTrain) -> usize {
-    t.passengers.iter().map(Vec::len).sum()
+#[derive(Clone, Default)]
+struct StationDemand {
+    service: [f32; 10],
+    counts: [usize; 10],
+    unmet: [f32; 10],
+}
+impl StationDemand {
+    fn count_queue(&mut self, queue: &[Shape]) {
+        for &shape in queue {
+            let index = shape as usize;
+            self.counts[index] += 1;
+            self.unmet[index] += 1. / (1. + self.service[index]);
+        }
+    }
+
+    fn pickup(&self, queue: &[Shape], shapes: u16) -> (f32, f32) {
+        if shapes.is_power_of_two() {
+            let index = shapes.trailing_zeros() as usize;
+            return (self.counts[index] as f32, self.unmet[index]);
+        }
+        // Preserve FIFO summation when an existing route can serve several shapes.
+        let mut count = 0;
+        let mut unmet = 0.;
+        for &shape in queue {
+            if shapes & (1 << shape as u8) != 0 {
+                count += 1;
+                unmet += 1. / (1. + self.service[shape as usize]);
+            }
+        }
+        (count as f32, unmet)
+    }
+}
+
+struct VehicleStatus {
+    onboard: f32,
+    recently_moved: bool,
+    near_station: Vec<bool>,
 }
 struct DispatchOptions<'a> {
     observation: &'a PublicObservation,
     weights: &'a [f64],
     memory: &'a Memory,
-    service_by_shape: Vec<[f32; 10]>,
+    demand: Vec<StationDemand>,
+    vehicles: Vec<VehicleStatus>,
     serving_lines: Vec<usize>,
     line_service: Vec<f32>,
     choices: Vec<(f32, Assignment)>,
@@ -82,19 +116,9 @@ impl DispatchOptions<'_> {
     ) {
         let station = &self.observation.stations[origin];
         let weights = self.weights;
-        let boardable = station
-            .queue
-            .iter()
-            .filter(|&&d| served_mask & (1 << d as u8) != 0)
-            .count() as f32;
+        let (boardable, unmet_demand) = self.demand[origin].pickup(&station.queue, served_mask);
         let queue_length = station.queue.len() as f32;
         let pressure = station.pressure;
-        let unmet_demand = station
-            .queue
-            .iter()
-            .filter(|&&d| served_mask & (1 << d as u8) != 0)
-            .map(|&d| 1. / (1. + self.service_by_shape[origin][d as usize]))
-            .sum::<f32>();
         let train_distance = self.nearest_train[origin].min(1000.);
         let redraw = destination.is_some();
         let lost_service = if redraw { self.line_service[line] } else { 0. };
@@ -112,8 +136,8 @@ impl DispatchOptions<'_> {
         features[6] = unmet_demand * pressure / 4.;
         features[7] = travel / 20.;
         features[8] = boardable / (1. + travel / 10.) / 4.;
-        features[9] = other_station.map_or(0., |x| {
-            x.queue.iter().filter(|&&d| d == station.shape).count() as f32 / 4.
+        features[9] = destination.map_or(0., |k| {
+            self.demand[k].counts[station.shape as usize] as f32 / 4.
         });
         features[10] = redraw as u8 as f32;
         features[11] = lost_service;
@@ -162,22 +186,17 @@ impl DispatchOptions<'_> {
             if train.line != line && self.fleet_sizes[line] >= 4 {
                 continue;
             }
-            let onboard = passengers(train) as f32;
-            let pickup_distance = (train.x - station.x).hypot(train.y - station.y);
-            let recently_moved = self
-                .memory
-                .last_train_move
-                .get(&train.id)
-                .is_some_and(|&v| self.observation.tick.saturating_sub(v) < 600);
+            let status = &self.vehicles[index];
+            let onboard = status.onboard;
             let extra = weights[21] as f32 * onboard / 6.
                 + weights[22] as f32 * if train.line == line { 1. } else { 0. }
                 + weights[23] as f32
-                    * if train.line == line && pickup_distance < 100. {
+                    * if train.line == line && status.near_station[origin] {
                         1.
                     } else {
                         0.
                     }
-                + weights[24] as f32 * (recently_moved as u8 as f32)
+                + weights[24] as f32 * f32::from(status.recently_moved)
                 + weights[25] as f32
                     * (if !redraw || line != train.line {
                         self.line_service[train.line] / self.fleet_sizes[train.line].max(1) as f32
@@ -227,11 +246,17 @@ pub fn choose(
         .enumerate()
         .map(|(i, s)| (s.id, i))
         .collect();
-    let distance = |a: usize, b: usize| {
-        let a = &observation.stations[a];
-        let b = &observation.stations[b];
-        (a.x - b.x).hypot(a.y - b.y) / 65. + 3.
-    };
+    let travel_times: Vec<Vec<_>> = observation
+        .stations
+        .iter()
+        .map(|a| {
+            observation
+                .stations
+                .iter()
+                .map(|b| (a.x - b.x).hypot(a.y - b.y) / 65. + 3.)
+                .collect()
+        })
+        .collect();
     let lines: Vec<Vec<usize>> = observation
         .lines
         .iter()
@@ -264,7 +289,23 @@ pub fn choose(
         observation,
         weights,
         memory,
-        service_by_shape: vec![[0.; 10]; station_count],
+        demand: vec![StationDemand::default(); station_count],
+        vehicles: observation
+            .trains
+            .iter()
+            .map(|t| VehicleStatus {
+                onboard: t.passengers.iter().map(Vec::len).sum::<usize>() as f32,
+                recently_moved: memory
+                    .last_train_move
+                    .get(&t.id)
+                    .is_some_and(|&tick| observation.tick.saturating_sub(tick) < 600),
+                near_station: observation
+                    .stations
+                    .iter()
+                    .map(|s| (t.x - s.x).hypot(t.y - s.y) < 100.)
+                    .collect(),
+            })
+            .collect(),
         serving_lines: vec![0; station_count],
         line_service: vec![0.; lines.len()],
         choices: Vec::new(),
@@ -276,7 +317,7 @@ pub fn choose(
         if stops.len() < 2 || options.fleet_sizes[line_index] == 0 {
             continue;
         }
-        let travel: f32 = stops.windows(2).map(|a| distance(a[0], a[1])).sum();
+        let travel: f32 = stops.windows(2).map(|a| travel_times[a[0]][a[1]]).sum();
         let rate = options.fleet_sizes[line_index] as f32 * 24. / travel.max(3.);
         for &k in stops {
             let station = &observation.stations[k];
@@ -299,10 +340,13 @@ pub fn choose(
                 / (1. + rate);
             for j in 0..10 {
                 if masks[line_index] & (1 << j) != 0 {
-                    options.service_by_shape[k][j] += rate;
+                    options.demand[k].service[j] += rate;
                 }
             }
         }
+    }
+    for (demand, station) in options.demand.iter_mut().zip(&observation.stations) {
+        demand.count_queue(&station.queue);
     }
     let mut used_empty_line = false;
     for (line_index, stops) in lines.iter().enumerate() {
@@ -316,7 +360,10 @@ pub fn choose(
             used_empty_line = true;
         }
         if stops.len() >= 2 {
-            let trip = stops.windows(2).map(|a| distance(a[0], a[1])).sum::<f32>();
+            let trip = stops
+                .windows(2)
+                .map(|a| travel_times[a[0]][a[1]])
+                .sum::<f32>();
             for (pos, &origin) in stops.iter().enumerate() {
                 let from = if pos > 0 { stops[pos - 1] } else { stops[1] };
                 options.candidate(line_index, origin, from, None, masks[line_index], trip / 2.);
@@ -328,8 +375,8 @@ pub fn choose(
                 ));
             }
         }
-        for origin in 0..station_count {
-            for dest in 0..station_count {
+        for (origin, destinations) in travel_times.iter().enumerate() {
+            for (dest, &travel) in destinations.iter().enumerate() {
                 if dest == origin
                     || (stops.len() == 2 && stops.contains(&origin) && stops.contains(&dest))
                 {
@@ -342,7 +389,7 @@ pub fn choose(
                     dest,
                     Some(dest),
                     1 << observation.stations[dest].shape as u8,
-                    distance(origin, dest),
+                    travel,
                 );
             }
         }
