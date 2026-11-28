@@ -31,3 +31,17 @@ We marked a public approach when a train moved from more than 35 world units awa
 | 5 seconds | 4,362 | 83.1% | 53.9% |
 
 A ridge regression fitted to the first 40 training cities estimated the observation time of arrival from public distance along the inferred rail, recent visible speed, and carriage count. On 6,690 observations from the remaining 20 cities with a correctly projected endpoint, mean absolute error was 0.379 seconds. Extrapolating distance at 65 world units per second yielded 0.782 seconds. The measurements overlap within a train's approach and use one-second observations of station proximity. [Per-city arrival counts, error sums and coefficients](occupied-train-arrivals-london-v3.json)
+
+## Predicting whether a requested train will reach its pickup
+
+The same recordings supplied 727 accepted locomotive moves with a consecutive public follow-up. We looked for the train on the requested line near the pickup, either within 22 units of the station or within 110 units while aligned with the requested segment. We observed 285 placements. In 441 cases the requested segment disappeared or the same train received another accepted move before a placement became visible. One request was still unresolved at 12 seconds. [Counts by city](occupied-train-arrivals-london-v3.json)
+
+A logistic model predicted timely placement from the train's load, line, distance to the requested pickup, recent orders, platform demand and route edit. A second fit included the inferred live rail, its direction, proximity to its real endpoint, the passengers due to alight there, and the queue that might receive the others when the locomotive transfers. We fitted both models on 452 requests from the first 40 cities and tested them on 275 requests from the remaining 20.
+
+| Time allowed | Placements observed in time | Brier score with current route | Brier score with track history | ROC AUC with current route | ROC AUC with track history |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 seconds | 85 | 0.146 | 0.114 | 0.832 | 0.910 |
+| 4 seconds | 108 | 0.181 | 0.138 | 0.775 | 0.884 |
+| 8 seconds | 122 | 0.197 | 0.159 | 0.755 | 0.848 |
+
+The table measures placement predictions on requests the frozen actor actually issued. These labels include the effect of later route edits by that actor. [Evaluation summary](occupied-train-arrivals-london-v3.json)
