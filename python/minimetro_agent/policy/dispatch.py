@@ -13,10 +13,13 @@ from minimetro_agent.policy.options import PlanSession
 @dataclass(frozen=True)
 class DispatchConfig:
     architecture_version: int = 11
+    occupied_tunnels: bool = False
 
     def __post_init__(self):
         if self.architecture_version != 11:
             raise ValueError("service dispatch requires architecture 11")
+        if type(self.occupied_tunnels) is not bool:
+            raise ValueError("occupied_tunnels must be a boolean")
 
 
 class DispatchModel(nn.Module):
@@ -31,8 +34,9 @@ class DispatchModel(nn.Module):
 class DispatchPolicy(PlanSession):
     def reset(self):
         super().reset()
+        options = {"occupied_tunnels": True} if self.model.config.occupied_tunnels else {}
         self.dispatch = native_module().DispatchSession(
-            self.model.weights.tolist(), self.decision_ticks
+            self.model.weights.tolist(), self.decision_ticks, **options
         )
 
     def act(self, observation, *, deterministic=True):

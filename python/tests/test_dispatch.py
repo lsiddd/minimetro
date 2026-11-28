@@ -50,3 +50,43 @@ def test_native_dispatch_rejects_nonfinite_parameters_and_malformed_fleet():
     observation["lines"][0]["index"] = 7
     with pytest.raises(ValueError, match="line indices"):
         native_module().DispatchSession([0.0] * 33, 60).choose(observation)
+
+
+def test_dispatch_can_retain_a_tunnel_under_a_train_when_replacing_a_two_stop_line():
+    with NativeBatch([42]) as game:
+        view = game.observe()[0]
+    view["map"] = "Procedural"
+    stations = view["stations"][:3]
+    a, b, c = [s["id"] for s in stations]
+    for s, (x, y, shape) in zip(
+        stations,
+        [(-200.0, -300.0, "Circle"), (-200.0, 300.0, "Square"), (200.0, -300.0, "Triangle")],
+    ):
+        s.update(x=x, y=y, shape=shape, queue=[], queue_visible_count=0)
+    stations[1].update(queue=["Triangle"] * 6, queue_visible_count=6)
+    view.update(stations=stations, lines=[{"index": 0, "stops": [a, b], "closed": False}])
+    view["stock"].update(unlocked_lines=1, tunnels=0, locomotives=0)
+    view["trains"] = [
+        {
+            "id": 100,
+            "line": 0,
+            "x": -200.0,
+            "y": 0.0,
+            "angle": 0.0,
+            "carriages": 0,
+            "passengers": [[]],
+        }
+    ]
+
+    def candidate(config):
+        model = DispatchModel(config)
+        model.weights[1] = 1.0
+        return DispatchPolicy(model).act(view).plan["actions"]
+
+    assert candidate(DispatchConfig())[0] == {
+        "type": "set_line",
+        "line": 0,
+        "stops": [b, c],
+        "closed": False,
+    }
+    assert candidate(DispatchConfig(occupied_tunnels=True)) == [{"type": "wait"}]

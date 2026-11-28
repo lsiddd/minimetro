@@ -10,6 +10,7 @@ use std::collections::HashSet;
 pub struct DispatchSession {
     weights: Vec<f64>,
     interval: u64,
+    occupied_tunnels: bool,
     last_edit: u64,
     refused: HashSet<String>,
     memory: routes::Memory,
@@ -18,7 +19,8 @@ pub struct DispatchSession {
 #[pymethods]
 impl DispatchSession {
     #[new]
-    fn new(weights: Vec<f64>, interval: u64) -> PyResult<Self> {
+    #[pyo3(signature = (weights, interval, *, occupied_tunnels = false))]
+    fn new(weights: Vec<f64>, interval: u64, occupied_tunnels: bool) -> PyResult<Self> {
         if weights.len() != routes::DIM || weights.iter().any(|w| !w.is_finite()) {
             return Err(PyValueError::new_err("dispatch requires 33 finite weights"));
         }
@@ -30,6 +32,7 @@ impl DispatchSession {
         Ok(Self {
             weights,
             interval,
+            occupied_tunnels,
             last_edit: 0,
             refused: HashSet::new(),
             memory: routes::Memory::default(),
@@ -53,7 +56,11 @@ impl DispatchSession {
                 {
                     return Err("dispatch observation has inconsistent public line indices".into());
                 }
-                let preview = PublicRoutePreview::new(&observation)?;
+                let preview = if self.occupied_tunnels {
+                    PublicRoutePreview::with_visible_occupied_tracks(&observation)?
+                } else {
+                    PublicRoutePreview::new(&observation)?
+                };
                 if observation.tick.saturating_sub(self.last_edit)
                     >= self.interval.saturating_mul(4)
                 {
