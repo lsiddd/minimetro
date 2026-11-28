@@ -83,6 +83,9 @@ class CemLearner:
     def elite_count(self, size):
         return math.ceil(size * self.config.elite_fraction)
 
+    def candidate_ranking(self, scenario_scores):
+        return scenario_scores.mean(0)
+
     @property
     def remaining_candidates(self):
         return len(self.seeds) * len(self.population) - len(self.scores)
@@ -117,17 +120,16 @@ class CemLearner:
                 "generations": self.generations,
             }
 
-        returns = (
-            torch.tensor(self.scores, dtype=self.spread.dtype)
-            .view(-1, len(self.population))
-            .mean(0)
+        scenario_scores = torch.tensor(self.scores, dtype=self.spread.dtype).view(
+            -1, len(self.population)
         )
-        elite_count = self.elite_count(len(returns))
-        cutoff = returns.topk(elite_count).values[-1]
-        above, ties = returns > cutoff, returns == cutoff
+        ranking = self.candidate_ranking(scenario_scores)
+        elite_count = self.elite_count(len(ranking))
+        cutoff = ranking.topk(elite_count).values[-1]
+        above, ties = ranking > cutoff, ranking == cutoff
         # Split boundary ties equally. If everyone tied, the episode supplies
         # no ranking signal and must not collapse the search distribution.
-        changed = bool(returns.max() != returns.min())
+        changed = bool(ranking.max() != ranking.min())
         if changed:
             weights = (
                 above.to(self.spread) + ties * ((elite_count - int(above.sum())) / int(ties.sum()))
@@ -141,8 +143,8 @@ class CemLearner:
             "algorithm": self.config.algorithm,
             "optimizer_steps": int(changed),
             "generations": self.generations,
-            "population_mean_score": float(returns.mean()),
-            "elite_cutoff_score": float(cutoff),
+            "population_mean_score": float(scenario_scores.mean()),
+            "elite_cutoff_score": float(scenario_scores.mean(0)[above | ties].min()),
         }
         self.discard_generation()
         return report

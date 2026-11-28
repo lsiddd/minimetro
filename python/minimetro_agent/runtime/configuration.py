@@ -19,7 +19,11 @@ def resolve_config(overrides=None, *, resume=None, continuous_default=False):
     if previous and algorithm != previous.get("algorithm", "recurrent_ppo"):
         raise ValueError("resume config differs at algorithm; start a new run")
     config_type: type[RunConfig]
-    if algorithm == "afterstate":
+    if algorithm == "dispatch":
+        from minimetro_agent.learning.dispatch import DispatchTrainConfig
+
+        config_type = DispatchTrainConfig
+    elif algorithm == "afterstate":
         from minimetro_agent.learning.afterstate import AfterstateTrainConfig
 
         config_type = AfterstateTrainConfig

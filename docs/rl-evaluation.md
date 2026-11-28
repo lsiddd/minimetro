@@ -4,7 +4,7 @@ The exported London policy delivered **137.5 passengers per game** across 64 uns
 
 The selected model was **CEM, route features, seed 42**, using the weights saved at training game 960 of 2,000. The model and checkpoint were selected using validation scores. Its weights were trained from scratch using delivered passengers as the reward. Action descriptors, geometric estimates and feedback are computed from public information. The action preference is learned.
 
-[Exported policy](../models/london-normal.pt) · [Per-seed scores, selection history and settings](rl-evaluation.json)
+This report records the archived rules-v2 policy. The current London benchmark uses the corrected Normal-mode demand and directed train dispatch. [Archived policy](../models/london-normal-v2.pt) · [Original scores and settings](rl-evaluation.json) · [Current results](london-rl-experiments.md)
 
 ## London test results
 
@@ -93,8 +93,8 @@ uv run --no-sync minimetro-agent compare artifacts/agents/reproduce-reference \
 To repeat the transfer and live checks with the shipped weights, run
 
 ```sh
-uv run --no-sync minimetro-agent evaluate --checkpoint models/london-normal.pt --city Osaka --seeds 740001:740017 --max-ticks 36000 --run-dir artifacts/agents/reproduce-osaka
-uv run --no-sync minimetro-agent evaluate --checkpoint models/london-normal.pt --realtime --budget-ms 200 --seeds 814021:814025 --max-ticks 36000 --run-dir artifacts/agents/reproduce-wallclock
+uv run --no-sync minimetro-agent evaluate --checkpoint models/london-normal-v2.pt --city Osaka --seeds 740001:740017 --max-ticks 36000 --run-dir artifacts/agents/reproduce-osaka
+uv run --no-sync minimetro-agent evaluate --checkpoint models/london-normal-v2.pt --realtime --budget-ms 200 --seeds 814021:814025 --max-ticks 36000 --run-dir artifacts/agents/reproduce-wallclock
 ```
 
 An independent run from zero weights in a clean wheel installation reproduced all 127 weights bit for bit at episode 960. The two runs also matched on all 16 validation scores and 12,752,916 consumed simulation ticks.

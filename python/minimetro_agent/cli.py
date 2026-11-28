@@ -90,7 +90,7 @@ def training_arguments(command):
         if name == "validation_mode":
             options["choices"] = ("deterministic", "stochastic", "both")
         if name == "algorithm":
-            options["choices"] = ("recurrent_ppo", "world_model", "cem", "afterstate")
+            options["choices"] = ("recurrent_ppo", "world_model", "cem", "afterstate", "dispatch")
         if name == "device":
             options["choices"] = ("cpu", "mps")
         group.add_argument(flag, **options)

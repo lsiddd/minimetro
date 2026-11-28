@@ -593,7 +593,7 @@ class Collector:
             catalog_workers=self.config.catalog_workers,
             record_behavior=self.config.record_behavior,
             retain_inputs=retain_inputs,
-            score_only=self.config.algorithm in {"cem", "afterstate"},
+            score_only=self.config.algorithm in {"cem", "afterstate", "dispatch"},
             city=self.config.city,
         )
         self.size = len(episodes)

@@ -11,6 +11,7 @@ from minimetro_agent.engine.native import RULES_VERSION
 
 from .afterstate import AfterstateConfig, AfterstateModel, AfterstatePolicy
 from .config import ModelConfig as ModelConfig
+from .dispatch import DispatchConfig, DispatchModel, DispatchPolicy
 from .linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
 from .network import PlanPolicyValue
 from .session import NeuralPolicy
@@ -27,6 +28,8 @@ def model_payload(model):
 
 
 def build_model(config):
+    if isinstance(config, DispatchConfig):
+        return DispatchModel(config)
     if isinstance(config, AfterstateConfig):
         return AfterstateModel(config)
     if isinstance(config, LinearConfig):
@@ -39,6 +42,8 @@ def build_model(config):
 
 
 def model_config(value):
+    if value.get("architecture_version") == 11:
+        return DispatchConfig(**value)
     if value.get("architecture_version") == 10:
         return AfterstateConfig(**value)
     if value.get("architecture_version") == 9:
@@ -51,6 +56,8 @@ def model_config(value):
 
 
 def training_model_config(config):
+    if config.algorithm == "dispatch":
+        return DispatchConfig()
     if config.algorithm == "afterstate":
         return AfterstateConfig(catalog_limit=config.catalog_limit)
     if config.algorithm == "cem":
@@ -68,6 +75,8 @@ def training_model_config(config):
 
 
 def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
+    if isinstance(model, DispatchModel):
+        return DispatchPolicy(model)
     if isinstance(model, AfterstateModel):
         return AfterstatePolicy(model)
     if isinstance(model, LinearPlanModel):

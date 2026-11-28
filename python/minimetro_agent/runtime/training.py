@@ -21,6 +21,7 @@ from minimetro_agent.learning.afterstate import AfterstateLearner
 from minimetro_agent.learning.cem import CemLearner
 from minimetro_agent.learning.config import RunConfig
 from minimetro_agent.learning.config import TrainConfig as TrainConfig
+from minimetro_agent.learning.dispatch import DispatchLearner
 from minimetro_agent.learning.ppo import PPOLearner
 from minimetro_agent.learning.world import WorldLearner
 from minimetro_agent.policy.loading import (
@@ -72,7 +73,9 @@ class RunController:
             torch.mps.manual_seed(config.seed)
         self.model = build_model(training_model_config(config)).to(device)
         self.learner: PPOLearner | WorldLearner | CemLearner
-        if config.algorithm == "afterstate":
+        if config.algorithm == "dispatch":
+            self.learner = DispatchLearner(self.model, config)
+        elif config.algorithm == "afterstate":
             self.learner = AfterstateLearner(self.model, config)
         elif config.algorithm == "cem":
             self.learner = CemLearner(self.model, config)

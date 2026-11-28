@@ -1,4 +1,5 @@
 //! Typed simulation batches; all owner dispatch occurs in Rust with the GIL released.
+mod dispatch;
 mod objects;
 mod owner;
 mod planning;
@@ -401,6 +402,7 @@ fn public_plan_costs(
 #[pymodule]
 fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<SimBatch>()?;
+    module.add_class::<dispatch::DispatchSession>()?;
     module.add_function(wrap_pyfunction!(
         planning::afterstate::afterstate_features,
         module

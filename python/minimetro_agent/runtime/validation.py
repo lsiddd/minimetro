@@ -31,7 +31,7 @@ def _calibration_episodes(model, config, seeds, stop_event, deterministic):
                 engine=engine,
                 simulation_workers=config.simulation_workers,
                 retain_inputs=False,
-                score_only=config.algorithm in {"cem", "afterstate"},
+                score_only=config.algorithm in {"cem", "afterstate", "dispatch"},
                 city=config.city,
                 catalog_workers=config.catalog_workers,
             )
@@ -47,7 +47,7 @@ def _calibrate_value(model, config, *, seeds, stop_event=None, deterministic=Fal
     scores, decisions, refused = [], 0, 0
     completed = 0
     forecasts = []
-    score_only = config.algorithm in {"cem", "afterstate"}
+    score_only = config.algorithm in {"cem", "afterstate", "dispatch"}
     for metrics, trace in _calibration_episodes(model, config, seeds, stop_event, deterministic):
         scores.append(metrics["score"])
         decisions += metrics["decisions"]
