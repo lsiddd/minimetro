@@ -362,91 +362,107 @@ impl Snapshot {
             entities.insert(old, new);
         }
         SceneEntityMapper::world_scope(&mut entities, world, |world, mapper| {
-            let map_passenger = |p: &mut Passenger, mapper: &mut SceneEntityMapper| {
-                p.last_train = p.last_train.map(|id| mapper.get_mapped(id));
-            };
-            for line in &mut self.network.lines {
-                for stop in &mut line.stops {
-                    *stop = mapper.get_mapped(*stop);
-                }
+            self.restore_objects(world, mapper);
+        });
+        self.restore_resources(world);
+    }
+
+    /// Restore into a fresh headless world whose game entities have already
+    /// been replayed at the same indices and generations as the source world.
+    /// Historical train references can retain their original identity here.
+    pub fn restore_to_existing_entities(mut self, world: &mut World) {
+        self.restore_objects(world, &mut ());
+        self.restore_resources(world);
+    }
+
+    fn restore_objects(&mut self, world: &mut World, mapper: &mut impl EntityMapper) {
+        fn map_passenger(p: &mut Passenger, mapper: &mut impl EntityMapper) {
+            p.last_train = p.last_train.map(|id| mapper.get_mapped(id));
+        }
+        for line in &mut self.network.lines {
+            for stop in &mut line.stops {
+                *stop = mapper.get_mapped(*stop);
             }
-            self.demand
-                .remap_calendar_entities(|id| Some(mapper.get_mapped(id)));
-            self.demand.clocks = std::mem::take(&mut self.demand.clocks)
-                .into_iter()
-                .map(|((id, shape), time)| ((mapper.get_mapped(id), shape), time))
-                .collect();
-            for s in &mut self.stations {
-                for p in &mut s.queue.passengers {
-                    map_passenger(p, mapper);
-                }
-            }
-            for p in &mut self.editor.displaced {
+        }
+        self.demand
+            .remap_calendar_entities(|id| Some(mapper.get_mapped(id)));
+        self.demand.clocks = std::mem::take(&mut self.demand.clocks)
+            .into_iter()
+            .map(|((id, shape), time)| ((mapper.get_mapped(id), shape), time))
+            .collect();
+        for s in &mut self.stations {
+            for p in &mut s.queue.passengers {
                 map_passenger(p, mapper);
             }
-            for t in &mut self.trains {
-                t.service.station = t.service.station.map(|id| mapper.get_mapped(id));
-                if let Some(withdrawal) = &mut t.service.withdrawal {
-                    for p in &mut withdrawal.passengers {
-                        map_passenger(p, mapper);
-                    }
-                }
-                t.leg.from = mapper.get_mapped(t.leg.from);
-                t.leg.to = mapper.get_mapped(t.leg.to);
-                for p in &mut t.onboard.passengers {
+        }
+        for p in &mut self.editor.displaced {
+            map_passenger(p, mapper);
+        }
+        for t in &mut self.trains {
+            t.service.station = t.service.station.map(|id| mapper.get_mapped(id));
+            if let Some(withdrawal) = &mut t.service.withdrawal {
+                for p in &mut withdrawal.passengers {
                     map_passenger(p, mapper);
                 }
-                match &mut t.transfer {
-                    Some(PendingTransfer::Locomotive(Some(p))) => {
-                        p.from = mapper.get_mapped(p.from);
-                        p.to = mapper.get_mapped(p.to);
-                    }
-                    Some(PendingTransfer::Carriage {
-                        target: Some(id), ..
-                    }) => *id = mapper.get_mapped(*id),
-                    _ => {}
-                }
             }
-            for s in self.stations {
-                let mut entity = world.entity_mut(mapper.get_mapped(s.id));
-                entity.insert((s.station, s.queue, s.pressure));
-                if let Some(id) = s.object_id {
-                    entity.insert(crate::game::commands::ObjectId(id));
-                }
-                if s.interchange {
-                    entity.insert(Interchange);
-                }
-                if let Some(demand) = s.demand {
-                    entity.insert(demand);
-                }
+            t.leg.from = mapper.get_mapped(t.leg.from);
+            t.leg.to = mapper.get_mapped(t.leg.to);
+            for p in &mut t.onboard.passengers {
+                map_passenger(p, mapper);
             }
-            for t in self.trains {
-                let (position, angle) = t.leg.path.sample(t.train.distance);
-                let mut entity = world.entity_mut(mapper.get_mapped(t.id));
-                if let Some(id) = t.object_id {
-                    entity.insert(crate::game::commands::ObjectId(id));
+            match &mut t.transfer {
+                Some(PendingTransfer::Locomotive(Some(p))) => {
+                    p.from = mapper.get_mapped(p.from);
+                    p.to = mapper.get_mapped(p.to);
                 }
-                entity.insert((
-                    t.train,
-                    t.motion,
-                    t.leg,
-                    t.onboard,
-                    t.stock,
-                    t.trail,
-                    t.service,
-                    t.pose.unwrap_or_else(|| {
-                        Transform::from_translation(position.extend(4.))
-                            .with_rotation(Quat::from_rotation_z(angle))
-                    }),
-                ));
-                if let Some(retiring) = t.retiring {
-                    entity.insert(retiring);
-                }
-                if let Some(transfer) = t.transfer {
-                    entity.insert(transfer);
-                }
+                Some(PendingTransfer::Carriage {
+                    target: Some(id), ..
+                }) => *id = mapper.get_mapped(*id),
+                _ => {}
             }
-        });
+        }
+        for s in self.stations.drain(..) {
+            let mut entity = world.entity_mut(mapper.get_mapped(s.id));
+            entity.insert((s.station, s.queue, s.pressure));
+            if let Some(id) = s.object_id {
+                entity.insert(crate::game::commands::ObjectId(id));
+            }
+            if s.interchange {
+                entity.insert(Interchange);
+            }
+            if let Some(demand) = s.demand {
+                entity.insert(demand);
+            }
+        }
+        for t in self.trains.drain(..) {
+            let (position, angle) = t.leg.path.sample(t.train.distance);
+            let mut entity = world.entity_mut(mapper.get_mapped(t.id));
+            if let Some(id) = t.object_id {
+                entity.insert(crate::game::commands::ObjectId(id));
+            }
+            entity.insert((
+                t.train,
+                t.motion,
+                t.leg,
+                t.onboard,
+                t.stock,
+                t.trail,
+                t.service,
+                t.pose.unwrap_or_else(|| {
+                    Transform::from_translation(position.extend(4.))
+                        .with_rotation(Quat::from_rotation_z(angle))
+                }),
+            ));
+            if let Some(retiring) = t.retiring {
+                entity.insert(retiring);
+            }
+            if let Some(transfer) = t.transfer {
+                entity.insert(transfer);
+            }
+        }
+    }
+
+    fn restore_resources(mut self, world: &mut World) {
         if let Some(achievements) =
             world.get_resource::<crate::game::records::AchievementProgress>()
         {

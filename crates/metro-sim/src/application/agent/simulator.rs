@@ -10,7 +10,6 @@ use crate::{
         modes::{GameMode, ModeSelection},
         passengers::PassengerStats,
         progression::WeeklyProgress,
-        random::SessionSeed,
         state::{GameResult, GameState},
     },
 };
@@ -19,10 +18,23 @@ use serde::Serialize;
 use std::time::Duration;
 
 pub const TICK_DURATION: Duration = Duration::from_nanos(16_666_667);
+mod entities;
+use entities::EntityHistory;
+
 #[derive(Resource, Default)]
-struct TickCounter(u64);
-fn count_tick(mut tick: ResMut<TickCounter>) {
-    tick.0 += 1;
+struct HeadlessState {
+    tick: u64,
+    entities: EntityHistory,
+}
+fn count_tick(mut state: ResMut<HeadlessState>) {
+    state.tick += 1;
+}
+
+#[derive(Clone, Copy)]
+struct SessionStart {
+    seed: u64,
+    map: CityMap,
+    mode: GameMode,
 }
 
 /// Privileged replay data. This type has no Serialize implementation and must
@@ -30,6 +42,8 @@ fn count_tick(mut tick: ResMut<TickCounter>) {
 #[derive(Clone)]
 pub struct ExactCheckpoint {
     snapshot: Snapshot,
+    start: SessionStart,
+    entities: EntityHistory,
     tick: u64,
     state: GameState,
     result: (Option<u64>, u64, u32),
@@ -48,6 +62,7 @@ pub struct StepResult {
 }
 
 pub struct Simulator {
+    start: SessionStart,
     pub(crate) app: App,
     observation_cache: TunnelAllocationCache,
 }
@@ -58,8 +73,9 @@ impl Simulator {
     pub fn with_map_mode(seed: u64, map: CityMap, mode: GameMode) -> Self {
         let mut app = crate::build_seeded_headless_app(seed);
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
-            .init_resource::<TickCounter>()
+            .init_resource::<HeadlessState>()
             .add_systems(FixedUpdate, count_tick);
+        EntityHistory::track(app.world_mut());
         // Explicit scenarios may request every supported city and mode.
         if map == CityMap::London && mode == GameMode::Extreme {
             app.world_mut()
@@ -74,16 +90,19 @@ impl Simulator {
         app.update();
         commands::sync_object_ids(app.world_mut());
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
+        // Every restored world starts after the same initialization.
+        app.world_mut().resource_mut::<HeadlessState>().entities = EntityHistory::default();
         Self {
+            start: SessionStart { seed, map, mode },
             app,
             observation_cache: TunnelAllocationCache::default(),
         }
     }
     fn tick(&self) -> u64 {
-        self.app.world().resource::<TickCounter>().0
+        self.app.world().resource::<HeadlessState>().tick
     }
     pub(super) fn set_tick(&mut self, tick: u64) {
-        self.app.world_mut().resource_mut::<TickCounter>().0 = tick;
+        self.app.world_mut().resource_mut::<HeadlessState>().tick = tick;
     }
     pub fn observe(&mut self) -> PublicObservation {
         let tick = self.tick();
@@ -154,6 +173,8 @@ impl Simulator {
         let result = world.resource::<GameResult>();
         ExactCheckpoint {
             snapshot,
+            start: self.start,
+            entities: world.resource::<HeadlessState>().entities.clone(),
             tick: self.tick(),
             state: crate::game::state::command_state(
                 world.resource::<State<GameState>>(),
@@ -175,13 +196,14 @@ impl Simulator {
     pub fn restore(&mut self, checkpoint: &ExactCheckpoint) {
         // Recreate schedules/cursors so no stale deferred command or message from
         // the abandoned branch can be consumed after restoration.
-        let seed = self.app.world().resource::<SessionSeed>().0.unwrap_or(1);
-        let mut restored = Self::new(seed);
+        let start = checkpoint.start;
+        let mut restored = Self::with_map_mode(start.seed, start.map, start.mode);
+        let world = restored.app.world_mut();
+        checkpoint.entities.replay(world);
         checkpoint
             .snapshot
             .clone()
-            .restore(restored.app.world_mut());
-        let world = restored.app.world_mut();
+            .restore_to_existing_entities(world);
         world.insert_resource(State::new(checkpoint.state));
         world.insert_resource(NextState::<GameState>::Unchanged);
         let station = checkpoint
@@ -197,7 +219,10 @@ impl Simulator {
         world.insert_resource(checkpoint.virtual_time);
         world.insert_resource(checkpoint.fixed);
         world.insert_resource(checkpoint.generic);
-        world.resource_mut::<TickCounter>().0 = checkpoint.tick;
+        *world.resource_mut::<HeadlessState>() = HeadlessState {
+            tick: checkpoint.tick,
+            entities: checkpoint.entities.clone(),
+        };
         world.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
         *self = restored;
     }
@@ -281,6 +306,42 @@ mod tests {
         assert_eq!(simulator.observe(), before);
         assert_eq!(simulator.advance_ticks(900).observation, expected);
     }
+    #[test]
+    fn exact_forks_preserve_future_entity_generations_after_repeated_despawns() {
+        use crate::game::stations::Station;
+
+        // Both stations and trains come from Bevy's shared entity allocator.
+        // Cycle past its free-list buffer, then compare future IDs across two forks.
+        fn churn(simulator: &mut Simulator, count: usize) -> Vec<Entity> {
+            let world = simulator.app.world_mut();
+            (0..count)
+                .map(|_| {
+                    let id = world
+                        .spawn(Station {
+                            shape: Shape::Circle,
+                            position: Vec2::ZERO,
+                        })
+                        .id();
+                    assert!(world.despawn(id));
+                    id
+                })
+                .collect()
+        }
+
+        let mut live = Simulator::with_map_mode(47, CityMap::Lisbon, GameMode::Endless);
+        churn(&mut live, 160);
+        let first = live.exact_checkpoint();
+        let expected = churn(&mut live, 180);
+        let mut branch = Simulator::new(11);
+        branch.restore(&first);
+        assert_eq!(churn(&mut branch, 180), expected);
+        let second = branch.exact_checkpoint();
+        let expected = churn(&mut live, 160);
+        branch.restore(&second);
+        assert_eq!(churn(&mut branch, 160), expected);
+        assert_eq!(branch.observe(), live.observe());
+    }
+
     #[test]
     fn local_and_parallel_fixed_executors_produce_the_same_moving_city() {
         use bevy::ecs::schedule::ScheduleLabel;
