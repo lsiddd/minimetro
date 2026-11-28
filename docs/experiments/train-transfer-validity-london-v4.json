@@ -1,0 +1,475 @@
+{
+  "city": "London",
+  "mode": "Normal",
+  "rules_version": 4,
+  "decision_ticks": 20,
+  "directed_source_sha256": "058e8230fa71567fd18a56e89e24185ba0082042451fd9213fa96bd896f5f43b",
+  "directed_threshold": 0.65,
+  "pending_source_sha256": "12681d028a95b9dd2475976800161ab6ae31c9a51ff956426ded9a45afeb6c26",
+  "public_actor_weight_array_sha256": "ae4f8f940470dd80d2e1f9a842d7f8d42c2b61d651b9c34bf7e4c8632723cb85",
+  "diagnostic_actor_placement": {
+    "stock": 0.97,
+    "transfer": 0.97,
+    "stock_click": false
+  },
+  "whole_game_placement": {
+    "stock": 1,
+    "transfer": 1,
+    "stock_click": false
+  },
+  "count_columns": [
+    "proposals",
+    "accepted",
+    "refused_by_named_rule",
+    "flagged_refusals_by_named_rule",
+    "flagged_accepted",
+    "flagged_refusals_with_another_primary_reason"
+  ],
+  "threshold_selection": {
+    "chosen": {
+      "proposed": 2617,
+      "same_line": 0,
+      "directed_refusals": 0,
+      "pending_or_unavailable": 446
+    },
+    "directed_probes": [3240, 1235, 485, 449, 0, 363],
+    "directed_three_stop_probes": [2160, 808, 296, 274, 0, 238],
+    "directed_with_current_route_comparison": [2664, 1057, 391, 357, 0, 281],
+    "current_route_only": [2664, 1057, 391, 248, 3, 94]
+  },
+  "additional_pending_training": {
+    "chosen": {
+      "proposed": 1786,
+      "same_line": 0,
+      "directed_refusals": 0,
+      "pending_or_unavailable": 335
+    },
+    "directed_probes": [2088, 876, 400, 355, 0, 228],
+    "directed_three_stop_probes": [1392, 602, 238, 210, 0, 154],
+    "directed_with_current_route_comparison": [2088, 876, 400, 355, 0, 228],
+    "current_route_only": [2088, 876, 400, 312, 3, 72],
+    "pending_chosen": [1786, 1405, 335, 228, 1, 1]
+  },
+  "training_cities_held_out_from_threshold_selection": {
+    "chosen": {
+      "proposed": 2590,
+      "same_line": 0,
+      "directed_refusals": 0,
+      "pending_or_unavailable": 454
+    },
+    "directed_probes": [3072, 1090, 438, 412, 0, 366],
+    "directed_three_stop_probes": [2048, 718, 266, 248, 0, 242],
+    "directed_with_current_route_comparison": [3072, 1090, 438, 412, 0, 366],
+    "current_route_only": [3072, 1090, 438, 293, 8, 143],
+    "pending_chosen": [2590, 2065, 454, 267, 0, 0]
+  },
+  "timing": [
+    {
+      "decisions": 2970,
+      "history_us": 288901,
+      "pending_us": 704,
+      "rules": 4,
+      "seed": 3570011,
+      "terminal": true,
+      "ticks": 59392
+    },
+    {
+      "decisions": 3812,
+      "history_us": 430928,
+      "pending_us": 759,
+      "rules": 4,
+      "seed": 3570012,
+      "terminal": true,
+      "ticks": 76240
+    },
+    {
+      "decisions": 3075,
+      "history_us": 281924,
+      "pending_us": 650,
+      "rules": 4,
+      "seed": 3570013,
+      "terminal": true,
+      "ticks": 61498
+    },
+    {
+      "decisions": 3375,
+      "history_us": 434373,
+      "pending_us": 4351,
+      "rules": 4,
+      "seed": 3570014,
+      "terminal": true,
+      "ticks": 67500
+    }
+  ],
+  "placement_study": {
+    "n": 8,
+    "means": {
+      "base_score": 1975,
+      "masked_score": 1963,
+      "base_refusals": 120.25,
+      "masked_refusals": 102.75,
+      "base_busy": 70.375,
+      "masked_busy": 50.25,
+      "base_ticks": 67829.75,
+      "masked_ticks": 67901.125,
+      "base_attempts": 447.5,
+      "masked_attempts": 446.125,
+      "originally_blocked": 44.5
+    },
+    "mean_paired_score_delta": -12,
+    "median_paired_score_delta": 58.0,
+    "se_score_delta": 76.26574778833735,
+    "score_wins": 5,
+    "equal_score": 0,
+    "mean_paired_refusal_delta": -17.5,
+    "fewer_refusals": 6,
+    "pairs": [
+      {
+        "seed": 3570201,
+        "base_score": 2013,
+        "masked_score": 2130,
+        "base_refusals": 127,
+        "masked_refusals": 97,
+        "base_busy": 77,
+        "masked_busy": 46,
+        "base_ticks": 68784,
+        "masked_ticks": 70807,
+        "base_attempts": 448,
+        "masked_attempts": 456,
+        "originally_blocked": 51
+      },
+      {
+        "seed": 3570202,
+        "base_score": 1679,
+        "masked_score": 1894,
+        "base_refusals": 127,
+        "masked_refusals": 99,
+        "base_busy": 77,
+        "masked_busy": 46,
+        "base_ticks": 62747,
+        "masked_ticks": 66677,
+        "base_attempts": 455,
+        "masked_attempts": 440,
+        "originally_blocked": 58
+      },
+      {
+        "seed": 3570203,
+        "base_score": 1920,
+        "masked_score": 1955,
+        "base_refusals": 136,
+        "masked_refusals": 103,
+        "base_busy": 81,
+        "masked_busy": 64,
+        "base_ticks": 66799,
+        "masked_ticks": 67500,
+        "base_attempts": 463,
+        "masked_attempts": 461,
+        "originally_blocked": 48
+      },
+      {
+        "seed": 3570204,
+        "base_score": 2252,
+        "masked_score": 2105,
+        "base_refusals": 85,
+        "masked_refusals": 79,
+        "base_busy": 62,
+        "masked_busy": 36,
+        "base_ticks": 72435,
+        "masked_ticks": 69883,
+        "base_attempts": 409,
+        "masked_attempts": 399,
+        "originally_blocked": 35
+      },
+      {
+        "seed": 3570205,
+        "base_score": 1954,
+        "masked_score": 1876,
+        "base_refusals": 123,
+        "masked_refusals": 136,
+        "base_busy": 61,
+        "masked_busy": 62,
+        "base_ticks": 68057,
+        "masked_ticks": 67192,
+        "base_attempts": 431,
+        "masked_attempts": 470,
+        "originally_blocked": 29
+      },
+      {
+        "seed": 3570206,
+        "base_score": 2061,
+        "masked_score": 2142,
+        "base_refusals": 119,
+        "masked_refusals": 137,
+        "base_busy": 66,
+        "masked_busy": 45,
+        "base_ticks": 70132,
+        "masked_ticks": 71467,
+        "base_attempts": 462,
+        "masked_attempts": 452,
+        "originally_blocked": 44
+      },
+      {
+        "seed": 3570207,
+        "base_score": 2592,
+        "masked_score": 2132,
+        "base_refusals": 97,
+        "masked_refusals": 67,
+        "base_busy": 52,
+        "masked_busy": 42,
+        "base_ticks": 78591,
+        "masked_ticks": 71373,
+        "base_attempts": 447,
+        "masked_attempts": 429,
+        "originally_blocked": 31
+      },
+      {
+        "seed": 3570208,
+        "base_score": 1329,
+        "masked_score": 1470,
+        "base_refusals": 148,
+        "masked_refusals": 104,
+        "base_busy": 87,
+        "masked_busy": 61,
+        "base_ticks": 55093,
+        "masked_ticks": 58310,
+        "base_attempts": 465,
+        "masked_attempts": 462,
+        "originally_blocked": 60
+      }
+    ]
+  },
+  "per_city": [
+    {
+      "seed": 3570001,
+      "split": "threshold_selection",
+      "chosen": {
+        "proposed": 460,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 78
+      },
+      "directed_probes": [576, 178, 94, 92, 0, 82],
+      "directed_three_stop_probes": [384, 122, 54, 54, 0, 52]
+    },
+    {
+      "seed": 3570002,
+      "split": "threshold_selection",
+      "chosen": {
+        "proposed": 379,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 61
+      },
+      "directed_probes": [552, 261, 77, 77, 0, 55],
+      "directed_three_stop_probes": [368, 178, 46, 46, 0, 36],
+      "directed_with_current_route_comparison": [552, 261, 77, 77, 0, 55],
+      "current_route_only": [552, 261, 77, 38, 0, 14]
+    },
+    {
+      "seed": 3570003,
+      "split": "threshold_selection",
+      "chosen": {
+        "proposed": 452,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 82
+      },
+      "directed_probes": [528, 215, 89, 89, 0, 49],
+      "directed_three_stop_probes": [352, 142, 58, 58, 0, 32],
+      "directed_with_current_route_comparison": [528, 215, 89, 89, 0, 49],
+      "current_route_only": [528, 215, 89, 63, 0, 25]
+    },
+    {
+      "seed": 3570004,
+      "split": "threshold_selection",
+      "chosen": {
+        "proposed": 422,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 65
+      },
+      "directed_probes": [528, 198, 64, 51, 0, 69],
+      "directed_three_stop_probes": [352, 130, 38, 30, 0, 46],
+      "directed_with_current_route_comparison": [528, 198, 64, 51, 0, 69],
+      "current_route_only": [528, 198, 64, 40, 0, 19]
+    },
+    {
+      "seed": 3570005,
+      "split": "threshold_selection",
+      "chosen": {
+        "proposed": 461,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 100
+      },
+      "directed_probes": [528, 198, 78, 69, 0, 67],
+      "directed_three_stop_probes": [352, 128, 48, 42, 0, 44],
+      "directed_with_current_route_comparison": [528, 198, 78, 69, 0, 67],
+      "current_route_only": [528, 198, 78, 52, 0, 23]
+    },
+    {
+      "seed": 3570006,
+      "split": "threshold_selection",
+      "chosen": {
+        "proposed": 443,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 60
+      },
+      "directed_probes": [528, 185, 83, 71, 0, 41],
+      "directed_three_stop_probes": [352, 108, 52, 44, 0, 28],
+      "directed_with_current_route_comparison": [528, 185, 83, 71, 0, 41],
+      "current_route_only": [528, 185, 83, 55, 3, 13]
+    },
+    {
+      "seed": 3570007,
+      "split": "additional_pending_training",
+      "chosen": {
+        "proposed": 444,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 103
+      },
+      "directed_probes": [456, 181, 99, 65, 0, 54],
+      "directed_three_stop_probes": [304, 124, 60, 40, 0, 36],
+      "directed_with_current_route_comparison": [456, 181, 99, 65, 0, 54],
+      "current_route_only": [456, 181, 99, 76, 0, 23],
+      "pending_chosen": [444, 332, 103, 66, 0, 0]
+    },
+    {
+      "seed": 3570008,
+      "split": "additional_pending_training",
+      "chosen": {
+        "proposed": 425,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 70
+      },
+      "directed_probes": [552, 222, 84, 84, 0, 68],
+      "directed_three_stop_probes": [368, 154, 46, 46, 0, 48],
+      "directed_with_current_route_comparison": [552, 222, 84, 84, 0, 68],
+      "current_route_only": [552, 222, 84, 67, 0, 25],
+      "pending_chosen": [425, 346, 70, 54, 0, 1]
+    },
+    {
+      "seed": 3570009,
+      "split": "additional_pending_training",
+      "chosen": {
+        "proposed": 429,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 65
+      },
+      "directed_probes": [576, 258, 108, 102, 0, 60],
+      "directed_three_stop_probes": [384, 174, 66, 62, 0, 42],
+      "directed_with_current_route_comparison": [576, 258, 108, 102, 0, 60],
+      "current_route_only": [576, 258, 108, 76, 3, 17],
+      "pending_chosen": [429, 355, 65, 45, 0, 0]
+    },
+    {
+      "seed": 3570010,
+      "split": "additional_pending_training",
+      "chosen": {
+        "proposed": 488,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 97
+      },
+      "directed_probes": [504, 215, 109, 104, 0, 46],
+      "directed_three_stop_probes": [336, 150, 66, 62, 0, 28],
+      "directed_with_current_route_comparison": [504, 215, 109, 104, 0, 46],
+      "current_route_only": [504, 215, 109, 93, 0, 7],
+      "pending_chosen": [488, 372, 97, 63, 1, 0]
+    },
+    {
+      "seed": 3570101,
+      "split": "holdout",
+      "chosen": {
+        "proposed": 458,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 101
+      },
+      "directed_probes": [480, 119, 67, 67, 0, 69],
+      "directed_three_stop_probes": [320, 74, 38, 38, 0, 48],
+      "directed_with_current_route_comparison": [480, 119, 67, 67, 0, 69],
+      "current_route_only": [480, 119, 67, 52, 0, 20],
+      "pending_chosen": [458, 332, 101, 46, 0, 0]
+    },
+    {
+      "seed": 3570102,
+      "split": "holdout",
+      "chosen": {
+        "proposed": 428,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 88
+      },
+      "directed_probes": [480, 143, 61, 49, 0, 49],
+      "directed_three_stop_probes": [320, 92, 36, 28, 0, 32],
+      "directed_with_current_route_comparison": [480, 143, 61, 49, 0, 49],
+      "current_route_only": [480, 143, 61, 42, 0, 32],
+      "pending_chosen": [428, 329, 88, 60, 0, 0]
+    },
+    {
+      "seed": 3570103,
+      "split": "holdout",
+      "chosen": {
+        "proposed": 436,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 71
+      },
+      "directed_probes": [504, 206, 90, 90, 0, 56],
+      "directed_three_stop_probes": [336, 136, 56, 56, 0, 36],
+      "directed_with_current_route_comparison": [504, 206, 90, 90, 0, 56],
+      "current_route_only": [504, 206, 90, 61, 0, 21],
+      "pending_chosen": [436, 361, 71, 44, 0, 0]
+    },
+    {
+      "seed": 3570104,
+      "split": "holdout",
+      "chosen": {
+        "proposed": 416,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 64
+      },
+      "directed_probes": [552, 186, 58, 56, 0, 81],
+      "directed_three_stop_probes": [368, 126, 34, 32, 0, 52],
+      "directed_with_current_route_comparison": [552, 186, 58, 56, 0, 81],
+      "current_route_only": [552, 186, 58, 42, 3, 28],
+      "pending_chosen": [416, 339, 64, 40, 0, 0]
+    },
+    {
+      "seed": 3570105,
+      "split": "holdout",
+      "chosen": {
+        "proposed": 431,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 72
+      },
+      "directed_probes": [504, 217, 65, 59, 0, 45],
+      "directed_three_stop_probes": [336, 146, 38, 34, 0, 30],
+      "directed_with_current_route_comparison": [504, 217, 65, 59, 0, 45],
+      "current_route_only": [504, 217, 65, 43, 0, 24],
+      "pending_chosen": [431, 347, 72, 43, 0, 0]
+    },
+    {
+      "seed": 3570106,
+      "split": "holdout",
+      "chosen": {
+        "proposed": 421,
+        "same_line": 0,
+        "directed_refusals": 0,
+        "pending_or_unavailable": 58
+      },
+      "directed_probes": [552, 219, 97, 91, 0, 66],
+      "directed_three_stop_probes": [368, 144, 64, 60, 0, 44],
+      "directed_with_current_route_comparison": [552, 219, 97, 91, 0, 66],
+      "current_route_only": [552, 219, 97, 53, 5, 18],
+      "pending_chosen": [421, 357, 58, 34, 0, 0]
+    }
+  ]
+}
