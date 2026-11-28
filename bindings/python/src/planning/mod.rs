@@ -1,4 +1,5 @@
 //! Public proposal grammar and weight-independent preparation. Never reads a World.
+pub mod afterstate;
 mod catalog;
 mod features;
 mod random;

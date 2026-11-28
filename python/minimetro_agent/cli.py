@@ -49,6 +49,7 @@ def worker_count(value):
 def training_arguments(command):
     from dataclasses import asdict
 
+    from minimetro_agent.learning.afterstate import AfterstateTrainConfig
     from minimetro_agent.learning.cem import CemTrainConfig
     from minimetro_agent.learning.config import TrainConfig
     from minimetro_agent.learning.world_config import WorldTrainConfig
@@ -60,7 +61,12 @@ def training_arguments(command):
         "--print-config", action="store_true", help="print resolved configuration and exit"
     )
     duration = command.add_mutually_exclusive_group()
-    defaults = {**asdict(CemTrainConfig()), **asdict(WorldTrainConfig()), **asdict(TrainConfig())}
+    defaults = {
+        **asdict(AfterstateTrainConfig()),
+        **asdict(CemTrainConfig()),
+        **asdict(WorldTrainConfig()),
+        **asdict(TrainConfig()),
+    }
     for name, value in defaults.items():
         flag = "--" + name.replace("_", "-")
         group = duration if name in {"episodes", "forever", "training_tick_budget"} else command
@@ -84,7 +90,7 @@ def training_arguments(command):
         if name == "validation_mode":
             options["choices"] = ("deterministic", "stochastic", "both")
         if name == "algorithm":
-            options["choices"] = ("recurrent_ppo", "world_model", "cem")
+            options["choices"] = ("recurrent_ppo", "world_model", "cem", "afterstate")
         if name == "device":
             options["choices"] = ("cpu", "mps")
         group.add_argument(flag, **options)

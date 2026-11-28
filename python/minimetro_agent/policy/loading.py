@@ -9,6 +9,7 @@ import torch
 
 from minimetro_agent.engine.native import RULES_VERSION
 
+from .afterstate import AfterstateConfig, AfterstateModel, AfterstatePolicy
 from .config import ModelConfig as ModelConfig
 from .linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
 from .network import PlanPolicyValue
@@ -26,6 +27,8 @@ def model_payload(model):
 
 
 def build_model(config):
+    if isinstance(config, AfterstateConfig):
+        return AfterstateModel(config)
     if isinstance(config, LinearConfig):
         return LinearPlanModel(config)
     if config.architecture_version == 8:
@@ -36,6 +39,8 @@ def build_model(config):
 
 
 def model_config(value):
+    if value.get("architecture_version") == 10:
+        return AfterstateConfig(**value)
     if value.get("architecture_version") == 9:
         return LinearConfig(**value)
     if value.get("architecture_version") == 8:
@@ -46,6 +51,8 @@ def model_config(value):
 
 
 def training_model_config(config):
+    if config.algorithm == "afterstate":
+        return AfterstateConfig(catalog_limit=config.catalog_limit)
     if config.algorithm == "cem":
         return LinearConfig(catalog_limit=config.catalog_limit, route_context=config.route_context)
     if config.algorithm == "world_model":
@@ -61,6 +68,8 @@ def training_model_config(config):
 
 
 def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
+    if isinstance(model, AfterstateModel):
+        return AfterstatePolicy(model)
     if isinstance(model, LinearPlanModel):
         return LinearPlanPolicy(model)
     return NeuralPolicy(model, seed=seed, exploration=exploration, retain_inputs=retain_inputs)

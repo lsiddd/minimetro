@@ -401,6 +401,10 @@ fn public_plan_costs(
 #[pymodule]
 fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<SimBatch>()?;
+    module.add_function(wrap_pyfunction!(
+        planning::afterstate::afterstate_features,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(planning::action_catalog, module)?)?;
     module.add_function(wrap_pyfunction!(planning::plan_catalog, module)?)?;
     module.add_function(wrap_pyfunction!(planning::plan_features, module)?)?;

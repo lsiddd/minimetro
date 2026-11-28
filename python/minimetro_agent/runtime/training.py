@@ -17,6 +17,7 @@ import torch
 from minimetro_agent.artifacts.checkpoints import CheckpointStore, checkpoint_bytes
 from minimetro_agent.artifacts.store import RunStore, atomic_json, utc_now
 from minimetro_agent.engine.native import RULES_VERSION
+from minimetro_agent.learning.afterstate import AfterstateLearner
 from minimetro_agent.learning.cem import CemLearner
 from minimetro_agent.learning.config import RunConfig
 from minimetro_agent.learning.config import TrainConfig as TrainConfig
@@ -71,7 +72,9 @@ class RunController:
             torch.mps.manual_seed(config.seed)
         self.model = build_model(training_model_config(config)).to(device)
         self.learner: PPOLearner | WorldLearner | CemLearner
-        if config.algorithm == "cem":
+        if config.algorithm == "afterstate":
+            self.learner = AfterstateLearner(self.model, config)
+        elif config.algorithm == "cem":
             self.learner = CemLearner(self.model, config)
         elif config.algorithm == "world_model":
             self.learner = WorldLearner(self.model, config)
@@ -319,7 +322,7 @@ class RunController:
         if shortened:
             return (
                 {
-                    "algorithm": "cem",
+                    "algorithm": self.config.algorithm,
                     "optimizer_steps": 0,
                     "reason": "shortened_population_evaluation",
                 },

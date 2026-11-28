@@ -91,7 +91,9 @@ class PlanSession:
         )
 
     def available_candidates(self, observation):
-        actions = self.model.candidates(observation)
+        return self.filter_candidates(observation, self.model.candidates(observation))
+
+    def filter_candidates(self, observation, actions):
         if not self.rejected_plans:
             return actions
         tick = int(observation.get("tick", 0))

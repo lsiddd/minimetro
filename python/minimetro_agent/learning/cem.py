@@ -11,8 +11,7 @@ from minimetro_agent.policy.linear import LinearConfig, LinearPlanModel, LinearP
 
 
 @dataclass(frozen=True)
-class CemTrainConfig(RunConfig):
-    algorithm: str = "cem"
+class PopulationTrainConfig(RunConfig):
     episodes: int = 1600
     decision_ticks: int = 300
     validation_every: int = 160
@@ -21,12 +20,9 @@ class CemTrainConfig(RunConfig):
     scenarios_per_candidate: int = 2
     elite_fraction: float = 0.25
     catalog_limit: int = 96
-    route_context: bool = True
 
     def __post_init__(self):
         super().__post_init__()
-        if self.algorithm != "cem":
-            raise ValueError("CEM configuration requires algorithm cem")
         if (
             type(self.population_size) is not int
             or not 2 <= self.population_size <= 256
@@ -42,14 +38,30 @@ class CemTrainConfig(RunConfig):
             raise ValueError("elite_fraction must be in (0, 1)")
         if self.validation_mode != "deterministic":
             raise ValueError("CEM explores during training and has a deterministic deployed policy")
+
+
+@dataclass(frozen=True)
+class CemTrainConfig(PopulationTrainConfig):
+    algorithm: str = "cem"
+    route_context: bool = True
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.algorithm != "cem":
+            raise ValueError("CEM configuration requires algorithm cem")
         LinearConfig(catalog_limit=self.catalog_limit, route_context=self.route_context)
 
 
 class CemLearner:
+    initial_spread = 1.0
+    mean_rate = 0.8
+    spread_rate = 0.3
+    minimum_spread = 0.15
+
     def __init__(self, model, config):
         self.model, self.config = model, config
         self.rng = np.random.default_rng(config.seed)
-        self.spread = torch.ones_like(model.weights)
+        self.spread = torch.full_like(model.weights, self.initial_spread)
         self.generations = 0
         self.discard_generation()
 
@@ -57,8 +69,19 @@ class CemLearner:
         size = self.config.population_size
         noise = torch.from_numpy(self.rng.standard_normal((size // 2, self.spread.numel())))
         self.population = self.model.weights + torch.cat((noise, -noise)) * self.spread
-        self.seeds = self.rng.integers(1, 2**62, size=self.config.scenarios_per_candidate).tolist()
+        self.seeds = self.scenario_seeds()
         self.scores: list[float] = []
+
+    def scenario_seeds(self):
+        return self.rng.integers(1, 2**62, size=self.config.scenarios_per_candidate).tolist()
+
+    def candidate_policy(self, weights):
+        model = LinearPlanModel(self.model.config)
+        model.weights.copy_(weights)
+        return LinearPlanPolicy(model)
+
+    def elite_count(self, size):
+        return math.ceil(size * self.config.elite_fraction)
 
     @property
     def remaining_candidates(self):
@@ -70,9 +93,7 @@ class CemLearner:
         policies, seeds = [], []
         for slot in range(len(self.scores), len(self.scores) + count):
             scenario, candidate = divmod(slot, len(self.population))
-            model = LinearPlanModel(self.model.config)
-            model.weights.copy_(self.population[candidate])
-            policies.append(LinearPlanPolicy(model))
+            policies.append(self.candidate_policy(self.population[candidate]))
             seeds.append(self.seeds[scenario])
         return policies, seeds
 
@@ -90,14 +111,18 @@ class CemLearner:
             scores.append(float(metric["score"]))
         self.scores.extend(scores)
         if self.remaining_candidates:
-            return {"algorithm": "cem", "optimizer_steps": 0, "generations": self.generations}
+            return {
+                "algorithm": self.config.algorithm,
+                "optimizer_steps": 0,
+                "generations": self.generations,
+            }
 
         returns = (
             torch.tensor(self.scores, dtype=self.spread.dtype)
             .view(-1, len(self.population))
             .mean(0)
         )
-        elite_count = math.ceil(len(returns) * self.config.elite_fraction)
+        elite_count = self.elite_count(len(returns))
         cutoff = returns.topk(elite_count).values[-1]
         above, ties = returns > cutoff, returns == cutoff
         # Split boundary ties equally. If everyone tied, the episode supplies
@@ -109,11 +134,11 @@ class CemLearner:
             ) / elite_count
             mean = weights @ self.population
             variance = weights @ (self.population - mean).square()
-            self.model.weights.lerp_(mean, 0.8)
-            self.spread.lerp_(variance.sqrt(), 0.3).clamp_(min=0.15)
+            self.model.weights.lerp_(mean, self.mean_rate)
+            self.spread.lerp_(variance.sqrt(), self.spread_rate).clamp_(min=self.minimum_spread)
         self.generations += 1
         report = {
-            "algorithm": "cem",
+            "algorithm": self.config.algorithm,
             "optimizer_steps": int(changed),
             "generations": self.generations,
             "population_mean_score": float(returns.mean()),

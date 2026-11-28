@@ -1,0 +1,27 @@
+# Learned service-network edits
+
+For each proposed edit the actor estimates travel from every visible station to each destination shape. Direct travel includes part of the train headway. Transferring between lines adds another wait. The descriptors measure changes in accessibility and capacity, with separate terms for waiting passengers and stations under pressure. A bounded catalog samples insertions, replacements, reversals, line creation, and fleet moves, including a new line and its train as a single command.
+
+A linear critic starts at zero. It compares alternate edits in copies of the public observation with a common, independently drawn demand stream. Each comparison simulates 1,800 ticks and rewards passengers delivered, with penalties for overcrowding. The critic fits differences within each group, so an easy location cannot make every edit look good. A second linear model reranks the critic estimate and service changes. Mirrored perturbations of its weights play whole games on the same pair of training seeds. Only the final passenger counts select the next generation. The deployed model uses the visible map, its trained weights, and the public route preview.
+
+## London Normal under rules v2
+
+The published checkpoint used 12 sequential critic-fitting games followed by eight generations of 14 policies on two seeds each. The pilot used 300 ticks per decision and could try up to four suggestions before advancing the clock. Its mean on 16 development games was 306.1875. The production agent submits one proposal per decision and uses the engine's refusal feedback for future decisions.
+
+| Frozen evaluation | Games | Mean delivered | Median | Range |
+| --- | ---: | ---: | ---: | ---: |
+| Production development, seeds 850001–850016 | 16 | 256.0625 | 257.5 | 121–446 |
+| Independent confirmation, seeds 870001–870032 | 32 | 276.875 | 300.5 | 136–417 |
+| Fixed certification, seeds 890001–890032 | 32 | 254.25 | 272 | 76–355 |
+| Original London policy, same certification games and engine | 32 | 126.625 | 133 | 57–223 |
+
+All games reached terminal overcrowding. On the 32 certification seeds the actor delivered 127.625 additional passengers per game on average and won 31 paired games. The original actor had SHA-256 `a98ea085fccbee103b008d3e6540c442d3a22ec3c188ee3286a6176c747daeb7`. The v2 export had SHA-256 `84ddbcee0bf1774db2e0cbfe5add3933d89251f9bbdd82e6b267b9792cd242b8`. [Weights](../../models/london-afterstate-v2.pt) · [Individual certification scores](afterstate-london-v2.json)
+
+## Running the training pipeline
+
+The regular training pipeline uses one public proposal per decision during data collection as well as evaluation. The first 12 episodes fit the rollout critic. Each subsequent group of 28 episodes completes one actor generation. Run directories support resuming in either phase.
+
+```sh
+uv run --no-sync minimetro-agent train --algorithm afterstate --city London --episodes 236 --workers 2 --simulation-workers 2 --run-dir artifacts/agents/afterstate
+uv run --no-sync minimetro-agent export-policy artifacts/agents/afterstate artifacts/agents/afterstate-policy.pt
+```
