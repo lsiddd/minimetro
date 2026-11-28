@@ -85,6 +85,44 @@ def test_zero_congestion_coefficients_preserve_the_existing_dispatcher():
             observation = following
 
 
+def test_adaptive_clock_advances_only_when_the_previous_attempt_reaches_the_game():
+    model = DispatchModel(DispatchConfig(architecture_version=13, occupied_tunnels=True))
+    model.weights[0] = 1
+    policy = DispatchPolicy(model)
+    policy.reset_for_interval(20)
+    with NativeBatch([42]) as engine:
+        start = engine.observe()[0]
+    first = policy.act(start)
+    policy.confirm_previous(start, plan(), "discarded")
+    retry = {**start, "tick": 20}
+    repeated = policy.act(retry)
+    assert repeated.plan == first.plan != plan()
+    policy.confirm_previous({**start, "tick": 40}, repeated.plan, "accepted")
+    for tick in (40, 60):
+        observation = {**start, "tick": tick}
+        waiting = policy.act(observation)
+        assert waiting.plan == plan()
+        policy.confirm_previous({**start, "tick": tick + 20}, waiting.plan, "accepted")
+    assert policy.act({**start, "tick": 80}).plan != plan()
+
+
+def test_adaptive_dispatch_can_send_a_train_and_relieve_a_station_in_the_same_order():
+    model = DispatchModel(DispatchConfig(architecture_version=13, occupied_tunnels=True))
+    model.weights[0] = 1
+    model.weights[60] = 1
+    policy = DispatchPolicy(model)
+    policy.reset_for_interval(20)
+    with NativeBatch([42]) as engine:
+        observation = engine.observe()[0]
+    observation["stock"]["interchanges"] = 1
+    station = observation["stations"][-1]
+    station["pressure"] = 0.98
+    actions = policy.act(observation).plan["actions"]
+    assert len(actions) == 3
+    assert actions[1]["type"] == "deploy_train_at"
+    assert actions[2] == {"type": "install_interchange", "station": station["id"]}
+
+
 def test_native_dispatch_rejects_nonfinite_parameters_and_malformed_fleet():
     with pytest.raises(ValueError, match="33 finite weights"):
         native_module().DispatchSession([float("nan")] * 33, 60)

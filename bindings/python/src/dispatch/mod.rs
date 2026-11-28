@@ -1,11 +1,15 @@
 //! Episode-local service dispatch over visible queues, fleet and route geometry.
 mod pressure;
 mod routes;
+mod schedule;
 
 use metro_sim::application::agent::{PublicObservation, plan_cost::PublicRoutePreview};
 use metro_sim::game::commands::{ActionPlan, GameCommand};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::collections::HashSet;
+
+const CONGESTION_DIM: usize = routes::DIM + pressure::EXTRA_WEIGHTS;
+const ADAPTIVE_DIM: usize = CONGESTION_DIM + schedule::WEIGHTS;
 
 #[pyclass]
 pub struct DispatchSession {
@@ -15,18 +19,19 @@ pub struct DispatchSession {
     last_edit: u64,
     refused: HashSet<String>,
     memory: routes::Memory,
+    schedule: Option<schedule::Schedule>,
 }
 
 #[pymethods]
 impl DispatchSession {
     #[new]
     #[pyo3(signature = (weights, interval, *, occupied_tunnels = false))]
-    fn new(weights: Vec<f64>, interval: u64, occupied_tunnels: bool) -> PyResult<Self> {
-        if !(weights.len() == routes::DIM || weights.len() == routes::DIM + pressure::EXTRA_WEIGHTS)
+    fn new(mut weights: Vec<f64>, interval: u64, occupied_tunnels: bool) -> PyResult<Self> {
+        if !matches!(weights.len(), routes::DIM | CONGESTION_DIM | ADAPTIVE_DIM)
             || weights.iter().any(|w| !w.is_finite())
         {
             return Err(PyValueError::new_err(
-                "dispatch requires 33 finite weights or 48 with congestion features",
+                "dispatch requires 33 finite weights, 48 with congestion or 74 with adaptive timing",
             ));
         }
         if interval == 0 {
@@ -34,6 +39,11 @@ impl DispatchSession {
                 "dispatch requires a positive decision interval",
             ));
         }
+        let schedule = if weights.len() == ADAPTIVE_DIM {
+            schedule::Schedule::new(&weights.split_off(CONGESTION_DIM))
+        } else {
+            None
+        };
         Ok(Self {
             weights,
             interval,
@@ -41,6 +51,7 @@ impl DispatchSession {
             last_edit: 0,
             refused: HashSet::new(),
             memory: routes::Memory::default(),
+            schedule,
         })
     }
 
@@ -61,24 +72,40 @@ impl DispatchSession {
                 {
                     return Err("dispatch observation has inconsistent public line indices".into());
                 }
-                let preview = if self.occupied_tunnels {
-                    PublicRoutePreview::with_visible_occupied_tracks(&observation)?
+                let retry_ticks = if self.schedule.is_some() {
+                    240
                 } else {
-                    PublicRoutePreview::new(&observation)?
+                    self.interval.saturating_mul(4)
                 };
-                if observation.tick.saturating_sub(self.last_edit)
-                    >= self.interval.saturating_mul(4)
-                {
+                if observation.tick.saturating_sub(self.last_edit) >= retry_ticks {
                     self.refused.clear();
                     self.last_edit = observation.tick;
                 }
-                let plan = routes::choose(
-                    &observation,
-                    &self.weights,
-                    &self.refused,
-                    &self.memory,
-                    &preview,
-                );
+                let service_due = self
+                    .schedule
+                    .as_mut()
+                    .is_none_or(|s| s.service_due(&observation));
+                let mut plan = if service_due {
+                    let preview = if self.occupied_tunnels {
+                        PublicRoutePreview::with_visible_occupied_tracks(&observation)?
+                    } else {
+                        PublicRoutePreview::new(&observation)?
+                    };
+                    routes::choose(
+                        &observation,
+                        &self.weights,
+                        &self.refused,
+                        &self.memory,
+                        &preview,
+                    )
+                } else {
+                    ActionPlan {
+                        actions: vec![GameCommand::Wait],
+                    }
+                };
+                if let Some(schedule) = &self.schedule {
+                    plan = schedule.equipment(&observation, plan, &self.refused);
+                }
                 serde_json::to_value(plan).map_err(|err| err.to_string())
             })
             .map_err(PyValueError::new_err)?;
@@ -88,6 +115,9 @@ impl DispatchSession {
     fn feedback(&mut self, tick: u64, proposal: &Bound<'_, PyAny>, accepted: bool) -> PyResult<()> {
         let plan: ActionPlan = serde_json::from_value(crate::objects::extract(proposal)?)
             .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        if let Some(schedule) = self.schedule.as_mut() {
+            schedule.feedback(tick, &plan, accepted);
+        }
         if accepted {
             if !matches!(plan.actions.first(), Some(GameCommand::Wait) | None) {
                 self.memory.applied(tick, &plan);

@@ -15,13 +15,17 @@ class DispatchTrainConfig(PopulationTrainConfig):
     max_ticks: int = 1_000_000
     queue_urgency: bool = False
     occupied_tunnels: bool = False
+    adaptive_dispatch: bool = False
 
     def __post_init__(self):
         super().__post_init__()
         if self.algorithm != "dispatch":
             raise ValueError("dispatch training requires algorithm dispatch")
-        if type(self.queue_urgency) is not bool or type(self.occupied_tunnels) is not bool:
-            raise ValueError("queue_urgency and occupied_tunnels must be boolean")
+        if not all(
+            type(v) is bool
+            for v in (self.queue_urgency, self.occupied_tunnels, self.adaptive_dispatch)
+        ):
+            raise ValueError("dispatch feature flags must be boolean")
 
 
 class DispatchLearner(CemLearner):

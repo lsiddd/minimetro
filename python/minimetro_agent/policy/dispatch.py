@@ -9,6 +9,8 @@ from minimetro_agent.contracts import Decision, plan, public_observation
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.policy.options import PlanSession
 
+DISPATCH_WIDTHS = {11: 33, 12: 48, 13: 74}
+
 
 @dataclass(frozen=True)
 class DispatchConfig:
@@ -16,8 +18,8 @@ class DispatchConfig:
     occupied_tunnels: bool = False
 
     def __post_init__(self):
-        if self.architecture_version not in (11, 12):
-            raise ValueError("service dispatch requires architecture 11 or 12")
+        if self.architecture_version not in DISPATCH_WIDTHS:
+            raise ValueError("service dispatch requires architecture 11, 12 or 13")
         if type(self.occupied_tunnels) is not bool:
             raise ValueError("occupied_tunnels must be a boolean")
 
@@ -28,7 +30,7 @@ class DispatchModel(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
-        width = 48 if config.architecture_version == 12 else 33
+        width = DISPATCH_WIDTHS[config.architecture_version]
         self.register_buffer("weights", torch.zeros(width, dtype=torch.float64))
 
 
