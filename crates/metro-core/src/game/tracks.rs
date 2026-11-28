@@ -48,25 +48,34 @@ pub fn valid_route_geometry(
             if a == c || a == d || b == c || b == d {
                 continue;
             }
-            for ab in left.points().windows(2) {
-                for cd in right.points().windows(2) {
-                    let u = ab[1] - ab[0];
-                    let v = cd[1] - cd[0];
-                    let denominator = u.perp_dot(v);
-                    if denominator.abs() < 0.00001 {
-                        continue;
-                    }
-                    let delta = cd[0] - ab[0];
-                    let t = delta.perp_dot(v) / denominator;
-                    let q = delta.perp_dot(u) / denominator;
-                    if (0. ..=1.).contains(&t) && (0. ..=1.).contains(&q) {
-                        return false;
-                    }
-                }
+            if paths_cross(left, right) {
+                return false;
             }
         }
     }
     true
+}
+
+/// Inclusive segment intersection on two rendered polylines. Callers omit
+/// comparisons between track legs with a common station.
+pub fn paths_cross(left: &TrackPath, right: &TrackPath) -> bool {
+    for ab in left.points().windows(2) {
+        for cd in right.points().windows(2) {
+            let u = ab[1] - ab[0];
+            let v = cd[1] - cd[0];
+            let denominator = u.perp_dot(v);
+            if denominator.abs() < 0.00001 {
+                continue;
+            }
+            let delta = cd[0] - ab[0];
+            let t = delta.perp_dot(v) / denominator;
+            let q = delta.perp_dot(u) / denominator;
+            if (0. ..=1.).contains(&t) && (0. ..=1.).contains(&q) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]

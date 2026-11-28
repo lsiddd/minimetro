@@ -12,9 +12,18 @@ use crate::game::{
 use bevy::prelude::*;
 use serde::Serialize;
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::{HashMap, HashSet},
+    sync::LazyLock,
 };
+
+fn public_tunnel_query(city: CityMap) -> &'static TunnelQuery<'static> {
+    static TERRAINS: LazyLock<[Terrain; CityMap::COUNT]> =
+        LazyLock::new(|| CityMap::ALL.map(CityMap::terrain));
+    static QUERIES: LazyLock<[TunnelQuery<'static>; CityMap::COUNT]> =
+        LazyLock::new(|| std::array::from_fn(|i| TunnelQuery::new(&TERRAINS[i])));
+    &QUERIES[city.index()]
+}
 
 type CrossingKey = (CityMap, [u32; 2], [u32; 2]);
 thread_local! {
@@ -24,7 +33,7 @@ thread_local! {
     static CROSSINGS: RefCell<HashMap<CrossingKey, bool>> = RefCell::default();
 }
 
-fn crosses_water(city: CityMap, query: &TunnelQuery, start: Vec2, end: Vec2) -> bool {
+fn crosses_water(city: CityMap, start: Vec2, end: Vec2) -> bool {
     let bits = |v: Vec2| [v.x.to_bits(), v.y.to_bits()];
     let (start, end) = if bits(start) <= bits(end) {
         (start, end)
@@ -39,11 +48,14 @@ fn crosses_water(city: CityMap, query: &TunnelQuery, start: Vec2, end: Vec2) -> 
         if cache.len() >= 4096 {
             cache.clear();
         }
-        let crosses = query.needs_tunnel(&TrackPath::between(start, end));
+        let crosses = public_tunnel_query(city).needs_tunnel(&TrackPath::between(start, end));
         cache.insert(key, crosses);
         crosses
     })
 }
+
+mod centerlines;
+use centerlines::Centerlines;
 
 struct PublicNetwork {
     ids: HashMap<u64, Entity>,
@@ -114,8 +126,11 @@ impl PublicNetwork {
 /// rail can still differ from this projection when a proposal reaches the game.
 pub struct PublicRoutePreview {
     view: PublicNetwork,
-    terrain: Terrain,
-    budget: usize,
+    city: CityMap,
+    free_tunnels: usize,
+    displayed_budget: OnceCell<usize>,
+    base_costs: OnceCell<[usize; 7]>,
+    centerlines: RefCell<Centerlines>,
     crossings: RefCell<HashMap<Vec<[u32; 2]>, bool>>,
     mode: GameMode,
 }
@@ -126,26 +141,22 @@ impl PublicRoutePreview {
             return Err("public geometry request exceeds its budget".into());
         }
         let view = PublicNetwork::new(observation)?;
-        let terrain = observation.map.terrain();
-        let mut preview = Self {
+        Ok(Self {
             view,
-            terrain,
-            budget: observation.stock.tunnels,
+            city: observation.map,
+            free_tunnels: observation.stock.tunnels,
+            displayed_budget: OnceCell::new(),
+            base_costs: OnceCell::new(),
+            centerlines: RefCell::default(),
             crossings: RefCell::default(),
             mode: observation.mode,
-        };
-        if preview.view.complete {
-            preview.budget = preview
-                .budget
-                .saturating_add(preview.tunnels(&preview.view.base));
-        }
-        Ok(preview)
+        })
     }
 
     fn tunnels(&self, network: &Network) -> usize {
         // Candidate routes usually share most rendered paths. Cache the exact
         // path bytes, so a lane displaced by a neighbouring track is repriced.
-        let query = TunnelQuery::new(&self.terrain);
+        let query = public_tunnel_query(self.city);
         let mut cache = self.crossings.borrow_mut();
         active_tunnel_count(network, &self.view.positions, |path| {
             let key = path
@@ -166,16 +177,50 @@ impl PublicRoutePreview {
         index: usize,
         stops: &[u64],
         closed: bool,
+        fast: bool,
     ) -> Option<Line> {
         let line = self.view.route(stops, closed)?;
         validate_line_edit(network, index, &line, self.mode).ok()?;
-        if self.view.complete {
+        if !self.view.complete {
+            return Some(line);
+        }
+        if fast {
+            self.centerlines.borrow_mut().bound_cache();
+            let base_costs = self.base_costs.get_or_init(|| {
+                let mut screen = self.centerlines.borrow_mut();
+                self.view
+                    .base
+                    .lines
+                    .each_ref()
+                    .map(|line| screen.count(line, &self.view, self.city))
+            });
+            let mut screen = self.centerlines.borrow_mut();
+            let mut total = screen.count(&line, &self.view, self.city);
+            for (other, route) in network.lines.iter().enumerate() {
+                if other != index {
+                    total += if route == &self.view.base.lines[other] {
+                        base_costs[other]
+                    } else {
+                        screen.count(route, &self.view, self.city)
+                    };
+                }
+            }
+            if total > self.free_tunnels.saturating_add(base_costs.iter().sum())
+                || screen.self_crossing(&line)
+            {
+                return None;
+            }
+        } else {
             if !valid_route_geometry(network, index, &line, &self.view.positions) {
                 return None;
             }
             let mut proposed = network.clone();
             proposed.lines[index] = line.clone();
-            if self.tunnels(&proposed) > self.budget {
+            let budget = self.displayed_budget.get_or_init(|| {
+                self.free_tunnels
+                    .saturating_add(self.tunnels(&self.view.base))
+            });
+            if self.tunnels(&proposed) > *budget {
                 return None;
             }
         }
@@ -184,13 +229,28 @@ impl PublicRoutePreview {
 
     /// A single edit. Unknown incident coordinates leave geometric feasibility open.
     pub fn allows_line(&self, line: usize, stops: &[u64], closed: bool) -> bool {
-        self.route_in(&self.view.base, line, stops, closed)
+        self.route_in(&self.view.base, line, stops, closed, false)
+            .is_some()
+    }
+
+    /// Inexpensive centerline estimate for large ranked action sets.
+    /// Parallel lane offsets and occupied former tracks can change its result.
+    pub fn fast_allows_line(&self, line: usize, stops: &[u64], closed: bool) -> bool {
+        self.route_in(&self.view.base, line, stops, closed, true)
             .is_some()
     }
 
     /// Multi-command edits are checked in execution order. Fleet availability
     /// and hidden pending transfers remain the responsibility of the game.
     pub fn allows(&self, plan: &ActionPlan) -> bool {
+        self.check_plan(plan, false)
+    }
+
+    pub fn fast_allows(&self, plan: &ActionPlan) -> bool {
+        self.check_plan(plan, true)
+    }
+
+    fn check_plan(&self, plan: &ActionPlan, fast: bool) -> bool {
         if plan.actions.is_empty() || plan.actions.len() > 3 {
             return false;
         }
@@ -205,7 +265,7 @@ impl PublicRoutePreview {
                 closed,
             } = action
             {
-                let Some(replacement) = self.route_in(&network, *line, stops, *closed) else {
+                let Some(replacement) = self.route_in(&network, *line, stops, *closed, fast) else {
                     return false;
                 };
                 network.lines[*line] = replacement;
@@ -240,8 +300,6 @@ pub fn public_plan_costs(
         base,
         complete,
     } = PublicNetwork::new(observation)?;
-    let terrain = observation.map.terrain();
-    let tunnel_query = TunnelQuery::new(&terrain);
     // Track centerlines omit occupied old rails and parallel lane offsets.
     let estimate = |line: &Line| {
         let mut counted = HashSet::new();
@@ -255,7 +313,7 @@ pub fn public_plan_costs(
                 } else {
                     (*to, *from)
                 };
-                counted.insert(key) && crosses_water(observation.map, &tunnel_query, *start, *end)
+                counted.insert(key) && crosses_water(observation.map, *start, *end)
             })
             .count()
     };
@@ -352,14 +410,23 @@ mod tests {
         let release = route(0, &[]);
         let crossing = route(1, &[1, 2]);
         let preview = PublicRoutePreview::new(&observation).unwrap();
-        assert!(!preview.allows_line(1, &[1, 2], false));
-        assert!(preview.allows_line(1, &[1, 3], false));
-        assert!(preview.allows(&ActionPlan {
-            actions: vec![release.clone(), crossing.clone()]
-        }));
-        assert!(!preview.allows(&ActionPlan {
-            actions: vec![crossing, release]
-        }));
+        for check in [
+            PublicRoutePreview::allows_line,
+            PublicRoutePreview::fast_allows_line,
+        ] {
+            assert!(!check(&preview, 1, &[1, 2], false));
+            assert!(check(&preview, 1, &[1, 3], false));
+        }
+        let release_first = ActionPlan {
+            actions: vec![release.clone(), crossing.clone()],
+        };
+        let cross_first = ActionPlan {
+            actions: vec![crossing, release],
+        };
+        for check in [PublicRoutePreview::allows, PublicRoutePreview::fast_allows] {
+            assert!(check(&preview, &release_first));
+            assert!(!check(&preview, &cross_first));
+        }
         // A self-intersecting route fails even when tunnels are abundant.
         let mut fourth = observation.stations[0].clone();
         fourth.id = 4;
@@ -368,17 +435,27 @@ mod tests {
         observation.stations.push(fourth);
         observation.stock.tunnels = 20;
         let preview = PublicRoutePreview::new(&observation).unwrap();
-        assert!(!preview.allows_line(1, &[1, 4, 2, 3], false));
-        assert!(preview.allows_line(1, &[1, 3, 4, 2], false));
+        for check in [
+            PublicRoutePreview::allows_line,
+            PublicRoutePreview::fast_allows_line,
+        ] {
+            assert!(!check(&preview, 1, &[1, 4, 2, 3], false));
+            assert!(check(&preview, 1, &[1, 3, 4, 2], false));
+        }
     }
 
     #[test]
     fn action_preview_preserves_offscreen_legs_but_checks_known_topology() {
         let observation = public_fixture(&[vec![1, 99], vec![]]);
         let preview = PublicRoutePreview::new(&observation).unwrap();
-        assert!(preview.allows_line(0, &[3, 1, 99], false));
-        assert!(!preview.allows_line(0, &[1, 99, 1], false));
-        assert!(!preview.allows_line(0, &[3, 88], false));
+        for check in [
+            PublicRoutePreview::allows_line,
+            PublicRoutePreview::fast_allows_line,
+        ] {
+            assert!(check(&preview, 0, &[3, 1, 99], false));
+            assert!(!check(&preview, 0, &[1, 99, 1], false));
+            assert!(!check(&preview, 0, &[3, 88], false));
+        }
     }
 
     #[test]
