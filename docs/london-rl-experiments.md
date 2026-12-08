@@ -75,3 +75,18 @@ The training experiment with four short counterfactual continuations reached 193
 The second generation of a neural weight search issued 201 accepted locomotive placements on development city 850002, where it delivered 943 passengers. An independent replay observed 201 physical locomotive returns during that game. At most eight locomotives coexisted and the city owned at most eight. Every returned locomotive was empty, stationary at a platform and past the initial placement hold. A direct move between lines can keep the same locomotive entity and does not count as a return.
 
 The auditor checks active and reserved locomotives and carriages against the fleet and counts the weekly grants separately. A regression fixture removes a locomotive between stations and creates a fleet deficit. Both violations prevent certification. [Recorded audit](experiments/london-v6-fleet-audit/850002.json) and [compressed commands](experiments/london-v6-fleet-audit/850002.json.gz).
+
+## First frozen attention policy on the fixed panel
+
+A randomly initialized, 142,609-parameter Transformer trained for 72 PPO updates (576 fresh games). A second RL stage perturbed 44 directions of the learned parameters. Those directions change the family bias, the pointer decoder and the query, key and value matrices in both spatial attention blocks. Candidates in each generation played the same two fresh training cities and were ranked by raw final deliveries. No human game, demonstration, old dispatcher output or handcrafted move score was used. On the 16 development maps, the parent averaged 602.875, generation 2 averaged 694.75 and generation 8 averaged 878.5. These maps include the six used for candidate selection.
+
+Generation 6 was nominated on development results before its first official game. Its 32 terminal scores averaged **769.125**, with median **843** and range **202–1,066**. The independent replays checked **1,381,725 ticks**, **31,143 boardings** and **5,404 locomotive returns**. There were no failures of the recorded service, fleet or score checks. The prior dispatcher averaged 769.90625 on the identical maps and rules, with one command opportunity every 20 ticks. This neural agent acted every 100 ticks. The first target of 1,000 average deliveries remains open on this submission. The [score comparison](experiments/london-attention-cert-v6/g006/report.json), [individual audits](experiments/london-attention-cert-v6/g006/summary.json) and [pre-evaluation nomination](experiments/london-attention-cert-v6/g006/nomination.txt) document the result.
+
+The [frozen checkpoint](../models/london-attention-v6-g006.pt) runs through the regular public and desktop agents. The [PPO parent](../models/london-attention-ppo72-v6.pt) and [directions and returns through generation 6](experiments/london-attention-cert-v6/g006/search-through-generation-6.json.gz) preserve the training lineage. The maintained implementation reconstructed every parameter of generations 1, 2, 4, 6 and 8 exactly from the parent and the recorded vectors on the original machine.
+
+```sh
+python scripts/search_london_attention.py models/london-attention-ppo72-v6.pt artifacts/agents/new-search --generations 6
+python scripts/audit_london_attention.py models/london-attention-v6-g006.pt artifacts/agents/new-cert --seeds 890001:890033
+```
+
+Two alternatives were set aside. A 27,882-parameter neural model jointly ranked complete sampled commands and reached 258.5 on six development maps in its first 40 PPO updates. A separate masked pointer policy reached 676.83 on six maps at update 56. These runs used different actor architectures or training budgets. They do not isolate the causal effect of a mask or a joint decoder.
