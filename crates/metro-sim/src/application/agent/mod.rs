@@ -1,4 +1,5 @@
 //! Device-free agent boundary. Planning receives public observations, never live worlds.
+pub mod audit;
 pub mod observation;
 pub mod plan_cost;
 pub mod scenario;
