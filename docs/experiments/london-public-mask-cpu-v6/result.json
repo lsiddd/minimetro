@@ -1,0 +1,67 @@
+{
+  "rules_version": 6,
+  "public_geometry": "fast=False, occupied=True",
+  "city": "London",
+  "source_seed": 850001,
+  "cases": 191,
+  "proposals": 5677,
+  "admitted": 5269,
+  "all_ordered_index_lists_identical": true,
+  "allowed_indices_sha256": "18887695eae5d726f75484018db5cf749ae80d3aaf61d2acc328acf33c8e7803",
+  "input_gzip_sha256": "02729cd05df72f3f7812b13fe75c76026256fcbeb3a8a91d223dbc3c58d95c2e",
+  "observed_median": {
+    "before_cpu_s": 3.396906,
+    "after_cpu_s": 3.1473935,
+    "reduction_fraction": 0.07345287152485225,
+    "speedup": 1.0792759151342213
+  },
+  "process_first_pass": {
+    "before_cpu_s": 3.3993729999999998,
+    "after_cpu_s": 3.1416,
+    "reduction_fraction": 0.07582957210050201,
+    "speedup": 1.0820515024191495
+  },
+  "before": {
+    "cases": 191,
+    "proposals": 5677,
+    "admitted": 5269,
+    "allowed_indices_sha256": "18887695eae5d726f75484018db5cf749ae80d3aaf61d2acc328acf33c8e7803",
+    "cpu_seconds": [
+      3.3993729999999998,
+      3.394439,
+      3.4073259999999994,
+      3.3667160000000003
+    ],
+    "median": 3.396906,
+    "binary_sha256": "294d01caf2b829399d7669d811945d3d2715bf54371a90ab5bfbc26836e7de7e"
+  },
+  "after": {
+    "cases": 191,
+    "proposals": 5677,
+    "admitted": 5269,
+    "allowed_indices_sha256": "18887695eae5d726f75484018db5cf749ae80d3aaf61d2acc328acf33c8e7803",
+    "cpu_seconds": [
+      3.1416,
+      3.1427749999999994,
+      3.152012000000001,
+      3.218661000000001
+    ],
+    "median": 3.1473935,
+    "binary_sha256": "5be52bc14b0c21f58c728db0f5e8c32380e880b119b9c0ee95de50a0d4961f3a"
+  },
+  "protocol": "Single Python process per release build. Four successive passes over the same JSON-decoded, public development observations and plans. CPU time covers public_route_choices and result construction, excluding file reading, JSON parsing and hashing. A separate fresh run dumped the full ordered ID lists from each binary, then compared them directly. This is the action catalog, not full simulator throughput.",
+  "cache": {
+    "scope": "per thread, reset when city changes",
+    "maximum_keys": 2048,
+    "maximum_vertices_per_retained_key": 256,
+    "oversize": "directly classified from that city without caching",
+    "key": "all ordered [x.to_bits(), y.to_bits()] of a rendered lane. Active routes, remaining tunnels, train projections and stock recomputed from each current observation."
+  },
+  "catalog_coverage": {
+    "station_count_min": 3,
+    "station_count_max": 30,
+    "with_visible_trains": 190,
+    "with_no_tunnels_available": 50,
+    "with_at_least_one_rejected_proposal": 79
+  }
+}

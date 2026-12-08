@@ -176,3 +176,11 @@ The pilots start from different RL checkpoints, so their changes only describe t
 On 196 public frames from development city 850001, explicitly sampling the masked categorical distributions reduced CPU time for stochastic collection from 6.898 to 6.061 ms per batch of eight on this machine. Sampled actions, random-generator state, log probabilities, entropy and values were identical. For gradient updates we grouped the station, line and train tokens by similar sequence lengths within each optimizer minibatch. The decision heads still saw every row in its original order. The forward pass, clipped PPO loss and backward pass for batches of 128 went from 104.554 to 84.388 ms. The largest absolute parameter-gradient difference on the spatial actor was below 0.000001. Future optimization trajectories can differ because floating-point reductions change slightly.
 
 These are five interleaved measurements of the indicated parts using one CPU thread. They exclude simulation, framing and the optimizer step. The frozen evaluation path did not change. [Benchmark inputs, timing distributions, reproducibility checks and scope](experiments/london-ppo-cpu-v6.json).
+
+A further cache stored the exact water membership of individual rail vertices. All 4,511 public observations and command outcomes matched in the same six development games, but total CPU time only fell from 18.66 to 18.45 seconds in the paired run. We dropped that cache and retained the simpler whole-path implementation.
+
+## Faster legality checks from public geometry
+
+Public route previews now reuse water-intersection results for the same exact ordered polyline on the same city map. The allowed actions are still rebuilt for the current route, visible trains and remaining stock. A thread retains at most 2,048 paths of up to 256 vertices. Longer paths are checked normally.
+
+Across 191 development frames, 5,677 proposed edits produced exactly the same 5,269 admitted indices in their original order. Median CPU time for four passes fell from 3.397 to 3.147 seconds, a 7.35% reduction for this geometry workload. This measurement covers the public legality calculation only. [Paired timings and inputs](experiments/london-public-mask-cpu-v6/result.json). Run `python scripts/verify_london_public_mask.py` with the built extension to verify the complete lists.
