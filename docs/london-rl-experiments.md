@@ -90,3 +90,7 @@ python scripts/audit_london_attention.py models/london-attention-v6-g006.pt arti
 ```
 
 Two alternatives were set aside. A 27,882-parameter neural model jointly ranked complete sampled commands and reached 258.5 on six development maps in its first 40 PPO updates. A separate masked pointer policy reached 676.83 on six maps at update 56. These runs used different actor architectures or training budgets. They do not isolate the causal effect of a mask or a joint decoder.
+
+The frozen decoder now omits value estimation and the operands unused by the chosen command. It retains the reference logit normalization, number of random draws and evaluation mode. Across four complete development games every one of 1,792 action tensors matched the reference and every public command matched its prior recording. Decoder CPU time on those observations fell from 7.58 to 4.44 seconds (41.4%). A second measurement used the first four published certification transcripts without changing weights or commands. The full PPO decoder remains in use for sampling and gradients. [Timings and per-game comparisons](experiments/london-attention-decoder-cpu-v6.json).
+
+To reproduce the second measurement, run `python scripts/benchmark_london_decisions.py models/london-attention-v6-g006.pt /tmp/london-decoder.json docs/experiments/london-attention-cert-v6/g006/{890001,890002,890003,890004}.json.gz`.

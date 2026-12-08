@@ -176,7 +176,7 @@ def potential(f):
 
 
 @torch.no_grad()
-def frozen_decisions(model, frames, uniforms=None, temperature=0.0):
+def frozen_decisions(model, frames, uniforms=None, temperature=0.0, *, actions_only=False):
     """One city per forward pass, with the same tensor shapes as live desktop play."""
     if temperature and uniforms is None:
         raise ValueError("frozen sampling requires an episode random stream")
@@ -187,6 +187,7 @@ def frozen_decisions(model, frames, uniforms=None, temperature=0.0):
         results = [
             model.decide(
                 [f],
+                actions_only=actions_only,
                 greedy=temperature == 0,
                 temperature=temperature or 1.0,
                 uniforms=None if uniforms is None else uniforms[i : i + 1],
@@ -206,7 +207,11 @@ def select_operand(distribution, greedy, uniforms=None, head=0, temperature=1.0)
         return distribution.sample()
     if not temperature > 0:
         raise ValueError("sampling temperature must be positive")
-    mass = torch.softmax(distribution.logits / temperature, dim=-1).double().cumsum(dim=-1)
+    return inverse_cdf(distribution.logits, uniforms, head, temperature)
+
+
+def inverse_cdf(logits, uniforms, head, temperature):
+    mass = torch.softmax(logits / temperature, dim=-1).double().cumsum(dim=-1)
     # Normalize by the accumulated mass before inverse-CDF selection; zero-mass
     # padded choices and FP rounding must never become eligible.
     q = torch.as_tensor(uniforms[:, head], dtype=torch.float64) * mass[:, -1]
@@ -272,9 +277,19 @@ class LondonAttention(EntityEncoder):
         self.pairs = nn.Sequential(nn.Linear(9, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
         self.vehicle = nn.Sequential(nn.Linear(5, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
 
-    def decide(self, fs, actions=None, greedy=False, uniforms=None, temperature=1.0):
+    def decide(
+        self,
+        fs,
+        actions=None,
+        greedy=False,
+        uniforms=None,
+        temperature=1.0,
+        actions_only=False,
+    ):
         z, raw = self.encode(fs)
         B = len(fs)
+        if actions_only and (B != 1 or actions is not None or not (greedy or uniforms is not None)):
+            raise ValueError("fast decisions require one frozen city and a fixed decoder")
         rows = torch.arange(B)
         device = z.device
         fixed = None if actions is None else torch.as_tensor(actions, dtype=torch.long)
@@ -290,16 +305,23 @@ class LondonAttention(EntityEncoder):
                 ok[~active, 0] = True
             if not ok.any(1).all():
                 raise ValueError(("empty operand mask", col))
-            d = Categorical(logits=logits.masked_fill(~ok, -1.0e9))
-            a = (
-                fixed[:, col]
-                if fixed is not None
-                else select_operand(d, greedy, uniforms, col, temperature)
-            )
+            masked = logits.masked_fill(~ok, -1.0e9)
+            if actions_only:
+                # Use the same logsumexp as Categorical, including before greedy
+                # selection. Changing rounding here can change a later trajectory.
+                norm = masked - masked.logsumexp(dim=-1, keepdim=True)
+                a = norm.argmax(-1) if greedy else inverse_cdf(norm, uniforms, col, temperature)
+            else:
+                d = Categorical(logits=masked)
+                a = (
+                    fixed[:, col]
+                    if fixed is not None
+                    else select_operand(d, greedy, uniforms, col, temperature)
+                )
+                logp = logp + d.log_prob(a) * active
+                entropy = entropy + d.entropy() * active
             if not ok[rows, a].all():
                 raise ValueError(("unsupported stored choice", col))
-            logp = logp + d.log_prob(a) * active
-            entropy = entropy + d.entropy() * active
             chosen.append(a)
             return a
 
@@ -355,6 +377,19 @@ class LondonAttention(EntityEncoder):
                 availability = [False] * 7 + [True]
             fam.append(availability)
         kind = draw(self.family(g), tensor(fam), alive, 0)
+        single_kind = int(kind[0]) if actions_only else None
+
+        def complete():
+            return (torch.stack(chosen + [torch.zeros_like(kind)] * (6 - len(chosen)), 1),)
+
+        if single_kind == WAIT:
+            return complete()
+        if single_kind == UPGRADE:
+            chosen.extend([torch.zeros_like(kind)] * 4)
+            offers = np.zeros((1, len(OFFERS)), bool)
+            offers[0, fs[0].offers] = True
+            draw(self.offer(g), tensor(offers), alive, 5)
+            return complete()
         ctx = self.ctx[0](torch.cat((g, self.kinds(kind)), -1))
 
         def ptr(i, nodes, c):
@@ -362,6 +397,8 @@ class LondonAttention(EntityEncoder):
 
         line_needed = (kind >= STOCK) & (kind <= CARRIAGE)
         line = draw(ptr(0, lz, ctx), tensor(mask_l)[rows, kind], line_needed, 1)
+        if single_kind == CARRIAGE:
+            return complete()
         ctx = self.ctx[1](torch.cat((ctx, lz[rows, line] * line_needed[:, None]), -1))
         route = (kind == EXTEND) | (kind == PIVOT)
         service = (kind == STOCK) | (kind == MOVE)
@@ -373,6 +410,8 @@ class LondonAttention(EntityEncoder):
             um[i, : f.ns] = f.upgraded
         sm = sm & ~((kind == INTERCHANGE)[:, None] & tensor(um))
         origin = draw(ptr(1, sz, ctx), sm, has_o, 2)
+        if single_kind == INTERCHANGE:
+            return complete()
         ctx = self.ctx[2](torch.cat((ctx, sz[rows, origin] * has_o[:, None]), -1))
         so = sr[rows, origin][:, None, :]
         delta = sr[:, :, 24:26] - so[:, :, 24:26]
@@ -407,6 +446,8 @@ class LondonAttention(EntityEncoder):
                     dm[i, src] = True
                 conditioned[i] = vs
         dest = draw(ptr(2, sz, ctx) + self.pairs(rel).squeeze(-1), dm, route | service, 3)
+        if actions_only and single_kind != MOVE:
+            return complete()
         ctx = self.ctx[3](torch.cat((ctx, sz[rows, dest] * (route | service)[:, None]), -1))
         tm = ar(T)[None] < nt[:, None]
         same = tr.gather(2, (34 + line)[:, None, None].expand(-1, T, 1)).squeeze(2)
@@ -428,6 +469,8 @@ class LondonAttention(EntityEncoder):
             -1,
         )
         draw(ptr(3, tz, ctx) + self.vehicle(vehicle_rel).squeeze(-1), tm, has_train, 4)
+        if actions_only:
+            return complete()
         offers = np.zeros((B, len(OFFERS)), bool)
         for i, f in enumerate(fs):
             offers[i, f.offers] = True

@@ -34,9 +34,9 @@ def setup(path):
     global PARENT, MODEL, BASIS
     torch.set_num_threads(1)
     PARENT = torch.load(path, map_location="cpu", weights_only=True)
-    if (PARENT["architecture"], PARENT["rules"]) != ("london_attention_v1", 6) or PARENT[
-        "config"
-    ].get("temporal"):
+    if (PARENT["architecture"], PARENT["rules"]) != ("london_attention_v1", 6) or any(
+        PARENT["config"].get(k) for k in ("temporal", "links")
+    ):
         raise ValueError("expected a spatial London PPO attention checkpoint under rules v6")
     MODEL = LondonAttention(**PARENT["config"]).eval()
     MODEL.load_state_dict(PARENT["model"])
@@ -55,7 +55,7 @@ def score(job):
         while live:
             inputs = [frame(obs[i], histories[i]) for i in live]
             u = np.asarray([streams[i].random(6) for i in live])
-            acts = frozen_decisions(MODEL, inputs, u, temperature)[0].tolist()
+            acts = frozen_decisions(MODEL, inputs, u, temperature, actions_only=True)[0].tolist()
             plans = [to_plan(obs[i], a) for i, a in zip(live, acts)]
             r = env.step_active(live, plans, [interval] * len(live))
             keep = []

@@ -75,7 +75,7 @@ class LondonAttentionSession(PlanSession):
             if deterministic:
                 temp = work[0][1].temperature
                 u = np.asarray([p.uniforms for _, p, _ in work]) if temp else None
-                actions = frozen_decisions(model, frames, u, temp)[0].tolist()
+                actions = frozen_decisions(model, frames, u, temp, actions_only=True)[0].tolist()
             else:
                 actions = model.decide(frames)[0].tolist()
             for (i, p, o), a in zip(work, actions):

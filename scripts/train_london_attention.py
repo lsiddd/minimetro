@@ -58,9 +58,10 @@ def play(net, seeds, c, training, extras=None):
             decision += 1
             with torch.no_grad():
                 u = np.asarray([streams[i].random(6) for i in active]) if streams else None
-                act, prob, val, _ = (
-                    net.decide(fs) if training else frozen_decisions(net, fs, u, temp)
-                )
+                if training:
+                    act, prob, val, _ = net.decide(fs)
+                else:
+                    act = frozen_decisions(net, fs, u, temp, actions_only=True)[0]
             acts = act.tolist()
             plans = [to_plan(obs[i], a) for i, a in zip(active, acts)]
             res = batch.step_active(active, plans, [c.interval] * len(active))
