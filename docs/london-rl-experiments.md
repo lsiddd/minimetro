@@ -170,3 +170,9 @@ All figures here came from development cities. None qualifies as a new official 
 | Auxiliary prediction of each station's upcoming pressure | At update six, the six-map mean reached 1,192.5. On all 16 maps it was 1,102.3125 against 1,111 for its spatial parent. A larger quick-screen score did not establish a broad gain. |
 
 The pilots start from different RL checkpoints, so their changes only describe the particular runs. The broader results have priority over the six-map screens. [Paired development scores and pilot budgets](experiments/london-attention-development-pilots-v6.json).
+
+## CPU cost of collecting actions and updating PPO
+
+On 196 public frames from development city 850001, explicitly sampling the masked categorical distributions reduced CPU time for stochastic collection from 6.898 to 6.061 ms per batch of eight on this machine. Sampled actions, random-generator state, log probabilities, entropy and values were identical. For gradient updates we grouped the station, line and train tokens by similar sequence lengths within each optimizer minibatch. The decision heads still saw every row in its original order. The forward pass, clipped PPO loss and backward pass for batches of 128 went from 104.554 to 84.388 ms. The largest absolute parameter-gradient difference on the spatial actor was below 0.000001. Future optimization trajectories can differ because floating-point reductions change slightly.
+
+These are five interleaved measurements of the indicated parts using one CPU thread. They exclude simulation, framing and the optimizer step. The frozen evaluation path did not change. [Benchmark inputs, timing distributions, reproducibility checks and scope](experiments/london-ppo-cpu-v6.json).

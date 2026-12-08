@@ -243,6 +243,27 @@ class EntityEncoder(nn.Module):
         self.norm = nn.LayerNorm(d)
 
     def encode(self, fs):
+        # During a gradient pass only, group the encoder rows by length to
+        # reduce padding. All rows stay in the original optimizer mini-batch
+        # and regain their original order ahead of the command and value heads.
+        if self.training and torch.is_grad_enabled() and len(fs) >= 64:
+            groups = {}
+            for i, f in enumerate(fs):
+                groups.setdefault((len(f.x) - 1) // 8, []).append(i)
+            if len(groups) > 1:
+                n = max(len(f.x) for f in fs)
+                order, features, inputs = [], [], []
+                for indices in groups.values():
+                    z, raw = self._encode_dense([fs[i] for i in indices])
+                    extra = n - z.shape[1]
+                    features.append(nn.functional.pad(z, (0, 0, 0, extra)) if extra else z)
+                    inputs.append(nn.functional.pad(raw, (0, 0, 0, extra)) if extra else raw)
+                    order.extend(indices)
+                restore = torch.tensor(order).argsort()
+                return torch.cat(features)[restore], torch.cat(inputs)[restore]
+        return self._encode_dense(fs)
+
+    def _encode_dense(self, fs):
         # CPU batching preserves ragged layouts. No entity number or seed enters the model.
         B = len(fs)
         N = max(len(f.x) for f in fs)
@@ -297,6 +318,15 @@ class LondonAttention(EntityEncoder):
         entropy = z.new_zeros(B)
         chosen = []
 
+        sample_training = (
+            self.training
+            and not actions_only
+            and fixed is None
+            and not greedy
+            and uniforms is None
+            and not torch.is_grad_enabled()
+        )
+
         def draw(logits, ok, active, col):
             nonlocal logp, entropy
             if not active.all():
@@ -311,6 +341,18 @@ class LondonAttention(EntityEncoder):
                 # selection. Changing rounding here can change a later trajectory.
                 norm = masked - masked.logsumexp(dim=-1, keepdim=True)
                 a = norm.argmax(-1) if greedy else inverse_cdf(norm, uniforms, col, temperature)
+            elif sample_training:
+                # A separate training-only path preserves the six RNG draws. The
+                # probability, log-probability and entropy expressions use the
+                # same normalization as torch.distributions.Categorical.
+                norm = masked - masked.logsumexp(dim=-1, keepdim=True)
+                if torch.isnan(norm).any():
+                    raise ValueError("invalid categorical logits")
+                prob = norm.softmax(-1)
+                a = torch.multinomial(prob, 1, replacement=True).squeeze(1)
+                logp = logp + norm.gather(-1, a[:, None]).squeeze(1) * active
+                terms = norm.clamp_min(torch.finfo(norm.dtype).min) * prob
+                entropy = entropy - terms.sum(-1) * active
             else:
                 d = Categorical(logits=masked)
                 a = (
