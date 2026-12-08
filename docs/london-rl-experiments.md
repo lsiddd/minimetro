@@ -2,6 +2,8 @@
 
 The targets are means of 1,000, 1,500 and 2,000 delivered passengers over the same 32 London Normal games. Certification uses seeds 890001 through 890032 inclusive. Each frozen policy plays from a fresh city to game over. A game that reaches the one-million-tick safety horizon invalidates the measurement. All seeds count, including immediate losses. Report the frozen checkpoint digest, mean, median, range, individual scores and decision interval.
 
+The primary training objective is an attention-based neural policy learned by reinforcement learning from random initialization. The actor chooses both the command and its operands from the public map. Training may continue a checkpoint descended from that random initialization. Human demonstrations and the archived dispatcher supply neither actions nor weights. The results below distinguish pure PPO from experiments that also optimize the neural weights by population search.
+
 New policies select parameters on separate development seeds (850001–850016). Seeds 870001–870032 are reserved for independent confirmation. Training receives public game observations and command outcomes. Seed identifiers and future demand stay outside the policy. The 2,000-passenger goal is an absolute benchmark.
 
 The archived seed 42 result of 2,465 included 304 boardings on removed track under rules v4. The same frozen endpoint policy delivered 908 on this seed under the v5 rules. [Audit, original-game evidence and corrected video](experiments/london-seed42-retired-track.md)
@@ -115,6 +117,16 @@ The [playable policy](../models/london-attention-1000-v6.pt), [fixed-panel score
 python scripts/score_london.py docs/experiments/london-attention-cert-v6/ppo120 --audited-attention models/london-attention-1000-v6.pt
 ```
 
+## Independent confirmation of the first milestone
+
+The same frozen PPO update and policy random stream averaged **1,113.25** raw deliveries on 32 previously unused confirmation cities. The median was **1,125.5**, the range was **548–1,457** and **29 of 32** games reached 1,000. The independent native verifier checked 42,308 boardings and passenger conservation across 1,681,079 ticks. All recorded fleet, service and score checks passed.
+
+The official panel remains 1,068.6875. Pooling both equally sized panels describes 64 complete games, with a mean of 1,090.96875 and 55 games at or above 1,000. The confirmation used the same checkpoint SHA-256 as the official submission. Its scores were unavailable during training and selection of this policy. [Confirmation scores](experiments/london-attention-cert-v6/ppo120/confirmation/panel.json) and [per-game audits](experiments/london-attention-cert-v6/ppo120/confirmation/summary.json).
+
+```sh
+python3 scripts/score_london.py docs/experiments/london-attention-cert-v6/ppo120/confirmation --audited-attention models/london-attention-1000-v6.pt --confirmation
+```
+
 ## Faster simulation of trains finishing a withdrawn track
 
 When a line is edited, a train already on a withdrawn rail must finish that physical segment. The simulator now reuses a previous water-crossing test for the exact same path geometry and terrain. Reservations and tunnel counts are still recomputed from the tracks and trains currently in use.
@@ -125,3 +137,17 @@ On six full development games from the frozen g008 actor, the public runner used
 cargo build --release -p metro-sim --example london_public
 python3 scripts/verify_london_crossings.py target/release/examples/london_public --occupied
 ```
+
+## Development pilots after the first milestone
+
+All figures here came from development cities. None qualifies as a new official score.
+
+| Pilot | Comparison at its assigned training budget |
+| --- | --- |
+| PPO starting at natural prefixes of previous training games | Six-map mean rose from 858 to 960.5 in 16 updates. All prefix actions came from the earlier agent. The stronger spatial PPO actor averaged 1,111 across 16 maps. |
+| Attention over individual rail segments | Six-map mean rose from 943.83 to 999.83 within 12 updates. The learned query, key and value projections all received nonzero policy gradients. |
+| Attention over the 12 most recent public orders | Its best checkpoint through 12 updates averaged 1,003.8125 on 16 maps, against 996.125 for the same spatial parent. It won nine of the 16 pairs. The six-map mean of the selected checkpoint had been 1,042.67. |
+| Neural pointers for five additional route edits | The best six-map mean in ten updates was 985.83, up from 970.5. The new choices included putting a train on an existing long line and inserting a station between two stops. |
+| Auxiliary prediction of each station's upcoming pressure | At update six, the six-map mean reached 1,192.5. On all 16 maps it was 1,102.3125 against 1,111 for its spatial parent. A larger quick-screen score did not establish a broad gain. |
+
+The pilots start from different RL checkpoints, so their changes only describe the particular runs. The broader results have priority over the six-map screens. [Paired development scores and pilot budgets](experiments/london-attention-development-pilots-v6.json).
