@@ -152,3 +152,62 @@ def test_training_branches_restore_city_history_and_random_stream():
         assert torch.equal(torch.random.get_rng_state(), state)
     finally:
         b.close()
+
+
+def test_public_evaluation_is_independent_of_other_batch_slots_and_restores_train_mode():
+    import numpy as np
+    from minimetro_agent.policy.london_attention import frozen_decisions
+
+    o = observation()
+    big = copy.deepcopy(o)
+    other = copy.deepcopy(o["stations"][0])
+    other["id"] += 100
+    big["stations"].append(other)
+    f, g = (frame(a, History()) for a in (o, big))
+    for net in (LondonAttention(32, 4, 1), LondonAttention(32, 4, 1, True)):
+        net.train()
+        shapes = []
+        hook = net.input.register_forward_pre_hook(
+            lambda mod, args: shapes.append((mod.training, args[0].shape[0]))
+        )
+        u = np.random.default_rng(14).random((2, 6))
+        both = frozen_decisions(net, [g, f], u, 0.3)
+        one = frozen_decisions(net, [f], u[1:], 0.3)
+        hook.remove()
+        assert all(not training and size == 1 for training, size in shapes) and net.training
+        for full, single in zip(both, one):
+            assert torch.equal(full[1:], single)
+
+
+def test_calibrated_policy_reuses_its_random_draw_after_discard(tmp_path):
+    from minimetro_agent.policy.loading import (
+        CHECKPOINT_SCHEMA,
+        export_policy,
+        load_policy,
+        model_payload,
+    )
+
+    m = LondonAttention(32, 4, 1)
+    src = tmp_path / "in.pt"
+    dst = tmp_path / "out.pt"
+    torch.save(
+        dict(
+            schema_version=CHECKPOINT_SCHEMA,
+            **model_payload(m),
+            train_config={"decision_ticks": 100},
+            evaluation_policy={"temperature": 0.3, "rng": 362983},
+        ),
+        src,
+    )
+    export_policy(src, dst)
+    a, _ = load_policy(src)
+    b, _ = load_policy(dst)
+    o = observation()
+    assert a.temperature == b.temperature == 0.3
+    first = a.act(o)
+    assert b.act(o).plan == first.plan
+    a.confirm_previous(o, first.plan, "discarded")
+    assert a.act(o).plan == first.plan
+    assert (a.uniforms == b.uniforms).all()
+    a.confirm_previous(o, first.plan, "accepted")
+    assert (a.uniforms != b.uniforms).any()

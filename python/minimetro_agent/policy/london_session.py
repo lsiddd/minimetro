@@ -2,11 +2,12 @@
 
 from dataclasses import dataclass
 
+import numpy as np
 import torch
 
 from minimetro_agent.contracts import Decision, plan, public_observation
 
-from .london_attention import History, LondonAttention, frame, to_plan
+from .london_attention import History, LondonAttention, frame, frozen_decisions, to_plan
 from .options import PlanSession
 
 
@@ -36,6 +37,14 @@ class LondonAttentionSession(PlanSession):
     def reset(self):
         super().reset()
         self.history = History()
+        self.temperature = getattr(self.model, "evaluation_temperature", 0.0)
+        self.policy_rng = np.random.default_rng(getattr(self.model, "evaluation_rng", 362983))
+        self.uniforms = self.policy_rng.random(6)
+
+    def outcome(self, t, proposal, ok):
+        self.history.observe(t, proposal, ok)
+        if self.temperature:
+            self.uniforms = self.policy_rng.random(6)
 
     def act(self, observation, *, deterministic=True):
         return self.act_batch([self], [observation], deterministic=deterministic)[0]
@@ -63,7 +72,12 @@ class LondonAttentionSession(PlanSession):
             work.append((i, p, o))
             frames.append(frame(o, p.history))
         if work:
-            actions = model.decide(frames, greedy=deterministic)[0].tolist()
+            if deterministic:
+                temp = work[0][1].temperature
+                u = np.asarray([p.uniforms for _, p, _ in work]) if temp else None
+                actions = frozen_decisions(model, frames, u, temp)[0].tolist()
+            else:
+                actions = model.decide(frames)[0].tolist()
             for (i, p, o), a in zip(work, actions):
                 cmd = to_plan(o, a)
                 p.remember_choice(o, {"duration": 1}, cmd)
@@ -71,17 +85,17 @@ class LondonAttentionSession(PlanSession):
         return result
 
     def remember_rejection(self, observation, proposal, feedback_tick):
-        self.history.observe(observation["tick"], proposal, False)
+        self.outcome(observation["tick"], proposal, False)
 
     def observe_transition(self, before, decision, following, outcomes, executed_ticks):
         if decision.diagnostics.get("holding"):
             return
         super().observe_transition(before, decision, following, outcomes, executed_ticks)
         if self.confirmed_action:
-            self.history.observe(before["tick"], decision.plan, True)
+            self.outcome(before["tick"], decision.plan, True)
 
     def confirm_previous(self, observation, previous_plan, previous_outcome=None):
         pending = self.confirmed_action is None and self.last_observation is not None
         super().confirm_previous(observation, previous_plan, previous_outcome)
         if pending and self.confirmed_action:
-            self.history.observe(self.last_observation["tick"], self.last_proposal, True)
+            self.outcome(self.last_observation["tick"], self.last_proposal, True)

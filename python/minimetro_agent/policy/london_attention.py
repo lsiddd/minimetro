@@ -175,6 +175,44 @@ def potential(f):
     return 0.5 * float(onboard) + 0.15 * float((reachable * a[1 : 1 + s, 14:24]).sum() * 6)
 
 
+@torch.no_grad()
+def frozen_decisions(model, frames, uniforms=None, temperature=0.0):
+    """One city per forward pass, with the same tensor shapes as live desktop play."""
+    if temperature and uniforms is None:
+        raise ValueError("frozen sampling requires an episode random stream")
+    was_training = model.training
+    if was_training:
+        model.eval()
+    try:
+        results = [
+            model.decide(
+                [f],
+                greedy=temperature == 0,
+                temperature=temperature or 1.0,
+                uniforms=None if uniforms is None else uniforms[i : i + 1],
+            )
+            for i, f in enumerate(frames)
+        ]
+        return tuple(torch.cat(t, dim=0) for t in zip(*results))
+    finally:
+        if was_training:
+            model.train()
+
+
+def select_operand(distribution, greedy, uniforms=None, head=0, temperature=1.0):
+    if greedy:
+        return distribution.logits.argmax(-1)
+    if uniforms is None:
+        return distribution.sample()
+    if not temperature > 0:
+        raise ValueError("sampling temperature must be positive")
+    mass = torch.softmax(distribution.logits / temperature, dim=-1).double().cumsum(dim=-1)
+    # Normalize by the accumulated mass before inverse-CDF selection; zero-mass
+    # padded choices and FP rounding must never become eligible.
+    q = torch.as_tensor(uniforms[:, head], dtype=torch.float64) * mass[:, -1]
+    return (mass <= q[:, None]).sum(-1).clamp_max(mass.shape[1] - 1)
+
+
 class Block(nn.Module):
     def __init__(self, d, heads):
         super().__init__()
@@ -189,28 +227,15 @@ class Block(nn.Module):
         return x + self.ff(self.n2(x))
 
 
-class LondonAttention(nn.Module):
-    def __init__(self, width=64, heads=4, depth=2, legality=False):
+class EntityEncoder(nn.Module):
+    def __init__(self, width, heads, depth):
         super().__init__()
         if width % heads or depth < 1:
             raise ValueError("attention dimensions")
-        self.config = dict(width=width, heads=heads, depth=depth)
-        self.legality = legality
-        if legality:
-            self.config["legality"] = True
         d = width
         self.input = nn.Sequential(nn.Linear(D, d), nn.LayerNorm(d))
         self.blocks = nn.ModuleList(Block(d, heads) for _ in range(depth))
         self.norm = nn.LayerNorm(d)
-        self.family = nn.Linear(d, 8)
-        self.kinds = nn.Embedding(8, d)
-        self.offer = nn.Linear(d, len(OFFERS))
-        self.value = nn.Sequential(nn.Linear(d, d), nn.Tanh(), nn.Linear(d, 1))
-        self.q = nn.ModuleList(nn.Linear(d, d, bias=False) for _ in range(4))
-        self.k = nn.ModuleList(nn.Linear(d, d, bias=False) for _ in range(4))
-        self.ctx = nn.ModuleList(nn.Sequential(nn.Linear(2 * d, d), nn.Tanh()) for _ in range(4))
-        self.pairs = nn.Sequential(nn.Linear(9, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
-        self.vehicle = nn.Sequential(nn.Linear(5, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
 
     def encode(self, fs):
         # CPU batching preserves ragged layouts. No entity number or seed enters the model.
@@ -228,7 +253,26 @@ class LondonAttention(nn.Module):
             z = b(z, pad)
         return self.norm(z), raw
 
-    def decide(self, fs, actions=None, greedy=False):
+
+class LondonAttention(EntityEncoder):
+    def __init__(self, width=64, heads=4, depth=2, legality=False):
+        super().__init__(width, heads, depth)
+        self.config = dict(width=width, heads=heads, depth=depth)
+        self.legality = legality
+        if legality:
+            self.config["legality"] = True
+        d = width
+        self.family = nn.Linear(d, 8)
+        self.kinds = nn.Embedding(8, d)
+        self.offer = nn.Linear(d, len(OFFERS))
+        self.value = nn.Sequential(nn.Linear(d, d), nn.Tanh(), nn.Linear(d, 1))
+        self.q = nn.ModuleList(nn.Linear(d, d, bias=False) for _ in range(4))
+        self.k = nn.ModuleList(nn.Linear(d, d, bias=False) for _ in range(4))
+        self.ctx = nn.ModuleList(nn.Sequential(nn.Linear(2 * d, d), nn.Tanh()) for _ in range(4))
+        self.pairs = nn.Sequential(nn.Linear(9, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
+        self.vehicle = nn.Sequential(nn.Linear(5, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
+
+    def decide(self, fs, actions=None, greedy=False, uniforms=None, temperature=1.0):
         z, raw = self.encode(fs)
         B = len(fs)
         rows = torch.arange(B)
@@ -250,7 +294,7 @@ class LondonAttention(nn.Module):
             a = (
                 fixed[:, col]
                 if fixed is not None
-                else (d.logits.argmax(-1) if greedy else d.sample())
+                else select_operand(d, greedy, uniforms, col, temperature)
             )
             if not ok[rows, a].all():
                 raise ValueError(("unsupported stored choice", col))

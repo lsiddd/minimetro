@@ -17,6 +17,7 @@ from minimetro_agent.policy.london_attention import (
     History,
     LondonAttention,
     frame,
+    frozen_decisions,
     potential,
     to_plan,
 )
@@ -39,6 +40,12 @@ def play(net, seeds, c, training, extras=None):
     counts = [Counter() for _ in obs]
     bad = [0] * len(obs)
     cached = {i: frame(o, H[i]) for i, o in enumerate(obs)}
+    temp = getattr(c, "eval_temperature", 0.0) or 0.0
+    streams = (
+        [np.random.default_rng(getattr(c, "policy_rng", 362983)) for _ in seeds]
+        if not training and temp
+        else None
+    )
     decision = 0
     try:
         while active:
@@ -50,7 +57,10 @@ def play(net, seeds, c, training, extras=None):
                 extras.extend(expanded)
             decision += 1
             with torch.no_grad():
-                act, prob, val, _ = net.decide(fs, greedy=not training)
+                u = np.asarray([streams[i].random(6) for i in active]) if streams else None
+                act, prob, val, _ = (
+                    net.decide(fs) if training else frozen_decisions(net, fs, u, temp)
+                )
             acts = act.tolist()
             plans = [to_plan(obs[i], a) for i, a in zip(active, acts)]
             res = batch.step_active(active, plans, [c.interval] * len(active))
@@ -195,6 +205,8 @@ def main():
     ).items():
         ap.add_argument("--" + key, type=float, default=value)
     ap.add_argument("--legality", action="store_true")
+    ap.add_argument("--eval-temperature", type=float)
+    ap.add_argument("--policy-rng", type=int)
     ap.add_argument("--branches", type=int, default=0)
     ap.add_argument("--branch-every", type=int, default=12)
     ap.add_argument("--branch-depth", type=int, default=4)
@@ -217,6 +229,15 @@ def main():
             and state["interval"] == c.interval
         )
         net.load_state_dict(state["model"])
+        if c.eval_temperature is None:
+            c.eval_temperature = state.get("evaluation_temperature", 0.0)
+        if c.policy_rng is None:
+            c.policy_rng = state.get("evaluation_rng", 362983)
+    if c.eval_temperature is None:
+        c.eval_temperature = 0.0
+    if c.policy_rng is None:
+        c.policy_rng = 362983
+    assert np.isfinite(c.eval_temperature) and c.eval_temperature >= 0
 
     def save(name, k):
         p = d / name
@@ -229,6 +250,8 @@ def main():
                 rules=6,
                 interval=c.interval,
                 iteration=k,
+                evaluation_temperature=c.eval_temperature,
+                evaluation_rng=c.policy_rng,
             ),
             t,
         )
@@ -251,7 +274,12 @@ def main():
         training_seed_interval=[4_000_000, 2**40],
         official=[890001, 890032],
         confirmation=[870001, 870032],
-        evaluation="argmax per conditional, natural overcrowding, raw passengers",
+        evaluation=(
+            "single-city evaluation with a fixed per-episode random stream"
+            if c.eval_temperature
+            else "single-city argmax in evaluation mode"
+        )
+        + ", natural overcrowding, raw passengers",
         shaping="potential difference on publicly reachable and onboard passengers, terminal potential zero",
     )
     atomic_json(d / "protocol.json", protocol)
