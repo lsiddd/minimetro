@@ -5,24 +5,19 @@ learning environment. Train a policy from scratch using population search,
 recurrent PPO or a recurrent world model.
 The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lock`.
 
-## Watch the trained agent
+## Train and watch the London attention agent
 
-The included London policy checks the visible map three times per simulated
-second to choose when to dispatch a train, wait or add equipment. It learned
-from passenger deliveries on earlier rules. The command below runs its frozen
-weights with the current simulator (v5). It uses the same passenger service
-rules as headless evaluation and training.
+London Normal uses rules v6 for training and playback. The primary learning experiment trains a Transformer actor and critic from random weights with PPO. It sees visible stations, queues, vehicles and line layouts. The reward is derived from passengers delivered by the simulator. The evaluation reports the unmodified game score at natural overcrowding.
+
+From a fresh run directory, initialize the Python environment, train, and play the frozen development checkpoint with the desktop game.
 
 ```sh
 uv sync --python 3.11 --frozen
-cargo run --locked -- --agent-model models/london-normal-v5.pt --agent-city London
+uv run --no-sync python scripts/train_london_attention.py artifacts/agents/london-attention --legality
+cargo run --locked -- --agent-model artifacts/agents/london-attention/best.pt --agent-city London
 ```
 
-The general policy averaged **1,660.8 passengers** in the 32 fixed London Normal
-games and **1,711.1** in 32 independent games under rules v3. Those benchmarks
-predate the correction. The [seed 42 audit](docs/experiments/london-seed42-retired-track.md)
-uses a separate policy that can also place trains at rail endpoints.
-[Current policy weights](models/london-normal-v5.pt) · [Experiment log](docs/london-rl-experiments.md) · [Individual v3 scores](docs/experiments/dispatch-adaptive-london-v3.json)
+The 32 certification seeds (890001–890032) and the independent panel (870001–870032) are excluded from training and model selection. The historical v5 checkpoints belong to their original simulator version. The [experiment log](docs/london-rl-experiments.md) separates scores for each rules version. The [paired v6 evaluation](docs/experiments/london-placement-v6.json) records the performance of the previous dispatcher under the corrected placement clock.
 
 ## Layout and boundaries
 

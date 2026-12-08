@@ -1,0 +1,475 @@
+"""Transformer policy over the visible London map and legal command operands."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+import torch
+from torch import nn
+from torch.distributions import Categorical
+
+from minimetro_agent.engine.native import native_module
+from minimetro_agent.features.graph import SHAPES
+
+D = 52
+WAIT, STOCK, MOVE, EXTEND, PIVOT, CARRIAGE, INTERCHANGE, UPGRADE = range(8)
+OFFERS = ("line", "carriage", "tunnels", "interchange", "locomotives", "shinkansen")
+IDX = {s: i for i, s in enumerate(SHAPES)}
+
+
+def plan_key(plan):
+    return tuple(
+        tuple(sorted((k, tuple(v) if isinstance(v, list) else v) for k, v in cmd.items()))
+        for cmd in plan["actions"]
+    )
+
+
+@dataclass
+class History:
+    line: dict = field(default_factory=dict)
+    train: dict = field(default_factory=dict)
+    pickup: dict = field(default_factory=dict)
+    refused: bool = False
+    blocked: dict = field(default_factory=dict)
+
+    def observe(self, tick, plan, ok):
+        self.refused = not ok
+        self.blocked = {k: when for k, when in self.blocked.items() if tick - when < 420}
+        if not ok:
+            self.blocked[plan_key(plan)] = tick
+        if ok:
+            for c in plan["actions"]:
+                if "line" in c:
+                    self.line[c["line"]] = tick
+                if "train" in c:
+                    self.train[c["train"]] = tick
+                if "to" in c:
+                    self.pickup[c["to"]] = tick
+
+
+@dataclass
+class Frame:
+    x: np.ndarray
+    ns: int
+    nl: int
+    nt: int
+    routes: list
+    sources: list
+    offers: list
+    locomotives: int
+    carriages: int
+    interchanges: int
+    upgraded: np.ndarray
+    public: dict
+    blocked: frozenset
+    legal: dict = field(default_factory=dict)
+
+
+def frame(o, h):
+    if o["rules_version"] != 6 or o["map"] != "London" or o["mode"] != "Normal":
+        raise ValueError("attention policy expects London Normal, rules v6")
+    stations, lines, trains = o["stations"], o["lines"], o["trains"]
+    s, line_count, t = map(len, (stations, lines, trains))
+    a = np.zeros((1 + s + line_count + t, D), np.float32)
+    tick = o["tick"]
+    stock = o["stock"]
+    index = {v["id"]: i for i, v in enumerate(stations)}
+    routes = [[index[k] for k in row["stops"]] for row in lines]
+    sources = [v["line"] for v in trains]
+    fleet = np.bincount(sources, minlength=line_count)
+
+    def age(d, k):
+        return min(1.0, (tick - d[k]) / 600.0) if k in d else 1.0
+
+    def configure(i, typ, x=0.0, y=0.0):
+        v = a[i]
+        v[typ] = 1.0
+        v[24:26] = (x / 550.0, y / 550.0)
+        return v
+
+    g = configure(0, 0)
+    g[26:34] = [
+        s / 32,
+        line_count / 7,
+        t / 9,
+        stock["locomotives"] / 5,
+        stock["carriages"] / 4,
+        stock["tunnels"] / 5,
+        stock["interchanges"] / 3,
+        min(2.0, tick / 65000),
+    ]
+    g[41] = float(h.refused)
+    offers = [OFFERS.index(n.lower()) if n.lower() in OFFERS else 5 for n in o["upgrade_offers"]]
+    for k in offers:
+        g[45 + k] = 1.0
+    upgraded = np.zeros(s, bool)
+    for i, st in enumerate(stations):
+        v = configure(1 + i, 1, st["x"], st["y"])
+        v[4 + IDX[st["shape"].lower()]] = 1.0
+        for sh in st["queue"]:
+            v[14 + IDX[sh.lower()]] += 1.0 / 6
+        v[26:31] = (
+            len(st["queue"]) / 8,
+            st["pressure"],
+            st["interchange"],
+            age(h.pickup, st["id"]),
+            1.0 / (1.05 - st["pressure"]) / 20,
+        )
+        upgraded[i] = st["interchange"]
+    for j, r in enumerate(routes):
+        v = configure(1 + s + j, 2)
+        v[34 + j] = 1.0
+        v[26:31] = (len(r) / 12, fleet[j] / 4, age(h.line, j), lines[j]["closed"], not r)
+        if r:
+            ids = np.asarray(r) + 1
+            v[24:26] = a[ids, 24:26].mean(axis=0)
+            v[4:14] = a[ids, 4:14].sum(axis=0) / max(1, len(r))
+            v[14:24] = a[ids, 14:24].sum(axis=0) / 3
+            v[31] = a[ids, 27].max()
+            for i in r:
+                a[1 + i, 34 + j] = 1.0
+            for i in (r[0], r[-1]):
+                a[1 + i, 42] = 1.0
+    for i, tr in enumerate(trains):
+        v = configure(1 + s + line_count + i, 3, tr["x"], tr["y"])
+        v[34 + tr["line"]] = 1.0
+        v[26:31] = (
+            sum(map(len, tr["passengers"])) / 6,
+            tr["carriages"] / 4,
+            math.cos(tr["angle"]),
+            math.sin(tr["angle"]),
+            age(h.train, tr["id"]),
+        )
+        for car in tr["passengers"]:
+            for sh in car:
+                v[14 + IDX[sh.lower()]] += 1.0 / 6
+    return Frame(
+        a,
+        s,
+        line_count,
+        t,
+        routes,
+        sources,
+        offers,
+        stock["locomotives"],
+        stock["carriages"],
+        stock["interchanges"],
+        upgraded,
+        o,
+        frozenset(k for k, when in h.blocked.items() if tick - when < 420),
+    )
+
+
+def potential(f):
+    # Bounded, public service potential. It is zero after a terminal transition.
+    s, line_count = f.ns, f.nl
+    a = f.x
+    onboard = sum(a[1 + s + line_count :, 26]) * 6
+    reachable = np.zeros((s, 10), bool)
+    for j, r in enumerate(f.routes):
+        if j in f.sources and r:
+            ids = np.asarray(r)
+            reachable[ids] |= a[1 + ids, 4:14].sum(axis=0) > 0
+    return 0.5 * float(onboard) + 0.15 * float((reachable * a[1 : 1 + s, 14:24]).sum() * 6)
+
+
+class Block(nn.Module):
+    def __init__(self, d, heads):
+        super().__init__()
+        self.n1 = nn.LayerNorm(d)
+        self.n2 = nn.LayerNorm(d)
+        self.attention = nn.MultiheadAttention(d, heads, dropout=0.0, batch_first=True)
+        self.ff = nn.Sequential(nn.Linear(d, d * 2), nn.GELU(), nn.Linear(d * 2, d))
+
+    def forward(self, x, pad):
+        z = self.n1(x)
+        x = x + self.attention(z, z, z, key_padding_mask=pad, need_weights=False)[0]
+        return x + self.ff(self.n2(x))
+
+
+class LondonAttention(nn.Module):
+    def __init__(self, width=64, heads=4, depth=2, legality=False):
+        super().__init__()
+        if width % heads or depth < 1:
+            raise ValueError("attention dimensions")
+        self.config = dict(width=width, heads=heads, depth=depth)
+        self.legality = legality
+        if legality:
+            self.config["legality"] = True
+        d = width
+        self.input = nn.Sequential(nn.Linear(D, d), nn.LayerNorm(d))
+        self.blocks = nn.ModuleList(Block(d, heads) for _ in range(depth))
+        self.norm = nn.LayerNorm(d)
+        self.family = nn.Linear(d, 8)
+        self.kinds = nn.Embedding(8, d)
+        self.offer = nn.Linear(d, len(OFFERS))
+        self.value = nn.Sequential(nn.Linear(d, d), nn.Tanh(), nn.Linear(d, 1))
+        self.q = nn.ModuleList(nn.Linear(d, d, bias=False) for _ in range(4))
+        self.k = nn.ModuleList(nn.Linear(d, d, bias=False) for _ in range(4))
+        self.ctx = nn.ModuleList(nn.Sequential(nn.Linear(2 * d, d), nn.Tanh()) for _ in range(4))
+        self.pairs = nn.Sequential(nn.Linear(9, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
+        self.vehicle = nn.Sequential(nn.Linear(5, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
+
+    def encode(self, fs):
+        # CPU batching preserves ragged layouts. No entity number or seed enters the model.
+        B = len(fs)
+        N = max(len(f.x) for f in fs)
+        x = np.zeros((B, N, D), np.float32)
+        pad = np.ones((B, N), bool)
+        for i, f in enumerate(fs):
+            x[i, : len(f.x)] = f.x
+            pad[i, : len(f.x)] = False
+        raw = torch.from_numpy(x)
+        pad = torch.from_numpy(pad)
+        z = self.input(raw)
+        for b in self.blocks:
+            z = b(z, pad)
+        return self.norm(z), raw
+
+    def decide(self, fs, actions=None, greedy=False):
+        z, raw = self.encode(fs)
+        B = len(fs)
+        rows = torch.arange(B)
+        device = z.device
+        fixed = None if actions is None else torch.as_tensor(actions, dtype=torch.long)
+        logp = z.new_zeros(B)
+        entropy = z.new_zeros(B)
+        chosen = []
+
+        def draw(logits, ok, active, col):
+            nonlocal logp, entropy
+            if not active.all():
+                ok = ok.clone()
+                ok[~active] = False
+                ok[~active, 0] = True
+            if not ok.any(1).all():
+                raise ValueError(("empty operand mask", col))
+            d = Categorical(logits=logits.masked_fill(~ok, -1.0e9))
+            a = (
+                fixed[:, col]
+                if fixed is not None
+                else (d.logits.argmax(-1) if greedy else d.sample())
+            )
+            if not ok[rows, a].all():
+                raise ValueError(("unsupported stored choice", col))
+            logp = logp + d.log_prob(a) * active
+            entropy = entropy + d.entropy() * active
+            chosen.append(a)
+            return a
+
+        def tensor(a):
+            return torch.as_tensor(a, device=device)
+
+        ns = tensor([f.ns for f in fs])
+        nl = tensor([f.nl for f in fs])
+        nt = tensor([f.nt for f in fs])
+        S = int(ns.max())
+        L = int(nl.max())
+        T = max(1, int(nt.max()))
+        ar = torch.arange
+
+        def objects(offset, n):
+            ids = (offset[:, None] + ar(n)[None]).clamp_max(z.shape[1] - 1)
+            return z[rows[:, None], ids], raw[rows[:, None], ids]
+
+        sz, sr = objects(torch.ones(B, dtype=torch.long), S)
+        lz, lr = objects(1 + ns, L)
+        tz, tr = objects(1 + ns + nl, T)
+        g = z[:, 0]
+        alive = torch.ones(B, dtype=torch.bool)
+        fam = []
+        mask_l = np.zeros((B, 8, L), bool)
+        ends = np.zeros((B, L, S), bool)
+        inside = ends.copy()
+        for i, f in enumerate(fs):
+            m = mask_l[i]
+            availability = [
+                True,
+                False,
+                False,
+                False,
+                False,
+                False,
+                f.interchanges > 0 and not f.upgraded.all(),
+                bool(f.offers),
+            ]
+            for j, r in enumerate(f.routes):
+                c = f.sources.count(j)
+                m[STOCK, j] = f.locomotives > 0 and c < 4
+                m[MOVE, j] = f.nt > 0 and (c < 4 or j in f.sources)
+                m[EXTEND, j] = len(r) >= 2 and len(r) < f.ns
+                m[PIVOT, j] = len(r) >= 2 and len(r) < f.ns
+                m[CARRIAGE, j] = f.carriages > 0 and c > 0
+                if r:
+                    ends[i, j, [r[0], r[-1]]] = True
+                    inside[i, j, r] = True
+            for j in (STOCK, MOVE, EXTEND, PIVOT, CARRIAGE):
+                availability[j] = m[j].any()
+            if f.offers:
+                availability = [False] * 7 + [True]
+            fam.append(availability)
+        kind = draw(self.family(g), tensor(fam), alive, 0)
+        ctx = self.ctx[0](torch.cat((g, self.kinds(kind)), -1))
+
+        def ptr(i, nodes, c):
+            return (self.k[i](nodes) * self.q[i](c)[:, None]).sum(-1) / (z.shape[-1] ** 0.5)
+
+        line_needed = (kind >= STOCK) & (kind <= CARRIAGE)
+        line = draw(ptr(0, lz, ctx), tensor(mask_l)[rows, kind], line_needed, 1)
+        ctx = self.ctx[1](torch.cat((ctx, lz[rows, line] * line_needed[:, None]), -1))
+        route = (kind == EXTEND) | (kind == PIVOT)
+        service = (kind == STOCK) | (kind == MOVE)
+        has_o = route | service | (kind == INTERCHANGE)
+        sm = ar(S)[None] < ns[:, None]
+        sm = torch.where(route[:, None], tensor(ends)[rows, line], sm)
+        um = np.zeros((B, S), bool)
+        for i, f in enumerate(fs):
+            um[i, : f.ns] = f.upgraded
+        sm = sm & ~((kind == INTERCHANGE)[:, None] & tensor(um))
+        origin = draw(ptr(1, sz, ctx), sm, has_o, 2)
+        ctx = self.ctx[2](torch.cat((ctx, sz[rows, origin] * has_o[:, None]), -1))
+        so = sr[rows, origin][:, None, :]
+        delta = sr[:, :, 24:26] - so[:, :, 24:26]
+        fwd = (so[:, :, 14:24] * sr[:, :, 4:14]).sum(-1)
+        rev = (so[:, :, 4:14] * sr[:, :, 14:24]).sum(-1)
+        rel = torch.stack(
+            (
+                fwd,
+                rev,
+                so[:, :, 27] * fwd,
+                sr[:, :, 27] * rev,
+                delta.norm(dim=-1),
+                delta[:, :, 0],
+                delta[:, :, 1],
+                sr[:, :, 26],
+                sr[:, :, 29],
+            ),
+            -1,
+        )
+        dm = (ar(S)[None] < ns[:, None]) & (ar(S)[None] != origin[:, None])
+        dm = dm & ~(route[:, None] & tensor(inside)[rows, line])
+        conditioned = {}
+        if self.legality:
+            for i, (f, op, ln, src) in enumerate(
+                zip(fs, kind.tolist(), line.tolist(), origin.tolist())
+            ):
+                if op not in (STOCK, MOVE, EXTEND, PIVOT):
+                    continue
+                ds, vs = legal_destinations(f, op, ln, src)
+                dm[i, : f.ns] &= torch.from_numpy(ds)
+                if not dm[i].any():
+                    dm[i, src] = True
+                conditioned[i] = vs
+        dest = draw(ptr(2, sz, ctx) + self.pairs(rel).squeeze(-1), dm, route | service, 3)
+        ctx = self.ctx[3](torch.cat((ctx, sz[rows, dest] * (route | service)[:, None]), -1))
+        tm = ar(T)[None] < nt[:, None]
+        same = tr.gather(2, (34 + line)[:, None, None].expand(-1, T, 1)).squeeze(2)
+        room = lr[rows, line, 27] < 1
+        tm = tm & (room[:, None] | (same > 0))
+        has_train = kind == MOVE
+        if self.legality:
+            has_train = has_train & (origin != dest)
+            for i in has_train.nonzero().flatten().tolist():
+                tm[i, : fs[i].nt] &= torch.from_numpy(conditioned[i][int(dest[i])])
+        vehicle_rel = torch.stack(
+            (
+                same,
+                (tr[:, :, 24:26] - so[:, :, 24:26]).norm(dim=-1),
+                tr[:, :, 26],
+                tr[:, :, 30],
+                (tr[:, :, 14:24] * sr[rows, dest][:, None, 4:14]).sum(-1),
+            ),
+            -1,
+        )
+        draw(ptr(3, tz, ctx) + self.vehicle(vehicle_rel).squeeze(-1), tm, has_train, 4)
+        offers = np.zeros((B, len(OFFERS)), bool)
+        for i, f in enumerate(fs):
+            offers[i, f.offers] = True
+        draw(self.offer(g), tensor(offers), kind == UPGRADE, 5)
+        return torch.stack(chosen, 1), logp, self.value(g).squeeze(-1), entropy
+
+
+def to_plan(o, a):
+    kind, line_id, src, dst, t, u = map(int, a)
+    if kind == WAIT or (kind in (STOCK, MOVE, EXTEND, PIVOT) and src == dst):
+        cmds = [dict(type="wait")]
+    elif kind == UPGRADE:
+        cmds = [
+            dict(
+                type="choose_upgrade",
+                index=next(
+                    i for i, name in enumerate(o["upgrade_offers"]) if name.lower() == OFFERS[u]
+                ),
+            )
+        ]
+    elif kind == CARRIAGE:
+        cmds = [dict(type="attach_carriage", line=line_id)]
+    else:
+        orig = o["stations"][src]["id"]
+        if kind == INTERCHANGE:
+            cmds = [dict(type="install_interchange", station=orig)]
+        else:
+            end = o["stations"][dst]["id"]
+            r = o["lines"][line_id]["stops"]
+            if kind in (EXTEND, PIVOT):
+                if orig == r[0]:
+                    new = [end] + r if kind == EXTEND else [end] + r[:2]
+                else:
+                    new = r + [end] if kind == EXTEND else r[-2:] + [end]
+                cmds = [dict(type="set_line", line=line_id, stops=new, closed=False)]
+            else:
+                cmds = (
+                    []
+                    if len(r) == 2 and orig in r and end in r
+                    else [dict(type="set_line", line=line_id, stops=[orig, end], closed=False)]
+                )
+                cmd = dict(
+                    type="deploy_train_at" if kind == STOCK else "move_train_to",
+                    line=line_id,
+                    to=orig,
+                    fraction=1.0,
+                )
+                cmd["from"] = end
+                if kind == MOVE:
+                    cmd["train"] = o["trains"][t]["id"]
+                cmds.append(cmd)
+    return dict(actions=cmds)
+
+
+def legal_destinations(f, op, line_id, src):
+    """Condition public geometry on the already sampled prefix. Reuse it across PPO epochs."""
+    key = op, line_id, src
+    if key in f.legal:
+        return f.legal[key]
+    ds = np.zeros(f.ns, bool)
+    vs = np.zeros((f.ns, f.nt), bool)
+    o = f.public
+    candidates = []
+    queries = []
+    for dst in range(f.ns):
+        if src == dst or (op in (EXTEND, PIVOT) and dst in f.routes[line_id]):
+            continue
+        plan = to_plan(o, (op, line_id, src, dst, 0, 0))
+        if op == MOVE:
+            for k in range(f.nt):
+                if f.sources.count(line_id) >= 4 and f.sources[k] != line_id:
+                    continue
+                option = to_plan(o, (op, line_id, src, dst, k, 0))
+                vs[dst, k] = not f.blocked or plan_key(option) not in f.blocked
+            if not vs[dst].any():
+                continue
+        elif f.blocked and plan_key(plan) in f.blocked:
+            continue
+        edit = plan["actions"][0]
+        if edit["type"] == "set_line":
+            candidates.append(dst)
+            queries.append({"actions": [edit]})
+        else:
+            ds[dst] = True
+    if queries:
+        for j in native_module().public_route_choices(o, queries, fast=False, occupied=True):
+            ds[candidates[j]] = True
+    f.legal[key] = ds, vs
+    return ds, vs

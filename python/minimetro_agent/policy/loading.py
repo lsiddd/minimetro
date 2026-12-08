@@ -13,6 +13,8 @@ from .afterstate import AfterstateConfig, AfterstateModel, AfterstatePolicy
 from .config import ModelConfig as ModelConfig
 from .dispatch import DISPATCH_WIDTHS, DispatchConfig, DispatchModel, DispatchPolicy
 from .linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
+from .london_attention import LondonAttention
+from .london_session import LondonAttentionConfig, LondonAttentionSession
 from .network import PlanPolicyValue
 from .session import NeuralPolicy
 
@@ -22,12 +24,18 @@ CHECKPOINT_SCHEMA = 2
 def model_payload(model):
     return {
         "rules_version": RULES_VERSION,
-        "model_config": asdict(model.config),
+        "model_config": (
+            {"architecture_version": 15, **model.config}
+            if isinstance(model, LondonAttention)
+            else asdict(model.config)
+        ),
         "model_state": model.state_dict(),
     }
 
 
 def build_model(config):
+    if isinstance(config, LondonAttentionConfig):
+        return config.model()
     if isinstance(config, DispatchConfig):
         return DispatchModel(config)
     if isinstance(config, AfterstateConfig):
@@ -42,6 +50,8 @@ def build_model(config):
 
 
 def model_config(value):
+    if value.get("architecture_version") == 15:
+        return LondonAttentionConfig(**value)
     if value.get("architecture_version") in DISPATCH_WIDTHS:
         return DispatchConfig(**value)
     if value.get("architecture_version") == 10:
@@ -84,6 +94,8 @@ def training_model_config(config):
 
 
 def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
+    if isinstance(model, LondonAttention):
+        return LondonAttentionSession(model)
     if isinstance(model, DispatchModel):
         return DispatchPolicy(model)
     if isinstance(model, AfterstateModel):
@@ -102,6 +114,15 @@ def load_policy(checkpoint, *, seed=0):
         payload, _ = store.read(best=best)
     else:
         payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    if payload.get("architecture") == "london_attention_v1" and "schema_version" not in payload:
+        payload = {
+            "schema_version": CHECKPOINT_SCHEMA,
+            "rules_version": payload["rules"],
+            "model_config": {"architecture_version": 15, **payload["config"]},
+            "model_state": payload["model"],
+            "train_config": {"city": "London", "decision_ticks": payload["interval"]},
+            "training_update": payload["iteration"],
+        }
     if payload.get("schema_version") != CHECKPOINT_SCHEMA or "model_state" not in payload:
         raise ValueError(f"policy checkpoint requires schema {CHECKPOINT_SCHEMA} and model weights")
     if payload.get("rules_version") != RULES_VERSION:
