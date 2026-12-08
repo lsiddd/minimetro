@@ -1,0 +1,36 @@
+{
+  "timestamp_utc": "2026-12-08T16:16:48.611472+00:00",
+  "weights_sha256": "3b537a746a90d1fbb262ac6d02057729770c9d7c576d13fddde69ea07293b4d9",
+  "source_sha256": "21190669fa2351c18ded9e5e0124fed5e3104d6c7dc89625bbd06e9a4ffb4cfc",
+  "training": "120 PPO updates, 960 fresh training episodes, random neural initialization; no evolutionary or imitation stage",
+  "selection": "at least 1100 mean across all 16 development seeds, two decoding temperatures compared. No official per-seed results used to choose this candidate.",
+  "development": {
+    "temperature": 0.3,
+    "scores": [
+      1095,
+      1092,
+      1084,
+      1309,
+      1241,
+      445,
+      1119,
+      1367,
+      504,
+      1367,
+      1172,
+      1101,
+      1362,
+      1142,
+      1115,
+      1261
+    ],
+    "mean": 1111
+  },
+  "interval": 100,
+  "temperature": 0.3,
+  "rng": 362983,
+  "official_seeds": [
+    890001,
+    890032
+  ]
+}

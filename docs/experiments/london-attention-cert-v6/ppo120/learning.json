@@ -1,0 +1,1539 @@
+{
+  "protocol": {
+    "training": "120 PPO updates from random initialization. No demonstrations, old dispatcher, weight search, retries on an evaluation city or continuing during evaluation.",
+    "config": {
+      "eval": null,
+      "load": null,
+      "seed": 701339,
+      "width": 64,
+      "heads": 4,
+      "depth": 2,
+      "iterations": 180,
+      "games": 8,
+      "workers": 4,
+      "interval": 100,
+      "epochs": 4,
+      "mini": 128,
+      "dev_count": 6,
+      "dev_every": 8,
+      "lr": 0.00035,
+      "clip": 0.18,
+      "entropy": 0.012,
+      "gamma": 0.988,
+      "lam": 0.95,
+      "scale": 5.0,
+      "shaping": 1.0
+    },
+    "training_games": 960,
+    "distinct_training_cities": 960,
+    "ordered_training_seeds_sha256": "9a9ee47be662877e44f1759783632ac196dc299905aea53a7e640a31c2eea44a",
+    "training_decisions": 261190,
+    "parameter_count": 142609,
+    "torch_version": "2.14.1",
+    "source_native_binding_sha256": "08ff61e81d795ac4c765af4b4cd8972c605b9365e68e3ce3a537059eff787234",
+    "development": [
+      {
+        "temperature": 0.3,
+        "scores": [
+          1095,
+          1092,
+          1084,
+          1309,
+          1241,
+          445,
+          1119,
+          1367,
+          504,
+          1367,
+          1172,
+          1101,
+          1362,
+          1142,
+          1115,
+          1261
+        ],
+        "mean": 1111
+      },
+      {
+        "temperature": 0.0,
+        "scores": [
+          1282,
+          1083,
+          1072,
+          1291,
+          1252,
+          910,
+          1154,
+          41,
+          165,
+          1177,
+          1208,
+          1118,
+          1254,
+          1119,
+          1254,
+          1256
+        ],
+        "mean": 1039.75
+      }
+    ],
+    "official_vs_previous": {
+      "audited_mean_difference": 167.34375,
+      "wins": 27,
+      "losses": 5,
+      "ties": 0,
+      "paired_percentile95": [
+        50.9671875,
+        281.00156249999986
+      ],
+      "bootstrap_seed": 68317,
+      "resamples": 30000
+    },
+    "official_games_at_least_1000": 26,
+    "official_boardings": 40573,
+    "official_fleet_returns": 9635,
+    "official_score_sum": 34198
+  },
+  "updates": [
+    {
+      "update": 1,
+      "fresh_game_mean": 45.5,
+      "samples": 842,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.014852368272840977,
+        0.016823703423142433,
+        0.12039140611886978
+      ],
+      "first_block_attention_weight_change": 0.2840394973754883
+    },
+    {
+      "update": 2,
+      "fresh_game_mean": 34.125,
+      "samples": 766,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.010650004260241985,
+        0.009873767383396626,
+        0.05752158537507057
+      ],
+      "first_block_attention_weight_change": 0.224453404545784
+    },
+    {
+      "update": 3,
+      "fresh_game_mean": 42.875,
+      "samples": 841,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.013117708265781403,
+        0.013427100144326687,
+        0.056953541934490204
+      ],
+      "first_block_attention_weight_change": 0.19702671468257904
+    },
+    {
+      "update": 4,
+      "fresh_game_mean": 68.5,
+      "samples": 1045,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.012384990230202675,
+        0.012482792139053345,
+        0.04610743373632431
+      ],
+      "first_block_attention_weight_change": 0.22477079927921295
+    },
+    {
+      "update": 5,
+      "fresh_game_mean": 44.75,
+      "samples": 854,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.02020319551229477,
+        0.02539012022316456,
+        0.11733876168727875
+      ],
+      "first_block_attention_weight_change": 0.21091699600219727
+    },
+    {
+      "update": 6,
+      "fresh_game_mean": 56.375,
+      "samples": 969,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.0203492883592844,
+        0.021746084094047546,
+        0.11172225326299667
+      ],
+      "first_block_attention_weight_change": 0.22859929502010345
+    },
+    {
+      "update": 7,
+      "fresh_game_mean": 55.375,
+      "samples": 948,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.017222894355654716,
+        0.02036961540579796,
+        0.0974382758140564
+      ],
+      "first_block_attention_weight_change": 0.27438005805015564
+    },
+    {
+      "update": 8,
+      "fresh_game_mean": 44.75,
+      "samples": 895,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.020169835537672043,
+        0.022600999101996422,
+        0.11246884614229202
+      ],
+      "first_block_attention_weight_change": 0.5808018445968628
+    },
+    {
+      "update": 9,
+      "fresh_game_mean": 47.625,
+      "samples": 854,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.032646678388118744,
+        0.038284607231616974,
+        0.1281001716852188
+      ],
+      "first_block_attention_weight_change": 0.5134357810020447
+    },
+    {
+      "update": 10,
+      "fresh_game_mean": 48.875,
+      "samples": 879,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.029495548456907272,
+        0.034466639161109924,
+        0.11950260400772095
+      ],
+      "first_block_attention_weight_change": 0.4445902705192566
+    },
+    {
+      "update": 11,
+      "fresh_game_mean": 72.375,
+      "samples": 1095,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.030642768368124962,
+        0.04356876760721207,
+        0.16521283984184265
+      ],
+      "first_block_attention_weight_change": 0.5358207821846008
+    },
+    {
+      "update": 12,
+      "fresh_game_mean": 72.875,
+      "samples": 1093,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.03899875283241272,
+        0.054102178663015366,
+        0.14966681599617004
+      ],
+      "first_block_attention_weight_change": 0.37356019020080566
+    },
+    {
+      "update": 13,
+      "fresh_game_mean": 82.0,
+      "samples": 1182,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.0818936750292778,
+        0.10905516892671585,
+        0.32572486996650696
+      ],
+      "first_block_attention_weight_change": 0.46574538946151733
+    },
+    {
+      "update": 14,
+      "fresh_game_mean": 53.125,
+      "samples": 944,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.0455164909362793,
+        0.05063574016094208,
+        0.11930171400308609
+      ],
+      "first_block_attention_weight_change": 0.31537583470344543
+    },
+    {
+      "update": 15,
+      "fresh_game_mean": 87.125,
+      "samples": 1172,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.03521352633833885,
+        0.03877536952495575,
+        0.0808931291103363
+      ],
+      "first_block_attention_weight_change": 0.4557212293148041
+    },
+    {
+      "update": 16,
+      "fresh_game_mean": 65.375,
+      "samples": 1073,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.04878692328929901,
+        0.060399893671274185,
+        0.1214471235871315
+      ],
+      "first_block_attention_weight_change": 0.4349120557308197
+    },
+    {
+      "update": 17,
+      "fresh_game_mean": 84.5,
+      "samples": 1171,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.05459187552332878,
+        0.05783341825008392,
+        0.218020498752594
+      ],
+      "first_block_attention_weight_change": 0.48790791630744934
+    },
+    {
+      "update": 18,
+      "fresh_game_mean": 71.5,
+      "samples": 1053,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.08904991298913956,
+        0.10249163955450058,
+        0.29584258794784546
+      ],
+      "first_block_attention_weight_change": 0.4921981692314148
+    },
+    {
+      "update": 19,
+      "fresh_game_mean": 88.125,
+      "samples": 1155,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.04228559508919716,
+        0.04808422923088074,
+        0.09287560731172562
+      ],
+      "first_block_attention_weight_change": 0.41029515862464905
+    },
+    {
+      "update": 20,
+      "fresh_game_mean": 77.125,
+      "samples": 1113,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.05419624596834183,
+        0.06470730155706406,
+        0.1332990825176239
+      ],
+      "first_block_attention_weight_change": 0.34569281339645386
+    },
+    {
+      "update": 21,
+      "fresh_game_mean": 73.0,
+      "samples": 1098,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1125606819987297,
+        0.13318857550621033,
+        0.26445767283439636
+      ],
+      "first_block_attention_weight_change": 0.44054627418518066
+    },
+    {
+      "update": 22,
+      "fresh_game_mean": 86.5,
+      "samples": 1164,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.07309665530920029,
+        0.0850103497505188,
+        0.14566576480865479
+      ],
+      "first_block_attention_weight_change": 0.42169246077537537
+    },
+    {
+      "update": 23,
+      "fresh_game_mean": 75.875,
+      "samples": 1103,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.07450752705335617,
+        0.09753092378377914,
+        0.20118054747581482
+      ],
+      "first_block_attention_weight_change": 0.3579636812210083
+    },
+    {
+      "update": 24,
+      "fresh_game_mean": 109.0,
+      "samples": 1309,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.052557025104761124,
+        0.07233065366744995,
+        0.1778458207845688
+      ],
+      "first_block_attention_weight_change": 0.3876112401485443
+    },
+    {
+      "update": 25,
+      "fresh_game_mean": 114.625,
+      "samples": 1350,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.049079373478889465,
+        0.0646512433886528,
+        0.10923897475004196
+      ],
+      "first_block_attention_weight_change": 0.38297998905181885
+    },
+    {
+      "update": 26,
+      "fresh_game_mean": 102.625,
+      "samples": 1282,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.09237741678953171,
+        0.12296921759843826,
+        0.2502676844596863
+      ],
+      "first_block_attention_weight_change": 0.3617195188999176
+    },
+    {
+      "update": 27,
+      "fresh_game_mean": 112.125,
+      "samples": 1331,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.08725854754447937,
+        0.11016779392957687,
+        0.18644636869430542
+      ],
+      "first_block_attention_weight_change": 0.33875054121017456
+    },
+    {
+      "update": 28,
+      "fresh_game_mean": 125.75,
+      "samples": 1433,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.10322511196136475,
+        0.1234937459230423,
+        0.27252769470214844
+      ],
+      "first_block_attention_weight_change": 0.4137701690196991
+    },
+    {
+      "update": 29,
+      "fresh_game_mean": 133.875,
+      "samples": 1474,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.10806688666343689,
+        0.16538822650909424,
+        0.27593356370925903
+      ],
+      "first_block_attention_weight_change": 0.4893660247325897
+    },
+    {
+      "update": 30,
+      "fresh_game_mean": 139.625,
+      "samples": 1484,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.08933801203966141,
+        0.11603040993213654,
+        0.1759529411792755
+      ],
+      "first_block_attention_weight_change": 0.3837948441505432
+    },
+    {
+      "update": 31,
+      "fresh_game_mean": 127.375,
+      "samples": 1468,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.13198989629745483,
+        0.15078909695148468,
+        0.22370685636997223
+      ],
+      "first_block_attention_weight_change": 0.3912771940231323
+    },
+    {
+      "update": 32,
+      "fresh_game_mean": 142.25,
+      "samples": 1537,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.11815260350704193,
+        0.14434480667114258,
+        0.20437927544116974
+      ],
+      "first_block_attention_weight_change": 0.3516332507133484
+    },
+    {
+      "update": 33,
+      "fresh_game_mean": 155.75,
+      "samples": 1587,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.10615968704223633,
+        0.10334426164627075,
+        0.21814242005348206
+      ],
+      "first_block_attention_weight_change": 0.4372696876525879
+    },
+    {
+      "update": 34,
+      "fresh_game_mean": 137.0,
+      "samples": 1489,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.12076222151517868,
+        0.1427234709262848,
+        0.2963346242904663
+      ],
+      "first_block_attention_weight_change": 0.45658889412879944
+    },
+    {
+      "update": 35,
+      "fresh_game_mean": 158.375,
+      "samples": 1598,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.14960214495658875,
+        0.17917373776435852,
+        0.33037129044532776
+      ],
+      "first_block_attention_weight_change": 0.4928528666496277
+    },
+    {
+      "update": 36,
+      "fresh_game_mean": 154.375,
+      "samples": 1580,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.18442583084106445,
+        0.24379201233386993,
+        0.4416113495826721
+      ],
+      "first_block_attention_weight_change": 0.4129035472869873
+    },
+    {
+      "update": 37,
+      "fresh_game_mean": 182.125,
+      "samples": 1715,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.21701616048812866,
+        0.22677473723888397,
+        0.3214722275733948
+      ],
+      "first_block_attention_weight_change": 0.3774039149284363
+    },
+    {
+      "update": 38,
+      "fresh_game_mean": 175.125,
+      "samples": 1665,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1507129669189453,
+        0.16169583797454834,
+        0.24620036780834198
+      ],
+      "first_block_attention_weight_change": 0.38652199506759644
+    },
+    {
+      "update": 39,
+      "fresh_game_mean": 148.125,
+      "samples": 1533,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.14087726175785065,
+        0.1484541893005371,
+        0.20148129761219025
+      ],
+      "first_block_attention_weight_change": 0.37770581245422363
+    },
+    {
+      "update": 40,
+      "fresh_game_mean": 178.625,
+      "samples": 1690,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.15417107939720154,
+        0.1809530407190323,
+        0.283904105424881
+      ],
+      "first_block_attention_weight_change": 0.36097514629364014
+    },
+    {
+      "update": 41,
+      "fresh_game_mean": 148.75,
+      "samples": 1551,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.14772509038448334,
+        0.18702034652233124,
+        0.3234880864620209
+      ],
+      "first_block_attention_weight_change": 0.3513944149017334
+    },
+    {
+      "update": 42,
+      "fresh_game_mean": 177.625,
+      "samples": 1673,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.17620186507701874,
+        0.2301635891199112,
+        0.38175928592681885
+      ],
+      "first_block_attention_weight_change": 0.3666055202484131
+    },
+    {
+      "update": 43,
+      "fresh_game_mean": 161.5,
+      "samples": 1629,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.17509430646896362,
+        0.21540601551532745,
+        0.24829494953155518
+      ],
+      "first_block_attention_weight_change": 0.3375452756881714
+    },
+    {
+      "update": 44,
+      "fresh_game_mean": 212.0,
+      "samples": 1866,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.17627327144145966,
+        0.15310098230838776,
+        0.23907427489757538
+      ],
+      "first_block_attention_weight_change": 0.40417444705963135
+    },
+    {
+      "update": 45,
+      "fresh_game_mean": 225.875,
+      "samples": 1900,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.19876709580421448,
+        0.2156408131122589,
+        0.19514866173267365
+      ],
+      "first_block_attention_weight_change": 0.32790902256965637
+    },
+    {
+      "update": 46,
+      "fresh_game_mean": 191.125,
+      "samples": 1707,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1546984165906906,
+        0.1953863650560379,
+        0.20860619843006134
+      ],
+      "first_block_attention_weight_change": 0.3709222376346588
+    },
+    {
+      "update": 47,
+      "fresh_game_mean": 218.375,
+      "samples": 1864,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.19401058554649353,
+        0.27218419313430786,
+        0.342264860868454
+      ],
+      "first_block_attention_weight_change": 0.3745214641094208
+    },
+    {
+      "update": 48,
+      "fresh_game_mean": 254.125,
+      "samples": 2015,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.09855414927005768,
+        0.12482941150665283,
+        0.15300293266773224
+      ],
+      "first_block_attention_weight_change": 0.3215739130973816
+    },
+    {
+      "update": 49,
+      "fresh_game_mean": 244.875,
+      "samples": 1959,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2897191047668457,
+        0.3686620891094208,
+        0.5201742053031921
+      ],
+      "first_block_attention_weight_change": 0.3323937952518463
+    },
+    {
+      "update": 50,
+      "fresh_game_mean": 197.5,
+      "samples": 1704,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.19016024470329285,
+        0.22908829152584076,
+        0.24241794645786285
+      ],
+      "first_block_attention_weight_change": 0.40270891785621643
+    },
+    {
+      "update": 51,
+      "fresh_game_mean": 156.125,
+      "samples": 1506,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1395743489265442,
+        0.15628626942634583,
+        0.19316355884075165
+      ],
+      "first_block_attention_weight_change": 0.47061052918434143
+    },
+    {
+      "update": 52,
+      "fresh_game_mean": 207.75,
+      "samples": 1815,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.14755003154277802,
+        0.15405111014842987,
+        0.20599032938480377
+      ],
+      "first_block_attention_weight_change": 0.3678508400917053
+    },
+    {
+      "update": 53,
+      "fresh_game_mean": 215.25,
+      "samples": 1875,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.17816762626171112,
+        0.1981053352355957,
+        0.27096715569496155
+      ],
+      "first_block_attention_weight_change": 0.40222927927970886
+    },
+    {
+      "update": 54,
+      "fresh_game_mean": 277.875,
+      "samples": 2128,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.13105806708335876,
+        0.173359677195549,
+        0.14949053525924683
+      ],
+      "first_block_attention_weight_change": 0.397962361574173
+    },
+    {
+      "update": 55,
+      "fresh_game_mean": 256.5,
+      "samples": 1991,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.13481062650680542,
+        0.1455000936985016,
+        0.23894119262695312
+      ],
+      "first_block_attention_weight_change": 0.4021381139755249
+    },
+    {
+      "update": 56,
+      "fresh_game_mean": 284.5,
+      "samples": 2153,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.11819957941770554,
+        0.16142618656158447,
+        0.1805877685546875
+      ],
+      "first_block_attention_weight_change": 0.4055185616016388
+    },
+    {
+      "update": 57,
+      "fresh_game_mean": 255.375,
+      "samples": 2029,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1511850655078888,
+        0.16758392751216888,
+        0.28381580114364624
+      ],
+      "first_block_attention_weight_change": 0.43542590737342834
+    },
+    {
+      "update": 58,
+      "fresh_game_mean": 301.25,
+      "samples": 2143,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1822865754365921,
+        0.22681520879268646,
+        0.2617035508155823
+      ],
+      "first_block_attention_weight_change": 0.4963269829750061
+    },
+    {
+      "update": 59,
+      "fresh_game_mean": 263.5,
+      "samples": 2058,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.16857077181339264,
+        0.1789158135652542,
+        0.18523460626602173
+      ],
+      "first_block_attention_weight_change": 0.4615700840950012
+    },
+    {
+      "update": 60,
+      "fresh_game_mean": 320.75,
+      "samples": 2249,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.22123579680919647,
+        0.27197691798210144,
+        0.3071448802947998
+      ],
+      "first_block_attention_weight_change": 0.38415980339050293
+    },
+    {
+      "update": 61,
+      "fresh_game_mean": 380.0,
+      "samples": 2504,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.21054419875144958,
+        0.25614500045776367,
+        0.2912948727607727
+      ],
+      "first_block_attention_weight_change": 0.40355047583580017
+    },
+    {
+      "update": 62,
+      "fresh_game_mean": 337.5,
+      "samples": 2348,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.21608582139015198,
+        0.2585681080818176,
+        0.24924032390117645
+      ],
+      "first_block_attention_weight_change": 0.36704114079475403
+    },
+    {
+      "update": 63,
+      "fresh_game_mean": 445.0,
+      "samples": 2674,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1798507571220398,
+        0.20558609068393707,
+        0.17017748951911926
+      ],
+      "first_block_attention_weight_change": 0.3645946681499481
+    },
+    {
+      "update": 64,
+      "fresh_game_mean": 419.375,
+      "samples": 2629,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.16543859243392944,
+        0.18556569516658783,
+        0.26994895935058594
+      ],
+      "first_block_attention_weight_change": 0.3463064134120941
+    },
+    {
+      "update": 65,
+      "fresh_game_mean": 394.875,
+      "samples": 2499,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.16919198632240295,
+        0.1986042857170105,
+        0.22278252243995667
+      ],
+      "first_block_attention_weight_change": 0.33969879150390625
+    },
+    {
+      "update": 66,
+      "fresh_game_mean": 299.625,
+      "samples": 2045,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.12635678052902222,
+        0.15435029566287994,
+        0.19729933142662048
+      ],
+      "first_block_attention_weight_change": 0.3357582986354828
+    },
+    {
+      "update": 67,
+      "fresh_game_mean": 374.0,
+      "samples": 2427,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2889270782470703,
+        0.3096228539943695,
+        0.38553136587142944
+      ],
+      "first_block_attention_weight_change": 0.41415897011756897
+    },
+    {
+      "update": 68,
+      "fresh_game_mean": 339.25,
+      "samples": 2259,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.16397134959697723,
+        0.1901981085538864,
+        0.22600381076335907
+      ],
+      "first_block_attention_weight_change": 0.37224113941192627
+    },
+    {
+      "update": 69,
+      "fresh_game_mean": 333.0,
+      "samples": 2208,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.27152472734451294,
+        0.2636317312717438,
+        0.2632826566696167
+      ],
+      "first_block_attention_weight_change": 0.4354723393917084
+    },
+    {
+      "update": 70,
+      "fresh_game_mean": 341.875,
+      "samples": 2301,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.15894560515880585,
+        0.2141759842634201,
+        0.27915218472480774
+      ],
+      "first_block_attention_weight_change": 0.43199506402015686
+    },
+    {
+      "update": 71,
+      "fresh_game_mean": 323.0,
+      "samples": 2216,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1772843897342682,
+        0.23333843052387238,
+        0.22362564504146576
+      ],
+      "first_block_attention_weight_change": 0.45432794094085693
+    },
+    {
+      "update": 72,
+      "fresh_game_mean": 336.375,
+      "samples": 2253,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.3336809575557709,
+        0.41929903626441956,
+        0.5625035166740417
+      ],
+      "first_block_attention_weight_change": 0.45643094182014465
+    },
+    {
+      "update": 73,
+      "fresh_game_mean": 398.5,
+      "samples": 2505,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.15700070559978485,
+        0.17518794536590576,
+        0.21743455529212952
+      ],
+      "first_block_attention_weight_change": 0.4203566014766693
+    },
+    {
+      "update": 74,
+      "fresh_game_mean": 464.375,
+      "samples": 2711,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.14439551532268524,
+        0.16293321549892426,
+        0.19373196363449097
+      ],
+      "first_block_attention_weight_change": 0.38275787234306335
+    },
+    {
+      "update": 75,
+      "fresh_game_mean": 386.125,
+      "samples": 2455,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2159457802772522,
+        0.24472133815288544,
+        0.27832624316215515
+      ],
+      "first_block_attention_weight_change": 0.4132481515407562
+    },
+    {
+      "update": 76,
+      "fresh_game_mean": 473.25,
+      "samples": 2687,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.12375899404287338,
+        0.1276603490114212,
+        0.1504645049571991
+      ],
+      "first_block_attention_weight_change": 0.3173782527446747
+    },
+    {
+      "update": 77,
+      "fresh_game_mean": 501.75,
+      "samples": 2858,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.19849303364753723,
+        0.20966479182243347,
+        0.2959246039390564
+      ],
+      "first_block_attention_weight_change": 0.3890741169452667
+    },
+    {
+      "update": 78,
+      "fresh_game_mean": 541.25,
+      "samples": 2973,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2634953260421753,
+        0.34125104546546936,
+        0.4169754385948181
+      ],
+      "first_block_attention_weight_change": 0.44155818223953247
+    },
+    {
+      "update": 79,
+      "fresh_game_mean": 451.875,
+      "samples": 2656,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.23291411995887756,
+        0.2822766602039337,
+        0.3781065046787262
+      ],
+      "first_block_attention_weight_change": 0.5042153596878052
+    },
+    {
+      "update": 80,
+      "fresh_game_mean": 563.25,
+      "samples": 3031,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.17368066310882568,
+        0.19400189816951752,
+        0.22984352707862854
+      ],
+      "first_block_attention_weight_change": 0.3925870954990387
+    },
+    {
+      "update": 81,
+      "fresh_game_mean": 584.875,
+      "samples": 3115,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1952478140592575,
+        0.22702816128730774,
+        0.3126610815525055
+      ],
+      "first_block_attention_weight_change": 0.4153677821159363
+    },
+    {
+      "update": 82,
+      "fresh_game_mean": 556.5,
+      "samples": 3013,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.17919626832008362,
+        0.2337646335363388,
+        0.23809969425201416
+      ],
+      "first_block_attention_weight_change": 0.43868136405944824
+    },
+    {
+      "update": 83,
+      "fresh_game_mean": 515.125,
+      "samples": 2798,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.21661442518234253,
+        0.2501290440559387,
+        0.21994170546531677
+      ],
+      "first_block_attention_weight_change": 0.4106874167919159
+    },
+    {
+      "update": 84,
+      "fresh_game_mean": 604.0,
+      "samples": 3149,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.18580523133277893,
+        0.20313780009746552,
+        0.20017103850841522
+      ],
+      "first_block_attention_weight_change": 0.4089725613594055
+    },
+    {
+      "update": 85,
+      "fresh_game_mean": 550.875,
+      "samples": 2977,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.14768058061599731,
+        0.15836729109287262,
+        0.1732853353023529
+      ],
+      "first_block_attention_weight_change": 0.3770371973514557
+    },
+    {
+      "update": 86,
+      "fresh_game_mean": 581.25,
+      "samples": 3058,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.25248974561691284,
+        0.2594066560268402,
+        0.31565845012664795
+      ],
+      "first_block_attention_weight_change": 0.38065022230148315
+    },
+    {
+      "update": 87,
+      "fresh_game_mean": 469.75,
+      "samples": 2666,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.20402924716472626,
+        0.22564296424388885,
+        0.24602848291397095
+      ],
+      "first_block_attention_weight_change": 0.3892015814781189
+    },
+    {
+      "update": 88,
+      "fresh_game_mean": 522.625,
+      "samples": 2879,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2720620334148407,
+        0.2636798620223999,
+        0.39908260107040405
+      ],
+      "first_block_attention_weight_change": 0.42410045862197876
+    },
+    {
+      "update": 89,
+      "fresh_game_mean": 454.25,
+      "samples": 2633,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1281282901763916,
+        0.14515900611877441,
+        0.1729980707168579
+      ],
+      "first_block_attention_weight_change": 0.42289936542510986
+    },
+    {
+      "update": 90,
+      "fresh_game_mean": 580.625,
+      "samples": 3075,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2074907124042511,
+        0.22638092935085297,
+        0.28502750396728516
+      ],
+      "first_block_attention_weight_change": 0.4508551061153412
+    },
+    {
+      "update": 91,
+      "fresh_game_mean": 623.875,
+      "samples": 3167,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.21172790229320526,
+        0.22909556329250336,
+        0.29490453004837036
+      ],
+      "first_block_attention_weight_change": 0.39929357171058655
+    },
+    {
+      "update": 92,
+      "fresh_game_mean": 561.0,
+      "samples": 3018,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2707589566707611,
+        0.31760045886039734,
+        0.3489101827144623
+      ],
+      "first_block_attention_weight_change": 0.4359399676322937
+    },
+    {
+      "update": 93,
+      "fresh_game_mean": 448.0,
+      "samples": 2622,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.12722337245941162,
+        0.13953366875648499,
+        0.13622452318668365
+      ],
+      "first_block_attention_weight_change": 0.4080147445201874
+    },
+    {
+      "update": 94,
+      "fresh_game_mean": 587.625,
+      "samples": 2974,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.16384083032608032,
+        0.18358388543128967,
+        0.1899416446685791
+      ],
+      "first_block_attention_weight_change": 0.41437557339668274
+    },
+    {
+      "update": 95,
+      "fresh_game_mean": 553.25,
+      "samples": 2899,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.3061613142490387,
+        0.3813021183013916,
+        0.2874760925769806
+      ],
+      "first_block_attention_weight_change": 0.392024427652359
+    },
+    {
+      "update": 96,
+      "fresh_game_mean": 482.25,
+      "samples": 2673,
+      "epochs": 2,
+      "first_block_actor_gradient_qkv": [
+        0.19772809743881226,
+        0.18447604775428772,
+        0.19155730307102203
+      ],
+      "first_block_attention_weight_change": 0.28731435537338257
+    },
+    {
+      "update": 97,
+      "fresh_game_mean": 634.5,
+      "samples": 3098,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.12760992348194122,
+        0.12428677082061768,
+        0.12552262842655182
+      ],
+      "first_block_attention_weight_change": 0.37614062428474426
+    },
+    {
+      "update": 98,
+      "fresh_game_mean": 673.5,
+      "samples": 3207,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1436697244644165,
+        0.15409810841083527,
+        0.15608008205890656
+      ],
+      "first_block_attention_weight_change": 0.3876601755619049
+    },
+    {
+      "update": 99,
+      "fresh_game_mean": 610.375,
+      "samples": 3070,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.11866210401058197,
+        0.13103435933589935,
+        0.14633674919605255
+      ],
+      "first_block_attention_weight_change": 0.4484267830848694
+    },
+    {
+      "update": 100,
+      "fresh_game_mean": 604.625,
+      "samples": 2980,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2111082375049591,
+        0.2007385492324829,
+        0.18421025574207306
+      ],
+      "first_block_attention_weight_change": 0.5063896775245667
+    },
+    {
+      "update": 101,
+      "fresh_game_mean": 506.125,
+      "samples": 2733,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.150777667760849,
+        0.21586015820503235,
+        0.1409526914358139
+      ],
+      "first_block_attention_weight_change": 0.511646032333374
+    },
+    {
+      "update": 102,
+      "fresh_game_mean": 455.75,
+      "samples": 2456,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.3976936638355255,
+        0.45378369092941284,
+        0.3236903250217438
+      ],
+      "first_block_attention_weight_change": 0.5251997709274292
+    },
+    {
+      "update": 103,
+      "fresh_game_mean": 747.625,
+      "samples": 3485,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.28294941782951355,
+        0.35544678568840027,
+        0.3092016577720642
+      ],
+      "first_block_attention_weight_change": 0.4882989227771759
+    },
+    {
+      "update": 104,
+      "fresh_game_mean": 662.0,
+      "samples": 3199,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.16837088763713837,
+        0.18506421148777008,
+        0.2064206600189209
+      ],
+      "first_block_attention_weight_change": 0.4203000068664551
+    },
+    {
+      "update": 105,
+      "fresh_game_mean": 675.0,
+      "samples": 3186,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.23691219091415405,
+        0.25484171509742737,
+        0.23914296925067902
+      ],
+      "first_block_attention_weight_change": 0.386018842458725
+    },
+    {
+      "update": 106,
+      "fresh_game_mean": 727.25,
+      "samples": 3306,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.15602079033851624,
+        0.17342647910118103,
+        0.19818010926246643
+      ],
+      "first_block_attention_weight_change": 0.3958640992641449
+    },
+    {
+      "update": 107,
+      "fresh_game_mean": 782.875,
+      "samples": 3510,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.09735763072967529,
+        0.10624552518129349,
+        0.14078819751739502
+      ],
+      "first_block_attention_weight_change": 0.38117140531539917
+    },
+    {
+      "update": 108,
+      "fresh_game_mean": 824.125,
+      "samples": 3576,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.28917548060417175,
+        0.3493625521659851,
+        0.5112562775611877
+      ],
+      "first_block_attention_weight_change": 0.38018354773521423
+    },
+    {
+      "update": 109,
+      "fresh_game_mean": 469.875,
+      "samples": 2561,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1753602772951126,
+        0.20868459343910217,
+        0.3072023391723633
+      ],
+      "first_block_attention_weight_change": 0.4046737551689148
+    },
+    {
+      "update": 110,
+      "fresh_game_mean": 776.625,
+      "samples": 3447,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.33220982551574707,
+        0.3907219171524048,
+        0.34830158948898315
+      ],
+      "first_block_attention_weight_change": 0.4514153301715851
+    },
+    {
+      "update": 111,
+      "fresh_game_mean": 590.75,
+      "samples": 2959,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.127225860953331,
+        0.14142897725105286,
+        0.18476621806621552
+      ],
+      "first_block_attention_weight_change": 0.5712084770202637
+    },
+    {
+      "update": 112,
+      "fresh_game_mean": 791.0,
+      "samples": 3478,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.4399109482765198,
+        0.5100656151771545,
+        0.4272761642932892
+      ],
+      "first_block_attention_weight_change": 0.4254850745201111
+    },
+    {
+      "update": 113,
+      "fresh_game_mean": 799.75,
+      "samples": 3551,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.15097926557064056,
+        0.18763479590415955,
+        0.2379724234342575
+      ],
+      "first_block_attention_weight_change": 0.4335688650608063
+    },
+    {
+      "update": 114,
+      "fresh_game_mean": 737.875,
+      "samples": 3428,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2747034728527069,
+        0.3769015371799469,
+        0.28664761781692505
+      ],
+      "first_block_attention_weight_change": 0.478696346282959
+    },
+    {
+      "update": 115,
+      "fresh_game_mean": 866.125,
+      "samples": 3722,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.26994046568870544,
+        0.261319100856781,
+        0.28136056661605835
+      ],
+      "first_block_attention_weight_change": 0.4399867355823517
+    },
+    {
+      "update": 116,
+      "fresh_game_mean": 604.5,
+      "samples": 2904,
+      "epochs": 2,
+      "first_block_actor_gradient_qkv": [
+        0.1399002969264984,
+        0.15775339305400848,
+        0.156300887465477
+      ],
+      "first_block_attention_weight_change": 0.24012282490730286
+    },
+    {
+      "update": 117,
+      "fresh_game_mean": 835.25,
+      "samples": 3679,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.23895573616027832,
+        0.2233276516199112,
+        0.22202420234680176
+      ],
+      "first_block_attention_weight_change": 0.46823650598526
+    },
+    {
+      "update": 118,
+      "fresh_game_mean": 654.25,
+      "samples": 3172,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.1532496064901352,
+        0.1898553967475891,
+        0.1725042462348938
+      ],
+      "first_block_attention_weight_change": 0.5590190291404724
+    },
+    {
+      "update": 119,
+      "fresh_game_mean": 746.625,
+      "samples": 3345,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.2807416319847107,
+        0.21336627006530762,
+        0.16960668563842773
+      ],
+      "first_block_attention_weight_change": 0.4189396798610687
+    },
+    {
+      "update": 120,
+      "fresh_game_mean": 818.5,
+      "samples": 3534,
+      "epochs": 4,
+      "first_block_actor_gradient_qkv": [
+        0.24591921269893646,
+        0.24188938736915588,
+        0.21507537364959717
+      ],
+      "first_block_attention_weight_change": 0.3644905090332031
+    }
+  ]
+}

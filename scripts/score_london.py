@@ -1,10 +1,12 @@
 """Run or audit the fixed London Normal lifetime-score benchmark."""
 
 import argparse
+import gzip
 import hashlib
 import json
 import math
 import statistics
+import subprocess
 from pathlib import Path
 
 SEEDS = tuple(range(890001, 890033))
@@ -74,16 +76,128 @@ def benchmark_result(run: Path) -> dict:
     }
 
 
+def attention_panel(
+    run: Path, checkpoint: Path, *, confirmation=False, auditor: Path | None = None
+) -> dict:
+    """Verify the frozen weights, all full transcripts and all recorded physical checks."""
+    seeds = list(range(870001, 870033)) if confirmation else list(SEEDS)
+    s = json.loads((run / "summary.json").read_text())
+    if s["rules"] != 6 or s["n"] != len(seeds) or [r["seed"] for r in s["episodes"]] != seeds:
+        raise ValueError("the complete ordered London v6 panel is required")
+    digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    if digest != s["weights_sha256"]:
+        raise ValueError("frozen checkpoint digest differs from the audit")
+    required = (
+        "boarded_off_active_edge",
+        "boarded_off_service_rail",
+        "boarded_at_wrong_origin",
+        "boarded_during_withdrawal",
+        "boarded_while_placement_pending",
+        "passenger_balance_failures",
+        "score_event_failures",
+        "fleet_limit_failures",
+        "fleet_grant_failures",
+        "return_away_from_platform",
+        "return_with_passengers",
+    )
+    scores = []
+    for r in s["episodes"]:
+        raw = gzip.decompress((run / f"{r['seed']}.json.gz").read_bytes())
+        t = json.loads(raw)
+        if hashlib.sha256(raw).hexdigest() != r["transcript_sha256"]:
+            raise ValueError(f"transcript digest differs on seed {r['seed']}")
+        if (t["seed"], t["interval"], len(t["steps"])) != (
+            r["seed"],
+            s["interval"],
+            r["decisions"],
+        ) or not t["steps"]:
+            raise ValueError("wrong transcript seed, decision interval or number of actions")
+        final = t["steps"][-1]
+        if (final["tick"], final["score"]) != (r["ticks"], r["score"]) or not 0 < r[
+            "ticks"
+        ] < HORIZON:
+            raise ValueError("invalid terminal score or duration")
+        if (
+            r["terminal"] is not True
+            or r["rules_version"] != 6
+            or type(r["score"]) is not int
+            or r["score"] < 0
+            or r["score"] != r["delivered"]
+            or any(r.get(k) != 0 for k in required)
+        ):
+            raise ValueError("incomplete or failed service and fleet audit")
+        if auditor is not None:
+            checked = json.loads(
+                subprocess.run(
+                    [auditor.resolve()], input=raw, capture_output=True, check=True
+                ).stdout
+            )
+            if any(checked.get(k) != value for k, value in r.items() if k != "transcript_sha256"):
+                raise ValueError("independent replay differs from the recorded audit")
+        scores.append(r["score"])
+    mean = statistics.mean(scores)
+    if mean != s["mean"] or statistics.median(scores) != s["median"]:
+        raise ValueError("recorded panel statistics differ from the individual games")
+    return dict(
+        panel="confirmation" if confirmation else "official",
+        rules=6,
+        checkpoint_sha256=digest,
+        decision_ticks=s["interval"],
+        n=len(scores),
+        seeds=seeds,
+        scores=scores,
+        mean=mean,
+        median=statistics.median(scores),
+        minimum=min(scores),
+        maximum=max(scores),
+        total_ticks=sum(r["ticks"] for r in s["episodes"]),
+        total_boardings=sum(r["boarded"] for r in s["episodes"]),
+        milestones_reached=[v for v in MILESTONES if mean >= v],
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="evaluation directory")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--evaluate",
         type=Path,
         metavar="CHECKPOINT",
         help="play every seed with this checkpoint before auditing the run",
     )
+    mode.add_argument(
+        "--audited-attention",
+        type=Path,
+        metavar="CHECKPOINT",
+        help="verify the weights and the 32 independently audited command transcripts",
+    )
+    parser.add_argument(
+        "--confirmation", action="store_true", help="verify the separate 32 confirmation cities"
+    )
+    parser.add_argument(
+        "--auditor",
+        type=Path,
+        help="rerun the native London service and fleet audit on every transcript",
+    )
     args = parser.parse_args()
+    if args.audited_attention:
+        print(
+            json.dumps(
+                attention_panel(
+                    args.run,
+                    args.audited_attention,
+                    confirmation=args.confirmation,
+                    auditor=args.auditor,
+                ),
+                indent=2,
+            )
+        )
+        return
+    if args.confirmation or args.auditor:
+        parser.error(
+            "the confirmation and native replay options need an audited attention checkpoint"
+        )
     if args.evaluate:
         from minimetro_agent.runtime.evaluation import evaluate
 

@@ -7,6 +7,12 @@ The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lo
 
 ## Train and watch the London attention agent
 
+The released [PPO attention agent](models/london-attention-1000-v6.pt) averaged **1,068.69** raw deliveries in 32 fixed London Normal games under rules v6. The network started from random weights and learned only through its games. [Scores and verification](docs/london-rl-experiments.md#the-first-1000-average-came-from-ppo-alone).
+
+```sh
+cargo run --locked -- --agent-model models/london-attention-1000-v6.pt --agent-city London
+```
+
 London Normal uses rules v6 for training and playback. The primary learning experiment trains a Transformer actor and critic from random weights with PPO. It sees visible stations, queues, vehicles and line layouts. The reward is derived from passengers delivered by the simulator. The evaluation reports the unmodified game score at natural overcrowding.
 
 From a fresh run directory, initialize the Python environment, train, and play the frozen development checkpoint with the desktop game.
