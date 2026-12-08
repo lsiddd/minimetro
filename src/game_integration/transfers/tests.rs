@@ -348,7 +348,7 @@ fn dropping_a_moving_train_on_its_current_or_next_directed_rail_cancels_the_move
     });
     accept_requests(world);
     assert!(
-        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t), _)) if *t == reverse)
+        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t), _, _)) if *t == reverse)
     );
 }
 
@@ -413,7 +413,7 @@ fn staged_redraw_checks_the_physical_train_and_the_next_segment_of_the_edited_ro
     assert!(validate_plan(world, &allowed).accepted);
     assert_eq!(apply_plan(world, &allowed).applied, 2);
     assert!(
-        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t), _)) if (t.from,t.to)==(d,a))
+        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t), _, _)) if (t.from,t.to)==(d,a))
     );
     let leg = world.get::<RailLeg>(source).unwrap();
     assert_eq!((leg.from, leg.to), (a, b));

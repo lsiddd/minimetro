@@ -298,6 +298,7 @@ struct Vehicle {
 
 #[derive(Clone)]
 struct Stage {
+    order_tick: u64,
     network: Network,
     fleet: Fleet,
     weekly: WeeklyProgress,
@@ -431,6 +432,7 @@ impl Stage {
         }
         Ok(Self {
             network: world.resource::<Network>().clone(),
+            order_tick: crate::game::transfers::clock_tick(world),
             fleet: world.resource::<Fleet>().clone(),
             weekly: world.resource::<WeeklyProgress>().clone(),
             tunnels: world.resource::<TunnelBudget>().clone(),
@@ -687,7 +689,11 @@ impl Stage {
                 ) {
                     return Err("Train already follows the selected directed segment".into());
                 }
-                let transfer = PendingTransfer::Locomotive(Some(target), self.network.revision);
+                let transfer = PendingTransfer::Locomotive(
+                    Some(target),
+                    self.network.revision,
+                    self.order_tick,
+                );
                 self.vehicles
                     .iter_mut()
                     .find(|v| v.id.0 == *train)
@@ -835,11 +841,12 @@ pub fn apply_plan(world: &mut World, plan: &ActionPlan) -> CommandOutcome {
         match operation {
             Prepared::Spawn {
                 id,
-                placed,
+                mut placed,
                 announce_arrival,
             } => {
                 let station = placed.leg.from;
-                let entity = world.spawn((id, placed.into_bundle())).id();
+                let motion = placed.start_motion(world, stage.order_tick, default());
+                let entity = world.spawn((id, placed.into_bundle(), motion)).id();
                 if announce_arrival {
                     world.write_message(TrainArrived {
                         train: entity,
@@ -876,8 +883,12 @@ pub fn apply_plan(world: &mut World, plan: &ActionPlan) -> CommandOutcome {
                     .rules()
                     .interchange_capacity;
                 world.get_mut::<StationQueue>(entity).unwrap().capacity = capacity;
-                for (mut train, leg) in world.query::<(&mut Train, &RailLeg)>().iter_mut(world) {
-                    if train.dwell > 0.
+                for (mut train, leg, motion) in world
+                    .query::<(&mut Train, &RailLeg, &super::motion::TrainMotion)>()
+                    .iter_mut(world)
+                {
+                    if !motion.placement_departure_pending
+                        && train.dwell > 0.
                         && ((train.distance < 0.001 && leg.from == entity)
                             || (train.distance >= leg.path.length() && leg.to == entity))
                     {

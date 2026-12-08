@@ -1,0 +1,546 @@
+{
+  "map": "London",
+  "mode": "Normal",
+  "score": "passengers delivered at natural game over",
+  "weights_sha256": "473533c0a6746adc44430787f83f00c308f7425e26b453768a324cf26b28b2e6",
+  "decision_ticks": 20,
+  "occupied_tunnel_preview": true,
+  "weights_updated": false,
+  "fixed_seeds": [
+    890001,
+    890002,
+    890003,
+    890004,
+    890005,
+    890006,
+    890007,
+    890008,
+    890009,
+    890010,
+    890011,
+    890012,
+    890013,
+    890014,
+    890015,
+    890016,
+    890017,
+    890018,
+    890019,
+    890020,
+    890021,
+    890022,
+    890023,
+    890024,
+    890025,
+    890026,
+    890027,
+    890028,
+    890029,
+    890030,
+    890031,
+    890032
+  ],
+  "v5_host_sha256": "9182e96133dd64db783a813a3389061509b2bca770c2d61eb97730d11d4567d7",
+  "v6_host_sha256": "4f9314da81dab4c08ff9f2c9338254f7d461d8780978a020a3b08beb9e9ffb18",
+  "mean": {
+    "v5": 808.625,
+    "v6": 769.90625
+  },
+  "episodes": [
+    {
+      "seed": 42,
+      "v5": {
+        "score": 908,
+        "tick": 47128,
+        "terminal": true,
+        "boarded": 1985,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 766,
+        "tick": 44514,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890001,
+      "v5": {
+        "score": 848,
+        "tick": 45973,
+        "terminal": true,
+        "boarded": 1851,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 756,
+        "tick": 44291,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890002,
+      "v5": {
+        "score": 944,
+        "tick": 47415,
+        "terminal": true,
+        "boarded": 1888,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 618,
+        "tick": 39143,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890003,
+      "v5": {
+        "score": 641,
+        "tick": 39558,
+        "terminal": true,
+        "boarded": 1419,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 740,
+        "tick": 42855,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890004,
+      "v5": {
+        "score": 805,
+        "tick": 45670,
+        "terminal": true,
+        "boarded": 1903,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 761,
+        "tick": 44625,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890005,
+      "v5": {
+        "score": 721,
+        "tick": 42318,
+        "terminal": true,
+        "boarded": 1570,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 1002,
+        "tick": 49837,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890006,
+      "v5": {
+        "score": 729,
+        "tick": 44754,
+        "terminal": true,
+        "boarded": 2020,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 801,
+        "tick": 46620,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890007,
+      "v5": {
+        "score": 911,
+        "tick": 48492,
+        "terminal": true,
+        "boarded": 2241,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 712,
+        "tick": 43754,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890008,
+      "v5": {
+        "score": 750,
+        "tick": 43728,
+        "terminal": true,
+        "boarded": 1629,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 735,
+        "tick": 43169,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890009,
+      "v5": {
+        "score": 771,
+        "tick": 45670,
+        "terminal": true,
+        "boarded": 1855,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 742,
+        "tick": 44789,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890010,
+      "v5": {
+        "score": 924,
+        "tick": 48887,
+        "terminal": true,
+        "boarded": 2072,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 898,
+        "tick": 48563,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890011,
+      "v5": {
+        "score": 900,
+        "tick": 48394,
+        "terminal": true,
+        "boarded": 2095,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 813,
+        "tick": 45327,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890012,
+      "v5": {
+        "score": 748,
+        "tick": 43028,
+        "terminal": true,
+        "boarded": 1898,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 748,
+        "tick": 43360,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890013,
+      "v5": {
+        "score": 831,
+        "tick": 45670,
+        "terminal": true,
+        "boarded": 2013,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 757,
+        "tick": 44294,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890014,
+      "v5": {
+        "score": 875,
+        "tick": 47089,
+        "terminal": true,
+        "boarded": 2255,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 538,
+        "tick": 37014,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890015,
+      "v5": {
+        "score": 784,
+        "tick": 43102,
+        "terminal": true,
+        "boarded": 1732,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 592,
+        "tick": 39725,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890016,
+      "v5": {
+        "score": 716,
+        "tick": 42816,
+        "terminal": true,
+        "boarded": 1525,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 896,
+        "tick": 48185,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890017,
+      "v5": {
+        "score": 699,
+        "tick": 41860,
+        "terminal": true,
+        "boarded": 1776,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 882,
+        "tick": 46819,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890018,
+      "v5": {
+        "score": 929,
+        "tick": 48671,
+        "terminal": true,
+        "boarded": 2062,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 901,
+        "tick": 48368,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890019,
+      "v5": {
+        "score": 788,
+        "tick": 45257,
+        "terminal": true,
+        "boarded": 2029,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 817,
+        "tick": 46370,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890020,
+      "v5": {
+        "score": 849,
+        "tick": 47213,
+        "terminal": true,
+        "boarded": 2094,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 682,
+        "tick": 41667,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890021,
+      "v5": {
+        "score": 724,
+        "tick": 42300,
+        "terminal": true,
+        "boarded": 1734,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 802,
+        "tick": 44429,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890022,
+      "v5": {
+        "score": 1055,
+        "tick": 50868,
+        "terminal": true,
+        "boarded": 2239,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 1006,
+        "tick": 50029,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890023,
+      "v5": {
+        "score": 741,
+        "tick": 42628,
+        "terminal": true,
+        "boarded": 1774,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 739,
+        "tick": 42300,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890024,
+      "v5": {
+        "score": 722,
+        "tick": 44500,
+        "terminal": true,
+        "boarded": 1944,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 780,
+        "tick": 45535,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890025,
+      "v5": {
+        "score": 744,
+        "tick": 43090,
+        "terminal": true,
+        "boarded": 1600,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 539,
+        "tick": 38470,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890026,
+      "v5": {
+        "score": 820,
+        "tick": 45222,
+        "terminal": true,
+        "boarded": 1914,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 823,
+        "tick": 45785,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890027,
+      "v5": {
+        "score": 974,
+        "tick": 49200,
+        "terminal": true,
+        "boarded": 2240,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 635,
+        "tick": 40620,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890028,
+      "v5": {
+        "score": 630,
+        "tick": 40467,
+        "terminal": true,
+        "boarded": 1777,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 791,
+        "tick": 44587,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890029,
+      "v5": {
+        "score": 828,
+        "tick": 46944,
+        "terminal": true,
+        "boarded": 1952,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 764,
+        "tick": 45148,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890030,
+      "v5": {
+        "score": 736,
+        "tick": 41962,
+        "terminal": true,
+        "boarded": 1509,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 617,
+        "tick": 39834,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890031,
+      "v5": {
+        "score": 953,
+        "tick": 48319,
+        "terminal": true,
+        "boarded": 1729,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 811,
+        "tick": 45034,
+        "terminal": true
+      }
+    },
+    {
+      "seed": 890032,
+      "v5": {
+        "score": 786,
+        "tick": 45204,
+        "terminal": true,
+        "boarded": 2060,
+        "invalid": 0
+      },
+      "v6": {
+        "score": 939,
+        "tick": 48536,
+        "terminal": true
+      }
+    }
+  ]
+}

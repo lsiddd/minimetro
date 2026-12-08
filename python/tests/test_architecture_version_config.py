@@ -75,7 +75,7 @@ def test_resume_can_change_execution_but_not_learning_semantics(tmp_path):
     assert (tmp_path / first["checkpoint"]).exists()
 
 
-@pytest.mark.parametrize("rules_version", [None, 0, 2, 3, 4])
+@pytest.mark.parametrize("rules_version", [None, 0, 2, 3, 4, 5])
 def test_policy_requires_current_simulation_rules(tmp_path, rules_version):
     path = tmp_path / "policy.pt"
     payload = {"schema_version": 2, **model_payload(build_model(ModelConfig(width=8)))}

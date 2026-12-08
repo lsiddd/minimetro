@@ -50,6 +50,10 @@ pub struct TrainMotion {
     pub kind: Option<VehicleKind>,
     /// A service decision is retained once braking for this station has begun.
     pub stop_at_next: bool,
+    /// A drop away from the logical origin must leave its initial passenger cycle
+    /// before it can move or offer service at its geometric position.
+    #[serde(default)]
+    pub placement_departure_pending: bool,
 }
 
 impl TrainMotion {

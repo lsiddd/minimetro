@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 CITIES = ("London", "Procedural", "Paris", "NewYork", "Lisbon", "Osaka", "Shanghai", "Lagos")
 SCHEMA_VERSION = 1
-RULES_VERSION = 5
+RULES_VERSION = 6
 MAX_STEP_TICKS = 1_000_000
 Observation = dict[str, Any]
 Action = dict[str, Any]

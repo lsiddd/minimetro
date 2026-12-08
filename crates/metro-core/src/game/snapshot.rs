@@ -339,7 +339,7 @@ impl Snapshot {
             {
                 return invalid();
             }
-            if let Some(PendingTransfer::Locomotive(Some(p), revision)) = t.transfer
+            if let Some(PendingTransfer::Locomotive(Some(p), revision, _)) = t.transfer
                 && (p.line >= 7
                     || revision > self.network.revision
                     || !p.distance.is_finite()
@@ -438,7 +438,7 @@ impl Snapshot {
                 map_passenger(p, mapper);
             }
             match &mut t.transfer {
-                Some(PendingTransfer::Locomotive(Some(p), _)) => {
+                Some(PendingTransfer::Locomotive(Some(p), _, _)) => {
                     p.from = mapper.get_mapped(p.from);
                     p.to = mapper.get_mapped(p.to);
                 }

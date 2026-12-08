@@ -435,7 +435,10 @@ pub(super) fn service_trains(
     );
     let mut stopped = Vec::new();
     for (id, train, leg, _, motion, _, mut stop, ..) in &mut trains {
-        if motion.speed > 0.001 || (train.distance > 0.001 && train.distance < leg.path.length()) {
+        if motion.placement_departure_pending
+            || motion.speed > 0.001
+            || (train.distance > 0.001 && train.distance < leg.path.length())
+        {
             if stop.station.is_some() {
                 *stop = PassengerStop::default();
             }
@@ -482,8 +485,8 @@ pub(super) fn service_trains(
                 let (_, t, leg, onboard, motion, _, stop, retiring, transfer) =
                     trains.get(id).ok()?;
                 let leaves_line = match transfer {
-                    Some(PendingTransfer::Locomotive(None, _)) => true,
-                    Some(PendingTransfer::Locomotive(Some(target), _)) => target.line != t.line,
+                    Some(PendingTransfer::Locomotive(None, _, _)) => true,
+                    Some(PendingTransfer::Locomotive(Some(target), _, _)) => target.line != t.line,
                     _ => false,
                 };
                 if retiring.is_none() && !leaves_line && t.route(&network).is_some() {

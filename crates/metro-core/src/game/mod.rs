@@ -98,4 +98,4 @@ pub mod snapshot;
 pub mod testing;
 
 /// Passenger service follows the active route after a track or line is withdrawn.
-pub const RULES_VERSION: u32 = 5;
+pub const RULES_VERSION: u32 = 6;

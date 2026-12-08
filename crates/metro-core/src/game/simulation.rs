@@ -288,6 +288,17 @@ fn move_trains(
         );
         let mut travelled = 0.0;
         let mut remaining = time.delta_secs();
+        // The logical origin cycle precedes physical movement, even when the
+        // requested geometric coordinate is the destination platform.
+        if motion.placement_departure_pending {
+            if train.dwell + 1e-6 >= remaining {
+                train.dwell = (train.dwell - remaining).max(0.);
+                continue;
+            }
+            remaining -= train.dwell;
+            train.dwell = 0.;
+            motion.placement_departure_pending = false;
+        }
         let mut transitions = 0;
         // Preserve overshoot and dwell time, independent of frame rate.
         while remaining > 0.000001 {

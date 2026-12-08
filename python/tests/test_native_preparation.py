@@ -102,7 +102,7 @@ def test_typed_object_bridge_keeps_active_slots_and_public_projection():
     assert isolated != shared
 
 
-@pytest.mark.parametrize("old_rules", [2, 3, 4])
+@pytest.mark.parametrize("old_rules", [2, 3, 4, 5])
 def test_mismatched_rules_are_rejected_without_replacing_the_live_session(old_rules):
     with NativeBatch([42]) as engine:
         original = engine.observe()
