@@ -1,0 +1,146 @@
+{
+  "rules": 6,
+  "architecture": "two spatial attention blocks, 4 heads, 142609 parameters; trained on fresh games via PPO from random initialization, then terminal-return search in the network parameters",
+  "development": {
+    "seeds": [
+      850001,
+      850002,
+      850003,
+      850004,
+      850005,
+      850006,
+      850007,
+      850008,
+      850009,
+      850010,
+      850011,
+      850012,
+      850013,
+      850014,
+      850015,
+      850016
+    ],
+    "same_weights_at_100": [
+      1044,
+      1022,
+      973,
+      1176,
+      1117,
+      853,
+      950,
+      106,
+      291,
+      381,
+      1089,
+      1023,
+      920,
+      1099,
+      991,
+      1021
+    ],
+    "same_weights_at_65": [
+      969,
+      1039,
+      1027,
+      1091,
+      809,
+      728,
+      1081,
+      1253,
+      845,
+      1184,
+      965,
+      1003,
+      1008,
+      960,
+      1007,
+      969
+    ],
+    "paired_change": {
+      "delta": 117.625,
+      "wins": 8,
+      "ties": 0,
+      "losses": 8,
+      "percentile95": [
+        -44.8125,
+        314.31406249999986
+      ]
+    },
+    "mean_at_100": 878.5,
+    "mean_at_65": 996.125,
+    "screen_seeds": [
+      850007,
+      850008,
+      850009,
+      850010,
+      850011,
+      850012
+    ],
+    "cadence_screen": {
+      "100": [
+        950,
+        106,
+        291,
+        381,
+        1089,
+        1023
+      ],
+      "65": [
+        1081,
+        1253,
+        845,
+        1184,
+        965,
+        1003
+      ],
+      "140": [
+        892,
+        935,
+        239,
+        620,
+        886,
+        126
+      ],
+      "40": [
+        585,
+        975,
+        457,
+        907,
+        907,
+        879
+      ],
+      "28": [
+        566,
+        796,
+        778,
+        827,
+        719,
+        704
+      ]
+    }
+  },
+  "official": {
+    "mean": 901.34375,
+    "median": 980.5,
+    "minimum": 225,
+    "maximum": 1299,
+    "games_at_or_above_1000": 14,
+    "n": 32,
+    "same_seeds_as_g006": true,
+    "g006_to_g008_65": {
+      "delta": 132.21875,
+      "wins": 26,
+      "ties": 0,
+      "losses": 6,
+      "percentile95": [
+        45.21796875,
+        213.31328124999993
+      ]
+    },
+    "milestones_reached": [],
+    "total_boardings": 39761,
+    "total_ticks": 1495515,
+    "total_returns": 8406
+  },
+  "note": "The paired official difference changes both weights and decision cadence. Only the development comparison isolates cadence. No fixed-panel episode was used to train or tune the candidate."
+}

@@ -1,0 +1,581 @@
+{
+  "note": "Only development games. Highest public pressure in terminal observation, no claim about tie-breaking. Train on the assigned line does not prove actual platform service. Window of 1800 ticks = 30 simulation seconds.",
+  "episodes": [
+    {
+      "seed": 850001,
+      "ticks": 49674,
+      "score": 969,
+      "station_count": 30,
+      "final_highest_ring": 1.0,
+      "ties": 1,
+      "candidates": [
+        {
+          "station": 11,
+          "shape": "Circle",
+          "visible_queue": 11,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 3189,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 3,
+          "refused_pickups_last30s": 1,
+          "share_samples_with_train_on_line": 0.17857142857142858
+        }
+      ]
+    },
+    {
+      "seed": 850002,
+      "ticks": 50700,
+      "score": 1039,
+      "station_count": 31,
+      "final_highest_ring": 1.0,
+      "ties": 2,
+      "candidates": [
+        {
+          "station": 21,
+          "shape": "Circle",
+          "visible_queue": 9,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1550,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.2857142857142857
+        },
+        {
+          "station": 101,
+          "shape": "Circle",
+          "visible_queue": 7,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1745,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.21428571428571427
+        }
+      ]
+    },
+    {
+      "seed": 850003,
+      "ticks": 50193,
+      "score": 1027,
+      "station_count": 30,
+      "final_highest_ring": 1.0,
+      "ties": 1,
+      "candidates": [
+        {
+          "station": 88,
+          "shape": "Circle",
+          "visible_queue": 11,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 4098,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.25
+        }
+      ]
+    },
+    {
+      "seed": 850004,
+      "ticks": 52767,
+      "score": 1091,
+      "station_count": 31,
+      "final_highest_ring": 1.0,
+      "ties": 3,
+      "candidates": [
+        {
+          "station": 13,
+          "shape": "Circle",
+          "visible_queue": 7,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 3682,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.14285714285714285
+        },
+        {
+          "station": 36,
+          "shape": "Circle",
+          "visible_queue": 7,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 2772,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.07142857142857142
+        },
+        {
+          "station": 190,
+          "shape": "Circle",
+          "visible_queue": 9,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1652,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 4,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.2857142857142857
+        }
+      ]
+    },
+    {
+      "seed": 850005,
+      "ticks": 45018,
+      "score": 809,
+      "station_count": 26,
+      "final_highest_ring": 1.0,
+      "ties": 3,
+      "candidates": [
+        {
+          "station": 13,
+          "shape": "Triangle",
+          "visible_queue": 8,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 3163,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.07142857142857142
+        },
+        {
+          "station": 56,
+          "shape": "Circle",
+          "visible_queue": 8,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 3163,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 3,
+          "share_samples_with_train_on_line": 0.07142857142857142
+        },
+        {
+          "station": 169,
+          "shape": "Circle",
+          "visible_queue": 10,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 3423,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.39285714285714285
+        }
+      ]
+    },
+    {
+      "seed": 850006,
+      "ticks": 42618,
+      "score": 728,
+      "station_count": 27,
+      "final_highest_ring": 1.0,
+      "ties": 1,
+      "candidates": [
+        {
+          "station": 26,
+          "shape": "Circle",
+          "visible_queue": 8,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 2388,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 1,
+          "share_samples_with_train_on_line": 0.25
+        }
+      ]
+    },
+    {
+      "seed": 850007,
+      "ticks": 52050,
+      "score": 1081,
+      "station_count": 31,
+      "final_highest_ring": 1.0,
+      "ties": 2,
+      "candidates": [
+        {
+          "station": 189,
+          "shape": "Circle",
+          "visible_queue": 8,
+          "pressure": 1.0,
+          "last30s_samples": 29,
+          "observed_high_pressure_lead_ticks": 3095,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 4,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.3793103448275862
+        },
+        {
+          "station": 224,
+          "shape": "Triangle",
+          "visible_queue": 7,
+          "pressure": 1.0,
+          "last30s_samples": 29,
+          "observed_high_pressure_lead_ticks": 4200,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 4,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.3103448275862069
+        }
+      ]
+    },
+    {
+      "seed": 850008,
+      "ticks": 56043,
+      "score": 1253,
+      "station_count": 31,
+      "final_highest_ring": 1.0,
+      "ties": 2,
+      "candidates": [
+        {
+          "station": 34,
+          "shape": "Circle",
+          "visible_queue": 12,
+          "pressure": 1.0,
+          "last30s_samples": 27,
+          "observed_high_pressure_lead_ticks": 4993,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.037037037037037035
+        },
+        {
+          "station": 57,
+          "shape": "Triangle",
+          "visible_queue": 7,
+          "pressure": 1.0,
+          "last30s_samples": 27,
+          "observed_high_pressure_lead_ticks": 3433,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 0,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.1111111111111111
+        }
+      ]
+    },
+    {
+      "seed": 850009,
+      "ticks": 47019,
+      "score": 845,
+      "station_count": 28,
+      "final_highest_ring": 1.0,
+      "ties": 1,
+      "candidates": [
+        {
+          "station": 44,
+          "shape": "Circle",
+          "visible_queue": 7,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 5749,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 2,
+          "share_samples_with_train_on_line": 0.21428571428571427
+        }
+      ]
+    },
+    {
+      "seed": 850010,
+      "ticks": 54916,
+      "score": 1184,
+      "station_count": 31,
+      "final_highest_ring": 1.0,
+      "ties": 5,
+      "candidates": [
+        {
+          "station": 19,
+          "shape": "Circle",
+          "visible_queue": 9,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1526,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.32142857142857145
+        },
+        {
+          "station": 23,
+          "shape": "Circle",
+          "visible_queue": 12,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1591,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 4,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.14285714285714285
+        },
+        {
+          "station": 78,
+          "shape": "Circle",
+          "visible_queue": 10,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1591,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.21428571428571427
+        },
+        {
+          "station": 92,
+          "shape": "Circle",
+          "visible_queue": 12,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 3541,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.14285714285714285
+        },
+        {
+          "station": 106,
+          "shape": "Circle",
+          "visible_queue": 5,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1851,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 4,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.39285714285714285
+        }
+      ]
+    },
+    {
+      "seed": 850011,
+      "ticks": 48892,
+      "score": 965,
+      "station_count": 30,
+      "final_highest_ring": 1.0,
+      "ties": 1,
+      "candidates": [
+        {
+          "station": 38,
+          "shape": "Circle",
+          "visible_queue": 9,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 2797,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 4,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.32142857142857145
+        }
+      ]
+    },
+    {
+      "seed": 850012,
+      "ticks": 50193,
+      "score": 1003,
+      "station_count": 27,
+      "final_highest_ring": 1.0,
+      "ties": 3,
+      "candidates": [
+        {
+          "station": 59,
+          "shape": "Circle",
+          "visible_queue": 11,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1563,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 3,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.10714285714285714
+        },
+        {
+          "station": 101,
+          "shape": "Circle",
+          "visible_queue": 7,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1563,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 1,
+          "share_samples_with_train_on_line": 0.17857142857142858
+        },
+        {
+          "station": 155,
+          "shape": "Circle",
+          "visible_queue": 8,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 4748,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.25
+        }
+      ]
+    },
+    {
+      "seed": 850013,
+      "ticks": 51669,
+      "score": 1008,
+      "station_count": 30,
+      "final_highest_ring": 1.0,
+      "ties": 2,
+      "candidates": [
+        {
+          "station": 101,
+          "shape": "Circle",
+          "visible_queue": 8,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 5119,
+          "line_at_last_decision": true,
+          "train_on_assigned_line": true,
+          "accepted_explicit_pickups_last30s": 5,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.4642857142857143
+        },
+        {
+          "station": 148,
+          "shape": "Circle",
+          "visible_queue": 8,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 1739,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.14285714285714285
+        }
+      ]
+    },
+    {
+      "seed": 850014,
+      "ticks": 49675,
+      "score": 960,
+      "station_count": 30,
+      "final_highest_ring": 1.0,
+      "ties": 1,
+      "candidates": [
+        {
+          "station": 182,
+          "shape": "Circle",
+          "visible_queue": 7,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 4880,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 3,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.17857142857142858
+        }
+      ]
+    },
+    {
+      "seed": 850015,
+      "ticks": 50821,
+      "score": 1007,
+      "station_count": 31,
+      "final_highest_ring": 1.0,
+      "ties": 1,
+      "candidates": [
+        {
+          "station": 3,
+          "shape": "Circle",
+          "visible_queue": 8,
+          "pressure": 1.0,
+          "last30s_samples": 28,
+          "observed_high_pressure_lead_ticks": 4076,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.32142857142857145
+        }
+      ]
+    },
+    {
+      "seed": 850016,
+      "ticks": 49917,
+      "score": 969,
+      "station_count": 29,
+      "final_highest_ring": 1.0,
+      "ties": 3,
+      "candidates": [
+        {
+          "station": 30,
+          "shape": "Circle",
+          "visible_queue": 8,
+          "pressure": 1.0,
+          "last30s_samples": 27,
+          "observed_high_pressure_lead_ticks": 1937,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.2222222222222222
+        },
+        {
+          "station": 112,
+          "shape": "Cross",
+          "visible_queue": 9,
+          "pressure": 1.0,
+          "last30s_samples": 27,
+          "observed_high_pressure_lead_ticks": 3237,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 2,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.14814814814814814
+        },
+        {
+          "station": 296,
+          "shape": "Circle",
+          "visible_queue": 12,
+          "pressure": 1.0,
+          "last30s_samples": 27,
+          "observed_high_pressure_lead_ticks": 1417,
+          "line_at_last_decision": false,
+          "train_on_assigned_line": false,
+          "accepted_explicit_pickups_last30s": 1,
+          "refused_pickups_last30s": 0,
+          "share_samples_with_train_on_line": 0.14814814814814814
+        }
+      ]
+    }
+  ]
+}
