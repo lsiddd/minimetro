@@ -1,12 +1,14 @@
 //! Post-game replay checks. No private simulator information reaches the policy.
 use super::Simulator;
 use crate::game::{
-    commands::ActionPlan,
+    commands::{ActionPlan, GameCommand},
+    fleet::{Fleet, RollingStock, StockReservations},
     motion::TrainMotion,
     network::Network,
     passengers::{
         Onboard, PassengerEventKind, PassengerServiceEvent, PassengerStats, StationQueue,
     },
+    progression::{Upgrade, WeeklyProgress},
     simulation::{RailLeg, RetiringTrain, Train},
     transfers::PendingTransfer,
 };
@@ -45,6 +47,14 @@ pub struct ServiceAudit {
     pub boarded_while_placement_pending: u64,
     pub passenger_balance_failures: u64,
     pub score_event_failures: u64,
+    pub accepted_stock_placements: u64,
+    pub locomotive_returns: u64,
+    pub max_owned_locomotives: usize,
+    pub max_simultaneous_locomotives: usize,
+    pub fleet_limit_failures: u64,
+    pub fleet_grant_failures: u64,
+    pub return_away_from_platform: u64,
+    pub return_with_passengers: u64,
 }
 impl ServiceAudit {
     pub fn valid(&self) -> bool {
@@ -57,6 +67,10 @@ impl ServiceAudit {
             && self.boarded_while_placement_pending == 0
             && self.passenger_balance_failures == 0
             && self.score_event_failures == 0
+            && self.fleet_limit_failures == 0
+            && self.fleet_grant_failures == 0
+            && self.return_away_from_platform == 0
+            && self.return_with_passengers == 0
     }
 }
 #[allow(clippy::type_complexity)]
@@ -118,6 +132,52 @@ fn after_tick(
     a.score_event_failures += u64::from(stats.delivered != a.delivered);
     a.generated = stats.generated;
 }
+// These observers exist only in the independent replay. A transfer that keeps its
+// physical entity may change its line without returning a locomotive to stock.
+fn before_return(
+    on: On<Remove<Train>>,
+    report: Option<ResMut<ServiceAudit>>,
+    trains: Query<(&Train, &RailLeg, &TrainMotion, &Onboard)>,
+) {
+    let Some(mut a) = report else { return };
+    a.locomotive_returns += 1;
+    let Ok((tr, leg, motion, onboard)) = trains.get(on.entity) else {
+        a.return_away_from_platform += 1;
+        return;
+    };
+    let at_platform = motion.speed <= 0.001
+        && !motion.placement_departure_pending
+        && (tr.distance <= 0.001 || tr.distance >= leg.path.length());
+    a.return_away_from_platform += u64::from(!at_platform);
+    a.return_with_passengers += u64::from(!onboard.passengers.is_empty());
+}
+
+fn check_fleet(
+    mut a: ResMut<ServiceAudit>,
+    fleet: Res<Fleet>,
+    held: Res<StockReservations>,
+    weekly: Res<WeeklyProgress>,
+    trains: Query<&RollingStock, With<Train>>,
+) {
+    let in_use = trains.iter().count();
+    let cars: usize = trains.iter().map(|stock| stock.carriages).sum();
+    a.max_owned_locomotives = a.max_owned_locomotives.max(fleet.locomotives);
+    a.max_simultaneous_locomotives = a.max_simultaneous_locomotives.max(in_use);
+    a.fleet_limit_failures += u64::from(
+        in_use + held.locomotives > fleet.locomotives || cars + held.carriages > fleet.carriages,
+    );
+    // A fresh London Normal city starts with three locomotives, zero carriages
+    // and receives a locomotive at the end of every week. Equipment choices are
+    // a second, independent source of stock.
+    let granted = 3
+        + weekly.week.saturating_sub(1) as usize
+        + 2 * weekly.chosen[Upgrade::Locomotives.index()]
+        + weekly.chosen[Upgrade::Shinkansen.index()];
+    a.fleet_grant_failures += u64::from(
+        fleet.locomotives != granted || fleet.carriages != weekly.chosen[Upgrade::Carriage.index()],
+    );
+}
+
 /// Replay the public command transcript in a fresh city. Refuse incomplete, divergent
 /// or padded transcripts. Only a terminal report leaves this interface.
 pub fn audit_london_episode(replay: LondonReplay) -> Result<ServiceAudit, String> {
@@ -127,7 +187,8 @@ pub fn audit_london_episode(replay: LondonReplay) -> Result<ServiceAudit, String
     let mut sim = Simulator::new(replay.seed);
     sim.app
         .init_resource::<ServiceAudit>()
-        .add_systems(Last, after_tick);
+        .add_observer(before_return)
+        .add_systems(Last, (after_tick, check_fleet));
     let mut obs = sim.observe();
     for (index, step) in replay.steps.iter().enumerate() {
         if obs.terminal {
@@ -135,6 +196,23 @@ pub fn audit_london_episode(replay: LondonReplay) -> Result<ServiceAudit, String
         }
         if sim.apply_plan(&step.plan).accepted != step.accepted {
             return Err(format!("command outcome diverged at {index}"));
+        }
+        if step.accepted {
+            let deployments = step
+                .plan
+                .actions
+                .iter()
+                .filter(|cmd| {
+                    matches!(
+                        cmd,
+                        GameCommand::DeployTrain { .. } | GameCommand::DeployTrainAt { .. }
+                    )
+                })
+                .count();
+            sim.app
+                .world_mut()
+                .resource_mut::<ServiceAudit>()
+                .accepted_stock_placements += deployments as u64;
         }
         obs = sim.advance_ticks(replay.interval).observation;
         if (obs.tick, obs.score) != (step.tick, step.score) {
@@ -163,7 +241,6 @@ pub fn audit_london_episode(replay: LondonReplay) -> Result<ServiceAudit, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::commands::GameCommand;
     #[test]
     fn incomplete_or_divergent_transcripts_cannot_pass_audit() {
         let run = |steps| {
@@ -231,6 +308,52 @@ mod tests {
         assert_eq!(a.boarded_off_service_rail, 1);
         assert_eq!(a.boarded_at_wrong_origin, 1);
         assert_eq!(a.boarded_while_placement_pending, 1);
+    }
+
+    #[test]
+    fn a_locomotive_that_disappears_in_motion_and_unearned_stock_are_detected() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut sim = Simulator::new(42);
+        let o = sim.observe();
+        let a = o.stations[0].id;
+        let b = o.stations[1].id;
+        assert!(
+            sim.apply_plan(&ActionPlan {
+                actions: vec![
+                    GameCommand::SetLine {
+                        line: 0,
+                        stops: vec![a, b],
+                        closed: false
+                    },
+                    GameCommand::DeployTrainAt {
+                        line: 0,
+                        from: a,
+                        to: b,
+                        fraction: 0.5
+                    }
+                ]
+            })
+            .accepted
+        );
+        let world = sim.app.world_mut();
+        world.init_resource::<ServiceAudit>();
+        world.add_observer(before_return);
+        let tr = world
+            .query_filtered::<Entity, With<Train>>()
+            .single(world)
+            .unwrap();
+        world.resource_mut::<Fleet>().locomotives = 0;
+        world.run_system_once(check_fleet).unwrap();
+        world.despawn(tr);
+        let report = world.resource::<ServiceAudit>();
+        assert_eq!(
+            (report.fleet_limit_failures, report.fleet_grant_failures),
+            (1, 1)
+        );
+        assert_eq!(
+            (report.locomotive_returns, report.return_away_from_platform),
+            (1, 1)
+        );
     }
 
     #[test]
