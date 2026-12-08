@@ -186,6 +186,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     world
                         .spawn((
                             Train {
+                                track_revision: 0,
                                 line,
                                 distance,
                                 direction,

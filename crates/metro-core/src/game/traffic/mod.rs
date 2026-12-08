@@ -12,6 +12,7 @@ pub const HEADWAY: f32 = 34.;
 pub struct VehiclePosition {
     pub entity: Entity,
     pub line: usize,
+    pub track_revision: u64,
     pub direction: i8,
     pub from: Entity,
     pub to: Entity,
@@ -24,6 +25,7 @@ impl VehiclePosition {
         Self {
             entity,
             line: train.line,
+            track_revision: train.track_revision,
             direction: train.direction,
             from: leg.from,
             to: leg.to,
@@ -99,7 +101,10 @@ pub(crate) fn distance_ahead(
     position: &impl Fn(Entity) -> Option<Vec2>,
     horizon: f32,
 ) -> Option<f32> {
-    if follower.from == leader.from && follower.to == leader.to {
+    if follower.from == leader.from
+        && follower.to == leader.to
+        && follower.track_revision == leader.track_revision
+    {
         let delta = leader.distance - follower.distance;
         if delta > 0.001
             || (delta.abs() <= 0.001 && leader.entity.to_bits() < follower.entity.to_bits())
@@ -112,6 +117,11 @@ pub(crate) fn distance_ahead(
         }
     }
     let line = network.lines.get(follower.line)?;
+    if follower.track_revision < network.generations[follower.line]
+        || !network.retains_link(leader.line, leader.from, leader.to, leader.track_revision)
+    {
+        return None;
+    }
     let mut direction = follower.direction;
     let mut current = follower.to;
     let mut distance = (follower.length - follower.distance).max(0.);

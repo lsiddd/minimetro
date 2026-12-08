@@ -46,6 +46,7 @@ fn releasing_the_last_occupied_old_leg_removes_its_visual_without_pointer_moveme
         .world_mut()
         .spawn((
             Train {
+                track_revision: 0,
                 line: 0,
                 distance: 60.,
                 direction: 1,
@@ -71,6 +72,84 @@ fn releasing_the_last_occupied_old_leg_removes_its_visual_without_pointer_moveme
         visuals(&mut app).is_empty(),
         "A released rail must disappear immediately"
     );
+}
+
+#[test]
+fn a_redraw_distinguishes_an_occupied_former_track_from_the_new_route_and_train() {
+    let (mut app, [a, b, c]) = fixture();
+    app.add_systems(PostUpdate, super::super::draw_trains);
+    let d = app
+        .world_mut()
+        .spawn(Station {
+            shape: Shape::Square,
+            position: Vec2::new(370., 20.),
+        })
+        .id();
+    app.world_mut().resource_mut::<Network>().lines[0].stops = vec![c, d];
+    let mut spawn = |from, to| {
+        let world = app.world_mut();
+        let path = TrackPath::between(
+            world.get::<Station>(from).unwrap().position,
+            world.get::<Station>(to).unwrap().position,
+        );
+        world
+            .spawn((
+                Train {
+                    track_revision: 0,
+                    line: 0,
+                    distance: 1.,
+                    direction: 1,
+                    dwell: 0.,
+                },
+                RailLeg { from, to, path },
+                Transform::default(),
+            ))
+            .id()
+    };
+    let old = spawn(a, b);
+    let new = spawn(c, d);
+    app.update();
+    let (active, retired) = {
+        let assets = app.world().resource::<VectorAssets>();
+        (assets.lines[0].id(), assets.retired_lines[0].id())
+    };
+    let check_body = |app: &mut App, train, expected| {
+        let world = app.world_mut();
+        let (_, children) = world
+            .query::<(&super::super::TrainUnit, &Children)>()
+            .iter(world)
+            .find(|(unit, _)| unit.train == train)
+            .unwrap();
+        let material = world
+            .get::<MeshMaterial2d<ColorMaterial>>(children[0])
+            .unwrap();
+        assert_eq!(material.0.id(), expected);
+    };
+    {
+        let world = app.world_mut();
+        let rails = world
+            .query_filtered::<(&MeshMaterial2d<ColorMaterial>, &Transform), With<RouteVisual>>()
+            .iter(world)
+            .map(|(m, t)| (m.0.id(), t.translation.z))
+            .collect::<Vec<_>>();
+        let old_layers: Vec<_> = rails
+            .iter()
+            .filter(|(m, _)| *m == retired)
+            .map(|(_, z)| *z)
+            .collect();
+        assert_eq!(old_layers.len(), 1);
+        assert!(
+            rails
+                .iter()
+                .any(|(m, z)| *m == active && *z > old_layers[0])
+        );
+    }
+    check_body(&mut app, old, retired);
+    check_body(&mut app, new, active);
+    app.world_mut().resource_mut::<Network>().lines[0].stops = vec![a, b];
+    app.update();
+    check_body(&mut app, old, active);
+    check_body(&mut app, new, retired);
 }
 
 #[test]

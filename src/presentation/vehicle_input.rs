@@ -193,8 +193,8 @@ fn pick_vehicle(scene: &Scene, p: Vec2) -> Option<VehicleSource> {
     let mut best = None;
     let mut error = f32::INFINITY;
     let minimum = units * 22.;
-    for (entity, _, _, stock, trail, transform, pending, retiring) in &scene.vehicles {
-        if pending.is_some() || retiring.is_some() {
+    for (entity, train, _, stock, trail, transform, pending, retiring) in &scene.vehicles {
+        if train.route(&scene.network).is_none() || pending.is_some() || retiring.is_some() {
             continue;
         }
         let angle = transform.rotation.to_euler(EulerRot::XYZ).2;
@@ -227,7 +227,8 @@ fn carriage_target(scene: &Scene, p: Vec2, source: VehicleSource) -> Option<Enti
     let line = rail(scene, p, false).map(|rail| rail.line);
     let mut best: Option<(Entity, bool, f32)> = None;
     for (entity, train, _, stock, trail, transform, pending, retiring) in &scene.vehicles {
-        if pending.is_some()
+        if train.route(&scene.network).is_none()
+            || pending.is_some()
             || retiring.is_some()
             || matches!(source, VehicleSource::Carriage { train, .. } if train == entity)
             || train.line >= scene.network.unlocked
@@ -371,11 +372,12 @@ fn drag_vehicles(
                     None
                 };
                 let load = crate::game::allocation::LineLoad::collect(
+                    &scene.network,
                     scene
                         .vehicles
                         .iter()
                         .map(|(entity, train, _, _, _, _, pending, _)| {
-                            (entity, train.line, pending.copied())
+                            (entity, train, pending.copied())
                         }),
                     None,
                 );
@@ -391,6 +393,7 @@ fn drag_vehicles(
                                 &scene.network,
                                 train.line,
                                 (leg.from, leg.to),
+                                train.track_revision,
                                 train.direction,
                             )
                         });

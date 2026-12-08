@@ -57,6 +57,7 @@ fn fixture(deliveries: usize, boarding: usize) -> (App, [Entity; 2], Entity) {
     let train = world
         .spawn((
             Train {
+                track_revision: 0,
                 line: 0,
                 distance: 0.,
                 direction: 1,
@@ -294,13 +295,15 @@ fn recalling_mid_service_returns_each_owned_passenger_once() {
 fn snapshots_require_the_current_simulation_rules() {
     let (mut app, _, _) = fixture(2, 3);
     let mut data = serde_json::to_value(Snapshot::capture(app.world_mut())).unwrap();
-    data["rules_version"] = 2.into();
-    assert!(
-        serde_json::from_value::<Snapshot>(data.clone())
-            .unwrap()
-            .validate()
-            .is_err()
-    );
+    for old_rules in [2, 3, 4] {
+        data["rules_version"] = old_rules.into();
+        assert!(
+            serde_json::from_value::<Snapshot>(data.clone())
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
     data.as_object_mut().unwrap().remove("rules_version");
     assert!(serde_json::from_value::<Snapshot>(data).is_err());
 }
@@ -426,5 +429,61 @@ fn carriage_service_is_sequential_in_normal_and_parallel_only_in_endless_and_cre
         let expected = if parallel { 5. * 0.4167 } else { 11. * 0.4167 };
         assert!((events.last().unwrap().at - events[0].at - expected).abs() < 1. / 60.);
         Snapshot::capture(app.world_mut()).validate().unwrap();
+    }
+}
+
+#[test]
+fn snapshot_preserves_withdrawn_track_even_if_the_same_stations_are_reconnected() {
+    let (mut original, [a, b], old) = fixture(0, 3);
+    for _ in 0..8 {
+        original.update();
+    }
+    assert!(
+        original
+            .world()
+            .get::<PassengerStop>(old)
+            .unwrap()
+            .pending
+            .is_some()
+    );
+    let world = original.world_mut();
+    let c = world
+        .spawn(Station {
+            shape: Shape::Triangle,
+            position: Vec2::new(75., 130.),
+        })
+        .id();
+    let mut network = world.resource_mut::<Network>();
+    for stops in [vec![a, c, b], vec![a, b]] {
+        assert!(network.replace_line(
+            0,
+            metro_sim::game::network::Line {
+                stops,
+                closed: false
+            },
+            GameMode::Creative
+        ));
+    }
+    let snap = Snapshot::capture(world);
+    let snap: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snap).unwrap()).unwrap();
+    snap.validate().unwrap();
+    let (mut restored, _, _) = fixture(0, 0);
+    snap.restore(restored.world_mut());
+    for app in [&mut original, &mut restored] {
+        let world = app.world_mut();
+        let mut vehicles = world.query::<(&Train, &RailLeg)>();
+        let (train, leg) = vehicles.single(world).unwrap();
+        assert!(!train.serves_leg(world.resource::<Network>(), leg));
+        let mut cursor = MessageCursor::<PassengerServiceEvent>::default();
+        cursor.clear(world.resource::<Messages<PassengerServiceEvent>>());
+        for _ in 0..90 {
+            app.update();
+            assert!(
+                cursor
+                    .read(app.world().resource::<Messages<PassengerServiceEvent>>())
+                    .all(|e| e.kind != PassengerEventKind::Boarded)
+            );
+            conserved(app.world_mut());
+        }
     }
 }

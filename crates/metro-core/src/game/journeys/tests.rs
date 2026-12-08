@@ -66,6 +66,7 @@ fn sample(
     direction: i8,
 ) -> Service {
     Service {
+        active_link: true,
         entity: Entity::from_bits(100 + line as u64),
         line,
         from,
@@ -261,7 +262,7 @@ fn converging_rides_choose_the_earliest_arrival_and_searches_do_not_leak_state()
     assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 9.);
 }
 #[test]
-fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats() {
+fn retired_shortcut_offers_no_ride_even_with_both_stations_on_the_revised_route() {
     let [a, b, c, _] = ids();
     let map = [
         (a, Shape::Circle, Vec2::ZERO),
@@ -274,6 +275,7 @@ fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats()
         closed: false,
     };
     let service = Service {
+        active_link: false,
         entity: Entity::from_bits(100),
         line: 0,
         direction: 1,
@@ -289,13 +291,12 @@ fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats()
         load: 0,
     };
     let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[service]);
-    assert!(
-        journeys.rides[&a]
-            .iter()
-            .any(|ride| ride.to == c && ride.period.is_none())
-    );
+    assert!(journeys.rides[&a].iter().all(|ride| ride.to != c));
     assert!(journeys.rides[&b].iter().all(|ride| ride.period.is_some()));
-    assert!(journeys.board(service, Shape::Square));
+    assert!(!journeys.board(service, Shape::Square));
+    assert!(!journeys.can_reach(service, Shape::Square));
+    assert!(!journeys.would_board(service, 0., Shape::Square));
+    assert!(journeys.rides[&c].iter().any(|ride| ride.to == b));
 }
 
 fn dense_fixture() -> (Network, Vec<(Entity, Shape, Vec2)>, Vec<Service>) {

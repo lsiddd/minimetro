@@ -479,6 +479,7 @@ fn a_departure_ready_train_blocked_at_a_platform_can_still_board() {
     let path = crate::game::geometry::TrackPath::between(Vec2::ZERO, Vec2::new(65., 0.));
     world.spawn((
         Train {
+            track_revision: 0,
             line: 0,
             distance: 0.,
             direction: 1,
@@ -526,6 +527,7 @@ fn passengers_wait_for_the_imminent_express_instead_of_boarding_the_available_lo
     // placing a stopped train 6.5 units away no longer means a 0.1s arrival.
     let distance = path.length() - crate::game::motion::DECELERATION * 0.1 * 0.1 * 0.5;
     *world.get_mut::<Train>(express).unwrap() = Train {
+        track_revision: 0,
         line: 1,
         distance,
         direction: -1,
@@ -640,6 +642,7 @@ fn passengers_choose_the_detour_over_a_departure_ready_train_blocked_in_a_convoy
     let follower = world
         .spawn((
             Train {
+                track_revision: 0,
                 line: 0,
                 distance: 0.,
                 direction: 1,
@@ -1275,4 +1278,211 @@ fn platform_clock_preserves_eager_waiting_across_arrivals_boarding_and_saves() {
             app.world_mut().entity_mut(entity).insert(restored);
         }
     }
+}
+
+fn edit_red(app: &mut App, stops: &[Entity]) {
+    assert!(app.world_mut().resource_mut::<Network>().replace_line(
+        0,
+        Line {
+            stops: stops.to_vec(),
+            closed: false
+        },
+        crate::game::modes::GameMode::Normal,
+    ));
+}
+
+fn next_events(
+    app: &mut App,
+    cursor: &mut bevy::ecs::message::MessageCursor<PassengerServiceEvent>,
+) -> Vec<PassengerServiceEvent> {
+    app.update();
+    cursor
+        .read(app.world().resource::<Messages<PassengerServiceEvent>>())
+        .copied()
+        .collect()
+}
+
+#[test]
+fn closing_a_line_mid_boarding_cancels_the_queue_and_assigns_spare_stock_to_the_new_colour() {
+    let (mut app, [a, b, c]) = fixture();
+    let d = app
+        .world_mut()
+        .spawn(Station {
+            shape: Shape::Star,
+            position: Vec2::new(130., 80.),
+        })
+        .id();
+    edit_red(&mut app, &[a, b]);
+    enqueue(&mut app, a, &[Shape::Triangle; 4]);
+    let mut cursor = default();
+    let old = (0..100)
+        .find_map(|_| {
+            next_events(&mut app, &mut cursor)
+                .into_iter()
+                .find(|e| e.kind == PassengerEventKind::Boarded)
+                .map(|e| e.train)
+        })
+        .unwrap();
+    let stop = app.world().get::<PassengerStop>(old).unwrap();
+    assert_eq!(stop.pending.unwrap().phase, ServicePhase::Boarding);
+    edit_red(&mut app, &[c, d]);
+
+    let mut events = next_events(&mut app, &mut cursor);
+    let world = app.world_mut();
+    let mut trains = world.query::<(Entity, &Train, &RailLeg)>();
+    assert_eq!(
+        trains.iter(world).count(),
+        2,
+        "spare locomotive starts before the old train empties"
+    );
+    assert!(trains.iter(world).any(|(id, t, leg)| id != old
+        && (leg.from, leg.to) == (c, d)
+        && t.serves_leg(world.resource::<Network>(), leg)));
+    let stop = world.get::<PassengerStop>(old).unwrap();
+    assert_eq!(stop.boarding, [0; 10]);
+    assert_eq!(stop.pending.unwrap().phase, ServicePhase::Transferring);
+    for _ in 0..100 {
+        events.extend(next_events(&mut app, &mut cursor));
+    }
+    assert!(app.world().get::<Train>(old).is_none());
+    let old_events: Vec<_> = events
+        .iter()
+        .filter(|e| e.train == old)
+        .map(|e| (e.station, e.kind))
+        .collect();
+    assert_eq!(old_events, [(a, PassengerEventKind::Transferred)]);
+    assert_eq!(
+        app.world().get::<StationQueue>(a).unwrap().passengers.len(),
+        4
+    );
+    assert_conserved(&mut app);
+}
+
+#[test]
+fn a_redrawn_link_with_the_same_stations_cannot_fulfil_an_old_boarding_reservation() {
+    let (mut app, [a, b, c]) = fixture();
+    edit_red(&mut app, &[a, b]);
+    enqueue(&mut app, a, &[Shape::Triangle; 2]);
+    enqueue(&mut app, b, &[Shape::Circle]);
+    let mut cursor = default();
+    let old = (0..20)
+        .find_map(|_| {
+            next_events(&mut app, &mut cursor);
+            let world = app.world_mut();
+            world
+                .query::<(Entity, &PassengerStop)>()
+                .iter(world)
+                .find(|(_, stop)| {
+                    stop.pending
+                        .is_some_and(|p| p.phase == ServicePhase::Boarding)
+                })
+                .map(|(id, _)| id)
+        })
+        .unwrap();
+    // No intervening simulation tick: topology ends up identical before the reservation is due.
+    edit_red(&mut app, &[a, c, b]);
+    edit_red(&mut app, &[a, b]);
+    let world = app.world();
+    assert!(
+        world
+            .get::<Train>(old)
+            .unwrap()
+            .route(world.resource::<Network>())
+            .is_some()
+    );
+    assert!(!world.get::<Train>(old).unwrap().serves_leg(
+        world.resource::<Network>(),
+        world.get::<RailLeg>(old).unwrap()
+    ));
+    let first = (0..800)
+        .find_map(|_| {
+            next_events(&mut app, &mut cursor)
+                .into_iter()
+                .find(|e| e.kind == PassengerEventKind::Boarded)
+        })
+        .unwrap();
+    assert_eq!(
+        (first.train, first.station),
+        (old, b),
+        "old physical link must reach B before this train offers service again"
+    );
+    assert_eq!(
+        app.world().get::<StationQueue>(a).unwrap().passengers.len(),
+        2
+    );
+    for _ in 0..900 {
+        next_events(&mut app, &mut cursor);
+    }
+    assert_eq!(app.world().resource::<PassengerStats>().delivered, 3);
+    assert_conserved(&mut app);
+}
+
+#[test]
+fn a_moving_closed_line_empties_the_next_platform_even_when_its_colour_returns_there() {
+    let (mut app, [a, b, c]) = fixture();
+    let [d, e] = [Vec2::new(30., 100.), Vec2::new(150., 100.)].map(|position| {
+        app.world_mut()
+            .spawn(Station {
+                shape: Shape::Star,
+                position,
+            })
+            .id()
+    });
+    app.world_mut()
+        .resource_mut::<crate::game::fleet::Fleet>()
+        .locomotives = 1;
+    edit_red(&mut app, &[a, b, c]);
+    enqueue(&mut app, a, &[Shape::Triangle, Shape::Square]);
+    let mut cursor = default();
+    let old = (0..250)
+        .find_map(|_| {
+            next_events(&mut app, &mut cursor);
+            let world = app.world_mut();
+            world
+                .query::<(Entity, &Train, &Onboard)>()
+                .iter(world)
+                .find(|(_, t, o)| t.distance > 1. && o.passengers.len() == 2)
+                .map(|(id, _, _)| id)
+        })
+        .expect("train must be moving with both riders");
+    edit_red(&mut app, &[d, e]);
+    edit_red(&mut app, &[b, c]);
+    let mut unloading = Vec::new();
+    for _ in 0..900 {
+        for event in next_events(&mut app, &mut cursor) {
+            if event.train == old {
+                unloading.push((event.station, event.kind, event.passenger.destination));
+            }
+        }
+        assert_conserved(&mut app);
+        let world = app.world_mut();
+        assert!(
+            world.query::<&Train>().iter(world).count() <= 1,
+            "old train still consumes the only locomotive"
+        );
+        if world.get::<Train>(old).is_none() {
+            break;
+        }
+    }
+    assert!(app.world().get::<Train>(old).is_none());
+    assert_eq!(
+        unloading,
+        [
+            (b, PassengerEventKind::Delivered, Shape::Triangle),
+            (b, PassengerEventKind::Transferred, Shape::Square)
+        ]
+    );
+    let pickup = (0..200)
+        .find_map(|_| {
+            next_events(&mut app, &mut cursor)
+                .into_iter()
+                .find(|e| e.kind == PassengerEventKind::Boarded)
+        })
+        .unwrap();
+    assert_ne!(pickup.train, old);
+    assert_eq!(
+        (pickup.station, pickup.passenger.destination),
+        (b, Shape::Square)
+    );
+    assert_conserved(&mut app);
 }

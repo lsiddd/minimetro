@@ -398,30 +398,40 @@ fn wait_on_platforms(time: Res<Time<Fixed>>, mut queues: Query<&mut StationQueue
     }
 }
 
+type RetiringVehicles<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Train,
+        &'static Onboard,
+        &'static PassengerStop,
+        Option<&'static RetiringTrain>,
+        Option<&'static crate::game::transfers::PendingTransfer>,
+    ),
+>;
+
 /// A deleted line finishes its occupied leg, then returns every rider to a station.
 fn retire_trains(
     mut commands: Commands,
     network: Res<Network>,
     mut fleet: ResMut<Fleet>,
-    trains: Query<(
-        Entity,
-        &Train,
-        &Onboard,
-        &PassengerStop,
-        Option<&RetiringTrain>,
-    )>,
+    trains: RetiringVehicles,
 ) {
     let mut ids = trains.iter().map(|(id, ..)| id).collect::<Vec<_>>();
     ids.sort_by_key(|id| id.to_bits());
     for entity in ids {
-        let (_, train, onboard, stop, retiring) = trains.get(entity).unwrap();
-        if (network.lines[train.line].stops.len() >= 2 && retiring.is_none())
+        let (_, train, onboard, stop, retiring, pending) = trains.get(entity).unwrap();
+        if (train.route(&network).is_some() && retiring.is_none())
+            // An order issued before closure can have a destination on a
+            // surviving line. Resolve that handoff after the final unload.
+            || pending.is_some()
             || !onboard.passengers.is_empty()
             || stop.phase != ServicePhase::Ready
         {
             continue;
         }
-        if retiring.is_some_and(|r| r.redeploy) || network.lines[train.line].stops.len() < 2 {
+        if train.route(&network).is_some() && retiring.is_some_and(|r| r.redeploy) {
             fleet.serviced.remove(&train.line);
         }
         commands.entity(entity).despawn();

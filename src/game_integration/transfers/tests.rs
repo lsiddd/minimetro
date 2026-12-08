@@ -348,7 +348,7 @@ fn dropping_a_moving_train_on_its_current_or_next_directed_rail_cancels_the_move
     });
     accept_requests(world);
     assert!(
-        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t))) if *t == reverse)
+        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t), _)) if *t == reverse)
     );
 }
 
@@ -413,7 +413,7 @@ fn staged_redraw_checks_the_physical_train_and_the_next_segment_of_the_edited_ro
     assert!(validate_plan(world, &allowed).accepted);
     assert_eq!(apply_plan(world, &allowed).applied, 2);
     assert!(
-        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t))) if (t.from,t.to)==(d,a))
+        matches!(world.get::<PendingTransfer>(source), Some(PendingTransfer::Locomotive(Some(t), _)) if (t.from,t.to)==(d,a))
     );
     let leg = world.get::<RailLeg>(source).unwrap();
     assert_eq!((leg.from, leg.to), (a, b));
@@ -1244,4 +1244,135 @@ fn redeployment_unloading_preserves_trip_distance_and_records_each_arrival_once(
     );
     assert_eq!(passenger.distance, 30.);
     assert!(passenger.waiting > 5.);
+}
+
+#[test]
+fn neither_atomic_commands_nor_desktop_drags_can_reassign_a_closed_lines_train() {
+    use crate::game::commands::{
+        ActionPlan, GameCommand, ObjectId, apply_plan, public_action_mask, sync_object_ids,
+        validate_plan,
+    };
+    let (mut app, [a, b, c, d], source, _) = fixture();
+    let world = app.world_mut();
+    sync_object_ids(world);
+    let [pa, pb, pc, pd] = [a, b, c, d].map(|e| world.get::<ObjectId>(e).unwrap().0);
+    let id = world.get::<ObjectId>(source).unwrap().0;
+    let redraw = |stops| GameCommand::SetLine {
+        line: 0,
+        stops,
+        closed: false,
+    };
+    assert!(
+        apply_plan(
+            world,
+            &ActionPlan {
+                actions: vec![redraw(vec![pa, pb])]
+            }
+        )
+        .accepted
+    );
+    let disjoint = redraw(vec![pc, pd]);
+    let plan = ActionPlan {
+        actions: vec![
+            disjoint.clone(),
+            GameCommand::MoveTrainTo {
+                train: id,
+                line: 0,
+                from: pc,
+                to: pd,
+                fraction: 0.,
+            },
+        ],
+    };
+    assert!(!validate_plan(world, &plan).accepted);
+    assert!(!apply_plan(world, &plan).accepted);
+    assert_eq!(world.resource::<Network>().lines[0].stops, [a, b]);
+    assert!(
+        apply_plan(
+            world,
+            &ActionPlan {
+                actions: vec![disjoint]
+            }
+        )
+        .accepted
+    );
+    let mask = public_action_mask(world);
+    assert!(mask.move_train.iter().all(|m| m.train != id));
+    assert!(!mask.recall_train.contains(&0));
+    assert!(!mask.attach_carriage.contains(&0));
+    world.write_message(VehicleCommand::MoveLocomotive {
+        source,
+        target: Some(RailPlacement {
+            line: 0,
+            from: c,
+            to: d,
+            distance: 0.,
+        }),
+    });
+    accept_requests(world);
+    assert!(world.get::<PendingTransfer>(source).is_none());
+}
+
+#[test]
+fn an_order_for_a_withdrawn_link_cannot_land_on_a_later_copy_of_it() {
+    let (mut app, [a, b, c, d], source, _) = fixture();
+    let world = app.world_mut();
+    world.write_message(VehicleCommand::MoveLocomotive {
+        source,
+        target: Some(RailPlacement {
+            line: 1,
+            from: b,
+            to: d,
+            distance: 0.,
+        }),
+    });
+    accept_requests(world);
+    assert!(world.get::<PendingTransfer>(source).is_some());
+    let mut network = world.resource_mut::<Network>();
+    for stops in [[a, c], [b, d]] {
+        assert!(network.replace_line(
+            1,
+            crate::game::network::Line {
+                stops: stops.to_vec(),
+                closed: false
+            },
+            crate::game::modes::GameMode::Normal
+        ));
+    }
+    run(&mut app, 3);
+    assert_eq!(app.world().get::<Train>(source).unwrap().line, 0);
+    assert!(app.world().get::<PendingTransfer>(source).is_none());
+}
+
+#[test]
+fn a_recreated_partial_link_is_a_different_drop_target_from_the_one_under_the_train() {
+    let (mut app, [a, b, c, d], source, _) = fixture();
+    let world = app.world_mut();
+    let leg = world.get::<RailLeg>(source).unwrap();
+    assert_eq!((leg.from, leg.to), (a, b));
+    let mut network = world.resource_mut::<Network>();
+    for stops in [vec![a, d, b, c], vec![a, b, c]] {
+        assert!(network.replace_line(
+            0,
+            crate::game::network::Line {
+                stops,
+                closed: false
+            },
+            crate::game::modes::GameMode::Normal
+        ));
+    }
+    world.write_message(VehicleCommand::MoveLocomotive {
+        source,
+        target: Some(RailPlacement {
+            line: 0,
+            from: a,
+            to: b,
+            distance: 0.,
+        }),
+    });
+    accept_requests(world);
+    assert!(
+        world.get::<PendingTransfer>(source).is_some(),
+        "same stations on a newly drawn link must accept the drop"
+    );
 }

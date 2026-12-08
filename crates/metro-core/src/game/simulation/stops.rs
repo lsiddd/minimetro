@@ -35,7 +35,9 @@ pub(super) fn plan_stops(
     let mut candidates = Vec::new();
     for (id, train, leg, onboard, mut motion, retiring, transfer) in &mut vehicles {
         let mut direction = train.direction;
-        let next = next_stop(&network.lines[train.line], leg.to, &mut direction);
+        let next = train
+            .route(&network)
+            .and_then(|line| next_stop(line, leg.to, &mut direction));
         let remaining = (leg.path.length() - train.distance).max(0.);
         let committed = motion.stop_at_next
             && remaining
@@ -88,9 +90,11 @@ pub(super) fn plan_stops(
     let facilities = facilities.iter().collect::<HashSet<_>>();
     let services = vehicles
         .iter()
-        .filter(|(_, _, _, _, _, retiring, transfer)| retiring.is_none() && transfer.is_none())
+        .filter(|(_, train, _, _, _, retiring, transfer)| {
+            train.route(&network).is_some() && retiring.is_none() && transfer.is_none()
+        })
         .map(|(id, train, leg, onboard, motion, _, _)| {
-            Service::new(id, train, leg, motion, onboard)
+            Service::new(&network, id, train, leg, motion, onboard)
         })
         .collect::<Vec<_>>();
     let layout = crate::game::tracks::TrackLayout::new(&network, |id| {
@@ -111,9 +115,10 @@ pub(super) fn plan_stops(
             motion.stop_at_next = true;
             continue;
         };
-        let current = Service::new(id, train, leg, &motion, onboard);
+        let current = Service::new(&network, id, train, leg, &motion, onboard);
         let arrival = current.arrival();
         let future = Service {
+            active_link: true,
             from: leg.to,
             to: next,
             distance: 0.,

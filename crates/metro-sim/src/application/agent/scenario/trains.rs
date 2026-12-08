@@ -76,6 +76,7 @@ pub(super) fn restore(
     world.spawn((
         ObjectId(train.id),
         Train {
+            track_revision: 0,
             line: train.line,
             distance,
             direction,

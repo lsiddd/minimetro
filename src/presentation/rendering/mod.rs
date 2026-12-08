@@ -25,6 +25,7 @@ struct StationVisual;
 struct StationIcon;
 #[derive(Component)]
 struct TrainPaint {
+    retired: bool,
     shinkansen: bool,
     line: usize,
 }
@@ -53,6 +54,7 @@ struct VectorAssets {
     editor_invalid: Handle<ColorMaterial>,
     lines: [Handle<ColorMaterial>; 7],
     onboard: [Handle<ColorMaterial>; 7],
+    retired_lines: [Handle<ColorMaterial>; 7],
 }
 
 pub struct RenderingPlugin;
@@ -162,6 +164,10 @@ fn setup_assets(
         editor_preview: theme.add(&mut materials, ThemeRole::Ink, 0.3),
         editor_invalid: theme.add(&mut materials, ThemeRole::Warning, 0.3),
         lines: crate::presentation::palette::materials(&mut materials, &mut line_materials, 1.),
+        retired_lines: crate::presentation::palette::retired_materials(
+            &mut materials,
+            &mut line_materials,
+        ),
         onboard: crate::presentation::palette::occupancy_materials(
             &mut materials,
             &mut line_materials,
@@ -280,6 +286,7 @@ type PaintedTrains<'w, 's> = Query<
         &'static TrainTrail,
         &'static Transform,
         Option<&'static TrainPaint>,
+        Option<&'static crate::game::simulation::RailLeg>,
         &'static crate::game::motion::TrainMotion,
     ),
 >;
@@ -287,18 +294,25 @@ fn draw_trains(
     mut commands: Commands,
     assets: Res<VectorAssets>,
     trains: PaintedTrains,
+    network: Option<Res<Network>>,
     old: Query<(Entity, &TrainUnit)>,
 ) {
-    for (entity, train, stock, trail, transform, paint, motion) in &trains {
+    for (entity, train, stock, trail, transform, paint, leg, motion) in &trains {
+        let retired = leg
+            .zip(network.as_deref())
+            .is_some_and(|(leg, net)| !train.serves_leg(net, leg));
         if !stock.is_changed()
             && paint.is_some_and(|p| {
-                p.line == train.line && p.shinkansen == (motion.shinkansen == Some(true))
+                p.retired == retired
+                    && p.line == train.line
+                    && p.shinkansen == (motion.shinkansen == Some(true))
             })
         {
             continue;
         }
         commands.entity(entity).insert((
             TrainPaint {
+                retired,
                 line: train.line,
                 shinkansen: motion.shinkansen == Some(true),
             },
@@ -309,6 +323,11 @@ fn draw_trains(
                 commands.entity(unit_entity).despawn();
             }
         }
+        let body_material = if retired {
+            &assets.retired_lines[train.line]
+        } else {
+            &assets.lines[train.line]
+        };
         let angle = transform.rotation.to_euler(EulerRot::XYZ).2;
         commands.entity(entity).with_children(|parent| {
             for index in 0..=stock.carriages {
@@ -331,7 +350,7 @@ fn draw_trains(
                     .with_children(|p| {
                         p.spawn((
                             Mesh2d(assets.square.clone()),
-                            MeshMaterial2d(assets.lines[train.line].clone()),
+                            MeshMaterial2d(body_material.clone()),
                             Transform::from_xyz(0.0, 0.0, 0.1)
                                 .with_scale(Vec3::new(11.9, 6.65, 1.0)),
                         ));

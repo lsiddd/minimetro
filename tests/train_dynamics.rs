@@ -212,6 +212,7 @@ fn braking_for_traffic_remains_smooth_across_a_station_boundary() {
         world.get_mut::<TrainMotion>(follower).unwrap().speed = MAX_SPEED;
         world.spawn((
             Train {
+                track_revision: 0,
                 line: 0,
                 distance: 40.,
                 direction: 1,

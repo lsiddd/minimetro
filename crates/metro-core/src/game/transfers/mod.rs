@@ -55,6 +55,7 @@ impl RailPlacement {
         };
         Some(PlacedTrain {
             train: Train {
+                track_revision: network.link_revision(self.line, self.from, self.to)?,
                 line: self.line,
                 distance: self.distance.min(path.length()),
                 direction,
@@ -78,21 +79,23 @@ impl RailPlacement {
         network: &Network,
         line: usize,
         (from, to): (Entity, Entity),
+        track_revision: u64,
         mut direction: i8,
     ) -> bool {
         if self.line != line {
             return false;
         }
-        if (self.from, self.to) == (from, to) {
+        let current = network.retains_link(line, from, to, track_revision);
+        if current && (self.from, self.to) == (from, to) {
             return true;
         }
         self.from == to
-            && self.to
+            && Some(self.to)
                 == network
                     .lines
                     .get(line)
                     .and_then(|route| crate::game::simulation::next_stop(route, to, &mut direction))
-                    .unwrap_or(from)
+                    .or_else(|| current.then_some(from))
     }
 
     fn valid_direction(&self, network: &Network) -> Option<i8> {
@@ -151,7 +154,7 @@ impl PlacedTrain {
 
 #[derive(Component, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum PendingTransfer {
-    Locomotive(Option<RailPlacement>),
+    Locomotive(Option<RailPlacement>, u64),
     Carriage {
         index: usize,
         #[serde(with = "crate::game::serialization::option_entity")]
@@ -159,6 +162,16 @@ pub enum PendingTransfer {
     },
 }
 impl PendingTransfer {
+    pub(crate) fn reserved_line(self, network: &Network) -> Option<usize> {
+        if let Self::Locomotive(Some(target), revision) = self
+            && network.retains_link(target.line, target.from, target.to, revision)
+        {
+            Some(target.line)
+        } else {
+            None
+        }
+    }
+
     pub fn incoming_to(&self, entity: Entity) -> bool {
         matches!(self,Self::Carriage {target:Some(target),..} if *target==entity)
     }
@@ -224,10 +237,9 @@ fn allowed(world: &World) -> bool {
             .is_none()
 }
 fn active_vehicle(world: &World, target: Entity) -> bool {
-    world.get::<Train>(target).is_some_and(|t| {
-        t.line < world.resource::<Network>().unlocked
-            && world.resource::<Network>().lines[t.line].stops.len() >= 2
-    })
+    world
+        .get::<Train>(target)
+        .is_some_and(|t| t.route(world.resource::<Network>()).is_some())
 }
 fn can_attach(world: &mut World, target: Entity) -> bool {
     active_vehicle(world, target)
@@ -282,7 +294,11 @@ pub(crate) fn accept_requests(world: &mut World) {
                     continue;
                 };
                 world.spawn(placed.into_bundle());
-                world.resource_mut::<Fleet>().serviced.insert(target.line);
+                let generation = world.resource::<Network>().generations[target.line];
+                world
+                    .resource_mut::<Fleet>()
+                    .serviced
+                    .insert(target.line, generation);
             }
             VehicleCommand::Attach(target) => {
                 let used: usize = world
@@ -305,7 +321,8 @@ pub(crate) fn accept_requests(world: &mut World) {
                 let Some(train) = world.get::<Train>(source) else {
                     continue;
                 };
-                if world.get::<PendingTransfer>(source).is_some()
+                if !active_vehicle(world, source)
+                    || world.get::<PendingTransfer>(source).is_some()
                     || world.get::<RetiringTrain>(source).is_some()
                 {
                     continue;
@@ -318,6 +335,7 @@ pub(crate) fn accept_requests(world: &mut World) {
                         world.resource::<Network>(),
                         train.line,
                         (leg.from, leg.to),
+                        train.track_revision,
                         train.direction,
                     ) || resolve_placement(world, target).is_none()
                         || !crate::game::allocation::available(world, target.line, Some(source))
@@ -325,16 +343,17 @@ pub(crate) fn accept_requests(world: &mut World) {
                         continue;
                     }
                 }
+                let revision = world.resource::<Network>().revision;
                 world
                     .entity_mut(source)
-                    .insert(PendingTransfer::Locomotive(target));
+                    .insert(PendingTransfer::Locomotive(target, revision));
             }
             VehicleCommand::MoveCarriage {
                 source,
                 index,
                 target,
             } => {
-                if world.get::<Train>(source).is_none()
+                if !active_vehicle(world, source)
                     || world.get::<RetiringTrain>(source).is_some()
                     || world.get::<PendingTransfer>(source).is_some()
                     || world
@@ -385,8 +404,14 @@ fn resolve_transfers(world: &mut World) {
             continue;
         };
         match transfer {
-            PendingTransfer::Locomotive(target) => {
-                let placed = target.and_then(|t| resolve_placement(world, t));
+            PendingTransfer::Locomotive(target, _) => {
+                let placed = target
+                    .filter(|_| {
+                        transfer
+                            .reserved_line(world.resource::<Network>())
+                            .is_some()
+                    })
+                    .and_then(|t| resolve_placement(world, t));
                 if target.is_some() && placed.is_none()
                     || target.is_some_and(|target| {
                         !crate::game::allocation::available(world, target.line, Some(source))
@@ -404,7 +429,13 @@ fn resolve_transfers(world: &mut World) {
                     continue;
                 }
                 let old_line = world.get::<Train>(source).unwrap().line;
-                world.resource_mut::<Fleet>().serviced.insert(old_line);
+                if active_vehicle(world, source) {
+                    let generation = world.resource::<Network>().generations[old_line];
+                    world
+                        .resource_mut::<Fleet>()
+                        .serviced
+                        .insert(old_line, generation);
+                }
                 if let (Some(target), Some(placed)) = (target, placed) {
                     let shinkansen = world.get::<TrainMotion>(source).and_then(|m| m.shinkansen);
                     let kind = world.get::<TrainMotion>(source).and_then(|m| m.kind);
@@ -420,7 +451,11 @@ fn resolve_transfers(world: &mut World) {
                                 ..default()
                             },
                         ));
-                    world.resource_mut::<Fleet>().serviced.insert(target.line);
+                    let generation = world.resource::<Network>().generations[target.line];
+                    world
+                        .resource_mut::<Fleet>()
+                        .serviced
+                        .insert(target.line, generation);
                 } else {
                     world.despawn(source);
                 }

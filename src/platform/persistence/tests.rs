@@ -319,7 +319,10 @@ fn a_second_world_restores_occupied_old_rails_trails_riders_and_pending_transfer
     });
     world.resource_mut::<InterchangeStock>().total = 3;
     world.resource_mut::<Fleet>().carriages = 3;
-    world.resource_mut::<Fleet>().serviced.extend([0, 1]);
+    world
+        .resource_mut::<Fleet>()
+        .serviced
+        .extend([(0, 0), (1, 0)]);
     let old_path = TrackPath::from_points(vec![
         Vec2::new(-150., 0.),
         Vec2::new(-80., -60.),
@@ -333,6 +336,7 @@ fn a_second_world_restores_occupied_old_rails_trails_riders_and_pending_transfer
     let train = world
         .spawn((
             Train {
+                track_revision: 0,
                 line: 0,
                 distance: 70.,
                 direction: 1,
@@ -355,6 +359,7 @@ fn a_second_world_restores_occupied_old_rails_trails_riders_and_pending_transfer
     let other = world
         .spawn((
             Train {
+                track_revision: 0,
                 line: 1,
                 distance: 20.,
                 direction: 1,

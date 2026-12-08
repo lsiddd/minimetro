@@ -7,20 +7,22 @@ The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lo
 
 ## Watch the trained agent
 
-The included London policy learned from passenger deliveries, starting with zero
-weights. It averaged **1,660.8 passengers** in the 32 fixed London Normal games
-and **1,711.1** in 32 independent confirmation games. It checks the visible
-map three times per simulated second and learns when to dispatch a train, wait
-or add equipment to the same order. Start the desktop game with the exported
-policy.
+The included London policy checks the visible map three times per simulated
+second to choose when to dispatch a train, wait or add equipment. It learned
+from passenger deliveries on earlier rules. The command below runs its frozen
+weights with the current simulator (v5). It uses the same passenger service
+rules as headless evaluation and training.
 
 ```sh
 uv sync --python 3.11 --frozen
-cargo run --locked -- --agent-model models/london-normal.pt --agent-city London
+cargo run --locked -- --agent-model models/london-normal-v5.pt --agent-city London
 ```
 
-The experiment log describes training, the benchmark and the earlier policies.
-[Policy weights](models/london-normal.pt) · [Experiment log](docs/london-rl-experiments.md) · [Individual scores](docs/experiments/dispatch-adaptive-london-v3.json)
+The general policy averaged **1,660.8 passengers** in the 32 fixed London Normal
+games and **1,711.1** in 32 independent games under rules v3. Those benchmarks
+predate the correction. The [seed 42 audit](docs/experiments/london-seed42-retired-track.md)
+uses a separate policy that can also place trains at rail endpoints.
+[Current policy weights](models/london-normal-v5.pt) · [Experiment log](docs/london-rl-experiments.md) · [Individual v3 scores](docs/experiments/dispatch-adaptive-london-v3.json)
 
 ## Layout and boundaries
 
@@ -202,7 +204,10 @@ records; partial final records require an explicit opt-in.
 Retention keeps the initial checkpoint, the current checkpoint, the configured recent set and
 protected validation winners. Finite episode and tick runs with validation enabled also
 evaluate the final batch. Compact episode logs keep public observations, decisions and
-outcomes for playback. Use `--record-behavior` to retain full behavior catalogs
+outcomes for playback. The desktop checks the simulation rules in the episode header
+or its observations before playback. Old recordings keep their original scores and
+require the matching engine. A recording with no rules version cannot be verified.
+Use `--record-behavior` to retain full behavior catalogs
 and, for recurrent policies, the inputs and likelihood used for learning.
 Increasing an episode horizon invalidates prior calibration and
 best-model selection while preserving the old winner. Other learning-configuration changes

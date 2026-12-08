@@ -1,27 +1,40 @@
 //! Per-line locomotive slots, including trains still travelling to a transfer point.
-use crate::game::{modes::GameMode, network::MAX_LINES, transfers::PendingTransfer};
+use crate::game::{
+    modes::GameMode,
+    network::{MAX_LINES, Network},
+    simulation::Train,
+    transfers::PendingTransfer,
+};
 use bevy::prelude::*;
 pub const MAX_TRAINS_PER_LINE: usize = 4;
 pub const MAX_CREATIVE_TRAINS_PER_LINE: usize = 8;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LineLoad(pub [usize; MAX_LINES]);
 impl LineLoad {
-    pub fn collect(
-        vehicles: impl IntoIterator<Item = (Entity, usize, Option<PendingTransfer>)>,
+    pub fn collect<'a>(
+        network: &Network,
+        vehicles: impl IntoIterator<Item = (Entity, &'a Train, Option<PendingTransfer>)>,
         ignore_reservation: Option<Entity>,
     ) -> Self {
         let mut load = Self::default();
-        for (entity, line, pending) in vehicles {
-            load.reserve(line);
-            if Some(entity) != ignore_reservation
-                && let Some(PendingTransfer::Locomotive(Some(target))) = pending
-                && line != target.line
-            {
-                load.reserve(target.line);
-            }
+        for (entity, train, pending) in vehicles {
+            let current = train.route(network).map(|_| train.line);
+            let incoming = pending
+                .filter(|_| Some(entity) != ignore_reservation)
+                .and_then(|p| p.reserved_line(network));
+            load.count_vehicle(current, incoming);
         }
         load
     }
+    pub(crate) fn count_vehicle(&mut self, current: Option<usize>, incoming: Option<usize>) {
+        if let Some(line) = current {
+            self.reserve(line);
+        }
+        if let Some(line) = incoming.filter(|line| Some(*line) != current) {
+            self.reserve(line);
+        }
+    }
+
     pub fn reserve(&mut self, line: usize) {
         if let Some(count) = self.0.get_mut(line) {
             *count += 1;
@@ -61,20 +74,19 @@ pub(crate) fn available(world: &mut World, line: usize, source: Option<Entity>) 
     let city = world
         .get_resource::<crate::game::maps::MapSelection>()
         .map_or(crate::game::maps::CityMap::Procedural, |maps| maps.active);
+    let mut vehicles = world.query::<(Entity, &Train, Option<&PendingTransfer>)>();
+    let network = world.resource::<Network>();
     let source_line = source.and_then(|source| {
         world
             .get::<crate::game::simulation::Train>(source)
+            .filter(|t| t.route(network).is_some())
             .map(|train| train.line)
     });
     let load = LineLoad::collect(
-        world
-            .query::<(
-                Entity,
-                &crate::game::simulation::Train,
-                Option<&PendingTransfer>,
-            )>()
+        network,
+        vehicles
             .iter(world)
-            .map(|(entity, train, pending)| (entity, train.line, pending.copied())),
+            .map(|(entity, train, pending)| (entity, train, pending.copied())),
         source,
     );
     load.allows_for_city(line, source_line, mode, city)

@@ -1,0 +1,143 @@
+{
+  "episode": "artifacts/agents/frontier/rules-v4/runs/endpoint-seed42/episodes/000000.jsonl",
+  "episode_sha256": "d7c6fdbcefeeb0b329a5fc754a8b10da8e603f329897debd4655eacc97460e5e",
+  "checkpoint": "artifacts/agents/frontier/rules-v4/runs/endpoint-frozen-v3-on-v4.pt",
+  "checkpoint_sha256": "473533c0a6746adc44430787f83f00c308f7425e26b453768a324cf26b28b2e6",
+  "city": "London",
+  "mode": "Normal",
+  "seed": 42,
+  "simulation_rules": 4,
+  "decision_ticks": 20,
+  "ticks_per_second": 60,
+  "replay_all_recorded_observations_equal": 3795,
+  "baseline_policy_matches_recorded_plans_and_outcomes": 3795,
+  "completed": {
+    "history": {
+      "decisions": 3795,
+      "disjoint_boards": 240,
+      "rejected": 117,
+      "score": 2465,
+      "tick": 75900
+    },
+    "both_ends_removed_disallow_new_boardings": {
+      "decisions": 2859,
+      "disjoint_boards": 0,
+      "rejected": 103,
+      "score": 1383,
+      "tick": 57171
+    }
+  },
+  "history_metrics": {
+    "set_line_all": 1123,
+    "disjoint_edits_all": 940,
+    "ticks_red_with_active_and_disjoint_trains": 38840,
+    "board": 2616,
+    "board_station_off_active": 284,
+    "board_leg_disjoint": 240,
+    "delivered_station_off_active": 2103,
+    "board_leg_inactive_by_adjacency": 304,
+    "board_inactive_sharing_at_least_one_stop": 64
+  },
+  "sample": {
+    "tick": 72000,
+    "active_red_stops": [
+      140,
+      625
+    ],
+    "red_train_legs": [
+      [
+        841,
+        140,
+        625
+      ],
+      [
+        835,
+        238,
+        1
+      ],
+      [
+        836,
+        186,
+        3
+      ],
+      [
+        839,
+        7,
+        69
+      ]
+    ]
+  },
+  "first_red_off_route_boarding": {
+    "redraw_tick": 7160,
+    "boarded_tick": 7180,
+    "old_train": 40,
+    "old_stops": [
+      35,
+      27
+    ],
+    "new_stops": [
+      7,
+      1
+    ],
+    "station": 35
+  },
+  "original_reference": {
+    "version": "Mini Metro+ 1.10.0 build 94",
+    "architecture": "macOS arm64",
+    "binary_sha256": "26d6713768db4f758cff8f502fe03d6d24ca2878655e1acd67fcf5115aca34bf",
+    "metadata_sha256": "059e222e6c73f2c4116259ffc2f0bdd33b5841862411ddb8ac97326ec0fd834a",
+    "rea_metadata_evidence": "ev_b0e307bc7c802173c47e86331647057d69e400590141703571f8cdfa3761551c"
+  },
+  "first_red_board_on_removed_edge": {
+    "tick": 4025,
+    "leg": [
+      7,
+      2
+    ],
+    "active": [
+      3,
+      2
+    ]
+  },
+  "current_rules": {
+    "version": 5,
+    "default_in_game_and_training": true,
+    "training_rules_version": 3,
+    "weights_sha256_float64_le": "89b5f93ccd139d8610f066ec922f93bb6135241b3aaf6737ebc4b99cc65ffcf2",
+    "manifest": "artifacts/videos/seed42-audit/regras-v5/manifesto.json",
+    "mp4": "artifacts/videos/londres-seed42-regras-v5-908-8x.mp4",
+    "runs": [
+      {
+        "seed": 42,
+        "tick": 47128,
+        "score": 908,
+        "decisions": 2357,
+        "rejected": 147,
+        "boarded": 1985,
+        "transferred": 1060,
+        "delivered": 908,
+        "boarded_on_unserved_physical_link": 0,
+        "boarded_at_wrong_origin": 0,
+        "boarded_withdrawing": 0,
+        "episode_sha256": "cc9a3bcb56628d6062fbf3632d3530da853ac48f4c7d6c4f4a6312550f248212"
+      },
+      {
+        "seed": 43,
+        "tick": 43370,
+        "score": 752,
+        "decisions": 2169,
+        "rejected": 121,
+        "boarded": 1751,
+        "transferred": 979,
+        "delivered": 752,
+        "boarded_on_unserved_physical_link": 0,
+        "boarded_at_wrong_origin": 0,
+        "boarded_withdrawing": 0,
+        "episode_sha256": "236d666cc083cb1c3422fcd9c464bcc199d19a1349cc33c9a2943bb83e101057"
+      }
+    ],
+    "evaluation_checkpoint": "artifacts/agents/frontier/rules-v5/runs/endpoint-seed42/policy.pt",
+    "evaluation_checkpoint_sha256": "cf4ec06dd5d0b1232b0253de7c9120de956f40cef828e785f09215dfcb9b56ea",
+    "evaluation_cli_metrics": "artifacts/agents/frontier/rules-v5/runs/endpoint-public-cli/metrics.jsonl"
+  }
+}

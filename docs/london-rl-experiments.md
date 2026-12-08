@@ -4,12 +4,14 @@ The targets are means of 1,000, 1,500 and 2,000 delivered passengers over the sa
 
 New policies select parameters on separate development seeds (850001–850016). Seeds 870001–870032 are reserved for independent confirmation. Training receives public game observations and command outcomes. Seed identifiers and future demand stay outside the policy. The 2,000-passenger goal is an absolute benchmark.
 
+The archived seed 42 result of 2,465 included 304 boardings on removed track under rules v4. The same frozen endpoint policy delivered 908 on this seed under the current v5 rules. [Audit, original-game evidence and corrected video](experiments/london-seed42-retired-track.md)
+
 For context, the original game's Steam London leaderboard had 1,224,931 entries on November 28, 2026. Its median was 1,041, its 75th percentile was 1,430, its 90th was 1,895 and its 95th was 2,261. Steam stores one entry per account on a leaderboard. A direct comparison of typical gameplay would require people to play the same seeds under the simulator protocol. [Sampled ranks and score queries](experiments/london-steam-2026-11-28.json) · [Official London leaderboard](https://steamcommunity.com/stats/287980/leaderboards/325559/) · [Steam leaderboard documentation](https://partner.steamgames.com/doc/features/leaderboards)
 
-From the repository root, use an unused run directory to evaluate a frozen model. Running the command again without `--evaluate` audits the stored run and its checkpoint.
+From the repository root, use an unused run directory to evaluate a frozen model. The current general London policy runs its unchanged v3-trained weights under rules v5. Results in the table below retain their original rules versions. The [seed 42 audit](experiments/london-seed42-retired-track.md) examines a separate endpoint-placement policy. Running the command again without `--evaluate` audits the stored run and its checkpoint.
 
 ```sh
-uv run --no-sync python scripts/score_london.py artifacts/agents/london-benchmark --evaluate models/london-normal.pt
+uv run --no-sync python scripts/score_london.py artifacts/agents/london-benchmark --evaluate models/london-normal-v5.pt
 ```
 
 | Experiment | Evidence and decision |

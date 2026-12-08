@@ -102,11 +102,12 @@ def test_typed_object_bridge_keeps_active_slots_and_public_projection():
     assert isolated != shared
 
 
-def test_mismatched_rules_are_rejected_without_replacing_the_live_session():
+@pytest.mark.parametrize("old_rules", [2, 3, 4])
+def test_mismatched_rules_are_rejected_without_replacing_the_live_session(old_rules):
     with NativeBatch([42]) as engine:
         original = engine.observe()
         incompatible = deepcopy(original[0])
-        incompatible["rules_version"] = 2
+        incompatible["rules_version"] = old_rules
         with pytest.raises(RuntimeError, match="rules mismatch"):
             engine.replace_scenarios(incompatible, [71])
         assert engine.observe() == original

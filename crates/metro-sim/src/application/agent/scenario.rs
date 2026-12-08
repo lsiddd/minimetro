@@ -137,7 +137,7 @@ impl ScenarioFactory {
                 .lines
                 .iter()
                 .filter(|line| line.stops.len() >= 2)
-                .map(|line| line.index)
+                .map(|line| (line.index, 0))
                 .collect(),
         });
         let positions = world

@@ -7,7 +7,7 @@ use crate::game::{
     stations::Station,
 };
 use bevy::prelude::*;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 /// Stock held by an uncommitted placement. Independent of its input source.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StockReservations {
@@ -21,7 +21,8 @@ pub struct Fleet {
     pub shinkansens: usize,
     pub locomotives: usize,
     pub carriages: usize,
-    pub serviced: HashSet<usize>,
+    /// Line index and generation for which an initial locomotive has been assigned.
+    pub serviced: BTreeMap<usize, u64>,
 }
 impl Default for Fleet {
     fn default() -> Self {
@@ -29,7 +30,7 @@ impl Default for Fleet {
             locomotives: 3,
             shinkansens: 0,
             carriages: 0,
-            serviced: HashSet::new(),
+            serviced: BTreeMap::new(),
         }
     }
 }
@@ -184,10 +185,11 @@ fn apply_commands(
     let mut deployments = [0; crate::game::network::MAX_LINES];
     let mut retirements = HashSet::new();
     let mut load = crate::game::allocation::LineLoad::collect(
+        &network,
         vehicles.iter().map(|(entity, train, _, _, _, _)| {
             (
                 entity,
-                train.line,
+                train,
                 pending.get(entity).ok().map(|(_, pending)| *pending),
             )
         }),
@@ -206,7 +208,7 @@ fn apply_commands(
             {
                 let count = vehicles
                     .iter()
-                    .filter(|(_, t, _, _, _, _)| t.line == line)
+                    .filter(|(_, t, _, _, _, _)| t.line == line && t.route(&network).is_some())
                     .count()
                     + deployments[line];
                 if spawn_train(
@@ -238,6 +240,7 @@ fn apply_commands(
                     .iter()
                     .filter(|(e, t, _, _, _, r)| {
                         t.line == line
+                            && t.route(&network).is_some()
                             && r.is_none()
                             && !retirements.contains(e)
                             && pending.get(*e).is_err()
@@ -256,6 +259,7 @@ fn apply_commands(
                     .iter()
                     .filter(|(e, t, _, _, _, r)| {
                         t.line == line
+                            && t.route(&network).is_some()
                             && r.is_none()
                             && !retirements.contains(e)
                             && pending.get(*e).is_err()
@@ -283,6 +287,7 @@ fn apply_commands(
 }
 pub(super) fn update_usage(
     fleet: Res<Fleet>,
+    network: Res<Network>,
     vehicles: Query<(
         Entity,
         &Train,
@@ -295,9 +300,10 @@ pub(super) fn update_usage(
 ) {
     let updated = FleetUsage {
         line_load: crate::game::allocation::LineLoad::collect(
+            &network,
             vehicles
                 .iter()
-                .map(|(entity, train, _, pending)| (entity, train.line, pending.copied())),
+                .map(|(entity, train, _, pending)| (entity, train, pending.copied())),
             None,
         ),
         pending_transfers: pending.iter().count(),

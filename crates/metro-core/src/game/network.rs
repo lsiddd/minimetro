@@ -32,6 +32,11 @@ pub struct Network {
     pub lines: [Line; 7],
     pub unlocked: usize,
     pub selected: usize,
+    /// Reusing a retired colour creates a different line even at the same stations.
+    pub generations: [u64; MAX_LINES],
+    pub(crate) revision: u64,
+    // First revision of each current link, in Line::connections order.
+    pub(crate) link_revisions: [Vec<u64>; MAX_LINES],
     #[serde(skip)]
     pub(crate) track_cache: std::sync::Arc<std::sync::Mutex<crate::game::corridors::LayoutMemo>>,
 }
@@ -42,6 +47,9 @@ impl Default for Network {
             lines: default(),
             unlocked: 3,
             selected: 0,
+            generations: [0; MAX_LINES],
+            revision: 0,
+            link_revisions: default(),
             track_cache: default(),
         }
     }
@@ -83,8 +91,41 @@ impl Network {
         if self.validate_line_edit(index, &line, mode).is_err() {
             return false;
         }
-        self.lines[index] = line;
+        self.install_line(index, line);
         true
+    }
+
+    /// A disjoint replacement in the public command represents closing the
+    /// old line and drawing a new one. Partial edits preserve its trains.
+    pub(crate) fn install_line(&mut self, index: usize, line: Line) {
+        let old = &self.lines[index];
+        if *old == line {
+            return;
+        }
+        self.revision += 1;
+        let revisions = line
+            .connections()
+            .map(|(a, b)| self.link_revision(index, a, b).unwrap_or(self.revision))
+            .collect();
+        if !old.stops.is_empty() && !old.stops.iter().any(|stop| line.stops.contains(stop)) {
+            self.generations[index] = self.revision;
+        }
+        self.link_revisions[index] = revisions;
+        self.lines[index] = line;
+    }
+
+    pub(crate) fn link_revision(&self, index: usize, a: Entity, b: Entity) -> Option<u64> {
+        // Imported initial layouts have revision zero until their first edit.
+        self.lines
+            .get(index)?
+            .connections()
+            .position(|pair| pair == (a, b) || pair == (b, a))
+            .map(|i| self.link_revisions[index].get(i).copied().unwrap_or(0))
+    }
+
+    pub(crate) fn retains_link(&self, index: usize, a: Entity, b: Entity, since: u64) -> bool {
+        self.link_revision(index, a, b)
+            .is_some_and(|created| created <= since && self.generations[index] <= since)
     }
 }
 

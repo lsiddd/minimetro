@@ -110,6 +110,7 @@ fn live_replacement_preserves_routes_upgrades_queues_and_moving_riders() {
             let train = world
                 .spawn((
                     Train {
+                        track_revision: 0,
                         line: 0,
                         distance: 50.,
                         direction: 1,

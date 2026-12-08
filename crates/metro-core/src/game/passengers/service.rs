@@ -195,6 +195,8 @@ fn operation_for_unit(
     }
     // Creative reshaping can leave a completed destination on the platform.
     if !withdrawing
+        && service.active_link
+        && stop.station == Some(service.from)
         && unit.is_none_or(|u| u == 0)
         && let Some(index) = queue.passengers.iter().position(|p| p.destination == shape)
     {
@@ -224,6 +226,7 @@ fn operation_for_unit(
         ));
     }
     if withdrawing
+        || stop.station != Some(service.from)
         || onboard.passengers.len() >= onboard.capacity
         || unit.is_some_and(|unit| onboard.unit_passengers(unit).count() >= TRAIN_CAPACITY)
     {
@@ -287,15 +290,16 @@ fn remaining_work(
         .iter()
         .filter(|p| p.destination == shape)
         .count();
-    let platform_deliveries = if withdrawing {
-        0
-    } else {
-        queue
-            .passengers
-            .iter()
-            .filter(|p| p.destination == shape)
-            .count()
-    };
+    let platform_deliveries =
+        if withdrawing || !service.active_link || stop.station != Some(service.from) {
+            0
+        } else {
+            queue
+                .passengers
+                .iter()
+                .filter(|p| p.destination == shape)
+                .count()
+        };
     let transfers = onboard
         .passengers
         .iter()
@@ -311,7 +315,7 @@ fn remaining_work(
         })
         .count();
     let seats = onboard.capacity.saturating_sub(onboard.passengers.len()) + deliveries + transfers;
-    let boarding = if withdrawing {
+    let boarding = if withdrawing || stop.station != Some(service.from) {
         0
     } else {
         queue
@@ -478,11 +482,11 @@ pub(super) fn service_trains(
                 let (_, t, leg, onboard, motion, _, stop, retiring, transfer) =
                     trains.get(id).ok()?;
                 let leaves_line = match transfer {
-                    Some(PendingTransfer::Locomotive(None)) => true,
-                    Some(PendingTransfer::Locomotive(Some(target))) => target.line != t.line,
+                    Some(PendingTransfer::Locomotive(None, _)) => true,
+                    Some(PendingTransfer::Locomotive(Some(target), _)) => target.line != t.line,
                     _ => false,
                 };
-                if retiring.is_none() && !leaves_line && network.lines[t.line].stops.len() >= 2 {
+                if retiring.is_none() && !leaves_line && t.route(&network).is_some() {
                     return None;
                 }
                 Some(withdrawal_release_time(
@@ -501,14 +505,11 @@ pub(super) fn service_trains(
         .iter()
         .filter_map(
             |(id, train, leg, onboard, motion, _, _, retiring, transfer)| {
-                if retiring.is_some()
-                    || transfer.is_some()
-                    || network.lines[train.line].stops.len() < 2
-                {
+                if retiring.is_some() || transfer.is_some() || train.route(&network).is_none() {
                     return None;
                 }
                 let mut service =
-                    crate::game::journeys::Service::new(id, train, leg, motion, onboard);
+                    crate::game::journeys::Service::new(&network, id, train, leg, motion, onboard);
                 service.dwell = holds.get(&id).copied().unwrap_or(train.dwell);
                 Some(service)
             },
@@ -542,12 +543,23 @@ pub(super) fn service_trains(
             continue;
         };
         let withdrawing =
-            retiring.is_some() || transfer.is_some() || network.lines[train.line].stops.len() < 2;
+            retiring.is_some() || transfer.is_some() || train.route(&network).is_none();
         if stop.station != Some(station_id) {
             *stop = PassengerStop {
                 station: Some(station_id),
                 ..Default::default()
             };
+        }
+        // Queued loading work belongs to this physical departure. Clear it
+        // before resolving any due event, including per-carriage pulses.
+        if withdrawing || station_id != leg.from || !train.serves_leg(&network, leg) {
+            stop.boarding = [0; 10];
+            if stop
+                .pending
+                .is_some_and(|op| op.phase == ServicePhase::Boarding)
+            {
+                stop.pending = None;
+            }
         }
         let interval = PASSENGER_SERVICE_SECONDS
             * if facilities.contains(station_id) {
@@ -601,7 +613,7 @@ pub(super) fn service_trains(
             .find(|s| s.entity == *id)
             .copied()
             .unwrap_or_else(|| {
-                crate::game::journeys::Service::new(*id, &train, leg, motion, &onboard)
+                crate::game::journeys::Service::new(&network, *id, &train, leg, motion, &onboard)
             });
         // A train can use its own next seat after completing its pending unload.
         let op = operation(
@@ -709,13 +721,13 @@ pub(super) fn service_trains(
             continue;
         };
         let withdrawing =
-            retiring.is_some() || transfer.is_some() || network.lines[train.line].stops.len() < 2;
+            retiring.is_some() || transfer.is_some() || train.route(&network).is_none();
         let service = services
             .iter()
             .find(|s| s.entity == id)
             .copied()
             .unwrap_or_else(|| {
-                crate::game::journeys::Service::new(id, &train, leg, motion, &onboard)
+                crate::game::journeys::Service::new(&network, id, &train, leg, motion, &onboard)
             });
         // Another train may have consumed the pending platform passenger. Resolve
         // again against the live queue without removing or duplicating a reservation.
