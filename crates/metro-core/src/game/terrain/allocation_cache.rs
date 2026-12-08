@@ -36,7 +36,7 @@ fn same_points(first: &[Vec2], second: &[Vec2]) -> bool {
             .eq(second.iter().copied().map(point_bits))
 }
 
-fn same_terrain(first: &Terrain, second: &Terrain) -> bool {
+pub(super) fn same_terrain(first: &Terrain, second: &Terrain) -> bool {
     match (&first.river, &second.river) {
         (None, None) => true,
         (Some(first), Some(second)) => {

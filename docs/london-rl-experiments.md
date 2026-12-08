@@ -43,3 +43,9 @@ Use `--algorithm dispatch --adaptive-dispatch --occupied-tunnels --decision-tick
 ## London placement clock, rules v6
 
 The frozen 76-parameter dispatcher averaged **808.625** deliveries under rules v5 and **769.90625** under v6 on the same 32 fixed London Normal seeds (890001–890032). Seed 42, excluded from both means, changed from 908 to 766. Each episode ended in overcrowding. The rule change corrects the initial boarding cycle of a locomotive placed partway along a track or at the far end. The weights and 20-tick decision cadence stayed fixed. Earlier v4 certification scores include boarding on retired tracks and cannot count toward the faithful London objective. [Per-seed scores, terminal ticks and checkpoint digest](experiments/london-placement-v6.json) and [original timing evidence](adr/0004-london-train-placement.md).
+
+## Reusing exact river crossings during simulation
+
+Consecutive network edits often recheck the same physical rail paths. A bounded cache compares the exact bits of the polyline and invalidates on changes to the river or island geometry. It caches only whether that path crosses water. Link identity, occupied rails, the tunnel budget and command validation keep their usual rules.
+
+On six complete episodes with a fixed actor, total child-process CPU time fell from 19.64 to 12.30 seconds on macOS arm64 (37.4%). All 635 public observations and command outcomes matched byte for byte, including the terminal scores. This measures the selected workload. Training throughput also includes the neural network and optimizer. [Individual paired timings](experiments/london-tunnel-cache-v6.json). To reproduce the public trajectories, build `cargo build --release -p metro-sim --example london_public` and run `python3 scripts/verify_london_crossings.py target/release/examples/london_public`.

@@ -1,0 +1,114 @@
+{
+  "runs": [
+    {
+      "seed": 820241,
+      "before": {
+        "cpu": 5.552247,
+        "hash": "accda03656848a151248c41391e534ec84745f2cae7c3d1c01327ab10e0161d6",
+        "score": 254,
+        "ticks": 23782
+      },
+      "after": {
+        "cpu": 3.0467509999999995,
+        "hash": "accda03656848a151248c41391e534ec84745f2cae7c3d1c01327ab10e0161d6",
+        "score": 254,
+        "ticks": 23782
+      },
+      "public_frames": 134,
+      "public_trace_sha256": "aa83a50f79d302170a0ee4df7467b15627e68f367c44bf2f9ed8ee78bb37a16e"
+    },
+    {
+      "seed": 820242,
+      "after": {
+        "cpu": 1.5053290000000015,
+        "hash": "24016ce9106644ac3c72cd0de64e4505ae9141d60802d6ff49211c03e7629dec",
+        "score": 119,
+        "ticks": 15620
+      },
+      "before": {
+        "cpu": 2.1439439999999994,
+        "hash": "24016ce9106644ac3c72cd0de64e4505ae9141d60802d6ff49211c03e7629dec",
+        "score": 119,
+        "ticks": 15620
+      },
+      "public_frames": 89,
+      "public_trace_sha256": "ae5f8f77b7ba819ff302905c1d1dffe6b9f62dbe55803d81aac4c6b1892fa8c5"
+    },
+    {
+      "seed": 820243,
+      "before": {
+        "cpu": 4.575846,
+        "hash": "e129049d7b3c26346973a1860405fae87142eaf1b097e8e0e794ee2b2fddc67f",
+        "score": 257,
+        "ticks": 24795
+      },
+      "after": {
+        "cpu": 3.0170439999999985,
+        "hash": "e129049d7b3c26346973a1860405fae87142eaf1b097e8e0e794ee2b2fddc67f",
+        "score": 257,
+        "ticks": 24795
+      },
+      "public_frames": 140,
+      "public_trace_sha256": "4f35555cb90e4f5ec6ca3abe288c399a4b2808623d0ad0df49ab4799bf0827c4"
+    },
+    {
+      "seed": 820244,
+      "after": {
+        "cpu": 2.0921909999999997,
+        "hash": "5f43d7605a92e726e577206354809dbf82ba731f3613ba409051213e571d9144",
+        "score": 163,
+        "ticks": 19970
+      },
+      "before": {
+        "cpu": 3.332509999999999,
+        "hash": "5f43d7605a92e726e577206354809dbf82ba731f3613ba409051213e571d9144",
+        "score": 163,
+        "ticks": 19970
+      },
+      "public_frames": 113,
+      "public_trace_sha256": "b0ae566cc5845c091b8c696cc8bb26678860305c1374ff6f3e6c28c7d5d05031"
+    },
+    {
+      "seed": 820245,
+      "before": {
+        "cpu": 2.6103009999999998,
+        "hash": "a6e89f2cb978f851d76744ddd0e37f7348255c73d2f9c36d9f0364d2ce1d856b",
+        "score": 100,
+        "ticks": 16370
+      },
+      "after": {
+        "cpu": 1.7170710000000042,
+        "hash": "a6e89f2cb978f851d76744ddd0e37f7348255c73d2f9c36d9f0364d2ce1d856b",
+        "score": 100,
+        "ticks": 16370
+      },
+      "public_frames": 93,
+      "public_trace_sha256": "b322274bc8b913703295ef1aa00dd7917104c3604324a2df2ee3d1fd3814d552"
+    },
+    {
+      "seed": 820246,
+      "after": {
+        "cpu": 0.9189209999999974,
+        "hash": "d0671140a1717895eedc11f01849e2e249992502b12706764b7a220c9c999900",
+        "score": 66,
+        "ticks": 11619
+      },
+      "before": {
+        "cpu": 1.4264939999999982,
+        "hash": "d0671140a1717895eedc11f01849e2e249992502b12706764b7a220c9c999900",
+        "score": 66,
+        "ticks": 11619
+      },
+      "public_frames": 66,
+      "public_trace_sha256": "eaa303cf1fa3ae736f18c676e42e46fd015b02d21fdfc6d873b3e1d26cfa3c6e"
+    }
+  ],
+  "old": 19.641341999999998,
+  "new": 12.297307,
+  "before_sha256": "8b00fdfbae532dd7e138c0b2460c07146cc1de8c86141eadd052dff247bda79d",
+  "after_sha256": "9574076de4b9573ec439ebc30a5c64347f144b9ac2747974fae8c9e5e7800b44",
+  "public_before_sha256": "4f9314da81dab4c08ff9f2c9338254f7d461d8780978a020a3b08beb9e9ffb18",
+  "public_after_sha256": "5df4df7d2b317ef24397a41cdc5dd3a52dcce2ab11e46c753542e586fc14f36b",
+  "metric": "Child user plus system CPU seconds, one fresh process per episode, before/after order alternated, same release profile on macOS arm64.",
+  "action_fixture_sha256": "8eb38332c2b7e8f96c293b9a82ad97a847cb3bc68dd805dc27f087967c25022b"
+}
