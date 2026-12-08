@@ -117,6 +117,25 @@ The [playable policy](../models/london-attention-1000-v6.pt), [fixed-panel score
 python scripts/score_london.py docs/experiments/london-attention-cert-v6/ppo120 --audited-attention models/london-attention-1000-v6.pt
 ```
 
+## Which controls the certified actor used
+
+We replayed every accepted and rejected command from the official PPO update-120 panel. Each new public observation agreed with the recorded score, tick and acceptance. The equipment was identified from the two offers that were visible **before** each choice.
+
+| Control in the certified actor | Observed use over 32 complete London games |
+| --- | --- |
+| Weekly equipment | 179 choices. It picked carriages 88 times, two tunnels 63 times, an interchange 24 times and a new line four times. The actor chose tunnels on all 63 occasions they appeared. A new line appeared 115 times. The guaranteed weekly locomotive has a single-button receipt and supplies no strategic choice. |
+| Extending routes | All 32 games had an accepted line with more than two stops. There were 1,581 accepted edits setting a line to at least three stops. The longest had seven on seed 890005. |
+| Water crossings | The visible tunnel stock showed at least one allocation in every game. Drawing a physical route across water uses the available London tunnel budget. There is no separate bridge-placement order in this city. |
+| Station and train upgrades | The actor issued 23 accepted station-interchange installations in 16 games and 15 accepted carriage attachments in 14 games. Selecting equipment and subsequently using it are separate decisions. |
+
+The certified policy could extend an existing line from either end. Its deploy and move commands could only place a train on a two-stop line. If the two stations were part of a longer route, that combined order first replaced the route with the selected pair. All 11,110 accepted line edits bundled with a train command set exactly two stops. It had no dedicated action to insert a particular interior stop or close a loop. These are limitations of the neural action decoder. The game engine supports both. Experimental policies with additional controls are evaluated separately.
+
+[Per-game controls, reward offers and first tunnel allocations](experiments/london-attention-cert-v6/ppo120/controls.json). Reproduce the report with the public runner.
+
+```sh
+python3 scripts/inspect_london_controls.py docs/experiments/london-attention-cert-v6/ppo120 target/release/examples/london_public controls.json
+```
+
 ## Independent confirmation of the first milestone
 
 The same frozen PPO update and policy random stream averaged **1,113.25** raw deliveries on 32 previously unused confirmation cities. The median was **1,125.5**, the range was **548–1,457** and **29 of 32** games reached 1,000. The independent native verifier checked 42,308 boardings and passenger conservation across 1,681,079 ticks. All recorded fleet, service and score checks passed.
