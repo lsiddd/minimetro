@@ -122,7 +122,12 @@ impl TunnelAllocationCache {
                 .occupied
                 .iter()
                 .find(|entry| entry.key == key && same_points(&entry.points, path.points()))
-                .map_or_else(|| terrain.needs_tunnel(path), |entry| entry.crosses);
+                .map_or_else(
+                    // Redrawing a route may clear this per-train list while the
+                    // occupied physical rail still has exactly the same geometry.
+                    || super::path_cache::with_crossings(terrain, |crosses| crosses(path)),
+                    |entry| entry.crosses,
+                );
             next.push(OccupiedTunnel {
                 key,
                 points: path.points().to_vec(),
@@ -247,5 +252,37 @@ mod tunnel_cache_tests {
             0
         );
         assert_eq!(check(&mut cache, &terrain, &network, &positions, &[]), 0);
+    }
+    #[test]
+    fn retired_rail_stays_a_physical_crossing_after_redraw_and_terrain_change() {
+        let (a, b) = (Entity::from_bits(13), Entity::from_bits(14));
+        let london = crate::game::maps::CityMap::London.terrain();
+        let river = london.river.as_ref().unwrap();
+        let [x, y] = river.section(river.ribbon.len() / 2);
+        let wet = TrackPath::from_points(vec![x, y]);
+        let dry = TrackPath::from_points(vec![Vec2::splat(9000.), Vec2::splat(9010.)]);
+        let mut shifted = london.clone();
+        for point in shifted.river.as_mut().unwrap().ribbon.iter_mut().flatten() {
+            *point += Vec2::splat(10000.);
+        }
+        let mut cache = TunnelAllocationCache::default();
+        let mut network = Network::default();
+        let positions = HashMap::from([(a, Vec2::splat(9000.)), (b, Vec2::splat(9010.))]);
+        for terrain in [&london, &shifted, &london] {
+            for redraw in [false, true, false] {
+                network.lines[0].stops = if redraw { vec![a, b] } else { vec![] };
+                for old in [&wet, &dry] {
+                    let occupied = vec![(0, a, b, old.clone()), (0, b, a, dry.clone())];
+                    // Use the scalar predicate directly, bypassing both caches.
+                    let expected =
+                        usize::from(terrain.needs_tunnel(old) || terrain.needs_tunnel(&dry));
+                    assert_eq!(
+                        cache.used(terrain, &network, &positions, &occupied),
+                        expected
+                    );
+                }
+            }
+        }
+        assert!(london.needs_tunnel(&wet) && !shifted.needs_tunnel(&wet));
     }
 }

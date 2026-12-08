@@ -8,9 +8,10 @@ import subprocess
 from pathlib import Path
 
 
-def verify(binary, directory):
-    log = json.loads((directory / "london-tunnel-cache-v6.json").read_text())
-    blob = (directory / "london-tunnel-traces-v6.jsonl.gz").read_bytes()
+def verify(binary, directory, occupied=False):
+    prefix = "london-occupied-tunnel" if occupied else "london-tunnel"
+    log = json.loads((directory / f"{prefix}-cache-v6.json").read_text())
+    blob = (directory / f"{prefix}-traces-v6.jsonl.gz").read_bytes()
     if hashlib.sha256(blob).hexdigest() != log["action_fixture_sha256"]:
         raise ValueError("action fixture digest differs")
     total = 0
@@ -31,8 +32,9 @@ def verify(binary, directory):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("runner", type=Path)
+    p.add_argument("--occupied", action="store_true", help="use the six full neural-actor games")
     args = p.parse_args()
     folder = Path(__file__).resolve().parents[1] / "docs/experiments"
     print(
-        f"{verify(args.runner.resolve(), folder)} public observations and command outcomes reproduced"
+        f"{verify(args.runner.resolve(), folder, args.occupied)} public observations and command outcomes reproduced"
     )

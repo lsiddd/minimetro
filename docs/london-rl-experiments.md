@@ -114,3 +114,14 @@ The [playable policy](../models/london-attention-1000-v6.pt), [fixed-panel score
 ```sh
 python scripts/score_london.py docs/experiments/london-attention-cert-v6/ppo120 --audited-attention models/london-attention-1000-v6.pt
 ```
+
+## Faster simulation of trains finishing a withdrawn track
+
+When a line is edited, a train already on a withdrawn rail must finish that physical segment. The simulator now reuses a previous water-crossing test for the exact same path geometry and terrain. Reservations and tunnel counts are still recomputed from the tracks and trains currently in use.
+
+On six full development games from the frozen g008 actor, the public runner used 19.79 CPU seconds after this change, down from 29.09 (32.0%). All 4,511 public observations and command outcomes matched the old executable byte for byte, including all six natural game overs. The earlier set of 635 observations also reproduced. These timings cover the simulator and public output. Neural inference and training were outside the measurement. [Per-game measurements and digests](experiments/london-occupied-tunnel-cache-v6.json).
+
+```sh
+cargo build --release -p metro-sim --example london_public
+python3 scripts/verify_london_crossings.py target/release/examples/london_public --occupied
+```
