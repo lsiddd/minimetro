@@ -25,6 +25,8 @@ cargo run --locked -- --agent-model artifacts/agents/london-attention/best.pt --
 
 The 32 certification seeds (890001–890032) and the independent panel (870001–870032) are excluded from training and model selection. The historical v5 checkpoints belong to their original simulator version. The [experiment log](docs/london-rl-experiments.md) separates scores for each rules version. The [paired v6 evaluation](docs/experiments/london-placement-v6.json) records the performance of the previous dispatcher under the corrected placement clock.
 
+The [volunteer comparison protocol](docs/experiments/london-human-comparison-v6.md) records first attempts on the same 32 London seeds through the usual desktop controls and compares them with the frozen attention agent.
+
 ## Layout and boundaries
 
 | Area | Responsibility |

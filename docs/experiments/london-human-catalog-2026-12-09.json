@@ -1,0 +1,28 @@
+{
+  "retrieved": "2026-12-09T14:10:57.231392+00:00",
+  "source": "https://steamcommunity.com/stats/287980/leaderboards/?xml=1",
+  "app_id": "287980",
+  "declared_boards": "40",
+  "observed_boards": 40,
+  "London": [
+    {
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1",
+      "lbid": "325559",
+      "name": "London",
+      "display_name": "London",
+      "entries": "1226146",
+      "sortmethod": "2",
+      "displaytype": "1"
+    },
+    {
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/384358/?xml=1",
+      "lbid": "384358",
+      "name": "London (Extreme)",
+      "display_name": "London (Extreme)",
+      "entries": "48067",
+      "sortmethod": "2",
+      "displaytype": "1"
+    }
+  ],
+  "names_containing_daily": []
+}

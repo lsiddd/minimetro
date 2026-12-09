@@ -19,6 +19,8 @@ struct Options {
     agent_city: Option<CityMap>,
     python: Option<PathBuf>,
     replay: Option<PathBuf>,
+    human_panel: Option<PathBuf>,
+    participant: Option<String>,
 }
 
 struct AgentProcess {
@@ -45,7 +47,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<Option
     while let Some(arg) = args.next() {
         if matches!(arg.as_str(), "--help" | "-h") {
             println!(
-                "mini-metro [--seed N] [--agent-model CHECKPOINT [--agent-python PYTHON] | --agent-socket PATH] [--agent-city CITY] [--replay EPISODE.jsonl]\nA alterna o agente durante a partida. Treino/painel: minimetro-agent --help"
+                "mini-metro [--seed N] [--agent-model CHECKPOINT [--agent-python PYTHON] | --agent-socket PATH] [--agent-city CITY] [--replay EPISODE.jsonl] [--human-panel DIRECTORY --participant p001 --seed N]\nA alterna o agente durante a partida. Treino/painel: minimetro-agent --help"
             );
             return Ok(None);
         }
@@ -53,6 +55,8 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<Option
             .next()
             .ok_or_else(|| format!("Missing value for {arg}"))?;
         match arg.as_str() {
+            "--human-panel" => options.human_panel = Some(value.into()),
+            "--participant" => options.participant = Some(value),
             "--seed" => options.seed = Some(value.parse().map_err(|_| "Invalid seed")?),
             "--agent-city" => {
                 options.agent_city = Some(
@@ -67,6 +71,17 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<Option
             "--replay" => options.replay = Some(value.into()),
             _ => return Err(format!("Unknown option {arg}; see --help")),
         }
+    }
+    if options.participant.is_some() != options.human_panel.is_some()
+        || options.human_panel.is_some()
+            && (options.seed.is_none()
+                || options.model.is_some()
+                || options.socket.is_some()
+                || options.replay.is_some()
+                || options.agent_city.is_some()
+                || options.python.is_some())
+    {
+        return Err("the volunteer panel requires --human-panel, --participant and --seed together, with manual controls".into());
     }
     if options.replay.is_some() && (options.model.is_some() || options.socket.is_some()) {
         return Err("Use either replay or a live agent".into());
@@ -119,8 +134,23 @@ fn run() -> Result<(), String> {
         });
         options.socket = Some(socket);
     }
+    let human_attempt = options
+        .human_panel
+        .as_ref()
+        .map(|root| {
+            mini_metro::platform::human_panel::HumanAttempt::reserve(
+                root,
+                options.participant.as_deref().unwrap(),
+                options.seed.unwrap(),
+            )
+        })
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let mut app = mini_metro::build_app();
-    if let Some(replay) = replay {
+    if let Some(attempt) = human_attempt {
+        mini_metro::platform::human_panel::configure(&mut app, attempt);
+        app.add_plugins(mini_metro::platform::focus::FocusPausePlugin);
+    } else if let Some(replay) = replay {
         app.add_plugins(ReplayPlugin(replay));
     } else if let Some(socket) = options.socket {
         let seed = options.seed.unwrap_or(42);
@@ -175,6 +205,31 @@ mod tests {
         }
         assert!(parse(&["--agent-city", "Shanghai"]).is_err());
         assert!(parse(&["--replay", "episode.jsonl", "--agent-city", "Paris"]).is_err());
+    }
+
+    #[test]
+    fn human_panel_is_exclusive_to_unassisted_play() {
+        let args = [
+            "--human-panel",
+            "synthetic-panel",
+            "--participant",
+            "p001",
+            "--seed",
+            "890001",
+        ];
+        assert!(parse_options(args.iter().map(|s| s.to_string())).is_ok());
+        for key in [
+            "--agent-city",
+            "--agent-python",
+            "--agent-model",
+            "--agent-socket",
+            "--replay",
+        ] {
+            let invalid = args.into_iter().chain([key, "test"]).map(String::from);
+            assert!(parse_options(invalid).is_err());
+        }
+        assert!(parse_options(["--human-panel", "test"].into_iter().map(String::from)).is_err());
+        assert!(parse_options(args[..4].iter().map(|s| s.to_string())).is_err());
     }
 
     #[test]

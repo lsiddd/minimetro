@@ -3,6 +3,7 @@ pub mod agent;
 pub mod audio;
 pub(crate) mod exports;
 pub mod focus;
+pub mod human_panel;
 mod local_files;
 pub mod persistence;
 pub mod preferences;
