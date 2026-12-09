@@ -1,0 +1,40 @@
+{
+  "timestamp_utc": "2026-12-09T14:09:39.823929+00:00",
+  "seeds": [
+    830001,
+    830002,
+    830003,
+    830004,
+    830005,
+    830006,
+    830007,
+    830008,
+    830009,
+    830010,
+    830011,
+    830012,
+    830013,
+    830014,
+    830015,
+    830016,
+    830017,
+    830018,
+    830019,
+    830020
+  ],
+  "baseline": {
+    "weights_sha256": "725531ce480ca371f7d12ff9c2f7fa7632ec86ed1d8ee0ed652e08d3fb028a22",
+    "public_legality_mask": false,
+    "decision_ticks": 100
+  },
+  "candidate": {
+    "weights_sha256": "94e814e1a143490894d5e5d7debdb0552b5db43aaf450b8f2783d21491719028",
+    "public_legality_mask": true,
+    "decision_ticks": 65
+  },
+  "weights_same": true,
+  "temperature": 0.3,
+  "policy_rng_each_game": 362983,
+  "selection": "The candidate was selected for highest mean across six separate prespecified development cities. Use all twenty named maps once per arm until natural loss. Replay both through the native verifier. Report paired difference, wins and early losses.",
+  "rules": 6
+}

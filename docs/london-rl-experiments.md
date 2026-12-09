@@ -196,3 +196,7 @@ With the same PPO update-120 weights, filtering action operands using public geo
 An arithmetic mean of the weights at updates 144, 152 and 160 scored 1,247.56 on 16 development cities. On the 32 official cities, its raw mean was **1,059.375** and its median was 1,192. It improved 23 paired scores over update 120, while five games ended below 500. The incumbent mean of 1,068.6875 was higher. One averaged-weight game reached 1,544. The native verifier reproduced the 37,966 boardings in the submission. Its operating conditions were a 100-tick decision interval and unmasked decoding.
 
 A separate screen on six development cities favored the same weights with a 65-tick interval and public legality mask. On all 16 development cities this setting reached 1,337.8125. Simulation time advances at the ordinary rate between input opportunities. [Nomination, raw scores, training lineage and development comparisons](experiments/london-attention-swa160-v6.json).
+
+## Twenty-city test of a faster decision interval and public masking
+
+On 20 diagnostic cities selected in advance, the frozen spatial PPO average scored **1,326.8** at 65 ticks with the public action mask and **1,232.4** at 100 ticks without it. The same weights and policy random stream improved 15 paired scores and lowered five. The median difference was +61.5 passengers. The native verifier reproduced all 40 games and 62,933 boardings. [Paired results, transcripts and reproducible checkpoints](experiments/london-attention-cadence65-v6/README.md).

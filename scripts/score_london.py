@@ -79,8 +79,22 @@ def benchmark_result(run: Path) -> dict:
 def attention_panel(
     run: Path, checkpoint: Path, *, confirmation=False, auditor: Path | None = None
 ) -> dict:
-    """Verify the frozen weights, all full transcripts and all recorded physical checks."""
     seeds = list(range(870001, 870033)) if confirmation else list(SEEDS)
+    return audited_panel(
+        run, checkpoint, seeds, "confirmation" if confirmation else "official", auditor
+    )
+
+
+def audited_panel(
+    run: Path, checkpoint: Path, seeds: list[int], label: str, auditor: Path | None = None
+) -> dict:
+    """Match the frozen weights and all complete, physically audited games to an ordered seed list."""
+    if (
+        not seeds
+        or any(type(s) is not int or s < 0 for s in seeds)
+        or len(set(seeds)) != len(seeds)
+    ):
+        raise ValueError("a panel needs distinct nonnegative integer city seeds")
     s = json.loads((run / "summary.json").read_text())
     if s["rules"] != 6 or s["n"] != len(seeds) or [r["seed"] for r in s["episodes"]] != seeds:
         raise ValueError("the complete ordered London v6 panel is required")
@@ -139,7 +153,7 @@ def attention_panel(
     if mean != s["mean"] or statistics.median(scores) != s["median"]:
         raise ValueError("recorded panel statistics differ from the individual games")
     return dict(
-        panel="confirmation" if confirmation else "official",
+        panel=label,
         rules=6,
         checkpoint_sha256=digest,
         decision_ticks=s["interval"],
@@ -170,9 +184,15 @@ def main() -> None:
         "--audited-attention",
         type=Path,
         metavar="CHECKPOINT",
-        help="verify the weights and the 32 independently audited command transcripts",
+        help="verify the weights and independently audited command transcripts",
     )
-    parser.add_argument(
+    panel = parser.add_mutually_exclusive_group()
+    panel.add_argument(
+        "--diagnostic-protocol",
+        type=Path,
+        help="verify diagnostic cities in the order listed under seeds in a JSON protocol",
+    )
+    panel.add_argument(
         "--confirmation", action="store_true", help="verify the separate 32 confirmation cities"
     )
     parser.add_argument(
@@ -182,22 +202,22 @@ def main() -> None:
     )
     args = parser.parse_args()
     if args.audited_attention:
-        print(
-            json.dumps(
-                attention_panel(
-                    args.run,
-                    args.audited_attention,
-                    confirmation=args.confirmation,
-                    auditor=args.auditor,
-                ),
-                indent=2,
+        if args.diagnostic_protocol:
+            seeds = json.loads(args.diagnostic_protocol.read_text())["seeds"]
+            result = audited_panel(
+                args.run, args.audited_attention, seeds, "diagnostic", args.auditor
             )
-        )
+        else:
+            result = attention_panel(
+                args.run,
+                args.audited_attention,
+                confirmation=args.confirmation,
+                auditor=args.auditor,
+            )
+        print(json.dumps(result, indent=2))
         return
-    if args.confirmation or args.auditor:
-        parser.error(
-            "the confirmation and native replay options need an audited attention checkpoint"
-        )
+    if args.confirmation or args.diagnostic_protocol or args.auditor:
+        parser.error("panel selection and native replay require an audited attention checkpoint")
     if args.evaluate:
         from minimetro_agent.runtime.evaluation import evaluate
 
