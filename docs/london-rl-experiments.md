@@ -184,3 +184,8 @@ A further cache stored the exact water membership of individual rail vertices. A
 Public route previews now reuse water-intersection results for the same exact ordered polyline on the same city map. The allowed actions are still rebuilt for the current route, visible trains and remaining stock. A thread retains at most 2,048 paths of up to 256 vertices. Longer paths are checked normally.
 
 Across 191 development frames, 5,677 proposed edits produced exactly the same 5,269 admitted indices in their original order. Median CPU time for four passes fell from 3.397 to 3.147 seconds, a 7.35% reduction for this geometry workload. This measurement covers the public legality calculation only. [Paired timings and inputs](experiments/london-public-mask-cpu-v6/result.json). Run `python scripts/verify_london_public_mask.py` with the built extension to verify the complete lists.
+
+
+## Paired test of the public action mask
+
+With the same PPO update-120 weights, filtering action operands using public geometry raised the mean from 1,090.34 to 1,167.72 on 32 diagnostic cities. The paired median gain was 17 passengers. The mask improved 18 games and lowered 14. Rejections fell from 18.95% to 11.18% of decisions. The independent verifier replayed every command and all 85,701 boardings across both sets of games. These cities had been used for an earlier checkpoint study. [Weights, per-city scores, audit and reproduction](experiments/london-attention-mask-v6/README.md).

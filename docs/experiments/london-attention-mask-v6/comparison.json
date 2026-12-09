@@ -1,0 +1,452 @@
+{
+  "behaviors": {
+    "base": {
+      "accepted_nonwait": 13270,
+      "decisions": 16563,
+      "explicit_learned_waits": 155,
+      "highest_score": 1448,
+      "implicit_noop_waits": 0,
+      "lowest_score": 286,
+      "mean_per_game_refusal_fraction": 0.2009513766818398,
+      "mean_ticks": 51713.09375,
+      "pooled_accepted_nonwait_per_decision": 0.8011833605023244,
+      "pooled_refusals_per_decision": 0.18945843144357907,
+      "pooled_waits_per_decision": 0.00935820805409648,
+      "refused_orders": 3138,
+      "rejection_reasons": {
+        "Action 0: Invalid route geometry": 51,
+        "Action 0: No train can accept a carriage": 1,
+        "Action 0: Route needs 4 tunnels; 3 available": 1453,
+        "Action 0: Route needs 5 tunnels; 3 available": 2,
+        "Action 0: Route needs 6 tunnels; 5 available": 77,
+        "Action 0: Route needs 8 tunnels; 7 available": 2,
+        "Action 0: Train already follows the selected directed segment": 57,
+        "Action 0: Train cannot be moved": 35,
+        "Action 1: Train already follows the selected directed segment": 126,
+        "Action 1: Train cannot be moved": 1334
+      },
+      "terminal_games": 32,
+      "waits": 155
+    },
+    "mask": {
+      "accepted_nonwait": 14791,
+      "decisions": 17120,
+      "explicit_learned_waits": 173,
+      "highest_score": 1423,
+      "implicit_noop_waits": 242,
+      "lowest_score": 55,
+      "mean_per_game_refusal_fraction": 0.11545658810247834,
+      "mean_ticks": 53454.46875,
+      "pooled_accepted_nonwait_per_decision": 0.8639602803738318,
+      "pooled_refusals_per_decision": 0.11179906542056074,
+      "pooled_waits_per_decision": 0.024240654205607476,
+      "refused_orders": 1914,
+      "rejection_reasons": {
+        "Action 0: Invalid route geometry": 2,
+        "Action 0: Route needs 4 tunnels; 3 available": 110,
+        "Action 0: Route needs 6 tunnels; 5 available": 5,
+        "Action 0: Train already follows the selected directed segment": 62,
+        "Action 0: Train cannot be moved": 45,
+        "Action 1: Train already follows the selected directed segment": 131,
+        "Action 1: Train cannot be moved": 1559
+      },
+      "terminal_games": 32,
+      "waits": 415
+    }
+  },
+  "development": {
+    "bootstrap_generator": "Python random.Random(462051), choices of seed differences, 20000 resamples with replacement, interpolated 2.5/97.5 percentiles",
+    "largest_two_share_of_net_gain": 0.9516331658291457,
+    "leave_one_seed_out_mean_range": [
+      53.46666666666667,
+      115.66666666666667
+    ],
+    "losses": 6,
+    "mean_excluding_two_largest_gains": 5.5,
+    "means": {
+      "base": 1111,
+      "mask": 1210.5
+    },
+    "medians": {
+      "base": 1130.5,
+      "mask": 1226.5
+    },
+    "n": 16,
+    "paired_mean": 99.5,
+    "paired_median": 26.5,
+    "paired_percentile_bootstrap_95": [
+      -5.125,
+      241.625
+    ],
+    "positive_sign_test_two_sided": 0.454498291015625,
+    "scores": [
+      {
+        "base": 1095,
+        "change": 34,
+        "mask": 1129,
+        "seed": 850001
+      },
+      {
+        "base": 1092,
+        "change": 12,
+        "mask": 1104,
+        "seed": 850002
+      },
+      {
+        "base": 1084,
+        "change": -16,
+        "mask": 1068,
+        "seed": 850003
+      },
+      {
+        "base": 1309,
+        "change": -11,
+        "mask": 1298,
+        "seed": 850004
+      },
+      {
+        "base": 1241,
+        "change": 62,
+        "mask": 1303,
+        "seed": 850005
+      },
+      {
+        "base": 445,
+        "change": 790,
+        "mask": 1235,
+        "seed": 850006
+      },
+      {
+        "base": 1119,
+        "change": 33,
+        "mask": 1152,
+        "seed": 850007
+      },
+      {
+        "base": 1367,
+        "change": 30,
+        "mask": 1397,
+        "seed": 850008
+      },
+      {
+        "base": 504,
+        "change": 725,
+        "mask": 1229,
+        "seed": 850009
+      },
+      {
+        "base": 1367,
+        "change": -143,
+        "mask": 1224,
+        "seed": 850010
+      },
+      {
+        "base": 1172,
+        "change": 70,
+        "mask": 1242,
+        "seed": 850011
+      },
+      {
+        "base": 1101,
+        "change": 23,
+        "mask": 1124,
+        "seed": 850012
+      },
+      {
+        "base": 1362,
+        "change": -23,
+        "mask": 1339,
+        "seed": 850013
+      },
+      {
+        "base": 1142,
+        "change": -55,
+        "mask": 1087,
+        "seed": 850014
+      },
+      {
+        "base": 1115,
+        "change": 65,
+        "mask": 1180,
+        "seed": 850015
+      },
+      {
+        "base": 1261,
+        "change": -4,
+        "mask": 1257,
+        "seed": 850016
+      }
+    ],
+    "ties": 0,
+    "two_largest_gains": [
+      {
+        "change": 725,
+        "seed": 850009
+      },
+      {
+        "change": 790,
+        "seed": 850006
+      }
+    ],
+    "two_largest_losses": [
+      {
+        "change": -143,
+        "seed": 850010
+      },
+      {
+        "change": -55,
+        "seed": 850014
+      }
+    ],
+    "wins": 10
+  },
+  "diagnostic": {
+    "bootstrap_generator": "Python random.Random(462051), choices of seed differences, 20000 resamples with replacement, interpolated 2.5/97.5 percentiles",
+    "largest_two_share_of_net_gain": 0.56421647819063,
+    "leave_one_seed_out_mean_range": [
+      52.70967741935484,
+      87.3225806451613
+    ],
+    "losses": 14,
+    "mean_excluding_two_largest_gains": 35.96666666666667,
+    "means": {
+      "base": 1090.34375,
+      "mask": 1167.71875
+    },
+    "medians": {
+      "base": 1121.0,
+      "mask": 1174.5
+    },
+    "n": 32,
+    "paired_mean": 77.375,
+    "paired_median": 17.0,
+    "paired_percentile_bootstrap_95": [
+      11.967187500000001,
+      155.19296874999952
+    ],
+    "positive_sign_test_two_sided": 0.5966148958541453,
+    "scores": [
+      {
+        "base": 1448,
+        "change": -90,
+        "mask": 1358,
+        "seed": 840001
+      },
+      {
+        "base": 1206,
+        "change": -15,
+        "mask": 1191,
+        "seed": 840002
+      },
+      {
+        "base": 1085,
+        "change": 14,
+        "mask": 1099,
+        "seed": 840003
+      },
+      {
+        "base": 1370,
+        "change": 53,
+        "mask": 1423,
+        "seed": 840004
+      },
+      {
+        "base": 1091,
+        "change": 77,
+        "mask": 1168,
+        "seed": 840005
+      },
+      {
+        "base": 1327,
+        "change": -18,
+        "mask": 1309,
+        "seed": 840006
+      },
+      {
+        "base": 1404,
+        "change": -26,
+        "mask": 1378,
+        "seed": 840007
+      },
+      {
+        "base": 1296,
+        "change": 89,
+        "mask": 1385,
+        "seed": 840008
+      },
+      {
+        "base": 1062,
+        "change": 119,
+        "mask": 1181,
+        "seed": 840009
+      },
+      {
+        "base": 1228,
+        "change": 42,
+        "mask": 1270,
+        "seed": 840010
+      },
+      {
+        "base": 1090,
+        "change": -16,
+        "mask": 1074,
+        "seed": 840011
+      },
+      {
+        "base": 849,
+        "change": 257,
+        "mask": 1106,
+        "seed": 840012
+      },
+      {
+        "base": 1160,
+        "change": -11,
+        "mask": 1149,
+        "seed": 840013
+      },
+      {
+        "base": 1108,
+        "change": 154,
+        "mask": 1262,
+        "seed": 840014
+      },
+      {
+        "base": 1056,
+        "change": 28,
+        "mask": 1084,
+        "seed": 840015
+      },
+      {
+        "base": 1108,
+        "change": -7,
+        "mask": 1101,
+        "seed": 840016
+      },
+      {
+        "base": 1093,
+        "change": 145,
+        "mask": 1238,
+        "seed": 840017
+      },
+      {
+        "base": 1206,
+        "change": 48,
+        "mask": 1254,
+        "seed": 840018
+      },
+      {
+        "base": 1160,
+        "change": 78,
+        "mask": 1238,
+        "seed": 840019
+      },
+      {
+        "base": 1137,
+        "change": -21,
+        "mask": 1116,
+        "seed": 840020
+      },
+      {
+        "base": 805,
+        "change": 555,
+        "mask": 1360,
+        "seed": 840021
+      },
+      {
+        "base": 552,
+        "change": 549,
+        "mask": 1101,
+        "seed": 840022
+      },
+      {
+        "base": 1092,
+        "change": 12,
+        "mask": 1104,
+        "seed": 840023
+      },
+      {
+        "base": 1113,
+        "change": -49,
+        "mask": 1064,
+        "seed": 840024
+      },
+      {
+        "base": 1057,
+        "change": -46,
+        "mask": 1011,
+        "seed": 840025
+      },
+      {
+        "base": 1366,
+        "change": -4,
+        "mask": 1362,
+        "seed": 840026
+      },
+      {
+        "base": 1353,
+        "change": 44,
+        "mask": 1397,
+        "seed": 840027
+      },
+      {
+        "base": 292,
+        "change": 842,
+        "mask": 1134,
+        "seed": 840028
+      },
+      {
+        "base": 286,
+        "change": -231,
+        "mask": 55,
+        "seed": 840029
+      },
+      {
+        "base": 1156,
+        "change": -57,
+        "mask": 1099,
+        "seed": 840030
+      },
+      {
+        "base": 1206,
+        "change": 20,
+        "mask": 1226,
+        "seed": 840031
+      },
+      {
+        "base": 1129,
+        "change": -59,
+        "mask": 1070,
+        "seed": 840032
+      }
+    ],
+    "ties": 0,
+    "two_largest_gains": [
+      {
+        "change": 555,
+        "seed": 840021
+      },
+      {
+        "change": 842,
+        "seed": 840028
+      }
+    ],
+    "two_largest_losses": [
+      {
+        "change": -231,
+        "seed": 840029
+      },
+      {
+        "change": -90,
+        "seed": 840001
+      }
+    ],
+    "wins": 18
+  },
+  "limits": [
+    "The project previously used this diagnostic range to compare an earlier checkpoint; use as held-out from the sixteen-city mask screen, not as pristine certification.",
+    "The rule support is only projected from visible state plus fixed geography. The simulation alone accepts or rejects real commands.",
+    "The paired interval covers variation across this seed sample under one fixed policy RNG stream; it does not establish commercial-game parity or isolate the two pieces of the mask."
+  ],
+  "protocol": "protocol.json",
+  "source_data": "episodes.jsonl; both original compressed per-game command transcripts in transcripts/"
+}

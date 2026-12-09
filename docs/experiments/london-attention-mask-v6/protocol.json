@@ -1,0 +1,82 @@
+{
+  "active_simulators": 1,
+  "actor_file_sha256": "add4f7dbaef0671f8fe2226ccaa537b6363ca471eec6f39c2090f027f5eb1ec5",
+  "actual_training": false,
+  "checkpoint_iteration": 120,
+  "checkpoints": {
+    "base": {
+      "path": "models/london-attention-1000-v6.pt",
+      "sha256": "3b537a746a90d1fbb262ac6d02057729770c9d7c576d13fddde69ea07293b4d9"
+    },
+    "mask": {
+      "path": "artifacts/agents/londres-fiel/checkpoints/pure120-visible-mask.pt",
+      "sha256": "6359f8bf8bfa52a2b553c15f54d9a4231ca35a723daeac68c3a8852e12cda56e"
+    }
+  },
+  "city": "London",
+  "decision_ticks": 100,
+  "equal_tensors": 63,
+  "metrics": [
+    "mean and median score for both",
+    "paired mean and median delta",
+    "wins, ties, losses",
+    "paired percentile bootstrap 95%, 20000 seed-level resamples fixed RNG 462051",
+    "rejections, waits",
+    "sensitivity to winning outliers"
+  ],
+  "mode": "Normal",
+  "native_module": "python/minimetro_agent/minimetro_native.cpython-311-darwin.so",
+  "native_sha256": "294d01caf2b829399d7669d811945d3d2715bf54371a90ab5bfbc26836e7de7e",
+  "native_workers": 1,
+  "only_changed_actor_config": {
+    "legality": true
+  },
+  "parameters": 142609,
+  "policy_rng_reset_each_game": 362983,
+  "pytorch_threads": 1,
+  "rules": 6,
+  "script_sha256": "862d2691e88b9677b3c2afc266e975db2ae21819044285d33026788c61781a4d",
+  "seeds": [
+    840001,
+    840002,
+    840003,
+    840004,
+    840005,
+    840006,
+    840007,
+    840008,
+    840009,
+    840010,
+    840011,
+    840012,
+    840013,
+    840014,
+    840015,
+    840016,
+    840017,
+    840018,
+    840019,
+    840020,
+    840021,
+    840022,
+    840023,
+    840024,
+    840025,
+    840026,
+    840027,
+    840028,
+    840029,
+    840030,
+    840031,
+    840032
+  ],
+  "selection": "fixed input, no retuning, no official or confirmation seeds; diagnostic subset previously seen on an earlier checkpoint",
+  "single_process": true,
+  "started_at_utc": "2026-12-08T17:18:11.186551+00:00",
+  "starting_state": "fresh natural London, every game to natural loss, safety horizon 1000000",
+  "temperature": 0.3,
+  "test": "32 prespecified matched differences in terminal delivered passengers, masked minus base",
+  "timestamps": "UTC",
+  "torch_version": "2.14.1",
+  "weights_sha256_named_sorted": "2f0f8047e793938784c6c638676b97bcec22a747b9ff7ceaf8c09f0382a782bb"
+}
