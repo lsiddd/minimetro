@@ -7,6 +7,7 @@ import os
 import random
 import time
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -206,6 +207,11 @@ def main():
     ).items():
         ap.add_argument("--" + key, type=float, default=value)
     ap.add_argument("--legality", action="store_true")
+    ap.add_argument(
+        "--ppo-mps-encoder",
+        action="store_true",
+        help="use Apple Metal for full spatial PPO minibatches; keep collection, Adam and evaluation on CPU",
+    )
     ap.add_argument("--eval-temperature", type=float)
     ap.add_argument("--policy-rng", type=int)
     ap.add_argument("--branches", type=int, default=0)
@@ -298,6 +304,11 @@ def main():
     best = -1
     st = time.monotonic()
     save("initial.pt", 0)
+    accelerator = None
+    if c.ppo_mps_encoder:
+        from minimetro_agent.learning.london_mps_encoder import MpsPpoEncoder
+
+        accelerator = MpsPpoEncoder(net, batch_size=c.mini)
 
     def test(k):
         nonlocal best
@@ -314,7 +325,8 @@ def main():
         seeds = rng.integers(4_000_000, 2**40, size=c.games).tolist()
         extras = []
         eps, rows = play(net, seeds, c, True, extras)
-        metrics = update(net, opt, eps, c, rng, extras)
+        with accelerator.updates() if accelerator else nullcontext():
+            metrics = update(net, opt, eps, c, rng, extras)
         score = float(np.mean([e["score"] for e in rows]))
         doc = dict(update=k, training_episodes=rows, train_mean=score, **metrics)
         if k in (1, 3) or k % c.dev_every == 0:
