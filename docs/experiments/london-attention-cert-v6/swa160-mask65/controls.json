@@ -1,0 +1,2053 @@
+{
+  "source_panel": "official",
+  "weights_sha256": "94e814e1a143490894d5e5d7debdb0552b5db43aaf450b8f2783d21491719028",
+  "rules": 6,
+  "method": "Replay each published command through the public runner. Match every acceptance, score and tick. Read a weekly offer before applying the chosen index. Tunnel use is the granted capacity minus the displayed remaining stock at decision boundaries.",
+  "games": 32,
+  "mean_score": 1352.59375,
+  "accepted": {
+    "attach_carriage": 833,
+    "choose_upgrade": 207,
+    "deploy_train_at": 14559,
+    "install_interchange": 40,
+    "move_train_to": 2730,
+    "set_line": 22299,
+    "wait": 2195
+  },
+  "weekly_choices": {
+    "carriage": 80,
+    "interchange": 41,
+    "line": 20,
+    "tunnels": 66
+  },
+  "presented_options": {
+    "carriage": 149,
+    "interchange": 54,
+    "line": 139,
+    "tunnels": 72
+  },
+  "accepted_line_lengths": {
+    "2": 17161,
+    "3": 3832,
+    "4": 898,
+    "5": 267,
+    "6": 88,
+    "7": 36,
+    "8": 9,
+    "9": 6,
+    "10": 2
+  },
+  "accepted_line_lengths_with_train": {
+    "2": 17161
+  },
+  "accepted_line_lengths_without_train": {
+    "3": 3832,
+    "4": 898,
+    "5": 267,
+    "6": 88,
+    "7": 36,
+    "8": 9,
+    "9": 6,
+    "10": 2
+  },
+  "games_with_line_over_two": 32,
+  "games_with_installed_interchange": 25,
+  "games_with_added_carriage": 32,
+  "games_with_allocated_tunnel": 32,
+  "largest_observed_tunnel_allocation": 8,
+  "episodes": [
+    {
+      "seed": 890001,
+      "score": 1391,
+      "accepted": {
+        "set_line": 696,
+        "deploy_train_at": 492,
+        "wait": 51,
+        "move_train_to": 81,
+        "choose_upgrade": 7,
+        "attach_carriage": 40
+      },
+      "weekly_choices": {
+        "carriage": 3,
+        "tunnels": 3,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 5,
+        "tunnels": 3,
+        "interchange": 1
+      },
+      "set_line_lengths": {
+        "2": 567,
+        "3": 107,
+        "4": 20,
+        "5": 2
+      },
+      "set_line_with_train": {
+        "2": 567
+      },
+      "set_line_without_train": {
+        "3": 107,
+        "4": 20,
+        "5": 2
+      },
+      "longest": {
+        "tick_before_command": 6110,
+        "score": 20,
+        "line": 1,
+        "stops": [
+          3,
+          12,
+          1,
+          2,
+          7
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 905,
+      "first_observed_tunnel_allocation": {
+        "tick": 195,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890002,
+      "score": 1139,
+      "accepted": {
+        "set_line": 588,
+        "deploy_train_at": 284,
+        "wait": 86,
+        "move_train_to": 92,
+        "choose_upgrade": 6,
+        "attach_carriage": 22,
+        "install_interchange": 1
+      },
+      "weekly_choices": {
+        "tunnels": 3,
+        "carriage": 1,
+        "interchange": 1,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "tunnels": 3,
+        "line": 3,
+        "interchange": 1
+      },
+      "set_line_lengths": {
+        "2": 373,
+        "3": 143,
+        "4": 36,
+        "5": 17,
+        "6": 9,
+        "7": 6,
+        "8": 2,
+        "9": 2
+      },
+      "set_line_with_train": {
+        "2": 373
+      },
+      "set_line_without_train": {
+        "3": 143,
+        "4": 36,
+        "5": 17,
+        "6": 9,
+        "7": 6,
+        "8": 2,
+        "9": 2
+      },
+      "longest": {
+        "tick_before_command": 32935,
+        "score": 484,
+        "line": 0,
+        "stops": [
+          8,
+          49,
+          27,
+          2,
+          138,
+          10,
+          11,
+          19,
+          31
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 800,
+      "first_observed_tunnel_allocation": {
+        "tick": 195,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890003,
+      "score": 1478,
+      "accepted": {
+        "set_line": 714,
+        "deploy_train_at": 484,
+        "wait": 45,
+        "move_train_to": 103,
+        "choose_upgrade": 7,
+        "attach_carriage": 24,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 2,
+        "interchange": 2,
+        "tunnels": 2,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 4,
+        "line": 5,
+        "interchange": 3,
+        "tunnels": 2
+      },
+      "set_line_lengths": {
+        "2": 585,
+        "3": 97,
+        "4": 23,
+        "5": 9
+      },
+      "set_line_with_train": {
+        "2": 585
+      },
+      "set_line_without_train": {
+        "3": 97,
+        "4": 23,
+        "5": 9
+      },
+      "longest": {
+        "tick_before_command": 6175,
+        "score": 29,
+        "line": 0,
+        "stops": [
+          2,
+          10,
+          3,
+          7,
+          1
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 905,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890004,
+      "score": 1367,
+      "accepted": {
+        "set_line": 772,
+        "deploy_train_at": 489,
+        "wait": 68,
+        "move_train_to": 62,
+        "choose_upgrade": 7,
+        "attach_carriage": 18,
+        "install_interchange": 1
+      },
+      "weekly_choices": {
+        "tunnels": 2,
+        "carriage": 3,
+        "interchange": 1,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 6,
+        "tunnels": 2,
+        "line": 5,
+        "interchange": 1
+      },
+      "set_line_lengths": {
+        "2": 548,
+        "3": 155,
+        "4": 47,
+        "5": 14,
+        "6": 5,
+        "7": 3
+      },
+      "set_line_with_train": {
+        "2": 548
+      },
+      "set_line_without_train": {
+        "3": 155,
+        "4": 47,
+        "5": 14,
+        "6": 5,
+        "7": 3
+      },
+      "longest": {
+        "tick_before_command": 6890,
+        "score": 34,
+        "line": 2,
+        "stops": [
+          8,
+          1,
+          3,
+          7,
+          2,
+          12,
+          14
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 860,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890005,
+      "score": 1556,
+      "accepted": {
+        "set_line": 782,
+        "deploy_train_at": 494,
+        "wait": 62,
+        "move_train_to": 95,
+        "choose_upgrade": 7,
+        "install_interchange": 1,
+        "attach_carriage": 6
+      },
+      "weekly_choices": {
+        "tunnels": 3,
+        "interchange": 1,
+        "carriage": 3
+      },
+      "presented_options": {
+        "carriage": 5,
+        "tunnels": 3,
+        "line": 5,
+        "interchange": 1
+      },
+      "set_line_lengths": {
+        "2": 585,
+        "3": 143,
+        "4": 36,
+        "5": 13,
+        "6": 5
+      },
+      "set_line_with_train": {
+        "2": 585
+      },
+      "set_line_without_train": {
+        "3": 143,
+        "4": 36,
+        "5": 13,
+        "6": 5
+      },
+      "longest": {
+        "tick_before_command": 8790,
+        "score": 52,
+        "line": 0,
+        "stops": [
+          3,
+          2,
+          15,
+          7,
+          1,
+          17
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 932,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890006,
+      "score": 1378,
+      "accepted": {
+        "set_line": 775,
+        "deploy_train_at": 485,
+        "wait": 75,
+        "move_train_to": 59,
+        "choose_upgrade": 7,
+        "attach_carriage": 7,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "tunnels": 3,
+        "carriage": 1,
+        "interchange": 2,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 6,
+        "tunnels": 4,
+        "line": 2,
+        "interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 539,
+        "3": 150,
+        "4": 49,
+        "5": 26,
+        "6": 7,
+        "7": 3,
+        "8": 1
+      },
+      "set_line_with_train": {
+        "2": 539
+      },
+      "set_line_without_train": {
+        "3": 150,
+        "4": 49,
+        "5": 26,
+        "6": 7,
+        "7": 3,
+        "8": 1
+      },
+      "longest": {
+        "tick_before_command": 15290,
+        "score": 119,
+        "line": 1,
+        "stops": [
+          9,
+          7,
+          2,
+          3,
+          36,
+          28,
+          46,
+          18
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 6,
+      "observations_with_allocated_tunnel": 850,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890007,
+      "score": 1508,
+      "accepted": {
+        "set_line": 820,
+        "deploy_train_at": 534,
+        "wait": 68,
+        "move_train_to": 57,
+        "choose_upgrade": 7,
+        "install_interchange": 2,
+        "attach_carriage": 10
+      },
+      "weekly_choices": {
+        "tunnels": 4,
+        "interchange": 2,
+        "carriage": 1
+      },
+      "presented_options": {
+        "carriage": 4,
+        "tunnels": 4,
+        "line": 4,
+        "interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 586,
+        "3": 161,
+        "4": 47,
+        "5": 14,
+        "6": 8,
+        "7": 4
+      },
+      "set_line_with_train": {
+        "2": 586
+      },
+      "set_line_without_train": {
+        "3": 161,
+        "4": 47,
+        "5": 14,
+        "6": 8,
+        "7": 4
+      },
+      "longest": {
+        "tick_before_command": 16135,
+        "score": 136,
+        "line": 0,
+        "stops": [
+          15,
+          38,
+          3,
+          7,
+          20,
+          1,
+          12
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 6,
+      "observations_with_allocated_tunnel": 908,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890008,
+      "score": 1180,
+      "accepted": {
+        "set_line": 581,
+        "deploy_train_at": 401,
+        "wait": 78,
+        "move_train_to": 105,
+        "choose_upgrade": 6,
+        "attach_carriage": 16,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 4,
+        "interchange": 2
+      },
+      "presented_options": {
+        "carriage": 4,
+        "line": 6,
+        "interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 503,
+        "3": 65,
+        "4": 10,
+        "5": 3
+      },
+      "set_line_with_train": {
+        "2": 503
+      },
+      "set_line_without_train": {
+        "3": 65,
+        "4": 10,
+        "5": 3
+      },
+      "longest": {
+        "tick_before_command": 7215,
+        "score": 32,
+        "line": 2,
+        "stops": [
+          2,
+          8,
+          3,
+          9,
+          1
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 3,
+      "observations_with_allocated_tunnel": 845,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890009,
+      "score": 1121,
+      "accepted": {
+        "set_line": 639,
+        "deploy_train_at": 380,
+        "wait": 63,
+        "move_train_to": 76,
+        "choose_upgrade": 6,
+        "attach_carriage": 29,
+        "install_interchange": 1
+      },
+      "weekly_choices": {
+        "carriage": 1,
+        "tunnels": 4,
+        "interchange": 1
+      },
+      "presented_options": {
+        "carriage": 2,
+        "line": 5,
+        "tunnels": 4,
+        "interchange": 1
+      },
+      "set_line_lengths": {
+        "2": 454,
+        "3": 138,
+        "4": 37,
+        "5": 9,
+        "6": 1
+      },
+      "set_line_with_train": {
+        "2": 454
+      },
+      "set_line_without_train": {
+        "3": 138,
+        "4": 37,
+        "5": 9,
+        "6": 1
+      },
+      "longest": {
+        "tick_before_command": 24340,
+        "score": 284,
+        "line": 0,
+        "stops": [
+          9,
+          59,
+          7,
+          95,
+          21,
+          25
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 782,
+      "first_observed_tunnel_allocation": {
+        "tick": 260,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890010,
+      "score": 1127,
+      "accepted": {
+        "set_line": 639,
+        "deploy_train_at": 390,
+        "wait": 51,
+        "move_train_to": 106,
+        "choose_upgrade": 6,
+        "attach_carriage": 40,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 3,
+        "interchange": 2,
+        "tunnels": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 4,
+        "interchange": 2,
+        "tunnels": 1
+      },
+      "set_line_lengths": {
+        "2": 491,
+        "3": 113,
+        "4": 26,
+        "5": 8,
+        "6": 1
+      },
+      "set_line_with_train": {
+        "2": 491
+      },
+      "set_line_without_train": {
+        "3": 113,
+        "4": 26,
+        "5": 8,
+        "6": 1
+      },
+      "longest": {
+        "tick_before_command": 14835,
+        "score": 115,
+        "line": 0,
+        "stops": [
+          32,
+          3,
+          2,
+          14,
+          1,
+          37
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 795,
+      "first_observed_tunnel_allocation": {
+        "tick": 975,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890011,
+      "score": 1594,
+      "accepted": {
+        "set_line": 759,
+        "deploy_train_at": 490,
+        "wait": 87,
+        "move_train_to": 74,
+        "choose_upgrade": 7,
+        "attach_carriage": 35
+      },
+      "weekly_choices": {
+        "carriage": 3,
+        "tunnels": 3,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 4,
+        "line": 7,
+        "tunnels": 3
+      },
+      "set_line_lengths": {
+        "2": 560,
+        "3": 141,
+        "4": 39,
+        "5": 11,
+        "6": 5,
+        "7": 3
+      },
+      "set_line_with_train": {
+        "2": 560
+      },
+      "set_line_without_train": {
+        "3": 141,
+        "4": 39,
+        "5": 11,
+        "6": 5,
+        "7": 3
+      },
+      "longest": {
+        "tick_before_command": 7605,
+        "score": 32,
+        "line": 2,
+        "stops": [
+          16,
+          1,
+          7,
+          2,
+          3,
+          14,
+          18
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 6,
+      "observations_with_allocated_tunnel": 948,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890012,
+      "score": 1154,
+      "accepted": {
+        "set_line": 589,
+        "deploy_train_at": 396,
+        "wait": 56,
+        "move_train_to": 87,
+        "choose_upgrade": 6,
+        "attach_carriage": 21,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 3,
+        "interchange": 2,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 4,
+        "interchange": 3
+      },
+      "set_line_lengths": {
+        "2": 479,
+        "3": 94,
+        "4": 15,
+        "5": 1
+      },
+      "set_line_with_train": {
+        "2": 479
+      },
+      "set_line_without_train": {
+        "3": 94,
+        "4": 15,
+        "5": 1
+      },
+      "longest": {
+        "tick_before_command": 11195,
+        "score": 81,
+        "line": 0,
+        "stops": [
+          7,
+          3,
+          8,
+          26,
+          11
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 3,
+      "observations_with_allocated_tunnel": 807,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890013,
+      "score": 1229,
+      "accepted": {
+        "set_line": 690,
+        "deploy_train_at": 443,
+        "wait": 55,
+        "move_train_to": 82,
+        "choose_upgrade": 6,
+        "attach_carriage": 31,
+        "install_interchange": 1
+      },
+      "weekly_choices": {
+        "carriage": 2,
+        "tunnels": 3,
+        "interchange": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 2,
+        "tunnels": 3,
+        "interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 520,
+        "3": 123,
+        "4": 36,
+        "5": 8,
+        "6": 2,
+        "7": 1
+      },
+      "set_line_with_train": {
+        "2": 520
+      },
+      "set_line_without_train": {
+        "3": 123,
+        "4": 36,
+        "5": 8,
+        "6": 2,
+        "7": 1
+      },
+      "longest": {
+        "tick_before_command": 28580,
+        "score": 387,
+        "line": 1,
+        "stops": [
+          14,
+          3,
+          101,
+          2,
+          10,
+          18,
+          148
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 808,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890014,
+      "score": 1459,
+      "accepted": {
+        "set_line": 741,
+        "deploy_train_at": 507,
+        "wait": 60,
+        "move_train_to": 79,
+        "choose_upgrade": 7,
+        "attach_carriage": 33
+      },
+      "weekly_choices": {
+        "carriage": 3,
+        "tunnels": 3,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 6,
+        "tunnels": 3
+      },
+      "set_line_lengths": {
+        "2": 583,
+        "3": 122,
+        "4": 24,
+        "5": 9,
+        "6": 2,
+        "7": 1
+      },
+      "set_line_with_train": {
+        "2": 583
+      },
+      "set_line_without_train": {
+        "3": 122,
+        "4": 24,
+        "5": 9,
+        "6": 2,
+        "7": 1
+      },
+      "longest": {
+        "tick_before_command": 27020,
+        "score": 335,
+        "line": 2,
+        "stops": [
+          62,
+          118,
+          2,
+          106,
+          15,
+          7,
+          18
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 6,
+      "observations_with_allocated_tunnel": 897,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890015,
+      "score": 1127,
+      "accepted": {
+        "set_line": 600,
+        "deploy_train_at": 400,
+        "wait": 79,
+        "move_train_to": 80,
+        "choose_upgrade": 6,
+        "attach_carriage": 27,
+        "install_interchange": 1
+      },
+      "weekly_choices": {
+        "carriage": 4,
+        "interchange": 1,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 4,
+        "line": 4,
+        "interchange": 2,
+        "tunnels": 2
+      },
+      "set_line_lengths": {
+        "2": 476,
+        "3": 100,
+        "4": 20,
+        "5": 4
+      },
+      "set_line_with_train": {
+        "2": 476
+      },
+      "set_line_without_train": {
+        "3": 100,
+        "4": 20,
+        "5": 4
+      },
+      "longest": {
+        "tick_before_command": 6175,
+        "score": 23,
+        "line": 0,
+        "stops": [
+          3,
+          8,
+          2,
+          14,
+          10
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 3,
+      "observations_with_allocated_tunnel": 782,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890016,
+      "score": 1219,
+      "accepted": {
+        "set_line": 676,
+        "deploy_train_at": 421,
+        "wait": 81,
+        "move_train_to": 82,
+        "choose_upgrade": 6,
+        "attach_carriage": 32,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 3,
+        "tunnels": 1,
+        "interchange": 2
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 4,
+        "tunnels": 1,
+        "interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 501,
+        "3": 125,
+        "4": 36,
+        "5": 10,
+        "6": 4
+      },
+      "set_line_with_train": {
+        "2": 501
+      },
+      "set_line_without_train": {
+        "3": 125,
+        "4": 36,
+        "5": 10,
+        "6": 4
+      },
+      "longest": {
+        "tick_before_command": 7085,
+        "score": 33,
+        "line": 1,
+        "stops": [
+          1,
+          11,
+          7,
+          2,
+          15,
+          3
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 854,
+      "first_observed_tunnel_allocation": {
+        "tick": 260,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890017,
+      "score": 1300,
+      "accepted": {
+        "set_line": 702,
+        "deploy_train_at": 470,
+        "wait": 51,
+        "move_train_to": 79,
+        "choose_upgrade": 6,
+        "attach_carriage": 28,
+        "install_interchange": 1
+      },
+      "weekly_choices": {
+        "carriage": 4,
+        "tunnels": 1,
+        "interchange": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 5,
+        "tunnels": 1,
+        "interchange": 1
+      },
+      "set_line_lengths": {
+        "2": 547,
+        "3": 126,
+        "4": 24,
+        "5": 3,
+        "6": 1,
+        "7": 1
+      },
+      "set_line_with_train": {
+        "2": 547
+      },
+      "set_line_without_train": {
+        "3": 126,
+        "4": 24,
+        "5": 3,
+        "6": 1,
+        "7": 1
+      },
+      "longest": {
+        "tick_before_command": 8920,
+        "score": 47,
+        "line": 2,
+        "stops": [
+          14,
+          18,
+          7,
+          2,
+          3,
+          1,
+          16
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 860,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890018,
+      "score": 1298,
+      "accepted": {
+        "set_line": 709,
+        "deploy_train_at": 456,
+        "wait": 71,
+        "move_train_to": 71,
+        "choose_upgrade": 6,
+        "install_interchange": 2,
+        "attach_carriage": 5
+      },
+      "weekly_choices": {
+        "tunnels": 3,
+        "interchange": 2,
+        "carriage": 1
+      },
+      "presented_options": {
+        "carriage": 3,
+        "tunnels": 3,
+        "line": 4,
+        "interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 527,
+        "3": 145,
+        "4": 28,
+        "5": 7,
+        "6": 2
+      },
+      "set_line_with_train": {
+        "2": 527
+      },
+      "set_line_without_train": {
+        "3": 145,
+        "4": 28,
+        "5": 7,
+        "6": 2
+      },
+      "longest": {
+        "tick_before_command": 6890,
+        "score": 33,
+        "line": 2,
+        "stops": [
+          11,
+          8,
+          7,
+          9,
+          3,
+          1
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 869,
+      "first_observed_tunnel_allocation": {
+        "tick": 195,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890019,
+      "score": 1250,
+      "accepted": {
+        "set_line": 664,
+        "deploy_train_at": 425,
+        "wait": 76,
+        "move_train_to": 82,
+        "choose_upgrade": 6,
+        "attach_carriage": 31,
+        "install_interchange": 1
+      },
+      "weekly_choices": {
+        "carriage": 1,
+        "tunnels": 3,
+        "interchange": 1,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 6,
+        "line": 2,
+        "tunnels": 3,
+        "interchange": 1
+      },
+      "set_line_lengths": {
+        "2": 502,
+        "3": 117,
+        "4": 31,
+        "5": 11,
+        "6": 3
+      },
+      "set_line_with_train": {
+        "2": 502
+      },
+      "set_line_without_train": {
+        "3": 117,
+        "4": 31,
+        "5": 11,
+        "6": 3
+      },
+      "longest": {
+        "tick_before_command": 18100,
+        "score": 171,
+        "line": 0,
+        "stops": [
+          2,
+          37,
+          3,
+          50,
+          17,
+          7
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 6,
+      "observations_with_allocated_tunnel": 838,
+      "first_observed_tunnel_allocation": {
+        "tick": 260,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890020,
+      "score": 1575,
+      "accepted": {
+        "set_line": 776,
+        "deploy_train_at": 550,
+        "wait": 81,
+        "move_train_to": 76,
+        "choose_upgrade": 7,
+        "attach_carriage": 31
+      },
+      "weekly_choices": {
+        "tunnels": 1,
+        "carriage": 4,
+        "line": 2
+      },
+      "presented_options": {
+        "carriage": 7,
+        "tunnels": 1,
+        "interchange": 1,
+        "line": 5
+      },
+      "set_line_lengths": {
+        "2": 621,
+        "3": 119,
+        "4": 28,
+        "5": 7,
+        "6": 1
+      },
+      "set_line_with_train": {
+        "2": 621
+      },
+      "set_line_without_train": {
+        "3": 119,
+        "4": 28,
+        "5": 7,
+        "6": 1
+      },
+      "longest": {
+        "tick_before_command": 11910,
+        "score": 82,
+        "line": 2,
+        "stops": [
+          10,
+          2,
+          16,
+          1,
+          12,
+          35
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 937,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890021,
+      "score": 1427,
+      "accepted": {
+        "set_line": 725,
+        "deploy_train_at": 484,
+        "wait": 100,
+        "move_train_to": 68,
+        "choose_upgrade": 7,
+        "attach_carriage": 20
+      },
+      "weekly_choices": {
+        "tunnels": 4,
+        "carriage": 2,
+        "interchange": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "tunnels": 5,
+        "line": 2,
+        "interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 546,
+        "3": 130,
+        "4": 30,
+        "5": 13,
+        "6": 3,
+        "7": 2,
+        "8": 1
+      },
+      "set_line_with_train": {
+        "2": 546
+      },
+      "set_line_without_train": {
+        "3": 130,
+        "4": 30,
+        "5": 13,
+        "6": 3,
+        "7": 2,
+        "8": 1
+      },
+      "longest": {
+        "tick_before_command": 15875,
+        "score": 134,
+        "line": 2,
+        "stops": [
+          3,
+          42,
+          7,
+          32,
+          15,
+          18,
+          1,
+          49
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 6,
+      "observations_with_allocated_tunnel": 851,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890022,
+      "score": 1489,
+      "accepted": {
+        "set_line": 748,
+        "deploy_train_at": 473,
+        "wait": 81,
+        "move_train_to": 94,
+        "choose_upgrade": 7,
+        "attach_carriage": 22,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "tunnels": 3,
+        "carriage": 1,
+        "interchange": 2,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "tunnels": 3,
+        "interchange": 3,
+        "line": 3
+      },
+      "set_line_lengths": {
+        "2": 564,
+        "3": 153,
+        "4": 25,
+        "5": 5,
+        "6": 1
+      },
+      "set_line_with_train": {
+        "2": 564
+      },
+      "set_line_without_train": {
+        "3": 153,
+        "4": 25,
+        "5": 5,
+        "6": 1
+      },
+      "longest": {
+        "tick_before_command": 8855,
+        "score": 49,
+        "line": 1,
+        "stops": [
+          3,
+          7,
+          15,
+          20,
+          9,
+          11
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 8,
+      "observations_with_allocated_tunnel": 935,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890023,
+      "score": 1464,
+      "accepted": {
+        "set_line": 742,
+        "deploy_train_at": 477,
+        "wait": 79,
+        "move_train_to": 66,
+        "choose_upgrade": 7,
+        "attach_carriage": 30,
+        "install_interchange": 1
+      },
+      "weekly_choices": {
+        "tunnels": 4,
+        "carriage": 1,
+        "interchange": 1,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 3,
+        "tunnels": 5,
+        "line": 5,
+        "interchange": 1
+      },
+      "set_line_lengths": {
+        "2": 540,
+        "3": 137,
+        "4": 32,
+        "5": 14,
+        "6": 7,
+        "7": 4,
+        "8": 3,
+        "9": 3,
+        "10": 2
+      },
+      "set_line_with_train": {
+        "2": 540
+      },
+      "set_line_without_train": {
+        "3": 137,
+        "4": 32,
+        "5": 14,
+        "6": 7,
+        "7": 4,
+        "8": 3,
+        "9": 3,
+        "10": 2
+      },
+      "longest": {
+        "tick_before_command": 23625,
+        "score": 279,
+        "line": 0,
+        "stops": [
+          1,
+          25,
+          2,
+          3,
+          49,
+          39,
+          96,
+          8,
+          11,
+          56
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 887,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890024,
+      "score": 1223,
+      "accepted": {
+        "set_line": 668,
+        "deploy_train_at": 450,
+        "wait": 83,
+        "move_train_to": 75,
+        "choose_upgrade": 6,
+        "attach_carriage": 42,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 2,
+        "tunnels": 2,
+        "interchange": 2
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 2,
+        "interchange": 3,
+        "tunnels": 2
+      },
+      "set_line_lengths": {
+        "2": 520,
+        "3": 106,
+        "4": 25,
+        "5": 6,
+        "6": 5,
+        "7": 3,
+        "8": 2,
+        "9": 1
+      },
+      "set_line_with_train": {
+        "2": 520
+      },
+      "set_line_without_train": {
+        "3": 106,
+        "4": 25,
+        "5": 6,
+        "6": 5,
+        "7": 3,
+        "8": 2,
+        "9": 1
+      },
+      "longest": {
+        "tick_before_command": 36850,
+        "score": 581,
+        "line": 0,
+        "stops": [
+          17,
+          3,
+          115,
+          58,
+          53,
+          48,
+          40,
+          20,
+          2
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 6,
+      "observations_with_allocated_tunnel": 779,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890025,
+      "score": 1387,
+      "accepted": {
+        "set_line": 694,
+        "deploy_train_at": 419,
+        "wait": 78,
+        "move_train_to": 95,
+        "choose_upgrade": 6,
+        "attach_carriage": 28
+      },
+      "weekly_choices": {
+        "carriage": 2,
+        "tunnels": 3,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 4,
+        "line": 4,
+        "tunnels": 3,
+        "interchange": 1
+      },
+      "set_line_lengths": {
+        "2": 508,
+        "3": 127,
+        "4": 36,
+        "5": 14,
+        "6": 6,
+        "7": 3
+      },
+      "set_line_with_train": {
+        "2": 508
+      },
+      "set_line_without_train": {
+        "3": 127,
+        "4": 36,
+        "5": 14,
+        "6": 6,
+        "7": 3
+      },
+      "longest": {
+        "tick_before_command": 7605,
+        "score": 40,
+        "line": 2,
+        "stops": [
+          2,
+          3,
+          7,
+          10,
+          8,
+          1,
+          12
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 844,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890026,
+      "score": 1375,
+      "accepted": {
+        "set_line": 692,
+        "deploy_train_at": 457,
+        "wait": 84,
+        "move_train_to": 78,
+        "choose_upgrade": 6,
+        "attach_carriage": 31
+      },
+      "weekly_choices": {
+        "carriage": 4,
+        "tunnels": 2
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 5,
+        "tunnels": 2
+      },
+      "set_line_lengths": {
+        "2": 526,
+        "3": 125,
+        "4": 29,
+        "5": 8,
+        "6": 3,
+        "7": 1
+      },
+      "set_line_with_train": {
+        "2": 526
+      },
+      "set_line_without_train": {
+        "3": 125,
+        "4": 29,
+        "5": 8,
+        "6": 3,
+        "7": 1
+      },
+      "longest": {
+        "tick_before_command": 17190,
+        "score": 149,
+        "line": 2,
+        "stops": [
+          9,
+          1,
+          28,
+          22,
+          3,
+          55,
+          17
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 7,
+      "observations_with_allocated_tunnel": 863,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890027,
+      "score": 1517,
+      "accepted": {
+        "set_line": 724,
+        "deploy_train_at": 523,
+        "wait": 68,
+        "move_train_to": 104,
+        "choose_upgrade": 7,
+        "attach_carriage": 22,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 3,
+        "interchange": 2,
+        "tunnels": 1,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 6,
+        "line": 5,
+        "interchange": 2,
+        "tunnels": 1
+      },
+      "set_line_lengths": {
+        "2": 623,
+        "3": 83,
+        "4": 14,
+        "5": 4
+      },
+      "set_line_with_train": {
+        "2": 623
+      },
+      "set_line_without_train": {
+        "3": 83,
+        "4": 14,
+        "5": 4
+      },
+      "longest": {
+        "tick_before_command": 3705,
+        "score": 7,
+        "line": 2,
+        "stops": [
+          1,
+          8,
+          3,
+          2,
+          7
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 878,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890028,
+      "score": 1609,
+      "accepted": {
+        "set_line": 772,
+        "deploy_train_at": 540,
+        "wait": 52,
+        "move_train_to": 82,
+        "choose_upgrade": 7,
+        "attach_carriage": 26,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 3,
+        "tunnels": 1,
+        "interchange": 2,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 4,
+        "line": 7,
+        "tunnels": 1,
+        "interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 621,
+        "3": 116,
+        "4": 21,
+        "5": 8,
+        "6": 5,
+        "7": 1
+      },
+      "set_line_with_train": {
+        "2": 621
+      },
+      "set_line_without_train": {
+        "3": 116,
+        "4": 21,
+        "5": 8,
+        "6": 5,
+        "7": 1
+      },
+      "longest": {
+        "tick_before_command": 15875,
+        "score": 138,
+        "line": 2,
+        "stops": [
+          12,
+          7,
+          1,
+          11,
+          20,
+          3,
+          27
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 925,
+      "first_observed_tunnel_allocation": {
+        "tick": 195,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890029,
+      "score": 1551,
+      "accepted": {
+        "set_line": 748,
+        "deploy_train_at": 503,
+        "wait": 73,
+        "move_train_to": 111,
+        "choose_upgrade": 7,
+        "attach_carriage": 36,
+        "install_interchange": 1
+      },
+      "weekly_choices": {
+        "carriage": 4,
+        "tunnels": 1,
+        "interchange": 1,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 4,
+        "line": 5,
+        "interchange": 3,
+        "tunnels": 2
+      },
+      "set_line_lengths": {
+        "2": 612,
+        "3": 109,
+        "4": 23,
+        "5": 3,
+        "6": 1
+      },
+      "set_line_with_train": {
+        "2": 612
+      },
+      "set_line_without_train": {
+        "3": 109,
+        "4": 23,
+        "5": 3,
+        "6": 1
+      },
+      "longest": {
+        "tick_before_command": 7020,
+        "score": 35,
+        "line": 2,
+        "stops": [
+          7,
+          14,
+          8,
+          10,
+          3,
+          2
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 949,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890030,
+      "score": 1319,
+      "accepted": {
+        "set_line": 623,
+        "deploy_train_at": 420,
+        "wait": 48,
+        "move_train_to": 104,
+        "choose_upgrade": 6,
+        "attach_carriage": 29,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 2,
+        "interchange": 2,
+        "tunnels": 1,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 5,
+        "line": 4,
+        "interchange": 2,
+        "tunnels": 1
+      },
+      "set_line_lengths": {
+        "2": 516,
+        "3": 87,
+        "4": 18,
+        "5": 2
+      },
+      "set_line_with_train": {
+        "2": 516
+      },
+      "set_line_without_train": {
+        "3": 87,
+        "4": 18,
+        "5": 2
+      },
+      "longest": {
+        "tick_before_command": 14380,
+        "score": 110,
+        "line": 2,
+        "stops": [
+          11,
+          2,
+          14,
+          24,
+          17
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 849,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890031,
+      "score": 1179,
+      "accepted": {
+        "set_line": 626,
+        "deploy_train_at": 399,
+        "wait": 38,
+        "move_train_to": 120,
+        "choose_upgrade": 6,
+        "attach_carriage": 22,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 4,
+        "interchange": 2
+      },
+      "presented_options": {
+        "carriage": 4,
+        "line": 5,
+        "interchange": 3
+      },
+      "set_line_lengths": {
+        "2": 517,
+        "3": 86,
+        "4": 20,
+        "5": 3
+      },
+      "set_line_with_train": {
+        "2": 517
+      },
+      "set_line_without_train": {
+        "3": 86,
+        "4": 20,
+        "5": 3
+      },
+      "longest": {
+        "tick_before_command": 8920,
+        "score": 54,
+        "line": 2,
+        "stops": [
+          1,
+          8,
+          13,
+          3,
+          7
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 3,
+      "observations_with_allocated_tunnel": 813,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    },
+    {
+      "seed": 890032,
+      "score": 1293,
+      "accepted": {
+        "set_line": 625,
+        "deploy_train_at": 423,
+        "wait": 67,
+        "move_train_to": 105,
+        "choose_upgrade": 6,
+        "attach_carriage": 39,
+        "install_interchange": 2
+      },
+      "weekly_choices": {
+        "carriage": 2,
+        "tunnels": 1,
+        "interchange": 2,
+        "line": 1
+      },
+      "presented_options": {
+        "carriage": 4,
+        "line": 5,
+        "tunnels": 1,
+        "interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 521,
+        "3": 89,
+        "4": 13,
+        "5": 1,
+        "6": 1
+      },
+      "set_line_with_train": {
+        "2": 521
+      },
+      "set_line_without_train": {
+        "3": 89,
+        "4": 13,
+        "5": 1,
+        "6": 1
+      },
+      "longest": {
+        "tick_before_command": 28970,
+        "score": 400,
+        "line": 0,
+        "stops": [
+          2,
+          48,
+          57,
+          3,
+          32,
+          83
+        ]
+      },
+      "starting_tunnels": 3,
+      "largest_observed_tunnel_allocation": 5,
+      "observations_with_allocated_tunnel": 851,
+      "first_observed_tunnel_allocation": {
+        "tick": 65,
+        "granted": 3,
+        "available": 2
+      }
+    }
+  ]
+}

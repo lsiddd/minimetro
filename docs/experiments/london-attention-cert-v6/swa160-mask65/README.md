@@ -9,6 +9,8 @@ Os mesmos pesos congelados superaram a política anterior em 31 das 32 cidades d
 
 A rede tem dois blocos de atenção, quatro cabeças por bloco e 142.609 parâmetros. Partiu de pesos aleatórios e aprendeu pelo retorno das próprias partidas com PPO. O modelo publicado usa a média dos parâmetros das atualizações 144, 152 e 160 da mesma trajetória, que até então havia percorrido 1.280 cidades de treino e 418.078 decisões. A política consulta o estado público e pode emitir uma ordem a cada 65 ticks. Durante a escolha dos destinos, uma máscara considera a geometria visível e o estoque disponível. A escolha do intervalo e da máscara ocorreu nos mapas de desenvolvimento. Em 20 cidades separadas, o ganho médio pareado foi de 94,4 entregas sobre os mesmos pesos com a configuração anterior. [Comparação controlada](../../london-attention-cadence65-v6/README.md) · [Checkpoint](../../../../models/london-attention-swa160-mask65-v6.pt)
 
+Nas 32 partidas oficiais, a rede escolheu 207 recompensas semanais. Pegou 80 vagões, 66 pacotes de túneis, 41 interchanges e 20 linhas. Em todas as partidas usou túneis e estendeu linhas para além de duas estações. Duas edições atingiram dez paradas. Em 25 partidas instalou ao menos um interchange. Foram aceitas 833 ordens de anexar vagões, contando a reutilização dos vagões que voltaram ao estoque. A rede pode estender as linhas pelas pontas. O comando composto de colocar ou mover um trem ainda prepara um trajeto de duas estações. [Comandos executados e ofertas por cidade](controls.json)
+
 Para reproduzir os dois resultados a partir dos registros e repetir as verificações físicas, execute os comandos na raiz do repositório.
 
 ```sh
