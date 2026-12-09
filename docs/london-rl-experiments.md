@@ -189,3 +189,10 @@ Across 191 development frames, 5,677 proposed edits produced exactly the same 5,
 ## Paired test of the public action mask
 
 With the same PPO update-120 weights, filtering action operands using public geometry raised the mean from 1,090.34 to 1,167.72 on 32 diagnostic cities. The paired median gain was 17 passengers. The mask improved 18 games and lowered 14. Rejections fell from 18.95% to 11.18% of decisions. The independent verifier replayed every command and all 85,701 boardings across both sets of games. These cities had been used for an earlier checkpoint study. [Weights, per-city scores, audit and reproduction](experiments/london-attention-mask-v6/README.md).
+
+
+## Averaging spatial PPO weights through update 160
+
+An arithmetic mean of the weights at updates 144, 152 and 160 scored 1,247.56 on 16 development cities. On the 32 official cities, its raw mean was **1,059.375** and its median was 1,192. It improved 23 paired scores over update 120, while five games ended below 500. The incumbent mean of 1,068.6875 was higher. One averaged-weight game reached 1,544. The native verifier reproduced the 37,966 boardings in the submission. Its operating conditions were a 100-tick decision interval and unmasked decoding.
+
+A separate screen on six development cities favored the same weights with a 65-tick interval and public legality mask. On all 16 development cities this setting reached 1,337.8125. Simulation time advances at the ordinary rate between input opportunities. [Nomination, raw scores, training lineage and development comparisons](experiments/london-attention-swa160-v6.json).
