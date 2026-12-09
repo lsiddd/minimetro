@@ -1,7 +1,7 @@
 //! Post-game replay checks. No private simulator information reaches the policy.
-use super::Simulator;
+use super::{PublicStation, Simulator};
 use crate::game::{
-    commands::{ActionPlan, GameCommand},
+    commands::{ActionPlan, GameCommand, ObjectId},
     fleet::{Fleet, RollingStock, StockReservations},
     motion::TrainMotion,
     network::Network,
@@ -10,6 +10,8 @@ use crate::game::{
     },
     progression::{Upgrade, WeeklyProgress},
     simulation::{RailLeg, RetiringTrain, Train},
+    state::GameResult,
+    stations::{Shape, Station},
     transfers::PendingTransfer,
 };
 use bevy::prelude::*;
@@ -178,9 +180,25 @@ fn check_fleet(
     );
 }
 
+/// Information from the defeat event, available to offline replay after game over.
+#[derive(Debug, Serialize)]
+pub struct OvercrowdedStation {
+    pub id: u64,
+    pub shape: Shape,
+    pub waiting: usize,
+    pub capacity: usize,
+    pub visible_at_game_over: bool,
+}
+
 /// Replay the public command transcript in a fresh city. Refuse incomplete, divergent
 /// or padded transcripts. Only a terminal report leaves this interface.
 pub fn audit_london_episode(replay: LondonReplay) -> Result<ServiceAudit, String> {
+    audit_london_ending(replay).map(|(audit, _)| audit)
+}
+
+pub fn audit_london_ending(
+    replay: LondonReplay,
+) -> Result<(ServiceAudit, OvercrowdedStation), String> {
     if !(1..=1_000_000).contains(&replay.interval) {
         return Err("invalid decision interval".into());
     }
@@ -235,12 +253,68 @@ pub fn audit_london_episode(replay: LondonReplay) -> Result<ServiceAudit, String
     a.score = obs.score;
     a.rules_version = obs.rules_version;
     a.decisions = replay.steps.len();
-    Ok(a)
+
+    let station = defeat_station(sim.app.world(), &obs.stations)?;
+    Ok((a, station))
+}
+
+fn defeat_station(world: &World, visible: &[PublicStation]) -> Result<OvercrowdedStation, String> {
+    let failed = world
+        .resource::<GameResult>()
+        .station
+        .ok_or("missing defeat station")?;
+    let id = world
+        .get::<ObjectId>(failed)
+        .ok_or("missing public station ID")?
+        .0;
+    let shape = world.get::<Station>(failed).ok_or("missing station")?.shape;
+    let queue = world
+        .get::<StationQueue>(failed)
+        .ok_or("missing station queue")?;
+    Ok(OvercrowdedStation {
+        id,
+        shape,
+        waiting: queue.passengers.len(),
+        capacity: queue.capacity,
+        visible_at_game_over: visible.iter().any(|s| s.id == id),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn defeat_station_uses_the_recorded_loss_when_two_visible_rings_look_full() {
+        let mut sim = Simulator::new(42);
+        let mut visible = sim.observe().stations;
+        for station in &mut visible {
+            station.pressure = 1.0;
+        }
+        let selected = &visible[1];
+        let world = sim.app.world_mut();
+        let failed = world
+            .query::<(Entity, &ObjectId)>()
+            .iter(world)
+            .find(|(_, id)| id.0 == selected.id)
+            .unwrap()
+            .0;
+        assert!(defeat_station(world, &visible).is_err());
+        world.resource_mut::<GameResult>().station = Some(failed);
+        let station = defeat_station(world, &visible).unwrap();
+        assert_eq!(station.id, selected.id);
+        assert_eq!(station.shape, selected.shape);
+        assert_eq!(
+            station.capacity,
+            world.get::<StationQueue>(failed).unwrap().capacity
+        );
+        assert!(station.visible_at_game_over);
+        assert!(
+            !defeat_station(world, &visible[..1])
+                .unwrap()
+                .visible_at_game_over
+        );
+    }
+
     #[test]
     fn incomplete_or_divergent_transcripts_cannot_pass_audit() {
         let run = |steps| {

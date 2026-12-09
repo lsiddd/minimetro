@@ -1,0 +1,59 @@
+{
+  "seed": 42,
+  "score": 1432,
+  "ticks": 59100,
+  "decisions": 915,
+  "fatal_station": {
+    "capacity": 6,
+    "id": 41,
+    "shape": "Circle",
+    "visible_at_game_over": true,
+    "waiting": 7
+  },
+  "public_pressure_at_end": 1.0,
+  "public_queue_at_end": 7,
+  "public_interchange_at_end": false,
+  "full_ring_ids_at_end": [
+    11,
+    41,
+    290
+  ],
+  "fatal_has_full_ring": true,
+  "last_window": {
+    "decision_samples": 42,
+    "visible_samples": 42,
+    "on_line_samples": 12,
+    "visible_train_on_line_samples": 12,
+    "last_decision": {
+      "tick": 59060,
+      "visible": true,
+      "on_line": true,
+      "visible_train_on_line": true
+    },
+    "accepted_pickup_orders": 4,
+    "accepted_pickup_by_command": {
+      "deploy_train_at": 4,
+      "move_train_to": 0
+    },
+    "refused_pickup_orders": 0,
+    "accepted_interchange_installs": 0
+  },
+  "accepted_pickup_orders_lifetime": 21,
+  "refused_pickup_orders_lifetime": 4,
+  "accepted_interchange_installs_lifetime": 0,
+  "pressure_suffix": {
+    "first_observed_high_tick": 58395,
+    "observed_lead_ticks": 705,
+    "samples": 13,
+    "max_sample_gap_ticks": 65,
+    "boundary": "prior_sample_below",
+    "prior_sample_tick": 58330,
+    "prior_pressure": 0.796875,
+    "prior_below_lead_ticks": 770
+  },
+  "observation_gap_histogram": {
+    "15": 7,
+    "40": 1,
+    "65": 907
+  }
+}

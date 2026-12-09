@@ -69,3 +69,11 @@ uv run --no-sync minimetro-agent evaluate \
 | Política de atenção treinada com PPO, v6 | 1.432 | 7 | 5 estações | 2 | 5 |
 
 No vídeo original, as nove escolhas renderam cinco vagões, dois pacotes de túneis e dois interchanges. Todas as 1.123 edições de linha aceitas traçaram duas estações. Na reprodução do agente de atenção, 71 edições aceitas traçaram de três a cinco estações. A linha mais longa passou pelas estações 14, 41, 30, 3 e 8. As sete escolhas renderam três vagões, um pacote de túneis, dois interchanges e uma linha. O auditor reproduziu os 1.811 embarques e as 1.432 entregas dessa partida. A comparação entre políticas inclui mudanças de pesos, de repertório, de frequência de decisão e de versão do simulador. [Comandos aceitos, hashes e auditoria](london-seed42-attention-v6/comparison.json) · [Transcrição da partida v6](london-seed42-attention-v6/42.json.gz)
+
+Na partida v6, três estações exibiam o anel público cheio no fim (11, 41 e 290). O motor registrou a derrota na estação circular **41**, com sete passageiros à espera e capacidade para seis. Ela esteve visível nas 42 decisões dos últimos 45 segundos. Em 12 dessas decisões havia uma linha passando por ela com ao menos um trem visível nessa linha, inclusive na última decisão. O agente deu quatro ordens aceitas para colocar uma locomotiva com destino à estação 41 nesse período. O anel indicou pelo menos 80% nas últimas 13 observações, ao longo de 11,75 segundos. A aceitação de uma ordem de posicionamento não informa quantos passageiros embarcaram ali. [Diagnóstico da estação e das ordens](london-seed42-attention-v6/ending.json).
+
+Para reproduzir a identificação pelo evento de derrota e os demais contadores do motor, use o auditor após compilar o exemplo Rust.
+
+```sh
+gzip -dc docs/experiments/london-seed42-attention-v6/42.json.gz | target/release/examples/london_audit --ending
+```
