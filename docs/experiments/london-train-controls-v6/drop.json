@@ -1,0 +1,46 @@
+{
+  "iteration": 1,
+  "weights_sha256": "f2dcaaed2124baa99261747877baf815b6bc08b9781df7bd51378c6e0579b6c7",
+  "proposed_by_fraction": {
+    "1.0": 671,
+    "0.25": 9,
+    "0.75": 4,
+    "0.0": 3,
+    "0.5": 3
+  },
+  "accepted_by_fraction": {
+    "1.0": 566,
+    "0.25": 9,
+    "0.75": 4,
+    "0.0": 3,
+    "0.5": 2
+  },
+  "audit": {
+    "seed": 850013,
+    "rules_version": 6,
+    "ticks": 60813,
+    "decisions": 941,
+    "terminal": true,
+    "score": 1466,
+    "generated": 1739,
+    "boarded": 1892,
+    "delivered": 1466,
+    "transferred": 398,
+    "boarded_off_active_edge": 0,
+    "boarded_off_service_rail": 0,
+    "boarded_at_wrong_origin": 0,
+    "boarded_during_withdrawal": 0,
+    "boarded_while_placement_pending": 0,
+    "passenger_balance_failures": 0,
+    "score_event_failures": 0,
+    "accepted_stock_placements": 498,
+    "locomotive_returns": 537,
+    "max_owned_locomotives": 10,
+    "max_simultaneous_locomotives": 10,
+    "fleet_limit_failures": 0,
+    "fleet_grant_failures": 0,
+    "return_away_from_platform": 0,
+    "return_with_passengers": 0
+  },
+  "transcript_sha256": "3b1403049df0f3d4fec89c2e8ed4b16c9efd13beddc5802db21f880e9e5cc927"
+}
