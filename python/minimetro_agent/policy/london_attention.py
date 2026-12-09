@@ -13,6 +13,8 @@ from torch.distributions import Categorical
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.features.graph import SHAPES
 
+from .london_visible_routes import VisibleRoute
+
 D = 52
 WAIT, STOCK, MOVE, EXTEND, PIVOT, CARRIAGE, INTERCHANGE, UPGRADE = range(8)
 OFFERS = ("line", "carriage", "tunnels", "interchange", "locomotives", "shinkansen")
@@ -55,7 +57,7 @@ class Frame:
     ns: int
     nl: int
     nt: int
-    routes: list
+    routes: list[VisibleRoute]
     sources: list
     offers: list
     locomotives: int
@@ -76,7 +78,7 @@ def frame(o, h):
     tick = o["tick"]
     stock = o["stock"]
     index = {v["id"]: i for i, v in enumerate(stations)}
-    routes = [[index[k] for k in row["stops"]] for row in lines]
+    routes = [VisibleRoute.from_ids(row["stops"], index) for row in lines]
     sources = [v["line"] for v in trains]
     fleet = np.bincount(sources, minlength=line_count)
 
@@ -121,16 +123,17 @@ def frame(o, h):
     for j, r in enumerate(routes):
         v = configure(1 + s + j, 2)
         v[34 + j] = 1.0
-        v[26:31] = (len(r) / 12, fleet[j] / 4, age(h.line, j), lines[j]["closed"], not r)
-        if r:
-            ids = np.asarray(r) + 1
+        count = len(r.positions)
+        v[26:31] = (count / 12, fleet[j] / 4, age(h.line, j), lines[j]["closed"], count == 0)
+        if r.visible:
+            ids = np.asarray(r.visible) + 1
             v[24:26] = a[ids, 24:26].mean(axis=0)
-            v[4:14] = a[ids, 4:14].sum(axis=0) / max(1, len(r))
+            v[4:14] = a[ids, 4:14].sum(axis=0) / count
             v[14:24] = a[ids, 14:24].sum(axis=0) / 3
             v[31] = a[ids, 27].max()
-            for i in r:
+            for i in r.visible:
                 a[1 + i, 34 + j] = 1.0
-            for i in (r[0], r[-1]):
+            for i in r.ends:
                 a[1 + i, 42] = 1.0
     for i, tr in enumerate(trains):
         v = configure(1 + s + line_count + i, 3, tr["x"], tr["y"])
@@ -169,8 +172,8 @@ def potential(f):
     onboard = sum(a[1 + s + line_count :, 26]) * 6
     reachable = np.zeros((s, 10), bool)
     for j, r in enumerate(f.routes):
-        if j in f.sources and r:
-            ids = np.asarray(r)
+        if j in f.sources and r.visible:
+            ids = np.asarray(r.visible)
             reachable[ids] |= a[1 + ids, 4:14].sum(axis=0) > 0
     return 0.5 * float(onboard) + 0.15 * float((reachable * a[1 : 1 + s, 14:24]).sum() * 6)
 
@@ -373,7 +376,7 @@ class LondonAttention(EntityEncoder):
         ns = tensor([f.ns for f in fs])
         nl = tensor([f.nl for f in fs])
         nt = tensor([f.nt for f in fs])
-        S = int(ns.max())
+        S = max(1, int(ns.max()))
         L = int(nl.max())
         T = max(1, int(nt.max()))
         ar = torch.arange
@@ -405,14 +408,17 @@ class LondonAttention(EntityEncoder):
             ]
             for j, r in enumerate(f.routes):
                 c = f.sources.count(j)
-                m[STOCK, j] = f.locomotives > 0 and c < 4
-                m[MOVE, j] = f.nt > 0 and (c < 4 or j in f.sources)
-                m[EXTEND, j] = len(r) >= 2 and len(r) < f.ns
-                m[PIVOT, j] = len(r) >= 2 and len(r) < f.ns
+                count = len(r.positions)
+                outside = len(r.visible) < f.ns
+                # These commands replace the route. Hidden stops must survive implicit redraws.
+                can_redraw = r.complete and f.ns >= 2
+                m[STOCK, j] = can_redraw and f.locomotives > 0 and c < 4
+                m[MOVE, j] = can_redraw and f.nt > 0 and (c < 4 or j in f.sources)
+                m[EXTEND, j] = count >= 2 and bool(r.ends) and outside
+                m[PIVOT, j] = m[EXTEND, j] and r.complete
                 m[CARRIAGE, j] = f.carriages > 0 and c > 0
-                if r:
-                    ends[i, j, [r[0], r[-1]]] = True
-                    inside[i, j, r] = True
+                ends[i, j, r.ends] = True
+                inside[i, j, r.visible] = True
             for j in (STOCK, MOVE, EXTEND, PIVOT, CARRIAGE):
                 availability[j] = m[j].any()
             if f.offers:
@@ -578,7 +584,7 @@ def legal_destinations(f, op, line_id, src):
     candidates = []
     queries = []
     for dst in range(f.ns):
-        if src == dst or (op in (EXTEND, PIVOT) and dst in f.routes[line_id]):
+        if src == dst or (op in (EXTEND, PIVOT) and dst in f.routes[line_id].visible):
             continue
         plan = to_plan(o, (op, line_id, src, dst, 0, 0))
         if op == MOVE:
