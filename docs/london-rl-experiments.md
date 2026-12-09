@@ -210,3 +210,7 @@ A separate policy adds a five-position categorical head to the spatial train ord
 ## The spatial attention agent averages 1,352.59 on the official panel
 
 At 65 ticks with public masking, the frozen PPO weight average achieved 1,352.59375 deliveries on all 32 official cities and 1,340.8125 on the 32 confirmation cities. It beat the previous certified policy on 62 of the 64 paired maps. All 64 games exceeded 1,000. Eleven exceeded or matched 1,500. Every native fleet, passenger and service check passed. Both panel means are below 1,500. [Official and confirmation certificates, weights and reproduction](experiments/london-attention-cert-v6/swa160-mask65/README.md).
+
+On the six development cities 850001–850006, the same masked weights at input intervals of 32, 44, 53, 65 and 78 ticks averaged 752.83, 956.17, 1,295.50, 1,351.17 and 1,345.00 deliveries respectively. The prespecified six-city screen retained 65. On the ten remaining development cities this setting averaged 1,329.8. The policy RNG, evaluation temperature and simulation clock were fixed across the screen.
+
+The certified attention policy also played the historical seed 42 to natural game over and delivered 1,432 passengers. It extended a line to five stops, selected seven weekly rewards and installed two interchanges. The original recorded policy on the same seed drew 1,123 two-stop routes in the v4 game with the boarding bug. [Comparison across the three recordings](experiments/london-seed42-retired-track.md#os-comandos-usados-na-seed-42).

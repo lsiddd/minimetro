@@ -59,3 +59,13 @@ uv run --no-sync minimetro-agent evaluate \
   --seeds 42:44 --decision-ticks 20 --max-ticks 1000000 \
   --run-dir artifacts/agents/verificacao-londres-v5
 ```
+
+## Os comandos usados na seed 42
+
+| Política e regras | Placar | Escolhas semanais | Maior linha desenhada | Interchanges instalados | Maior número de túneis em uso |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Política do vídeo, v4 com o erro de embarque | 2.465 | 9 | 2 estações | 2 | 5 |
+| Mesmos pesos históricos, v5 corrigida | 908 | 5 | 2 estações | 2 | 5 |
+| Política de atenção treinada com PPO, v6 | 1.432 | 7 | 5 estações | 2 | 5 |
+
+No vídeo original, as nove escolhas renderam cinco vagões, dois pacotes de túneis e dois interchanges. Todas as 1.123 edições de linha aceitas traçaram duas estações. Na reprodução do agente de atenção, 71 edições aceitas traçaram de três a cinco estações. A linha mais longa passou pelas estações 14, 41, 30, 3 e 8. As sete escolhas renderam três vagões, um pacote de túneis, dois interchanges e uma linha. O auditor reproduziu os 1.811 embarques e as 1.432 entregas dessa partida. A comparação entre políticas inclui mudanças de pesos, de repertório, de frequência de decisão e de versão do simulador. [Comandos aceitos, hashes e auditoria](london-seed42-attention-v6/comparison.json) · [Transcrição da partida v6](london-seed42-attention-v6/42.json.gz)
