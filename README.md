@@ -8,7 +8,7 @@ The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lo
 ## Watch the trained agent
 
 The included London policy learned from passenger deliveries, starting with zero
-weights. It averaged **1,660.8 passengers** in the 32 fixed London Normal games
+weights. On simulation rules v3 it averaged **1,660.8 passengers** in the 32 fixed London Normal games
 and **1,711.1** in 32 independent confirmation games. It checks the visible
 map three times per simulated second and learns when to dispatch a train, wait
 or add equipment to the same order. Start the desktop game with the exported

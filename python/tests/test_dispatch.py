@@ -133,6 +133,29 @@ def test_native_dispatch_rejects_nonfinite_parameters_and_malformed_fleet():
         native_module().DispatchSession([0.0] * 33, 60).choose(observation)
 
 
+def test_dispatch_learns_separate_positions_for_stock_and_an_existing_train():
+    model = DispatchModel(DispatchConfig(architecture_version=14, occupied_tunnels=True))
+    model.weights[0] = 1
+    model.weights[20] = 2
+    model.weights[-2:] = torch.tensor([0.2, -0.23], dtype=torch.float64)
+    with NativeBatch([42], city="London") as game:
+        observation = game.observe()[0]
+        stock_plan = DispatchPolicy(model).act(observation).plan
+        placement = stock_plan["actions"][-1]
+        assert placement["type"] == "deploy_train_at"
+        assert placement["fraction"] == 1.0
+        step = game.step([stock_plan], 20)
+        assert step["outcomes"][0]["accepted"]
+        model.weights[20] = -2
+        model.weights[15] = 5  # Prefer assigning the train to an unused line.
+        transfer_plan = DispatchPolicy(model).act(step["observations"][0]).plan
+        transfer = transfer_plan["actions"][-1]
+        assert transfer["type"] == "move_train_to"
+        assert transfer["line"] != placement["line"]
+        assert transfer["fraction"] == pytest.approx(0.74)
+        assert game.step([transfer_plan], 20)["outcomes"][0]["accepted"]
+
+
 def test_dispatch_can_retain_a_tunnel_under_a_train_when_replacing_a_two_stop_line():
     with NativeBatch([42]) as game:
         view = game.observe()[0]

@@ -9,7 +9,7 @@ from minimetro_agent.contracts import Decision, plan, public_observation
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.policy.options import PlanSession
 
-DISPATCH_WIDTHS = {11: 33, 12: 48, 13: 74}
+DISPATCH_WIDTHS = {11: 33, 12: 48, 13: 74, 14: 76}
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,9 @@ class DispatchConfig:
 
     def __post_init__(self):
         if self.architecture_version not in DISPATCH_WIDTHS:
-            raise ValueError("service dispatch requires architecture 11, 12 or 13")
+            raise ValueError(
+                f"unsupported service dispatch architecture {self.architecture_version}"
+            )
         if type(self.occupied_tunnels) is not bool:
             raise ValueError("occupied_tunnels must be a boolean")
 

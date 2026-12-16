@@ -6,6 +6,22 @@ use metro_sim::game::stations::Shape;
 use std::collections::{HashMap, HashSet};
 
 pub const DIM: usize = 33;
+
+#[derive(Clone, Copy)]
+pub(super) struct TrainPlacement {
+    stock: f32,
+    transfer: f32,
+}
+
+impl TrainPlacement {
+    pub(super) fn from_offsets(stock: f64, transfer: f64) -> Self {
+        let fraction = |offset: f64| (0.97 + offset).clamp(0., 1.) as f32;
+        Self {
+            stock: fraction(stock),
+            transfer: fraction(transfer),
+        }
+    }
+}
 #[derive(Clone, Copy)]
 enum Assignment {
     Service {
@@ -212,12 +228,13 @@ impl DispatchOptions<'_> {
     }
 }
 
-pub fn choose(
+pub(super) fn choose(
     observation: &PublicObservation,
     weights: &[f64],
     refused: &HashSet<String>,
     memory: &Memory,
     preview: &PublicRoutePreview,
+    placement: TrainPlacement,
 ) -> ActionPlan {
     if !observation.upgrade_offers.is_empty() {
         let index = observation
@@ -455,14 +472,14 @@ pub fn choose(
                         line,
                         from,
                         to,
-                        fraction: 0.97,
+                        fraction: placement.stock,
                     },
                     Some(i) => GameCommand::MoveTrainTo {
                         train: observation.trains[i].id,
                         line,
                         from,
                         to,
-                        fraction: 0.97,
+                        fraction: placement.transfer,
                     },
                 });
                 actions

@@ -60,6 +60,8 @@ def training_model_config(config):
         version = 12 if config.queue_urgency else 11
         if config.adaptive_dispatch:
             version = 13
+        if config.rail_placement:
+            version = 14
         return DispatchConfig(
             architecture_version=version, occupied_tunnels=config.occupied_tunnels
         )

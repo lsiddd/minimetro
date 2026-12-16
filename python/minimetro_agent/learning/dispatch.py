@@ -16,6 +16,7 @@ class DispatchTrainConfig(PopulationTrainConfig):
     queue_urgency: bool = False
     occupied_tunnels: bool = False
     adaptive_dispatch: bool = False
+    rail_placement: bool = False
 
     def __post_init__(self):
         super().__post_init__()
@@ -23,7 +24,12 @@ class DispatchTrainConfig(PopulationTrainConfig):
             raise ValueError("dispatch training requires algorithm dispatch")
         if not all(
             type(v) is bool
-            for v in (self.queue_urgency, self.occupied_tunnels, self.adaptive_dispatch)
+            for v in (
+                self.queue_urgency,
+                self.occupied_tunnels,
+                self.adaptive_dispatch,
+                self.rail_placement,
+            )
         ):
             raise ValueError("dispatch feature flags must be boolean")
 

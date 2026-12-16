@@ -7,9 +7,11 @@ from pathlib import Path
 from minimetro_agent.engine.native import RULES_VERSION, NativeBatch, native_module
 
 
-def replay(policy_path: Path) -> dict:
+def replay(policy_path: Path, *, evaluate_current_rules: bool = False) -> dict:
     policy = json.loads(policy_path.read_text())
-    if policy["rules_version"] != RULES_VERSION or policy["mode"] != "Normal":
+    if policy["mode"] != "Normal" or (
+        policy["rules_version"] != RULES_VERSION and not evaluate_current_rules
+    ):
         raise ValueError("the published experiment requires matching London Normal rules")
     seed = policy["training_seed"]
     interval = policy["decision_ticks"]
@@ -40,7 +42,7 @@ def replay(policy_path: Path) -> dict:
             decisions += 1
             rejected += not accepted
             observation = step["observations"][0]
-    return dict(
+    result = dict(
         seed=seed,
         score=observation["score"],
         ticks=observation["tick"],
@@ -48,9 +50,24 @@ def replay(policy_path: Path) -> dict:
         rejected=rejected,
         terminal=observation["terminal"],
     )
+    if evaluate_current_rules:
+        result.update(
+            policy_rules_version=policy["rules_version"], evaluation_rules_version=RULES_VERSION
+        )
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("policy", type=Path)
-    print(json.dumps(replay(parser.parse_args().policy), indent=2))
+    parser.add_argument(
+        "--evaluate-current-rules",
+        action="store_true",
+        help="measure an older policy under the installed rules",
+    )
+    args = parser.parse_args()
+    print(
+        json.dumps(
+            replay(args.policy, evaluate_current_rules=args.evaluate_current_rules), indent=2
+        )
+    )

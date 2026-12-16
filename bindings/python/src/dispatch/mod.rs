@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 const CONGESTION_DIM: usize = routes::DIM + pressure::EXTRA_WEIGHTS;
 const ADAPTIVE_DIM: usize = CONGESTION_DIM + schedule::WEIGHTS;
+const PLACEMENT_DIM: usize = ADAPTIVE_DIM + 2;
 
 #[pyclass]
 pub struct DispatchSession {
@@ -20,6 +21,7 @@ pub struct DispatchSession {
     refused: HashSet<String>,
     memory: routes::Memory,
     schedule: Option<schedule::Schedule>,
+    placement: routes::TrainPlacement,
 }
 
 #[pymethods]
@@ -27,11 +29,13 @@ impl DispatchSession {
     #[new]
     #[pyo3(signature = (weights, interval, *, occupied_tunnels = false))]
     fn new(mut weights: Vec<f64>, interval: u64, occupied_tunnels: bool) -> PyResult<Self> {
-        if !matches!(weights.len(), routes::DIM | CONGESTION_DIM | ADAPTIVE_DIM)
-            || weights.iter().any(|w| !w.is_finite())
+        if !matches!(
+            weights.len(),
+            routes::DIM | CONGESTION_DIM | ADAPTIVE_DIM | PLACEMENT_DIM
+        ) || weights.iter().any(|w| !w.is_finite())
         {
             return Err(PyValueError::new_err(
-                "dispatch requires 33 finite weights, 48 with congestion or 74 with adaptive timing",
+                "dispatch requires 33 finite weights, 48 with congestion, 74 with timing or 76 with rail placement",
             ));
         }
         if interval == 0 {
@@ -39,6 +43,12 @@ impl DispatchSession {
                 "dispatch requires a positive decision interval",
             ));
         }
+        let placement = if weights.len() == PLACEMENT_DIM {
+            let offsets = weights.split_off(ADAPTIVE_DIM);
+            routes::TrainPlacement::from_offsets(offsets[0], offsets[1])
+        } else {
+            routes::TrainPlacement::from_offsets(0., 0.)
+        };
         let schedule = if weights.len() == ADAPTIVE_DIM {
             schedule::Schedule::new(&weights.split_off(CONGESTION_DIM))
         } else {
@@ -52,6 +62,7 @@ impl DispatchSession {
             refused: HashSet::new(),
             memory: routes::Memory::default(),
             schedule,
+            placement,
         })
     }
 
@@ -97,6 +108,7 @@ impl DispatchSession {
                         &self.refused,
                         &self.memory,
                         &preview,
+                        self.placement,
                     )
                 } else {
                     ActionPlan {
