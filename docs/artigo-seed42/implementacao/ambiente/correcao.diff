@@ -1,0 +1,800 @@
+diff --git a/crates/metro-core/src/game/journeys/mod.rs b/crates/metro-core/src/game/journeys/mod.rs
+index dff3bf6..e6a4e2d 100644
+--- a/crates/metro-core/src/game/journeys/mod.rs
++++ b/crates/metro-core/src/game/journeys/mod.rs
+@@ -15,6 +15,7 @@ pub(crate) struct Service {
+     pub entity: Entity,
+     pub line: usize,
+     pub direction: i8,
++    pub active_link: bool,
+     pub from: Entity,
+     pub to: Entity,
+     pub distance: f32,
+@@ -28,6 +29,7 @@ pub(crate) struct Service {
+ }
+ impl Service {
+     pub fn new(
++        network: &Network,
+         entity: Entity,
+         train: &Train,
+         leg: &RailLeg,
+@@ -38,6 +40,7 @@ impl Service {
+             entity,
+             line: train.line,
+             direction: train.direction,
++            active_link: train.serves_leg(network, leg),
+             from: leg.from,
+             to: leg.to,
+             distance: train.distance,
+@@ -249,18 +252,24 @@ impl Journeys {
+                 }) {
+                     full = false;
+                 }
+-                forecast.push((
+-                    from,
+-                    Ride {
+-                        train: service.entity,
+-                        to,
+-                        departure,
+-                        travel: service.travel_time(length, 0.),
+-                        period: None,
+-                        full_initial: full,
+-                        no_known_vacancy: false,
+-                    },
+-                ));
++                // A train still has to travel the occupied link after an edit.
++                // Only an active departure is an available passenger connection.
++                if depth > 0
++                    || (service.active_link && self.lengths.contains_key(&(service.line, from, to)))
++                {
++                    forecast.push((
++                        from,
++                        Ride {
++                            train: service.entity,
++                            to,
++                            departure,
++                            travel: service.travel_time(length, 0.),
++                            period: None,
++                            full_initial: full,
++                            no_known_vacancy: false,
++                        },
++                    ));
++                }
+                 // Native Train.EstimatedTimeAtStation is intentionally a coarse
+                 // forecast. Actual platform work is timed per passenger and its
+                 // remaining time is already carried by service.dwell above.
+@@ -343,8 +352,16 @@ impl Journeys {
+         }
+         f32::INFINITY
+     }
++    fn offers_departure(&self, service: Service) -> bool {
++        service.active_link
++            && service.dwell.is_finite()
++            && self
++                .lengths
++                .contains_key(&(service.line, service.from, service.to))
++    }
++
+     pub fn board(&mut self, service: Service, destination: Shape) -> bool {
+-        if !service.dwell.is_finite() {
++        if !self.offers_departure(service) {
+             return false;
+         }
+         if let Some(decision) = self.decisions.get(&(service.entity, destination)) {
+@@ -368,6 +385,9 @@ impl Journeys {
+     /// A retained boarding commitment only needs a viable route after edits;
+     /// comparing its own growing service delay with alternatives can oscillate.
+     pub fn can_reach(&mut self, service: Service, destination: Shape) -> bool {
++        if !self.offers_departure(service) {
++            return false;
++        }
+         let arrival = service.dwell + service.travel_time(service.length, service.speed);
+         self.earliest(service.to, Some(service.entity), arrival, destination)
+             .is_finite()
+@@ -375,6 +395,9 @@ impl Journeys {
+ 
+     /// Evaluate a prospective platform visit without polluting present-time caches.
+     pub fn would_board(&mut self, service: Service, ready: f32, destination: Shape) -> bool {
++        if !self.offers_departure(service) {
++            return false;
++        }
+         let best = self.earliest(service.from, None, ready, destination);
+         let arrival = service.dwell + service.travel_time(service.length, 0.);
+         let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
+diff --git a/crates/metro-core/src/game/journeys/tests.rs b/crates/metro-core/src/game/journeys/tests.rs
+index c74a5ff..861e672 100644
+--- a/crates/metro-core/src/game/journeys/tests.rs
++++ b/crates/metro-core/src/game/journeys/tests.rs
+@@ -66,6 +66,7 @@ fn sample(
+     direction: i8,
+ ) -> Service {
+     Service {
++        active_link: true,
+         entity: Entity::from_bits(100 + line as u64),
+         line,
+         from,
+@@ -261,7 +262,7 @@ fn converging_rides_choose_the_earliest_arrival_and_searches_do_not_leak_state()
+     assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 9.);
+ }
+ #[test]
+-fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats() {
++fn retired_shortcut_offers_no_ride_even_with_both_stations_on_the_revised_route() {
+     let [a, b, c, _] = ids();
+     let map = [
+         (a, Shape::Circle, Vec2::ZERO),
+@@ -274,6 +275,7 @@ fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats()
+         closed: false,
+     };
+     let service = Service {
++        active_link: false,
+         entity: Entity::from_bits(100),
+         line: 0,
+         direction: 1,
+@@ -289,13 +291,12 @@ fn edited_occupied_leg_is_a_single_future_ride_while_the_revised_route_repeats()
+         load: 0,
+     };
+     let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &[service]);
+-    assert!(
+-        journeys.rides[&a]
+-            .iter()
+-            .any(|ride| ride.to == c && ride.period.is_none())
+-    );
++    assert!(journeys.rides[&a].iter().all(|ride| ride.to != c));
+     assert!(journeys.rides[&b].iter().all(|ride| ride.period.is_some()));
+-    assert!(journeys.board(service, Shape::Square));
++    assert!(!journeys.board(service, Shape::Square));
++    assert!(!journeys.can_reach(service, Shape::Square));
++    assert!(!journeys.would_board(service, 0., Shape::Square));
++    assert!(journeys.rides[&c].iter().any(|ride| ride.to == b));
+ }
+ 
+ fn dense_fixture() -> (Network, Vec<(Entity, Shape, Vec2)>, Vec<Service>) {
+diff --git a/crates/metro-core/src/game/passengers/mod.rs b/crates/metro-core/src/game/passengers/mod.rs
+index e99c6db..d353a5b 100644
+--- a/crates/metro-core/src/game/passengers/mod.rs
++++ b/crates/metro-core/src/game/passengers/mod.rs
+@@ -398,30 +398,40 @@ fn wait_on_platforms(time: Res<Time<Fixed>>, mut queues: Query<&mut StationQueue
+     }
+ }
+ 
++type RetiringVehicles<'w, 's> = Query<
++    'w,
++    's,
++    (
++        Entity,
++        &'static Train,
++        &'static Onboard,
++        &'static PassengerStop,
++        Option<&'static RetiringTrain>,
++        Option<&'static crate::game::transfers::PendingTransfer>,
++    ),
++>;
++
+ /// A deleted line finishes its occupied leg, then returns every rider to a station.
+ fn retire_trains(
+     mut commands: Commands,
+     network: Res<Network>,
+     mut fleet: ResMut<Fleet>,
+-    trains: Query<(
+-        Entity,
+-        &Train,
+-        &Onboard,
+-        &PassengerStop,
+-        Option<&RetiringTrain>,
+-    )>,
++    trains: RetiringVehicles,
+ ) {
+     let mut ids = trains.iter().map(|(id, ..)| id).collect::<Vec<_>>();
+     ids.sort_by_key(|id| id.to_bits());
+     for entity in ids {
+-        let (_, train, onboard, stop, retiring) = trains.get(entity).unwrap();
+-        if (network.lines[train.line].stops.len() >= 2 && retiring.is_none())
++        let (_, train, onboard, stop, retiring, pending) = trains.get(entity).unwrap();
++        if (train.route(&network).is_some() && retiring.is_none())
++            // An order issued before closure can have a destination on a
++            // surviving line. Resolve that handoff after the final unload.
++            || pending.is_some()
+             || !onboard.passengers.is_empty()
+             || stop.phase != ServicePhase::Ready
+         {
+             continue;
+         }
+-        if retiring.is_some_and(|r| r.redeploy) || network.lines[train.line].stops.len() < 2 {
++        if train.route(&network).is_some() && retiring.is_some_and(|r| r.redeploy) {
+             fleet.serviced.remove(&train.line);
+         }
+         commands.entity(entity).despawn();
+diff --git a/crates/metro-core/src/game/passengers/service.rs b/crates/metro-core/src/game/passengers/service.rs
+index b1ce5b8..b82cdfc 100644
+--- a/crates/metro-core/src/game/passengers/service.rs
++++ b/crates/metro-core/src/game/passengers/service.rs
+@@ -195,6 +195,8 @@ fn operation_for_unit(
+     }
+     // Creative reshaping can leave a completed destination on the platform.
+     if !withdrawing
++        && service.active_link
++        && stop.station == Some(service.from)
+         && unit.is_none_or(|u| u == 0)
+         && let Some(index) = queue.passengers.iter().position(|p| p.destination == shape)
+     {
+@@ -224,6 +226,7 @@ fn operation_for_unit(
+         ));
+     }
+     if withdrawing
++        || stop.station != Some(service.from)
+         || onboard.passengers.len() >= onboard.capacity
+         || unit.is_some_and(|unit| onboard.unit_passengers(unit).count() >= TRAIN_CAPACITY)
+     {
+@@ -287,15 +290,16 @@ fn remaining_work(
+         .iter()
+         .filter(|p| p.destination == shape)
+         .count();
+-    let platform_deliveries = if withdrawing {
+-        0
+-    } else {
+-        queue
+-            .passengers
+-            .iter()
+-            .filter(|p| p.destination == shape)
+-            .count()
+-    };
++    let platform_deliveries =
++        if withdrawing || !service.active_link || stop.station != Some(service.from) {
++            0
++        } else {
++            queue
++                .passengers
++                .iter()
++                .filter(|p| p.destination == shape)
++                .count()
++        };
+     let transfers = onboard
+         .passengers
+         .iter()
+@@ -311,7 +315,7 @@ fn remaining_work(
+         })
+         .count();
+     let seats = onboard.capacity.saturating_sub(onboard.passengers.len()) + deliveries + transfers;
+-    let boarding = if withdrawing {
++    let boarding = if withdrawing || stop.station != Some(service.from) {
+         0
+     } else {
+         queue
+@@ -478,11 +482,11 @@ pub(super) fn service_trains(
+                 let (_, t, leg, onboard, motion, _, stop, retiring, transfer) =
+                     trains.get(id).ok()?;
+                 let leaves_line = match transfer {
+-                    Some(PendingTransfer::Locomotive(None)) => true,
+-                    Some(PendingTransfer::Locomotive(Some(target))) => target.line != t.line,
++                    Some(PendingTransfer::Locomotive(None, _)) => true,
++                    Some(PendingTransfer::Locomotive(Some(target), _)) => target.line != t.line,
+                     _ => false,
+                 };
+-                if retiring.is_none() && !leaves_line && network.lines[t.line].stops.len() >= 2 {
++                if retiring.is_none() && !leaves_line && t.route(&network).is_some() {
+                     return None;
+                 }
+                 Some(withdrawal_release_time(
+@@ -501,14 +505,11 @@ pub(super) fn service_trains(
+         .iter()
+         .filter_map(
+             |(id, train, leg, onboard, motion, _, _, retiring, transfer)| {
+-                if retiring.is_some()
+-                    || transfer.is_some()
+-                    || network.lines[train.line].stops.len() < 2
+-                {
++                if retiring.is_some() || transfer.is_some() || train.route(&network).is_none() {
+                     return None;
+                 }
+                 let mut service =
+-                    crate::game::journeys::Service::new(id, train, leg, motion, onboard);
++                    crate::game::journeys::Service::new(&network, id, train, leg, motion, onboard);
+                 service.dwell = holds.get(&id).copied().unwrap_or(train.dwell);
+                 Some(service)
+             },
+@@ -542,13 +543,24 @@ pub(super) fn service_trains(
+             continue;
+         };
+         let withdrawing =
+-            retiring.is_some() || transfer.is_some() || network.lines[train.line].stops.len() < 2;
++            retiring.is_some() || transfer.is_some() || train.route(&network).is_none();
+         if stop.station != Some(station_id) {
+             *stop = PassengerStop {
+                 station: Some(station_id),
+                 ..Default::default()
+             };
+         }
++        // Queued loading work belongs to this physical departure. Clear it
++        // before resolving any due event, including per-carriage pulses.
++        if withdrawing || station_id != leg.from || !train.serves_leg(&network, leg) {
++            stop.boarding = [0; 10];
++            if stop
++                .pending
++                .is_some_and(|op| op.phase == ServicePhase::Boarding)
++            {
++                stop.pending = None;
++            }
++        }
+         let interval = PASSENGER_SERVICE_SECONDS
+             * if facilities.contains(station_id) {
+                 0.5
+@@ -601,7 +613,7 @@ pub(super) fn service_trains(
+             .find(|s| s.entity == *id)
+             .copied()
+             .unwrap_or_else(|| {
+-                crate::game::journeys::Service::new(*id, &train, leg, motion, &onboard)
++                crate::game::journeys::Service::new(&network, *id, &train, leg, motion, &onboard)
+             });
+         // A train can use its own next seat after completing its pending unload.
+         let op = operation(
+@@ -709,13 +721,13 @@ pub(super) fn service_trains(
+             continue;
+         };
+         let withdrawing =
+-            retiring.is_some() || transfer.is_some() || network.lines[train.line].stops.len() < 2;
++            retiring.is_some() || transfer.is_some() || train.route(&network).is_none();
+         let service = services
+             .iter()
+             .find(|s| s.entity == id)
+             .copied()
+             .unwrap_or_else(|| {
+-                crate::game::journeys::Service::new(id, &train, leg, motion, &onboard)
++                crate::game::journeys::Service::new(&network, id, &train, leg, motion, &onboard)
+             });
+         // Another train may have consumed the pending platform passenger. Resolve
+         // again against the live queue without removing or duplicating a reservation.
+diff --git a/crates/metro-core/src/game/passengers/tests.rs b/crates/metro-core/src/game/passengers/tests.rs
+index a87d1b2..70011e9 100644
+--- a/crates/metro-core/src/game/passengers/tests.rs
++++ b/crates/metro-core/src/game/passengers/tests.rs
+@@ -479,6 +479,7 @@ fn a_departure_ready_train_blocked_at_a_platform_can_still_board() {
+     let path = crate::game::geometry::TrackPath::between(Vec2::ZERO, Vec2::new(65., 0.));
+     world.spawn((
+         Train {
++            track_revision: 0,
+             line: 0,
+             distance: 0.,
+             direction: 1,
+@@ -526,6 +527,7 @@ fn passengers_wait_for_the_imminent_express_instead_of_boarding_the_available_lo
+     // placing a stopped train 6.5 units away no longer means a 0.1s arrival.
+     let distance = path.length() - crate::game::motion::DECELERATION * 0.1 * 0.1 * 0.5;
+     *world.get_mut::<Train>(express).unwrap() = Train {
++        track_revision: 0,
+         line: 1,
+         distance,
+         direction: -1,
+@@ -640,6 +642,7 @@ fn passengers_choose_the_detour_over_a_departure_ready_train_blocked_in_a_convoy
+     let follower = world
+         .spawn((
+             Train {
++                track_revision: 0,
+                 line: 0,
+                 distance: 0.,
+                 direction: 1,
+@@ -1276,3 +1279,210 @@ fn platform_clock_preserves_eager_waiting_across_arrivals_boarding_and_saves() {
+         }
+     }
+ }
++
++fn edit_red(app: &mut App, stops: &[Entity]) {
++    assert!(app.world_mut().resource_mut::<Network>().replace_line(
++        0,
++        Line {
++            stops: stops.to_vec(),
++            closed: false
++        },
++        crate::game::modes::GameMode::Normal,
++    ));
++}
++
++fn next_events(
++    app: &mut App,
++    cursor: &mut bevy::ecs::message::MessageCursor<PassengerServiceEvent>,
++) -> Vec<PassengerServiceEvent> {
++    app.update();
++    cursor
++        .read(app.world().resource::<Messages<PassengerServiceEvent>>())
++        .copied()
++        .collect()
++}
++
++#[test]
++fn closing_a_line_mid_boarding_cancels_the_queue_and_assigns_spare_stock_to_the_new_colour() {
++    let (mut app, [a, b, c]) = fixture();
++    let d = app
++        .world_mut()
++        .spawn(Station {
++            shape: Shape::Star,
++            position: Vec2::new(130., 80.),
++        })
++        .id();
++    edit_red(&mut app, &[a, b]);
++    enqueue(&mut app, a, &[Shape::Triangle; 4]);
++    let mut cursor = default();
++    let old = (0..100)
++        .find_map(|_| {
++            next_events(&mut app, &mut cursor)
++                .into_iter()
++                .find(|e| e.kind == PassengerEventKind::Boarded)
++                .map(|e| e.train)
++        })
++        .unwrap();
++    let stop = app.world().get::<PassengerStop>(old).unwrap();
++    assert_eq!(stop.pending.unwrap().phase, ServicePhase::Boarding);
++    edit_red(&mut app, &[c, d]);
++
++    let mut events = next_events(&mut app, &mut cursor);
++    let world = app.world_mut();
++    let mut trains = world.query::<(Entity, &Train, &RailLeg)>();
++    assert_eq!(
++        trains.iter(world).count(),
++        2,
++        "spare locomotive starts before the old train empties"
++    );
++    assert!(trains.iter(world).any(|(id, t, leg)| id != old
++        && (leg.from, leg.to) == (c, d)
++        && t.serves_leg(world.resource::<Network>(), leg)));
++    let stop = world.get::<PassengerStop>(old).unwrap();
++    assert_eq!(stop.boarding, [0; 10]);
++    assert_eq!(stop.pending.unwrap().phase, ServicePhase::Transferring);
++    for _ in 0..100 {
++        events.extend(next_events(&mut app, &mut cursor));
++    }
++    assert!(app.world().get::<Train>(old).is_none());
++    let old_events: Vec<_> = events
++        .iter()
++        .filter(|e| e.train == old)
++        .map(|e| (e.station, e.kind))
++        .collect();
++    assert_eq!(old_events, [(a, PassengerEventKind::Transferred)]);
++    assert_eq!(
++        app.world().get::<StationQueue>(a).unwrap().passengers.len(),
++        4
++    );
++    assert_conserved(&mut app);
++}
++
++#[test]
++fn a_redrawn_link_with_the_same_stations_cannot_fulfil_an_old_boarding_reservation() {
++    let (mut app, [a, b, c]) = fixture();
++    edit_red(&mut app, &[a, b]);
++    enqueue(&mut app, a, &[Shape::Triangle; 2]);
++    enqueue(&mut app, b, &[Shape::Circle]);
++    let mut cursor = default();
++    let old = (0..20)
++        .find_map(|_| {
++            next_events(&mut app, &mut cursor);
++            let world = app.world_mut();
++            world
++                .query::<(Entity, &PassengerStop)>()
++                .iter(world)
++                .find(|(_, stop)| {
++                    stop.pending
++                        .is_some_and(|p| p.phase == ServicePhase::Boarding)
++                })
++                .map(|(id, _)| id)
++        })
++        .unwrap();
++    // No intervening simulation tick: topology ends up identical before the reservation is due.
++    edit_red(&mut app, &[a, c, b]);
++    edit_red(&mut app, &[a, b]);
++    let world = app.world();
++    assert!(
++        world
++            .get::<Train>(old)
++            .unwrap()
++            .route(world.resource::<Network>())
++            .is_some()
++    );
++    assert!(!world.get::<Train>(old).unwrap().serves_leg(
++        world.resource::<Network>(),
++        world.get::<RailLeg>(old).unwrap()
++    ));
++    let first = (0..800)
++        .find_map(|_| {
++            next_events(&mut app, &mut cursor)
++                .into_iter()
++                .find(|e| e.kind == PassengerEventKind::Boarded)
++        })
++        .unwrap();
++    assert_eq!(
++        (first.train, first.station),
++        (old, b),
++        "old physical link must reach B before this train offers service again"
++    );
++    assert_eq!(
++        app.world().get::<StationQueue>(a).unwrap().passengers.len(),
++        2
++    );
++    for _ in 0..900 {
++        next_events(&mut app, &mut cursor);
++    }
++    assert_eq!(app.world().resource::<PassengerStats>().delivered, 3);
++    assert_conserved(&mut app);
++}
++
++#[test]
++fn a_moving_closed_line_empties_the_next_platform_even_when_its_colour_returns_there() {
++    let (mut app, [a, b, c]) = fixture();
++    let [d, e] = [Vec2::new(30., 100.), Vec2::new(150., 100.)].map(|position| {
++        app.world_mut()
++            .spawn(Station {
++                shape: Shape::Star,
++                position,
++            })
++            .id()
++    });
++    app.world_mut()
++        .resource_mut::<crate::game::fleet::Fleet>()
++        .locomotives = 1;
++    edit_red(&mut app, &[a, b, c]);
++    enqueue(&mut app, a, &[Shape::Triangle, Shape::Square]);
++    let mut cursor = default();
++    let old = (0..250)
++        .find_map(|_| {
++            next_events(&mut app, &mut cursor);
++            let world = app.world_mut();
++            world
++                .query::<(Entity, &Train, &Onboard)>()
++                .iter(world)
++                .find(|(_, t, o)| t.distance > 1. && o.passengers.len() == 2)
++                .map(|(id, _, _)| id)
++        })
++        .expect("train must be moving with both riders");
++    edit_red(&mut app, &[d, e]);
++    edit_red(&mut app, &[b, c]);
++    let mut unloading = Vec::new();
++    for _ in 0..900 {
++        for event in next_events(&mut app, &mut cursor) {
++            if event.train == old {
++                unloading.push((event.station, event.kind, event.passenger.destination));
++            }
++        }
++        assert_conserved(&mut app);
++        let world = app.world_mut();
++        assert!(
++            world.query::<&Train>().iter(world).count() <= 1,
++            "old train still consumes the only locomotive"
++        );
++        if world.get::<Train>(old).is_none() {
++            break;
++        }
++    }
++    assert!(app.world().get::<Train>(old).is_none());
++    assert_eq!(
++        unloading,
++        [
++            (b, PassengerEventKind::Delivered, Shape::Triangle),
++            (b, PassengerEventKind::Transferred, Shape::Square)
++        ]
++    );
++    let pickup = (0..200)
++        .find_map(|_| {
++            next_events(&mut app, &mut cursor)
++                .into_iter()
++                .find(|e| e.kind == PassengerEventKind::Boarded)
++        })
++        .unwrap();
++    assert_ne!(pickup.train, old);
++    assert_eq!(
++        (pickup.station, pickup.passenger.destination),
++        (b, Shape::Square)
++    );
++    assert_conserved(&mut app);
++}
+diff --git a/crates/metro-core/src/game/simulation/stops.rs b/crates/metro-core/src/game/simulation/stops.rs
+index 8135ddb..0e9cc1b 100644
+--- a/crates/metro-core/src/game/simulation/stops.rs
++++ b/crates/metro-core/src/game/simulation/stops.rs
+@@ -35,7 +35,9 @@ pub(super) fn plan_stops(
+     let mut candidates = Vec::new();
+     for (id, train, leg, onboard, mut motion, retiring, transfer) in &mut vehicles {
+         let mut direction = train.direction;
+-        let next = next_stop(&network.lines[train.line], leg.to, &mut direction);
++        let next = train
++            .route(&network)
++            .and_then(|line| next_stop(line, leg.to, &mut direction));
+         let remaining = (leg.path.length() - train.distance).max(0.);
+         let committed = motion.stop_at_next
+             && remaining
+@@ -88,9 +90,11 @@ pub(super) fn plan_stops(
+     let facilities = facilities.iter().collect::<HashSet<_>>();
+     let services = vehicles
+         .iter()
+-        .filter(|(_, _, _, _, _, retiring, transfer)| retiring.is_none() && transfer.is_none())
++        .filter(|(_, train, _, _, _, retiring, transfer)| {
++            train.route(&network).is_some() && retiring.is_none() && transfer.is_none()
++        })
+         .map(|(id, train, leg, onboard, motion, _, _)| {
+-            Service::new(id, train, leg, motion, onboard)
++            Service::new(&network, id, train, leg, motion, onboard)
+         })
+         .collect::<Vec<_>>();
+     let layout = crate::game::tracks::TrackLayout::new(&network, |id| {
+@@ -111,9 +115,10 @@ pub(super) fn plan_stops(
+             motion.stop_at_next = true;
+             continue;
+         };
+-        let current = Service::new(id, train, leg, &motion, onboard);
++        let current = Service::new(&network, id, train, leg, &motion, onboard);
+         let arrival = current.arrival();
+         let future = Service {
++            active_link: true,
+             from: leg.to,
+             to: next,
+             distance: 0.,
+diff --git a/crates/metro-core/src/game/transfers/mod.rs b/crates/metro-core/src/game/transfers/mod.rs
+index 6256465..07c08fa 100644
+--- a/crates/metro-core/src/game/transfers/mod.rs
++++ b/crates/metro-core/src/game/transfers/mod.rs
+@@ -55,6 +55,7 @@ impl RailPlacement {
+         };
+         Some(PlacedTrain {
+             train: Train {
++                track_revision: network.link_revision(self.line, self.from, self.to)?,
+                 line: self.line,
+                 distance: self.distance.min(path.length()),
+                 direction,
+@@ -78,21 +79,23 @@ impl RailPlacement {
+         network: &Network,
+         line: usize,
+         (from, to): (Entity, Entity),
++        track_revision: u64,
+         mut direction: i8,
+     ) -> bool {
+         if self.line != line {
+             return false;
+         }
+-        if (self.from, self.to) == (from, to) {
++        let current = network.retains_link(line, from, to, track_revision);
++        if current && (self.from, self.to) == (from, to) {
+             return true;
+         }
+         self.from == to
+-            && self.to
++            && Some(self.to)
+                 == network
+                     .lines
+                     .get(line)
+                     .and_then(|route| crate::game::simulation::next_stop(route, to, &mut direction))
+-                    .unwrap_or(from)
++                    .or_else(|| current.then_some(from))
+     }
+ 
+     fn valid_direction(&self, network: &Network) -> Option<i8> {
+@@ -151,7 +154,7 @@ impl PlacedTrain {
+ 
+ #[derive(Component, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+ pub enum PendingTransfer {
+-    Locomotive(Option<RailPlacement>),
++    Locomotive(Option<RailPlacement>, u64),
+     Carriage {
+         index: usize,
+         #[serde(with = "crate::game::serialization::option_entity")]
+@@ -159,6 +162,16 @@ pub enum PendingTransfer {
+     },
+ }
+ impl PendingTransfer {
++    pub(crate) fn reserved_line(self, network: &Network) -> Option<usize> {
++        if let Self::Locomotive(Some(target), revision) = self
++            && network.retains_link(target.line, target.from, target.to, revision)
++        {
++            Some(target.line)
++        } else {
++            None
++        }
++    }
++
+     pub fn incoming_to(&self, entity: Entity) -> bool {
+         matches!(self,Self::Carriage {target:Some(target),..} if *target==entity)
+     }
+@@ -224,10 +237,9 @@ fn allowed(world: &World) -> bool {
+             .is_none()
+ }
+ fn active_vehicle(world: &World, target: Entity) -> bool {
+-    world.get::<Train>(target).is_some_and(|t| {
+-        t.line < world.resource::<Network>().unlocked
+-            && world.resource::<Network>().lines[t.line].stops.len() >= 2
+-    })
++    world
++        .get::<Train>(target)
++        .is_some_and(|t| t.route(world.resource::<Network>()).is_some())
+ }
+ fn can_attach(world: &mut World, target: Entity) -> bool {
+     active_vehicle(world, target)
+@@ -282,7 +294,11 @@ pub(crate) fn accept_requests(world: &mut World) {
+                     continue;
+                 };
+                 world.spawn(placed.into_bundle());
+-                world.resource_mut::<Fleet>().serviced.insert(target.line);
++                let generation = world.resource::<Network>().generations[target.line];
++                world
++                    .resource_mut::<Fleet>()
++                    .serviced
++                    .insert(target.line, generation);
+             }
+             VehicleCommand::Attach(target) => {
+                 let used: usize = world
+@@ -305,7 +321,8 @@ pub(crate) fn accept_requests(world: &mut World) {
+                 let Some(train) = world.get::<Train>(source) else {
+                     continue;
+                 };
+-                if world.get::<PendingTransfer>(source).is_some()
++                if !active_vehicle(world, source)
++                    || world.get::<PendingTransfer>(source).is_some()
+                     || world.get::<RetiringTrain>(source).is_some()
+                 {
+                     continue;
+@@ -318,6 +335,7 @@ pub(crate) fn accept_requests(world: &mut World) {
+                         world.resource::<Network>(),
+                         train.line,
+                         (leg.from, leg.to),
++                        train.track_revision,
+                         train.direction,
+                     ) || resolve_placement(world, target).is_none()
+                         || !crate::game::allocation::available(world, target.line, Some(source))
+@@ -325,16 +343,17 @@ pub(crate) fn accept_requests(world: &mut World) {
+                         continue;
+                     }
+                 }
++                let revision = world.resource::<Network>().revision;
+                 world
+                     .entity_mut(source)
+-                    .insert(PendingTransfer::Locomotive(target));
++                    .insert(PendingTransfer::Locomotive(target, revision));
+             }
+             VehicleCommand::MoveCarriage {
+                 source,
+                 index,
+                 target,
+             } => {
+-                if world.get::<Train>(source).is_none()
++                if !active_vehicle(world, source)
+                     || world.get::<RetiringTrain>(source).is_some()
+                     || world.get::<PendingTransfer>(source).is_some()
+                     || world
+@@ -385,8 +404,14 @@ fn resolve_transfers(world: &mut World) {
+             continue;
+         };
+         match transfer {
+-            PendingTransfer::Locomotive(target) => {
+-                let placed = target.and_then(|t| resolve_placement(world, t));
++            PendingTransfer::Locomotive(target, _) => {
++                let placed = target
++                    .filter(|_| {
++                        transfer
++                            .reserved_line(world.resource::<Network>())
++                            .is_some()
++                    })
++                    .and_then(|t| resolve_placement(world, t));
+                 if target.is_some() && placed.is_none()
+                     || target.is_some_and(|target| {
+                         !crate::game::allocation::available(world, target.line, Some(source))
+@@ -404,7 +429,13 @@ fn resolve_transfers(world: &mut World) {
+                     continue;
+                 }
+                 let old_line = world.get::<Train>(source).unwrap().line;
+-                world.resource_mut::<Fleet>().serviced.insert(old_line);
++                if active_vehicle(world, source) {
++                    let generation = world.resource::<Network>().generations[old_line];
++                    world
++                        .resource_mut::<Fleet>()
++                        .serviced
++                        .insert(old_line, generation);
++                }
+                 if let (Some(target), Some(placed)) = (target, placed) {
+                     let shinkansen = world.get::<TrainMotion>(source).and_then(|m| m.shinkansen);
+                     let kind = world.get::<TrainMotion>(source).and_then(|m| m.kind);
+@@ -420,7 +451,11 @@ fn resolve_transfers(world: &mut World) {
+                                 ..default()
+                             },
+                         ));
+-                    world.resource_mut::<Fleet>().serviced.insert(target.line);
++                    let generation = world.resource::<Network>().generations[target.line];
++                    world
++                        .resource_mut::<Fleet>()
++                        .serviced
++                        .insert(target.line, generation);
+                 } else {
+                     world.despawn(source);
+                 }

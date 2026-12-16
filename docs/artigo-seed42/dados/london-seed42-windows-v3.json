@@ -1,0 +1,357 @@
+{
+  "city": "London",
+  "mode": "Normal",
+  "rules_version": 3,
+  "seed": 42,
+  "score": "passengers delivered at natural overcrowding",
+  "public_decision_ticks": 60,
+  "protocol": "Each candidate changes service-ranking coefficients for a short interval selected on this training seed. Training can reuse an exact game checkpoint before the interval. Verification starts a new city at tick zero and applies the learned clock schedule to public observations.",
+  "initial_general_model": {
+    "score": 1506,
+    "ticks": 59408,
+    "model_source_sha256": "557f638509ebb6f45f6064d75b96a0c119bcca4f271cf1d853eb759fa91db7d9"
+  },
+  "first_search": {
+    "candidate_count": 144,
+    "public_replay": {
+      "score": 1652,
+      "ticks": 63118,
+      "actions": 1052,
+      "rejected": 160,
+      "terminal": true
+    },
+    "frozen_schedule_sha256": "8625607476dab676993495e75db25f34e4bf124fd39d48e3fdbe24cb8d0a0112"
+  },
+  "extended_search": {
+    "candidate_count": 240,
+    "budget": 240,
+    "stale_limit_in_populations": 8,
+    "stop_reason": "Reached the second search budget.",
+    "public_replay": {
+      "score": 1802,
+      "ticks": 65859,
+      "actions": 1098,
+      "rejected": 163,
+      "terminal": true
+    },
+    "frozen_schedule_sha256": "dc639d255c9b9d083f4413090c8c7afc86b1d783536afa05c31ae1cc3401f42b",
+    "number_of_windows": 17,
+    "decisions_by_weight_set": [
+      946,
+      1,
+      10,
+      2,
+      60,
+      5,
+      8,
+      11,
+      9,
+      16,
+      4,
+      1,
+      1,
+      2,
+      9,
+      1,
+      0,
+      12
+    ]
+  },
+  "total_window_candidates": 384,
+  "first_population_containing_final_score": 348,
+  "progress": [
+    {
+      "candidate_budget": 12,
+      "best_score": 1544,
+      "windows": 1
+    },
+    {
+      "candidate_budget": 24,
+      "best_score": 1549,
+      "windows": 2
+    },
+    {
+      "candidate_budget": 36,
+      "best_score": 1554,
+      "windows": 3
+    },
+    {
+      "candidate_budget": 48,
+      "best_score": 1554,
+      "windows": 3
+    },
+    {
+      "candidate_budget": 60,
+      "best_score": 1554,
+      "windows": 3
+    },
+    {
+      "candidate_budget": 72,
+      "best_score": 1554,
+      "windows": 3
+    },
+    {
+      "candidate_budget": 84,
+      "best_score": 1554,
+      "windows": 3
+    },
+    {
+      "candidate_budget": 96,
+      "best_score": 1557,
+      "windows": 4
+    },
+    {
+      "candidate_budget": 108,
+      "best_score": 1575,
+      "windows": 5
+    },
+    {
+      "candidate_budget": 120,
+      "best_score": 1601,
+      "windows": 6
+    },
+    {
+      "candidate_budget": 132,
+      "best_score": 1621,
+      "windows": 7
+    },
+    {
+      "candidate_budget": 144,
+      "best_score": 1652,
+      "windows": 8
+    },
+    {
+      "candidate_budget": 156,
+      "best_score": 1696,
+      "windows": 9
+    },
+    {
+      "candidate_budget": 168,
+      "best_score": 1700,
+      "windows": 10
+    },
+    {
+      "candidate_budget": 180,
+      "best_score": 1700,
+      "windows": 10
+    },
+    {
+      "candidate_budget": 192,
+      "best_score": 1700,
+      "windows": 10
+    },
+    {
+      "candidate_budget": 204,
+      "best_score": 1712,
+      "windows": 11
+    },
+    {
+      "candidate_budget": 216,
+      "best_score": 1738,
+      "windows": 12
+    },
+    {
+      "candidate_budget": 228,
+      "best_score": 1738,
+      "windows": 12
+    },
+    {
+      "candidate_budget": 240,
+      "best_score": 1738,
+      "windows": 12
+    },
+    {
+      "candidate_budget": 252,
+      "best_score": 1738,
+      "windows": 12
+    },
+    {
+      "candidate_budget": 264,
+      "best_score": 1738,
+      "windows": 12
+    },
+    {
+      "candidate_budget": 276,
+      "best_score": 1738,
+      "windows": 12
+    },
+    {
+      "candidate_budget": 288,
+      "best_score": 1738,
+      "windows": 12
+    },
+    {
+      "candidate_budget": 300,
+      "best_score": 1739,
+      "windows": 13
+    },
+    {
+      "candidate_budget": 312,
+      "best_score": 1744,
+      "windows": 14
+    },
+    {
+      "candidate_budget": 324,
+      "best_score": 1794,
+      "windows": 15
+    },
+    {
+      "candidate_budget": 336,
+      "best_score": 1795,
+      "windows": 16
+    },
+    {
+      "candidate_budget": 348,
+      "best_score": 1802,
+      "windows": 17
+    },
+    {
+      "candidate_budget": 360,
+      "best_score": 1802,
+      "windows": 17
+    },
+    {
+      "candidate_budget": 372,
+      "best_score": 1802,
+      "windows": 17
+    },
+    {
+      "candidate_budget": 384,
+      "best_score": 1802,
+      "windows": 17
+    }
+  ],
+  "full_replays_final": {
+    "fresh_native_replays": 2,
+    "additional_packaged_public_api_replays": 2,
+    "matched_fields": [
+      "score",
+      "ticks",
+      "terminal",
+      "number of decisions",
+      "rejected decisions"
+    ]
+  },
+  "earlier_specializations": {
+    "basic_dispatch_90_ticks": {
+      "general_score": 1107,
+      "first_64_games": 1289,
+      "additional_64_late_candidates": 1289
+    },
+    "published_urgency_60_ticks": {
+      "general_score": 1322,
+      "after_96_late_candidates": 1391,
+      "terminal_tick": 57847
+    }
+  },
+  "general_benchmark": "The seed-specific schedule is excluded from general benchmark submissions.",
+  "first_candidate_scoring_final_result": 338,
+  "frozen_public_policy": {
+    "path": "models/london-seed42-windows.json",
+    "sha256": "9e3eb7028486668bc78a84e95860b63627962368b4757aa9f9887110a2c954d7",
+    "architecture": "48 published dispatch coefficients for each set. The base runs outside a window. When windows overlap the last matching entry takes precedence.",
+    "replay_command": "uv run --no-sync python scripts/replay_london_windows.py models/london-seed42-windows.json"
+  },
+  "first_different_action": {
+    "tick": 54300,
+    "delivered_before_decision": 1266,
+    "base": {
+      "pickup": {
+        "station": 7,
+        "shape": "Circle",
+        "queue": [
+          "Star",
+          "Star",
+          "Wedge",
+          "Wedge",
+          "Triangle",
+          "Square",
+          "Triangle"
+        ],
+        "ring": 0.265625
+      },
+      "destination_shape": "Triangle",
+      "command": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 0,
+            "stops": [
+              7,
+              59
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 0.9700000286102295,
+            "from": 59,
+            "line": 0,
+            "to": 7,
+            "type": "deploy_train_at"
+          }
+        ]
+      }
+    },
+    "specialist": {
+      "pickup": {
+        "station": 172,
+        "shape": "Circle",
+        "queue": [
+          "Star",
+          "Diamond",
+          "Star",
+          "Wedge",
+          "Cross",
+          "Square",
+          "Triangle"
+        ],
+        "ring": 0.6875
+      },
+      "destination_shape": "Star",
+      "command": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 0,
+            "stops": [
+              172,
+              150
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 0.9700000286102295,
+            "from": 150,
+            "line": 0,
+            "to": 172,
+            "type": "deploy_train_at"
+          }
+        ]
+      }
+    },
+    "both_plans_accepted": true,
+    "control": {
+      "actions": 991,
+      "rejected": 155,
+      "score": 1506,
+      "seed": 42,
+      "terminal": true,
+      "ticks": 59408
+    },
+    "one_change_only": {
+      "actions": 1013,
+      "rejected": 151,
+      "score": 1574,
+      "seed": 42,
+      "terminal": true,
+      "ticks": 60764
+    },
+    "isolation": "Starting from tick zero, use the first different action only at that decision, then immediately restore the original coefficients through the natural terminal state. The original policy can react to the changed state."
+  },
+  "released_generalist_on_same_seed": {
+    "checkpoint_sha256": "2e0be48b8049f064371e0996aad0454f76099f5ae78b5677ee3b1b47bbe90a3e",
+    "score": 1265,
+    "terminal_tick": 54314,
+    "decision_ticks": 20
+  }
+}

@@ -1,0 +1,426 @@
+{
+  "certification": {
+    "rules_version": 3,
+    "checkpoint_sha256": "4aa1698b281ac643d024ad156f7f96e0bd542fc3087401d4efdb6e4ef1642c00",
+    "decision_ticks": 60,
+    "natural_game_overs": 32,
+    "seeds": [
+      890001,
+      890002,
+      890003,
+      890004,
+      890005,
+      890006,
+      890007,
+      890008,
+      890009,
+      890010,
+      890011,
+      890012,
+      890013,
+      890014,
+      890015,
+      890016,
+      890017,
+      890018,
+      890019,
+      890020,
+      890021,
+      890022,
+      890023,
+      890024,
+      890025,
+      890026,
+      890027,
+      890028,
+      890029,
+      890030,
+      890031,
+      890032
+    ],
+    "scores": [
+      1778,
+      1156,
+      1459,
+      1762,
+      1597,
+      1869,
+      1793,
+      1564,
+      1445,
+      1237,
+      1692,
+      1634,
+      1495,
+      1709,
+      1276,
+      1739,
+      1627,
+      1331,
+      1470,
+      1459,
+      1456,
+      1549,
+      1736,
+      2055,
+      1328,
+      1435,
+      1925,
+      2062,
+      1622,
+      1425,
+      1617,
+      1368
+    ],
+    "mean": 1583.4375,
+    "median": 1580.5,
+    "minimum": 1156,
+    "maximum": 2062,
+    "terminal_ticks": [
+      65144,
+      52281,
+      58699,
+      65994,
+      61300,
+      67651,
+      65978,
+      62129,
+      58543,
+      55058,
+      63798,
+      62100,
+      58691,
+      63395,
+      53574,
+      66110,
+      62008,
+      57321,
+      58654,
+      59524,
+      58444,
+      61019,
+      64420,
+      69542,
+      56447,
+      57817,
+      67500,
+      70209,
+      63547,
+      57429,
+      62480,
+      56966
+    ],
+    "milestones_reached": [
+      1000,
+      1500
+    ]
+  },
+  "independent_confirmation": {
+    "rules_version": 3,
+    "checkpoint_sha256": "4aa1698b281ac643d024ad156f7f96e0bd542fc3087401d4efdb6e4ef1642c00",
+    "decision_ticks": 60,
+    "natural_game_overs": 32,
+    "seeds": [
+      870001,
+      870002,
+      870003,
+      870004,
+      870005,
+      870006,
+      870007,
+      870008,
+      870009,
+      870010,
+      870011,
+      870012,
+      870013,
+      870014,
+      870015,
+      870016,
+      870017,
+      870018,
+      870019,
+      870020,
+      870021,
+      870022,
+      870023,
+      870024,
+      870025,
+      870026,
+      870027,
+      870028,
+      870029,
+      870030,
+      870031,
+      870032
+    ],
+    "scores": [
+      1154,
+      1529,
+      1359,
+      1371,
+      1476,
+      1617,
+      1575,
+      1409,
+      1612,
+      1437,
+      1696,
+      1254,
+      1758,
+      1632,
+      1642,
+      1589,
+      1341,
+      1565,
+      1655,
+      1459,
+      1632,
+      1641,
+      1701,
+      1234,
+      1239,
+      1500,
+      1769,
+      1425,
+      1502,
+      1696,
+      1435,
+      1448
+    ],
+    "mean": 1511.0,
+    "median": 1515.5,
+    "minimum": 1154,
+    "maximum": 1769,
+    "terminal_ticks": [
+      52741,
+      60118,
+      57318,
+      57300,
+      59744,
+      62656,
+      60738,
+      57641,
+      61248,
+      59100,
+      63807,
+      55355,
+      64312,
+      62494,
+      61739,
+      61786,
+      55857,
+      61008,
+      62220,
+      58749,
+      62145,
+      62718,
+      64822,
+      54824,
+      54221,
+      60634,
+      64667,
+      58374,
+      59864,
+      62543,
+      59100,
+      59246
+    ]
+  },
+  "training": {
+    "lineage": "Published 33-weight dispatcher originally trained from zeros. Continued on rules v3 with 17 additional candidate weights initialized at zero.",
+    "initialization_sha256": "92d9b3c4e95ee0813989747aa5a367acd60889477719d7f1940056a0dbf3e1fd",
+    "decision_ticks": 60,
+    "search_rng": 473,
+    "training_seeds": [
+      196108987997,
+      475023678027
+    ],
+    "population": 12,
+    "scenarios_per_candidate": 2,
+    "selected_generation": 1,
+    "selected_population_statistic": "elite-smoothed mean",
+    "selection_development_seeds": [
+      850001,
+      850002,
+      850003,
+      850004,
+      850005,
+      850006
+    ],
+    "selection_development_scores": [
+      1376,
+      1248,
+      1244,
+      1801,
+      1580,
+      1636
+    ],
+    "selected_source_weights_sha256": "d85a3b2c921b6a7be3161e04131bd0ac12429b89c87039e9c25b1d54a727f5e1",
+    "export": "48 active weights. The learned three-stop enable coefficient was negative, making two experimental coefficients inactive on every decision.",
+    "additional_training_games": 24,
+    "base_training_games": 624,
+    "training_score": "raw passengers at natural loss on each training seed, standardized within seed for ranking"
+  },
+  "inference": {
+    "architecture_version": 12,
+    "occupied_tunnels": true,
+    "public_inputs": true,
+    "checkpoint_frozen_during_each_episode": true
+  },
+  "development_cadence": {
+    "seeds": [
+      850001,
+      850002,
+      850003,
+      850004,
+      850005,
+      850006,
+      850007,
+      850008,
+      850009,
+      850010,
+      850011,
+      850012,
+      850013,
+      850014,
+      850015,
+      850016
+    ],
+    "mean_by_decision_ticks": {
+      "60": 1519.0625,
+      "45": 1499.9375,
+      "75": 1495.6875
+    }
+  },
+  "paired_bootstrap": {
+    "resampling_unit": "matched seed",
+    "resamples": 50000,
+    "numpy_pcg64_rng_seed": 214441,
+    "against_occupied_tunnels": {
+      "previous_sha256": "2ed459ebddf8986dc6eeac009ba9aa7e7e79eede87f62c19130b2b05e1465d29",
+      "certification": {
+        "mean": 181.75,
+        "wins": 32,
+        "ties": 0,
+        "losses": 0,
+        "ci95": [
+          140.65625,
+          227.625
+        ]
+      },
+      "independent_confirmation": {
+        "mean": 137.28125,
+        "wins": 29,
+        "ties": 0,
+        "losses": 3,
+        "ci95": [
+          96.28125,
+          179.5625
+        ]
+      }
+    },
+    "against_first_1000_policy": {
+      "previous_sha256": "4ffe10d617f69d65ea064f929e604b949b7f697e9aefc9fcfe5ffd8eb100ef19",
+      "certification": {
+        "mean": 287.625,
+        "wins": 27,
+        "ties": 0,
+        "losses": 5,
+        "ci95": [
+          190.49921875,
+          399.43828125000005
+        ]
+      },
+      "independent_confirmation": {
+        "mean": 275.3125,
+        "wins": 32,
+        "ties": 0,
+        "losses": 0,
+        "ci95": [
+          185.37421875,
+          383.4375
+        ]
+      }
+    }
+  },
+  "development_ablation": {
+    "seeds": [
+      850001,
+      850003,
+      850005,
+      850007,
+      850009,
+      850011,
+      850013,
+      850015
+    ],
+    "interval": 60,
+    "protocol": "Same frozen base coefficients; each row zeros the unused congestion coefficients. All eight runs per row start at tick zero.",
+    "variants": {
+      "both": {
+        "scores": [
+          1376,
+          1244,
+          1580,
+          1565,
+          963,
+          1619,
+          1571,
+          1536
+        ],
+        "mean": 1431.75
+      },
+      "service": {
+        "scores": [
+          1328,
+          1244,
+          1486,
+          1565,
+          963,
+          1601,
+          1571,
+          1388
+        ],
+        "mean": 1393.25
+      },
+      "interchanges": {
+        "scores": [
+          1415,
+          1313,
+          1488,
+          1257,
+          1269,
+          1464,
+          1328,
+          1447
+        ],
+        "mean": 1372.625
+      },
+      "neither": {
+        "scores": [
+          1354,
+          1132,
+          1386,
+          1257,
+          1237,
+          1452,
+          1328,
+          1379
+        ],
+        "mean": 1315.625
+      }
+    }
+  },
+  "independent_implementations": {
+    "cohort": "independent_confirmation",
+    "games": 32,
+    "equal_fields": [
+      "score",
+      "terminal tick",
+      "number of decisions",
+      "number of rejected decisions",
+      "terminal flag"
+    ]
+  }
+}

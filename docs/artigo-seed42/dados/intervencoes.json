@@ -1,0 +1,785 @@
+{
+  "partidas": 36,
+  "seed_principal": 42,
+  "ticks_por_segundo": 60,
+  "mapa": "London",
+  "modo": "Normal",
+  "treino_nas_partidas": false,
+  "versoes": {
+    "4": "a87b924",
+    "5": "56f5fa0"
+  },
+  "sha256": {
+    "checkpoint": "473533c0a6746adc44430787f83f00c308f7425e26b453768a324cf26b28b2e6",
+    "python_v4": "26dc720b96577e220f74ecddf77554860e2ac63d2d6c3165919a14449eed240e",
+    "simulador_v5": "9182e96133dd64db783a813a3389061509b2bca770c2d61eb97730d11d4567d7",
+    "replay_v4": "d7c6fdbcefeeb0b329a5fc754a8b10da8e603f329897debd4655eacc97460e5e",
+    "replay_v5": "cc9a3bcb56628d6062fbf3632d3530da853ac48f4c7d6c4f4a6312550f248212",
+    "eventos_v4": "36ee7ea5bfbf91281d38b5861b2a1f570300f8d3a66795fdc50299d3cf9cfdec",
+    "eventos_v5": "1844d1e9a019e896cf2957fb6aea20778242307a89563fe29e8860a568402304"
+  },
+  "primeira_observacao_fisica_diferente": {
+    "tick": 300,
+    "changed": [
+      "trains"
+    ]
+  },
+  "primeira_proposta_diferente_tick": 360,
+  "primeiro_placar_diferente_tick": 832,
+  "fim": {
+    "4": {
+      "tick": 75900,
+      "score": 2465
+    },
+    "5": {
+      "tick": 47128,
+      "score": 908
+    }
+  },
+  "eventos_ate_o_fim_comum": {
+    "tick": 47128,
+    "4": {
+      "board": 1108,
+      "delivered": 999,
+      "transfer": 97
+    },
+    "5": {
+      "board": 1985,
+      "delivered": 908,
+      "transfer": 1060
+    }
+  },
+  "eventos_em_cada_partida": {
+    "4": {
+      "board": 2616,
+      "delivered": 2465,
+      "transfer": 111
+    },
+    "5": {
+      "board": 1985,
+      "delivered": 908,
+      "transfer": 1060
+    }
+  },
+  "embarques_em_trecho_inativo": {
+    "v4": 304,
+    "v4_primeiro": {
+      "tick": 4025,
+      "kind": "board",
+      "line": 1,
+      "train": 24,
+      "station": 7,
+      "present_on_active_route": false,
+      "leg_after_tick": [
+        7,
+        2
+      ],
+      "both_ends_off_route_after_tick": false,
+      "active_stops": [
+        3,
+        2
+      ],
+      "station_shape": "Circle"
+    },
+    "v4_ate_fim_comum": 95,
+    "v5": 0
+  },
+  "decomposicao_do_placar": {
+    "vantagem_no_fim_comum": 91,
+    "entregas_depois_do_fim_comum": 1466,
+    "diferenca_final": 1557,
+    "fracao_posterior": 0.9415542710340398
+  },
+  "bloquear_todas_as_propostas_com_troca_total": {
+    "42": {
+      "4": {
+        "livre": 2465,
+        "todas": 74
+      },
+      "5": {
+        "livre": 908,
+        "todas": 78
+      }
+    },
+    "43": {
+      "4": {
+        "livre": 1836,
+        "todas": 209
+      },
+      "5": {
+        "livre": 752,
+        "todas": 89
+      }
+    },
+    "44": {
+      "4": {
+        "livre": 1588,
+        "todas": 82
+      },
+      "5": {
+        "livre": 901,
+        "todas": 107
+      }
+    },
+    "45": {
+      "4": {
+        "livre": 1809,
+        "todas": 190
+      },
+      "5": {
+        "livre": 884,
+        "todas": 93
+      }
+    },
+    "46": {
+      "4": {
+        "livre": 1856,
+        "todas": 155
+      },
+      "5": {
+        "livre": 739,
+        "todas": 103
+      }
+    },
+    "47": {
+      "4": {
+        "livre": 1538,
+        "todas": 187
+      },
+      "5": {
+        "livre": 872,
+        "todas": 84
+      }
+    }
+  },
+  "medianas_nas_cinco_seeds_vizinhas": {
+    "4": {
+      "livre": 1809,
+      "todas": 187
+    },
+    "5": {
+      "livre": 872,
+      "todas": 93
+    }
+  },
+  "bifurcacoes_na_seed42": [
+    {
+      "versao": 4,
+      "intervencao": "1",
+      "tick": 1160,
+      "score_final": 1631,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 1,
+            "stops": [
+              3,
+              2
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 2,
+            "line": 1,
+            "to": 3,
+            "type": "deploy_train_at"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "index": 0,
+          "stops": [
+            3,
+            2
+          ],
+          "closed": false
+        },
+        {
+          "index": 1,
+          "stops": [
+            1,
+            7
+          ],
+          "closed": false
+        },
+        {
+          "index": 2,
+          "stops": [],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "versao": 4,
+      "intervencao": "controle1",
+      "tick": 1140,
+      "score_final": 1997,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 0,
+            "stops": [
+              3,
+              2
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 2,
+            "line": 0,
+            "to": 3,
+            "type": "deploy_train_at"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "index": 0,
+          "stops": [
+            3,
+            7
+          ],
+          "closed": false
+        },
+        {
+          "index": 1,
+          "stops": [
+            1,
+            7
+          ],
+          "closed": false
+        },
+        {
+          "index": 2,
+          "stops": [],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "versao": 4,
+      "intervencao": "10",
+      "tick": 4360,
+      "score_final": 1611,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 1,
+            "stops": [
+              7,
+              1
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 1,
+            "line": 1,
+            "to": 7,
+            "type": "deploy_train_at"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "index": 0,
+          "stops": [
+            2,
+            3
+          ],
+          "closed": false
+        },
+        {
+          "index": 1,
+          "stops": [
+            17,
+            3
+          ],
+          "closed": false
+        },
+        {
+          "index": 2,
+          "stops": [],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "versao": 4,
+      "intervencao": "controle10",
+      "tick": 4320,
+      "score_final": 1696,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 0,
+            "stops": [
+              2,
+              3
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 3,
+            "line": 0,
+            "to": 2,
+            "type": "deploy_train_at"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "index": 0,
+          "stops": [
+            2,
+            1
+          ],
+          "closed": false
+        },
+        {
+          "index": 1,
+          "stops": [
+            17,
+            3
+          ],
+          "closed": false
+        },
+        {
+          "index": 2,
+          "stops": [],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "versao": 4,
+      "intervencao": "100",
+      "tick": 13880,
+      "score_final": 2323,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 0,
+            "stops": [
+              83,
+              3
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 3,
+            "line": 0,
+            "to": 83,
+            "train": 96,
+            "type": "move_train_to"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "index": 0,
+          "stops": [
+            17,
+            35
+          ],
+          "closed": false
+        },
+        {
+          "index": 1,
+          "stops": [
+            52,
+            1
+          ],
+          "closed": false
+        },
+        {
+          "index": 2,
+          "stops": [],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "versao": 4,
+      "intervencao": "controle100",
+      "tick": 12940,
+      "score_final": 1919,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 1,
+            "stops": [
+              2,
+              1
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 1,
+            "line": 1,
+            "to": 2,
+            "train": 86,
+            "type": "move_train_to"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "index": 0,
+          "stops": [
+            17,
+            1
+          ],
+          "closed": false
+        },
+        {
+          "index": 1,
+          "stops": [
+            7,
+            1
+          ],
+          "closed": false
+        },
+        {
+          "index": 2,
+          "stops": [],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "versao": 5,
+      "intervencao": "1",
+      "tick": 880,
+      "score_final": 811,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 0,
+            "stops": [
+              7,
+              2
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 2,
+            "line": 0,
+            "to": 7,
+            "train": 6,
+            "type": "move_train_to"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "closed": false,
+          "index": 0,
+          "stops": [
+            3,
+            1
+          ]
+        },
+        {
+          "closed": false,
+          "index": 1,
+          "stops": [
+            1,
+            2
+          ]
+        },
+        {
+          "closed": false,
+          "index": 2,
+          "stops": []
+        }
+      ]
+    },
+    {
+      "versao": 5,
+      "intervencao": "controle1",
+      "tick": 740,
+      "score_final": 579,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 0,
+            "stops": [
+              3,
+              1
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 1,
+            "line": 0,
+            "to": 3,
+            "train": 4,
+            "type": "move_train_to"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "closed": false,
+          "index": 0,
+          "stops": [
+            3,
+            2
+          ]
+        },
+        {
+          "closed": false,
+          "index": 1,
+          "stops": [
+            1,
+            2
+          ]
+        },
+        {
+          "closed": false,
+          "index": 2,
+          "stops": []
+        }
+      ]
+    },
+    {
+      "versao": 5,
+      "intervencao": "10",
+      "tick": 3360,
+      "score_final": 845,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 1,
+            "stops": [
+              7,
+              2
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 2,
+            "line": 1,
+            "to": 7,
+            "train": 16,
+            "type": "move_train_to"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "closed": false,
+          "index": 0,
+          "stops": [
+            2,
+            3
+          ]
+        },
+        {
+          "closed": false,
+          "index": 1,
+          "stops": [
+            1,
+            11
+          ]
+        },
+        {
+          "closed": false,
+          "index": 2,
+          "stops": []
+        }
+      ]
+    },
+    {
+      "versao": 5,
+      "intervencao": "controle10",
+      "tick": 3100,
+      "score_final": 814,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 0,
+            "stops": [
+              7,
+              1
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 1,
+            "line": 0,
+            "to": 7,
+            "train": 15,
+            "type": "move_train_to"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "closed": false,
+          "index": 0,
+          "stops": [
+            2,
+            1
+          ]
+        },
+        {
+          "closed": false,
+          "index": 1,
+          "stops": [
+            1,
+            11
+          ]
+        },
+        {
+          "closed": false,
+          "index": 2,
+          "stops": []
+        }
+      ]
+    },
+    {
+      "versao": 5,
+      "intervencao": "100",
+      "tick": 14360,
+      "score_final": 826,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 0,
+            "stops": [
+              76,
+              7
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 7,
+            "line": 0,
+            "to": 76,
+            "type": "deploy_train_at"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "closed": false,
+          "index": 0,
+          "stops": [
+            11,
+            1
+          ]
+        },
+        {
+          "closed": false,
+          "index": 1,
+          "stops": [
+            55,
+            3
+          ]
+        },
+        {
+          "closed": false,
+          "index": 2,
+          "stops": []
+        }
+      ]
+    },
+    {
+      "versao": 5,
+      "intervencao": "controle100",
+      "tick": 14040,
+      "score_final": 825,
+      "plano_retido": {
+        "actions": [
+          {
+            "closed": false,
+            "line": 1,
+            "stops": [
+              55,
+              3
+            ],
+            "type": "set_line"
+          },
+          {
+            "fraction": 1.0,
+            "from": 3,
+            "line": 1,
+            "to": 55,
+            "type": "deploy_train_at"
+          }
+        ]
+      },
+      "linhas_antes": [
+        {
+          "closed": false,
+          "index": 0,
+          "stops": [
+            7,
+            76
+          ]
+        },
+        {
+          "closed": false,
+          "index": 1,
+          "stops": [
+            98,
+            3
+          ]
+        },
+        {
+          "closed": false,
+          "index": 2,
+          "stops": []
+        }
+      ]
+    }
+  ],
+  "ultimo_quadro_antes_da_derrota": {
+    "4": {
+      "tick": 75880,
+      "estacoes_com_pressao_maxima": [
+        {
+          "id": 27,
+          "shape": "Circle",
+          "pressure": 1.0,
+          "queue_visible_count": 11
+        }
+      ]
+    },
+    "5": {
+      "tick": 47120,
+      "estacoes_com_pressao_maxima": [
+        {
+          "id": 1,
+          "shape": "Square",
+          "pressure": 1.0,
+          "queue_visible_count": 9
+        }
+      ]
+    }
+  }
+}

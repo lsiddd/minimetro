@@ -1,0 +1,25 @@
+--- a/crates/metro-core/src/game/journeys/mod.rs
++++ b/crates/metro-core/src/game/journeys/mod.rs
+@@ -83,6 +83,12 @@
+         }
+         (departure.is_finite() && departure + 0.0001 >= ready).then_some(departure)
+     }
++}
++impl Journeys {
++ pub(crate) fn permits_control_boarding(&self, service: Service) -> bool {
++  let stops=&self.lines[service.line].stops;
++  stops.contains(&service.from) || stops.contains(&service.to)
++ }
+ }
+ pub(crate) struct Journeys {
+     rides: HashMap<Entity, Vec<Ride>>,
+--- a/crates/metro-core/src/game/passengers/service.rs
++++ b/crates/metro-core/src/game/passengers/service.rs
+@@ -224,6 +224,7 @@
+         ));
+     }
+     if withdrawing
++        || !journeys.permits_control_boarding(service)
+         || onboard.passengers.len() >= onboard.capacity
+         || unit.is_some_and(|unit| onboard.unit_passengers(unit).count() >= TRAIN_CAPACITY)
+     {

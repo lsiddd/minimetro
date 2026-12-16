@@ -1,0 +1,14 @@
+{
+  "accepted_disjoint": 504,
+  "archived_decisions_matched": 0,
+  "decisions": 2252,
+  "first_veto_tick": 3100,
+  "gate": "controle10",
+  "native_rejections": 139,
+  "proposed_disjoint": 597,
+  "score": 814,
+  "seed": 42,
+  "tick": 45037,
+  "version": 5,
+  "vetoed": 1
+}

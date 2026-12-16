@@ -1,0 +1,14 @@
+{
+  "accepted_disjoint": 794,
+  "archived_decisions_matched": 0,
+  "decisions": 3317,
+  "first_veto_tick": null,
+  "gate": "livre",
+  "native_rejections": 119,
+  "proposed_disjoint": 884,
+  "score": 1836,
+  "seed": 43,
+  "tick": 66328,
+  "version": 4,
+  "vetoed": 0
+}

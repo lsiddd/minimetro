@@ -1,0 +1,101 @@
+\par\medskip\noindent\begin{minipage}{\columnwidth}
+\small\textbf{Viagem e origem}\par\smallskip
+\footnotesize\setlength{\tabcolsep}{3pt}\begin{tabularx}{\columnwidth}{@{}rrY@{}}\toprule
+$i$ & $w_i$ & Sinal ou controle\\\midrule
+0 & $-0{,}220$ & Constante da viagem\\
+1 & $+2{,}352$ & Passageiros compatíveis\\
+2 & $+1{,}824$ & Tamanho da fila\\
+3 & $-0{,}143$ & Pressão da origem\\
+4 & $+3{,}887$ & Pressão $\times$ compatíveis\\
+5 & $+0{,}361$ & Demanda ainda sem serviço\\
+6 & $-0{,}542$ & Demanda sem serviço $\times$ pressão\\
+7 & $-1{,}783$ & Duração geométrica aproximada\\
+8 & $+1{,}659$ & Compatíveis por duração ajustada\\
+9 & $+0{,}237$ & Demanda de retorno\\
+10 & $+0{,}328$ & Indicador de redesenho\\
+11 & $-0{,}775$ & Serviço da rota abandonada\\
+12 & $+1{,}167$ & Tamanho da rota anterior no redesenho\\
+13 & $+1{,}538$ & Origem sem linha em serviço\\
+14 & $-0{,}044$ & Distância ajustada ao trem mais próximo\\
+15 & $+0{,}076$ & Linha anteriormente vazia\\
+16 & $+2{,}647$ & Fila relativa à capacidade da estação\\
+17 & $-0{,}451$ & Origem circular $\times$ compatíveis\\
+18 & $+0{,}503$ & Ordem recente na linha\\
+19 & $-0{,}549$ & Compatíveis limitados a seis\\
+\bottomrule\end{tabularx}\end{minipage}\par
+\par\medskip\noindent\begin{minipage}{\columnwidth}
+\small\textbf{Veículo, melhorias e equipamento}\par\smallskip
+\footnotesize\setlength{\tabcolsep}{3pt}\begin{tabularx}{\columnwidth}{@{}rrY@{}}\toprule
+$i$ & $w_i$ & Sinal ou controle\\\midrule
+20 & $+0{,}353$ & Locomotiva de estoque\\
+21 & $-0{,}243$ & Passageiros a bordo\\
+22 & $-2{,}004$ & Trem já pertence à linha\\
+23 & $+0{,}380$ & Mesmo traçado e perto da coleta\\
+24 & $-0{,}361$ & Trem movido recentemente\\
+25 & $-1{,}162$ & Serviço por veículo da linha doadora\\
+26 & $-1{,}765$ & Compatíveis limitados à capacidade nominal\\
+27 & $-0{,}915$ & Prioridade de nova linha\\
+28 & $-0{,}834$ & Prioridade de vagão\\
+29 & $+0{,}773$ & Prioridade de túneis\\
+30 & $+0{,}246$ & Vagão na linha em serviço\\
+31 & $+0{,}900$ & Integração $\times$ pressão\\
+32 & $+0{,}890$ & Integração $\times$ fila\\
+\bottomrule\end{tabularx}\end{minipage}\par
+\par\medskip\noindent\begin{minipage}{\columnwidth}
+\small\textbf{Congestionamento}\par\smallskip
+\footnotesize\setlength{\tabcolsep}{3pt}\begin{tabularx}{\columnwidth}{@{}rrY@{}}\toprule
+$i$ & $w_i$ & Sinal ou controle\\\midrule
+33 & $-0{,}278$ & Urgência $\times$ compatíveis limitados\\
+34 & $+0{,}404$ & Urgência $\times$ alivia excesso\\
+35 & $-0{,}367$ & Recência de ordem na estação\\
+36 & $-0{,}511$ & Recência $\times$ urgência\\
+37 & $+0{,}227$ & Redesenho $\times$ passageiros na linha\\
+38 & $-0{,}237$ & Compatíveis limitados ao excesso\\
+39 & $-0{,}267$ & Constante da integração\\
+40 & $+0{,}582$ & Urgência da integração\\
+41 & $-0{,}053$ & Estoque de integrações $\times$ pressão\\
+42 & $+0{,}615$ & Pressão de pelo menos 0,95\\
+43 & $+0{,}414$ & Sem serviço $\times$ urgência\\
+44 & $+0{,}342$ & Urgência $\times$ excesso de fila\\
+45 & $-0{,}330$ & Pressão da linha doadora\\
+46 & $+0{,}355$ & Redesenho $\times$ ocupantes do trem\\
+47 & $+0{,}017$ & Trem vazio $\times$ urgência\\
+\bottomrule\end{tabularx}\end{minipage}\par
+\par\medskip\noindent\begin{minipage}{\columnwidth}
+\small\textbf{Momento de agir}\par\smallskip
+\footnotesize\setlength{\tabcolsep}{3pt}\begin{tabularx}{\columnwidth}{@{}rrY@{}}\toprule
+$i$ & $w_i$ & Sinal ou controle\\\midrule
+48 & $-0{,}194$ & Constante do disparo\\
+49 & $-0{,}248$ & Maior pressão\\
+50 & $-0{,}687$ & Maior pressão ao quadrado\\
+51 & $+0{,}540$ & Segunda maior pressão\\
+52 & $+0{,}498$ & Diferença de pressões se mudou o alvo\\
+53 & $+0{,}087$ & Número de estações com pressão alta\\
+54 & $-0{,}091$ & Maior fila visível\\
+55 & $-0{,}087$ & Número de trens\\
+56 & $+0{,}438$ & Última tentativa recusada\\
+57 & $+0{,}987$ & Há locomotiva de estoque\\
+\bottomrule\end{tabularx}\end{minipage}\par
+\par\medskip\noindent\begin{minipage}{\columnwidth}
+\small\textbf{Equipamento suplementar e posição}\par\smallskip
+\footnotesize\setlength{\tabcolsep}{3pt}\begin{tabularx}{\columnwidth}{@{}rrY@{}}\toprule
+$i$ & $w_i$ & Sinal ou controle\\\midrule
+58 & $+0{,}184$ & Constante da integração adicional\\
+59 & $-0{,}042$ & Pressão na estação\\
+60 & $+0{,}313$ & Urgência da estação\\
+61 & $+0{,}270$ & Fila na estação\\
+62 & $-0{,}012$ & Estação sem serviço $\times$ pressão\\
+63 & $-0{,}592$ & Estoque de integrações\\
+64 & $-0{,}019$ & Estação circular\\
+65 & $-0{,}058$ & Urgência $\times$ fila acima de seis\\
+66 & $-0{,}528$ & Constante do vagão adicional\\
+67 & $-0{,}141$ & Maior fila na linha\\
+68 & $+0{,}114$ & Maior pressão na linha\\
+69 & $-0{,}365$ & Passageiros na frota da linha\\
+70 & $+0{,}314$ & Vagões já alocados\\
+71 & $-0{,}358$ & Plano coloca trem de estoque\\
+72 & $+0{,}459$ & Vagões de estoque\\
+73 & $-0{,}018$ & Integração isolada após recusa\\
+74 & $+0{,}030$ & Posição do trem de estoque\\
+75 & $+0{,}030$ & Posição do trem remanejado\\
+\bottomrule\end{tabularx}\end{minipage}\par

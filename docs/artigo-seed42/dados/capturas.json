@@ -1,0 +1,354 @@
+[
+  {
+    "id": "G01",
+    "arquivo": "video-inicial-frame-0.png",
+    "serie": "Primeira renderização da partida histórica",
+    "descricao": "Início · 0 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "9d9d71df9496a2abd0791e8c3cc49c60c26703ef26c4d83d92d17548da2039f8"
+  },
+  {
+    "id": "G02",
+    "arquivo": "video-inicial-frame-2400.png",
+    "serie": "Primeira renderização da partida histórica",
+    "descricao": "0 min 40 s · 6 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "26fc723b83f02833eae08000f654229261acab023b80cd1bff64d8bb62c2af9c"
+  },
+  {
+    "id": "G03",
+    "arquivo": "video-inicial-frame-36000.png",
+    "serie": "Primeira renderização da partida histórica",
+    "descricao": "10 min · 615 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "5ac398daf10a4a6071a6d8b3060ec186929e3ec26f7ca4f8d25c280582f79aa7"
+  },
+  {
+    "id": "G04",
+    "arquivo": "video-inicial-qc-middle-8.png",
+    "serie": "Primeira renderização da partida histórica",
+    "descricao": "10 min · conferência do vídeo a 8×",
+    "pixels": [
+      960,
+      540
+    ],
+    "sha256": "4c802ad2d78f3ce4bb335b41fe2f6a7c53fb26e2d5b5abb400799fe9cd838bc4"
+  },
+  {
+    "id": "G05",
+    "arquivo": "video-inicial-frame-75600.png",
+    "serie": "Primeira renderização da partida histórica",
+    "descricao": "21 min · 2.452 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "06616813e59e4697ddd0ff4debf9e59658e3d65cbcfcca634f9b10e8f468f5cb"
+  },
+  {
+    "id": "G06",
+    "arquivo": "video-inicial-frame-75900.png",
+    "serie": "Primeira renderização da partida histórica",
+    "descricao": "Derrota · 2.465 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "3d79bfeed305714d72403269d57b54903360ab5771623ebf92acaa35d9dc71ad"
+  },
+  {
+    "id": "G07",
+    "arquivo": "video-inicial-decoded-end-1.png",
+    "serie": "Primeira renderização da partida histórica",
+    "descricao": "Fim do vídeo em tempo normal",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "1164a950fb60a2a7a633889deeb01611653400c6c44ba6f0c3f86f70a6e8191b"
+  },
+  {
+    "id": "G08",
+    "arquivo": "video-inicial-decoded-end-8.png",
+    "serie": "Primeira renderização da partida histórica",
+    "descricao": "Fim do vídeo acelerado a 8×",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "6b05a3095900fc08f8cf4b2bc15992665bb98bb9e7fabdcb641840d1a4aa74f5"
+  },
+  {
+    "id": "G09",
+    "arquivo": "v4-revisada-frame-0.png",
+    "serie": "Partida histórica com paleta revisada",
+    "descricao": "Início · 0 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "9ad1a5c49e2bd75bea172abfd33359d466dd7fc93d49fda1af703976e21474c7"
+  },
+  {
+    "id": "G10",
+    "arquivo": "v4-revisada-frame-2400.png",
+    "serie": "Partida histórica com paleta revisada",
+    "descricao": "0 min 40 s · 6 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "e0b35af36e7e05d984a6bd00f87378def638b035fabaffeaf0fd5184df29a11b"
+  },
+  {
+    "id": "G11",
+    "arquivo": "v4-revisada-frame-36000.png",
+    "serie": "Partida histórica com paleta revisada",
+    "descricao": "10 min · 615 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "7469ef8a1261a3c1bb67e912dd482f330cddacaf9f644b148fdb6a3e39a9cb90"
+  },
+  {
+    "id": "G12",
+    "arquivo": "v4-revisada-frame-60000.png",
+    "serie": "Partida histórica com paleta revisada",
+    "descricao": "16 min 40 s · 1.561 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "3ac9b1df9cc1759102634888a22c7153140df5b52ab86d3cb4c7aa40bd3cba66"
+  },
+  {
+    "id": "G13",
+    "arquivo": "v4-revisada-frame-72000.png",
+    "serie": "Partida histórica com paleta revisada",
+    "descricao": "20 min · 2.213 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "372530b238859ad68d30bb190ccefb6ec79d880a75a93d7dc173b106726fe0fb"
+  },
+  {
+    "id": "G14",
+    "arquivo": "v4-publicada-20min.png",
+    "serie": "Partida histórica com paleta revisada",
+    "descricao": "20 min · cópia publicada",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "372530b238859ad68d30bb190ccefb6ec79d880a75a93d7dc173b106726fe0fb"
+  },
+  {
+    "id": "G15",
+    "arquivo": "v4-revisada-frame-75600.png",
+    "serie": "Partida histórica com paleta revisada",
+    "descricao": "21 min · 2.452 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "fb21381db316aaf78eed68bf43aef6b71eabefd666d9ebe102eb16fcff88424f"
+  },
+  {
+    "id": "G16",
+    "arquivo": "v4-revisada-frame-75900.png",
+    "serie": "Partida histórica com paleta revisada",
+    "descricao": "21 min 05 s · 2.465 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "377f47b6da8c75c2df56c69a7c724468cce93deac88e08199e6423f084f84d1d"
+  },
+  {
+    "id": "G17",
+    "arquivo": "v4-inicial-20min.png",
+    "serie": "Detalhes do vídeo e de quatro instantes de decisão",
+    "descricao": "20 min · imagem da primeira paleta",
+    "pixels": [
+      1920,
+      1080
+    ],
+    "sha256": "6eed09e86387add193d3958df8125e504a66eef1360a8cc65b023ac00adc7b61"
+  },
+  {
+    "id": "G18",
+    "arquivo": "v4-revisada-corrected-20m.png",
+    "serie": "Detalhes do vídeo e de quatro instantes de decisão",
+    "descricao": "20 min · revisão visual da paleta",
+    "pixels": [
+      960,
+      540
+    ],
+    "sha256": "2c3cdaaaac09ea2fb84643e162c9cc282fb40878576cda7ea7a9d1e60bcdf016"
+  },
+  {
+    "id": "G19",
+    "arquivo": "v4-video-t4026.png",
+    "serie": "Detalhes do vídeo e de quatro instantes de decisão",
+    "descricao": "Tick 4.026 · 17 entregas",
+    "pixels": [
+      1920,
+      1080
+    ],
+    "sha256": "d17f3c55b2bead93067bc244ac1c0916649809f0ac3d059afc3bb5c3f236f96d"
+  },
+  {
+    "id": "G20",
+    "arquivo": "v4-video-t19100.png",
+    "serie": "Detalhes do vídeo e de quatro instantes de decisão",
+    "descricao": "Tick 19.100 · 196 entregas",
+    "pixels": [
+      1920,
+      1080
+    ],
+    "sha256": "de86df63eb0ef04d4b7daab476332a37fcf7c4285b1329b92057375ec89de011"
+  },
+  {
+    "id": "G21",
+    "arquivo": "v4-video-t28800.png",
+    "serie": "Detalhes do vídeo e de quatro instantes de decisão",
+    "descricao": "8 min · 406 entregas",
+    "pixels": [
+      1920,
+      1080
+    ],
+    "sha256": "7a11335eb7c0ef3a14c6c18c75a394b766477c4e15f4d83170cf296dc64458f3"
+  },
+  {
+    "id": "G22",
+    "arquivo": "v4-video-t47128.png",
+    "serie": "Detalhes do vídeo e de quatro instantes de decisão",
+    "descricao": "Fim comum · 999 entregas na v4",
+    "pixels": [
+      1920,
+      1080
+    ],
+    "sha256": "d94e4bc8bacbce21b7dfcd1082b25e656d0917b91fbb54de392b50da9521c3e1"
+  },
+  {
+    "id": "G23",
+    "arquivo": "v4-revisada-decoded-end-1.png",
+    "serie": "Detalhes do vídeo e de quatro instantes de decisão",
+    "descricao": "Fim revisado em tempo normal",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "03491b0dd279ce4ecf7fa9d10dd5d6abaac8dd8b788d3b3fa580a4c91cf22d03"
+  },
+  {
+    "id": "G24",
+    "arquivo": "v4-revisada-decoded-end-8.png",
+    "serie": "Detalhes do vídeo e de quatro instantes de decisão",
+    "descricao": "Fim revisado no vídeo a 8×",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "448ef0d123f7e98eeccb851f5573416b0242eec225eaabe6aee2b1f94708cd57"
+  },
+  {
+    "id": "G25",
+    "arquivo": "v5-frame-0.png",
+    "serie": "Partida corrigida e registro de versão intermediária",
+    "descricao": "Início da v5 final",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "0608b5049defa3c7d4eccba80b4d109f717227e11c2d215b8dba0befe989e11a"
+  },
+  {
+    "id": "G26",
+    "arquivo": "v5-frame-19200.png",
+    "serie": "Partida corrigida e registro de versão intermediária",
+    "descricao": "5 min 20 s · 189 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "2a5e774b9a4769cb4385df7ce53e33cb7f4ba0a5c6fe876b903fadf0c6494ccb"
+  },
+  {
+    "id": "G27",
+    "arquivo": "v5-8min-public-g.png",
+    "serie": "Partida corrigida e registro de versão intermediária",
+    "descricao": "8 min · 399 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "3c17deabb8119a89421de5ff4b412e4a5fa9bd7ddbad97c00e28a7b18fd909dc"
+  },
+  {
+    "id": "G28",
+    "arquivo": "v5-publicada-8min.png",
+    "serie": "Partida corrigida e registro de versão intermediária",
+    "descricao": "8 min · cópia publicada",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "3c17deabb8119a89421de5ff4b412e4a5fa9bd7ddbad97c00e28a7b18fd909dc"
+  },
+  {
+    "id": "G29",
+    "arquivo": "v5-frame-38400.png",
+    "serie": "Partida corrigida e registro de versão intermediária",
+    "descricao": "10 min 40 s · 643 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "66eb8059ea216f61129a8a01df73c93093aebd53b7ec75d8c11afde31d832176"
+  },
+  {
+    "id": "G30",
+    "arquivo": "v5-frame-47128.png",
+    "serie": "Partida corrigida e registro de versão intermediária",
+    "descricao": "13 min 05 s · 908 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "eea9a375d83ded1d26a232f9b09bdb39c0dbdf9670723b891d2138b229de198a"
+  },
+  {
+    "id": "G31",
+    "arquivo": "v5-final-decoded.png",
+    "serie": "Partida corrigida e registro de versão intermediária",
+    "descricao": "Fim do vídeo final · 908 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "8026c11ba08568f19cf1db154b7c661180d8aff2a35cb16f01a9d9906ed16aa5"
+  },
+  {
+    "id": "G32",
+    "arquivo": "v5-frame-46629.png",
+    "serie": "Partida corrigida e registro de versão intermediária",
+    "descricao": "Versão intermediária · 881 entregas",
+    "pixels": [
+      1280,
+      720
+    ],
+    "sha256": "fbd7b424c6a02f487ff880d2049d7690fcd22ca454124633b606b1f3c1e1ec20"
+  }
+]

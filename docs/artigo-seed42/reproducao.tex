@@ -1,0 +1,20 @@
+\section{Proveniência e reprodução}\label{ap:repro}
+A análise deste manuscrito usa apenas registros já produzidos. O projeto LaTeX inclui as figuras vetoriais prontas, 32 arquivos PNG e os dados usados na reconstrução. Duas duplas de PNG são cópias idênticas. Assim, 30 PNGs têm conteúdo binário distinto. O inventário relaciona nomes, dimensões, legenda, série e SHA-256. Os quadros exibem o HUD do reprodutor do projeto. O último quadro do atlas pertence a uma compilação superada. Ele não entra em nenhuma curva ou comparação da v5 corrigida.
+
+\subsection{Três caminhos de verificação}
+\textit{Resultados.} Os dois replays completos e os eventos por \tick{} estão comprimidos em \ar{dados/}. A análise confere o hash dos arquivos descomprimidos, recorta as partidas no \tick{} 47.128, recalcula a distribuição de duração das rotas e refaz as notas dos veículos no \tick{} 19.100. As notas são reconstruções aritméticas a partir do código, dos pesos e dos registros, arredondadas no texto. A versão Python usa precisão dupla. O ator original fazia a ordenação em precisão simples.
+
+\textit{Protocolo experimental.} Os 36 resumos e seus registros abreviados acompanham o pacote. O material inclui a nota técnica do commit corretivo, o código do controle parcial e a comparação estática com a versão comercial. O manifesto v5 distingue observação pública, proveniência de trilho e estado de retirada. O texto de referência da correção tem caminhos relativos ao repositório original. Os vídeos históricos e corrigidos permanecem disponíveis nesse repositório de trabalho, identificados no guia do pacote.
+
+\textit{Compilação.} A partir da pasta que contém \ar{main.tex}, \mbox{\ar{latexmk -pdf}} \ar{main.tex} gera o artigo usando \ar{IEEEtran} e BibTeX. A compilação usa as figuras já fornecidas e não requer o simulador, Python, internet ou treinamento. Para auditar os dados e recriar gráficos e tabelas, o arquivo \ar{LEIA-ME.md} contém comandos separados. Nenhuma filiação institucional, submissão a congresso ou revisão externa é pressuposta.
+
+\newpage
+\subsection{Onde conferir cada achado}
+\newcommand{\perguntaachado}[1]{\par\smallskip\noindent\textbf{#1}\par\nobreak\noindent}
+\perguntaachado{O que a imagem denuncia?} A Fig.~\ref{fig:comparacao} mostra o mesmo instante da partida em duas paletas. As Figs.~\ref{fig:esquema} e~\ref{fig:oito} permitem separar um embarque indevido de um trem que apenas termina o movimento. No atlas, G19 é o primeiro quadro disponível depois do primeiro embarque irregular.
+\perguntaachado{O que os pesos escolheram?} A Tabela~\ref{tab:pesos} e o Apêndice~\ref{ap:indices} identificam os sinais. A Fig.~\ref{fig:notas} recupera o empate entre os trens 130 e 131. A Eq.~\eqref{eq:cem} descreve o ajuste entre partidas e a Fig.~\ref{fig:especialista} separa o treino de outro modelo na mesma semente.
+\perguntaachado{Que tipo de viagem o agente buscava?} A seção sobre o comportamento na semente 42 confronta a presença de destinos compatíveis com a escolha da maior fila. A Fig.~\ref{fig:duracao} mede quanto durava cada traçado. A mediana era de poucos segundos nas duas versões.
+\perguntaachado{Por que o placar engana?} A Fig.~\ref{fig:traj} e a Tabela~\ref{tab:eventos} comparam entregas e transferências no mesmo instante. A Eq.~\eqref{eq:tempo} separa a vantagem acumulada enquanto as duas cidades operavam da obtida pela versão que sobreviveu. A Fig.~\ref{fig:final} mostra a queda temporária da fila 27 perto da derrota.
+\perguntaachado{O redesenho servia sem o bug?} A Fig.~\ref{fig:veto} e a Tabela~\ref{tab:seeds} comparam a política livre àquela que era obrigada a esperar ao propor uma troca total. A Tabela~\ref{tab:local} mostra quanto muda ao pular uma única ordem, inclusive uma que conserva uma estação.
+\perguntaachado{O que ficou em aberto?} A auditoria da versão comercial identifica regras para embarque e retirada. O placar desta política no jogo comercial e a geração em que o defeito teria passado a favorecer a estratégia não foram medidos. Os registros estabelecem o benefício para a política pronta.
+\par

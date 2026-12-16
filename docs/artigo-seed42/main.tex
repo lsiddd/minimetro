@@ -1,0 +1,291 @@
+\documentclass[conference,letterpaper,10pt]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazilian]{babel}
+\usepackage{amsmath,amssymb,graphicx,booktabs,array,tabularx}
+\usepackage{microtype}
+\usepackage[hidelinks,unicode,pdfauthor={Projeto minimetro},pdftitle={Embarques em trilhos retirados e desempenho de uma política de despacho aprendida}]{hyperref}
+\graphicspath{{figuras/}{capturas/}}
+\renewcommand{\abstractname}{Resumo}
+\renewcommand{\IEEEkeywordsname}{Palavras-chave}
+\renewcommand{\figurename}{Fig.}
+\renewcommand{\tablename}{Tabela}
+\newcommand{\vquatro}{\textsf{v4}}
+\newcommand{\vcinco}{\textsf{v5}}
+\newcommand{\tick}{\textit{tick}}
+\newcommand{\ar}[1]{\texttt{#1}}
+\newcommand{\pic}[2]{\begin{minipage}[t]{.489\linewidth}\centering\includegraphics[width=\linewidth]{#1}\par\smallskip{\footnotesize #2}\end{minipage}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\title{Embarques em trilhos retirados e desempenho de uma política de despacho aprendida em um simulador de \textit{Mini Metro}}
+\author{\IEEEauthorblockN{Estudo de caso do projeto \texttt{minimetro}}
+\IEEEauthorblockA{Londres, modo Normal \enspace$\cdot$\enspace Relatório de pesquisa \enspace$\cdot$\enspace Dezembro de 2026}}
+\begin{document}
+\pagestyle{plain}
+\maketitle
+\thispagestyle{plain}
+\begin{abstract}
+Em um replay de Londres, trens vermelhos circulavam simultaneamente em trechos desconectados. Os trens poderiam estar apenas terminando uma viagem antiga? A política aprendida ganhava pontos com um serviço que o jogo pretendia encerrar? Comparamos as decisões de um mesmo despachante de 76 coeficientes nas regras históricas e corrigidas de um simulador de \textit{Mini Metro}. Na semente 42, a versão histórica registrou 304 embarques em ligações ausentes da linha ativa, entre 2.616 embarques. A versão corrigida registrou zero entre 1.985. A pontuação caiu de 2.465 para 908 passageiros. Quando a versão corrigida perdeu, as entregas ainda eram próximas (999 e 908), mas já havia 97 eventos de transferência na histórica e 1.060 na corrigida. Assim, 94,16\% da diferença final apareceu durante os quase oito minutos extras de sobrevivência. Reconstituímos uma decisão desde os pesos até o comando, distinguimos o reaproveitamento legítimo de cores do embarque indevido e analisamos 36 avaliações arquivadas com intervenções sobre propostas. A política persistiu em redesenhar rotas depois da correção. Os resultados demonstram que seu desempenho se beneficiava da dinâmica defeituosa. Os registros não identificam se o defeito foi necessário para o surgimento da estratégia durante o treinamento.
+\end{abstract}
+\begin{IEEEkeywords}
+aprendizado por reforço, busca de políticas, método da entropia cruzada, fidelidade de simulação, replays determinísticos, transporte de passageiros.
+\end{IEEEkeywords}
+
+\section{Introdução}
+Um espectador interrompeu a análise de uma partida de 2.465 pontos porque viu o que pareciam ser duas linhas vermelhas, ambas com trens e sem ligação entre si. A cor, que normalmente permite ao jogador reconhecer uma linha, era justamente a informação que faltava distinguir no simulador. Um trem pode estar preso a um pedaço antigo de trilho enquanto termina a viagem. Para saber se havia um erro de lógica, era preciso observar o que acontecia ao passageiro que \emph{ainda estava na plataforma}.
+
+Este estudo examina a implementação local de Londres no modo Normal. No jogo de referência, o jogador desenha linhas e distribui material rodante em uma cidade que cresce~\cite{metro}. Na simulação estudada, cada passageiro deseja uma estação de certa forma. Entregá-lo acrescenta um ponto. Uma estação persistentemente superlotada encerra a partida. Uma intervenção pode aumentar o placar por dois caminhos. Ela pode transportar mais pessoas enquanto a rede opera ou adiar a derrota e conservar o direito de continuar pontuando. Medimos ambos no mesmo relógio.
+
+O caso interessa ao aprendizado por reforço (RL) porque a busca por uma política pode amplificar diferenças entre a regra escrita e a regra pretendida. Lehman \emph{et al.} documentam exemplos de otimização que expõem erros de simuladores~\cite{lehman}. A literatura sobre \emph{reward hacking} descreve problemas relacionados ao incentivo medido~\cite{amodei}. Aqui, o contador registrava entregas genuínas segundo o motor. A discrepância estava nas transições físicas que tornavam algumas entregas possíveis. O sinal de recompensa e a legalidade de uma transição exigem verificações separadas.
+
+\textit{Contribuições.} Localizamos a violação em eventos identificados por trem, estação e instante. Abrimos a decisão de uma política de 76 números, inclusive um empate que o vídeo não revela. Separamos efeitos de sobrevivência e veto a ações mediante comparações pareadas. Disponibilizamos replays, eventos, parâmetros, figuras e capturas das diferentes renderizações. Usamos \emph{exploração do bug} em sentido operacional. A política visita repetidamente situações nas quais a implementação disponibiliza serviço indevido e seu desempenho muda quando a regra é restringida. Atribuição de intenção e causalidade do treinamento são questões adicionais.
+
+\begin{figure*}[!t]\centering
+\pic{v4-inicial-20min.png}{(a) Renderização inicial, com a mesma cor para os trechos.}\hfill
+\pic{v4-publicada-20min.png}{(b) Mesmo estado v4, com os trechos anteriores em tom claro.}
+\caption{O quadro que motivou a investigação. Aos 20 min de jogo, havia 39 estações e 2.213 entregas. O trem vermelho 841 estava na ligação ativa 140--625, à esquerda. Outros três trens vermelhos ocupavam ligações retiradas. A mudança de paleta torna a geometria legível. Ambos os quadros representam a mesma simulação com o defeito.}\label{fig:comparacao}
+\end{figure*}
+
+\section{Ambiente, unidade de análise e fontes}
+\subsection{O que significa repetir a semente 42}
+A unidade temporal é o \tick, com 60 \textit{ticks} por segundo simulado. Uma semente inicializa a cidade e a geração pseudoaleatória do ambiente. Nas comparações entre versões, inicializamos a mesma semente e mantivemos o mesmo vetor de pesos, mas deixamos o agente reagir às observações de cada motor. A comparação mede o sistema em malha fechada. Reproduzir uma trajetória gravada exige uma verificação diferente. Confrontamos cada observação, proposta e resposta com o respectivo registro na mesma versão. Não pressupomos igualdade dos estados posteriores entre mundos que já receberam ações diferentes.
+
+\subsection{Quatro objetos que uma captura pode confundir}
+A \emph{cor} é um índice reutilizável. A \emph{rota ativa} é a sequência ordenada de estações atualmente associada àquela cor. Uma \emph{ligação física} é o trilho específico entre estações, com sua própria história de criação e retirada. O \emph{serviço} é a permissão para aquele trem embarcar um novo passageiro naquela plataforma. Desenhar outro trajeto vermelho altera a rota. A composição que seguia no trajeto anterior ainda pode existir fisicamente e precisa resolver o desembarque dos passageiros a bordo. Essa distinção explica por que um fotograma sozinho não determina se houve embarque irregular.
+
+\subsection{Protocolo de evidência}
+O corpus contém as duas partidas completas da semente 42, os eventos de passageiros por \tick, o manifesto de auditoria da correção, os resultados de seis sementes em duas regras e os registros das bifurcações de uma decisão~\cite{corpus}. A \vquatro{} histórica corresponde ao commit \ar{a87b924} e a \vcinco{} corrigida a \ar{56f5fa0}. O ator experimental de posicionamento era um componente adicional do espaço de trabalho. Compilá-lo somente a partir do código de um desses commits não garante a reprodução do ator de 76 parâmetros. O suplemento inclui os pesos exportados do checkpoint com prefixo SHA-256 \ar{473533c0a674} e os episódios para inspeção independente do executável.
+
+Na semente 42, as reproduções livres coincidiram com o arquivo em todas as 3.795 decisões da \vquatro{} e nas 2.357 da \vcinco{}, incluindo as recusas (117 e 147). Recontamos os desembarques finais e confrontamos o total acumulado com o placar \emph{em cada observação}. A auditoria da \vcinco{} também reconstruiu as ligações a partir das edições aceitas e confrontou o resultado com o serviço físico no instante do embarque. As imagens deste artigo são quadros do simulador, renderizados a partir de seus estados. A partida comercial não foi filmada.
+
+\section{O que era o modelo}
+\subsection{Observação parcial e espaço de ações}
+O despachante recebia o estado público estruturado. Para cada estação, conhecia posição, forma, destinos dos passageiros visíveis em ordem de fila, integração e pressão de superlotação. O anel de pressão era quantizado em passos de $1/64$. Um anel cheio escondia o tempo restante de tolerância. Também via os traçados, os vagões, a posição e a linha dos trens, os passageiros visíveis a bordo, o estoque e as melhorias disponíveis. O placar constava do estado, embora não participasse do cálculo da nota de despacho. A semente e as próximas chegadas aleatórias não eram instruções dadas à política.
+
+O código oferecia manobras com significado no jogo. Para uma linha existente, podia enviar serviço a uma estação daquela rota. Para redesenhar, percorria \emph{pares ordenados} de estações distintas. Com $n$ estações existem até $n(n-1)$ pares por cor antes das exclusões. O sentido importava, pois a fila que embarca em $A$ é diferente da que embarca em $B$. Para uma mesma viagem, o agente comparava uma locomotiva de estoque, se disponível, com trens transferíveis dentro dos limites de frota. Era possível esperar, anexar vagão, ampliar estação e escolher a melhoria semanal. Somente a primeira cor vazia equivalente era considerada. O gerador implementava as ligações de duas paradas. Os pesos decidiam quando e onde usá-las.
+
+\subsection{Arquitetura e papel dos 76 números}
+O ator era um controlador com pontuação linear em atributos calculados pelo programa. No PyTorch, \ar{DispatchModel} herdava de \ar{nn.Module} e registrava um único tensor de 76 valores em precisão dupla como \ar{buffer}. Um \emph{buffer} é salvo com o modelo e pode receber novos valores por cópia explícita. Dessa forma, o checkpoint preserva os números mesmo sem declarar um único \ar{nn.Parameter} para um otimizador de gradientes. Ao iniciar a partida, o Python passava a lista de valores ao Rust, onde as propostas recebiam notas em precisão simples. O número 14 no checkpoint identifica a versão da arquitetura (Tabela~\ref{tab:pesos}).
+
+Onde entraria uma rede neural nessa descrição? Na conta de uma nota, uma soma de entradas multiplicadas por pesos tem a mesma forma matemática da saída de um neurônio linear. Aqui, as entradas já chegavam com significado definido, como fila compatível e serviço perdido ao mover um trem. Não havia camadas ocultas aprendendo a detectar padrões nos pixels do vídeo, um preditor de recompensa futura ou uma rede recorrente memorizando a partida. O projeto também contém um agente neural treinado por \emph{proximal policy optimization} (PPO). A partida de 2.465 usou exclusivamente o despachante descrito aqui.
+
+\begin{table}[!t]\caption{Divisão dos coeficientes do despachante implantado. Índices a partir de zero.}\label{tab:pesos}\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}l r Y@{}}\toprule
+Índices & Qtde. & Papel na decisão\\\midrule
+0--32 & 33 & Vinte termos para a rota, sete para a escolha de trem e seis para prioridades de melhorias e equipamento.\\
+33--47 & 15 & Seis termos de urgência do serviço, seis para integração e três para custo de mover o veículo.\\
+48--73 & 26 & Dez para decidir quando agir, oito para integração, sete para vagão e um para uma condição após recusa.\\
+74--75 & 2 & Posição solicitada ao colocar locomotiva de estoque ou remanejar um trem.\\\bottomrule
+\end{tabularx}\end{table}
+
+Seja $o_t$ a observação e $m_t$ a memória explícita da sessão. Para uma proposta de serviço com rota $r$ e veículo $v$, uma forma abreviada da conta é
+\begin{equation}
+s_t(r,v)=w_r^\top\phi(o_t,m_t,r)+w_v^\top\psi(o_t,m_t,r,v).
+\label{eq:rank}
+\end{equation}
+Os termos de congestionamento estão incluídos nos dois vetores correspondentes. A nota não está calibrada em passageiros futuros. Sua função é ordenar opções. A soma é linear nos pesos. A política completa inclui produtos entre sinais, limites, exclusões e uma escolha discreta.
+
+Por exemplo, seja $b$ o número de passageiros visíveis cujo destino tem uma forma atendida pela proposta e $p$ a fração do anel. Um termo contribui $2{,}352\,b/4$ e outro, $3{,}887\,p b/5$. Com $p=0{,}8$ e $b=5$, somente o segundo acrescentaria $3{,}11$ à nota. Outros termos penalizam a duração aproximada da viagem e o serviço que desapareceria da rota antiga. Para um par de estações, a duração aproximada usada no atributo é $3+\lVert x_A-x_B\rVert/65$. Trata-se de um cálculo geométrico rápido, sem simular o futuro da cidade. A urgência inclui a transformação $u(p)=1/(1{,}05-p)-1/1{,}05$, sensível a pequenas diferenças perto da saturação.
+
+Definir que pressão e embarques compatíveis deveriam interagir foi uma escolha de representação. O coeficiente que multiplica essa interação foi selecionado pelo desempenho. Uma rede profunda poderia construir representações intermediárias. Este ator usa o mesmo conjunto explícito de medidas em qualquer número de estações. O Apêndice~\ref{ap:indices} identifica todos os coeficientes.
+
+\subsection{Da observação ao comando}
+\begin{enumerate}
+\item \emph{Decidir quando propor serviço.} A cada 20 \textit{ticks}, cerca de $1/3$ s, o agente pode agir. Dez sinais combinam as duas maiores pressões, a maior fila, o número de trens, o estoque e a tentativa anterior. Se $a$ é a idade em \textit{ticks} dessa tentativa, o teste usual é $a/60-1+w^\top h\geq 0$. Após 180 \textit{ticks}, ou diante de uma melhoria semanal, o código abre a avaliação independentemente desse limiar.
+\item \emph{Avaliar viagens e veículos.} O agente estima quais destinos já têm serviço, quantos passageiros a proposta atenderia nos dois sentidos, a urgência local e o custo de desviar um trem. Uma locomotiva ocupada, uma linha doadora sob pressão e um despacho recente entram na nota por sinais diferentes.
+\item \emph{Converter a proposta em ações.} Percorre a ordenação positiva e verifica limites públicos da rota, incluindo o orçamento de túneis e travessias ocupadas inferíveis da observação. Um plano pode redesenhar uma cor e mandar o trem para a sua extremidade numa só decisão. Um módulo adicional avalia equipamento e pode anexar uma ação. O simulador continua sendo a autoridade que aceita ou recusa.
+\item \emph{Atualizar a memória.} A sessão registra horários de edição, movimentação e ordens de coleta por estação. Planos recusados ficam temporariamente excluídos. Uma nova ordem de serviço aceita ou a expiração da janela de retentativa libera as opções. Essa memória explica a adaptação dentro de uma partida mesmo com os 76 números congelados.
+\end{enumerate}
+Os dois últimos coeficientes produzem frações $\mathrm{clip}(0{,}97+w,0,1)$. Ambos os deslocamentos eram $+0{,}03$. Em todas as 797 ordens aceitas de colocação e 355 de remanejamento da \vquatro{}, a posição \emph{solicitada} foi $1{,}0$. O motor determina quando e como o veículo chega e se pode embarcar. Pedir a extremidade do trilho não garante embarque imediato.
+
+\section{Como os pesos foram aprendidos}
+\subsection{Busca de política por retorno episódico}
+O desempenho de interesse era $J(\theta)=\mathbb{E}_{\xi}[D_\tau(\theta,\xi)]$, em que $\xi$ é a semente da cidade, $D_t$ o total de entregas e $\tau$ a derrota. A busca populacional da família do método da entropia cruzada (CEM) variava vetores inteiros, comparava-os nas mesmas cidades e deslocava a distribuição dos próximos candidatos em direção à elite. Szita e Lőrincz estudaram uma abordagem relacionada em \textit{Tetris}~\cite{szita}. No despachante, o retorno creditava uma política por uma partida. Uma edição individual não recebia um rótulo que dissesse qual linha deveria ter sido desenhada.
+
+Na implementação de referência, as perturbações aparecem em pares $\mu+\sigma\odot\epsilon$ e $\mu-\sigma\odot\epsilon$, com ruído normal $\epsilon$, centro $\mu$ e dispersão $\sigma$ por coeficiente. Cada vetor joga exatamente as mesmas cidades da geração com os valores congelados. Na ordenação do despachante, o placar de cada candidato é centrado pela média dos candidatos naquela semente e escalado pelo maior valor entre o desvio-padrão naquela semente e 5. A média dos resultados padronizados evita que uma cidade de alta dispersão domine a geração.
+
+Como um peso muda de valor? Na configuração de referência, o quarto superior da população forma a elite, com divisão de peso nos empates da fronteira. Para um coeficiente $i$, sejam $\bar w_{E,i}$ e $s_{E,i}$ a média e o desvio-padrão ponderados na elite. Quando há diferença de desempenho, o código atualiza
+\begin{align}
+\mu'_i &= 0{,}25\,\mu_i + 0{,}75\,\bar w_{E,i}, \nonumber\\
+\sigma'_i &= \max(0{,}10,\;0{,}75\,\sigma_i+0{,}25\,s_{E,i}).
+\label{eq:cem}
+\end{align}
+Se todos empatam, o centro e a dispersão permanecem iguais. Nenhuma derivada atravessa o simulador, e nenhuma ação recebe um erro a retropropagar. A comparação mede o desempenho do vetor inteiro. Um coeficiente pode, portanto, acompanhar outros bons coeficientes sem que a seleção tenha isolado seu efeito causal. A linhagem final incluiu também comparações de candidatos em mapas de desenvolvimento.
+
+\subsection{Linhagem e limite da evidência de aprendizagem}
+O núcleo de 33 pesos começou em zero sob as regras v2. Uma etapa da busca usou 24 candidatos em dois mapas por geração. O núcleo registrado na 13ª geração havia acumulado $13\times24\times2=624$ partidas de treino. Em v3, a etapa de urgência prolongou a busca com atributos de congestionamento. O histórico registra também uma opção experimental de três paradas. O coeficiente que a habilitava terminou negativo e essa opção ficou inativa no controlador exportado. Assim, ao assistir ao generalista, é preciso lembrar que o conjunto de manobras já tinha sido reduzido antes do replay. Mais tarde, uma etapa com 12 candidatos por par de mapas ajustou o momento do despacho e a alocação de equipamento mantendo congelados os coeficientes de serviço iniciais dessa etapa. A combinação foi selecionada em mapas de desenvolvimento. O vetor de 74 coeficientes resultante é idêntico, elemento por elemento, ao prefixo do checkpoint de 76.
+
+O posicionamento foi calibrado à parte sob as regras v3. Nove configurações de controle foram comparadas em oito cidades (72 partidas). A opção vencedora solicitava $1{,}0$ para trem novo e para trem transferido. Seguiram-se 16 mapas de desenvolvimento. As comparações v4/v5 deste artigo não acrescentam aprendizado. Nas duas listas históricas, disjuntas, de 32 sementes v4 de Londres, esse mesmo arquivo obteve médias de 2.058,44 e 2.110,63. São referências para as regras com o defeito. Não constituem um resultado comercial nem um painel correspondente em v5.
+
+\begin{figure}[!t]\centering\includegraphics[width=\columnwidth]{especialista.pdf}
+\caption{Histórico de um especialista separado, ajustado na semente 42 sob v3 e com decisões a cada 60 \textit{ticks}. Os degraus vêm das avaliações arquivadas por lote. O ator principal deste artigo é o generalista de 76 coeficientes.}\label{fig:especialista}\end{figure}
+A pergunta sobre deixar o agente aprender por mais tempo exige identificar o modelo. Há um experimento anterior e distinto de especialização temporal na semente 42 (Fig.~\ref{fig:especialista}). Ele começou em 1.506 entregas, atingiu 1.652 após 144 candidatos e registrou 1.802 no orçamento de 384. O primeiro candidato com esse resultado foi o 338. Na partida de 2.465, o ator generalista apenas executou seus pesos a cada 20 \textit{ticks}. Os dois números não são pontos sucessivos de uma curva de aprendizado. Nenhum constitui um teto teórico para a semente.
+
+\section{Diagnóstico do defeito e correção}
+\subsection{Da suspeita visual a um invariante verificável}
+Aos 20 minutos (Fig.~\ref{fig:comparacao}), quatro trens vermelhos ocupavam os pares de estações 140--625, 238--1, 186--3 e 7--69. Somente o primeiro par pertencia à rota vermelha ativa. Durante 38.840 dos 75.900 \textit{ticks} da \vquatro{}, houve simultaneamente um trem vermelho na rota ativa e outro vermelho em trecho cujas duas extremidades estavam fora dela. O sinal visual foi frequente (51,2\% do tempo), mas a coexistência física também é possível no motor corrigido. Na \vcinco{}, a auditoria contou 17.387 \textit{ticks} com coexistência de um trem vermelho em serviço ativo e outro em trecho completamente separado, sem um único novo embarque inválido.
+
+Para uma linha aberta de cor $c$ com estações $(s_1,\ldots,s_k)$, o conjunto das ligações ativas entre pares é
+\begin{equation}
+A_c(t)=\big\{\{s_j,s_{j+1}\}\mid 1\leq j<k\big\}.
+\end{equation}
+As duas trajetórias estudadas só tinham linhas abertas. Na auditoria histórica, associamos a cada evento de embarque a ligação $e$ ocupada pelo trem no estado após o \tick{} e verificamos $e\in A_c(t)$. A comparação usa o par sem orientação. Na versão corrigida, o novo embarque requer origem correta, ligação física em serviço e identidade compatível com a linha atual. O mesmo par pode ter sido apagado e redesenhado entre as mesmas estações. A igualdade geométrica, sozinha, não assegura a identidade do trilho.
+
+\begin{figure*}[!t]\centering\includegraphics[width=.91\textwidth]{arestas.pdf}
+\caption{Dois embarques registrados na linha vermelha histórica. Linha contínua indica ligação ativa, tracejado indica ligação retirada e a seta identifica a plataforma de embarque. Números identificam estações nos eventos. O desenho mostra adjacência, em escala esquemática.}\label{fig:esquema}\end{figure*}
+
+\subsection{Dois passageiros que distinguem as regras}
+No \tick{} 4.025 (1 min 07,08 s), a vermelha ligava 3 a 2. O trem 24 embarcou um passageiro na estação 7 do trecho 7--2. Uma extremidade ainda pertencia à linha ativa, mas a ligação 7--2 havia saído dela. No \tick{} 7.160, a vermelha 35--27 foi substituída pela 7--1. Vinte \textit{ticks} depois, o trem 40 embarcou um passageiro na estação 35. As duas situações estão na Fig.~\ref{fig:esquema}. O fotograma suplementar do \tick{} 4.026 está um \tick{} depois do primeiro evento. A prova do embarque no \tick{} 4.025 vem do evento, não de inferência por imagem.
+
+Ao todo, 304 de 2.616 embarques (11,62\%) ocorreram em trechos que já não eram pares adjacentes ativos. Em 240 casos, ambas as estações estavam fora da rota. Nos outros 64, pelo menos uma ainda pertencia à linha. Verificar apenas se a estação de embarque constava no itinerário marcaria 284. Uma auditoria que olhasse só a presença de uma estação, ou só a retirada das duas pontas, perderia casos diferentes. Houve 107 eventos classificados pelo teste de adjacência na cor 0, 102 na cor 1 (vermelha) e 95 na cor 2. O primeiro sintoma visível foi vermelho, mas a falha atravessava as três cores.
+
+\subsection{Por que o serviço antigo permanecia acessível}
+O motor precisava manter o trecho retirado enquanto houvesse um trem sobre ele. Ao avaliar novas viagens, a \vquatro{} podia reaproveitar o serviço associado à cor e à ligação ocupada. Assim, uma rota antiga, fisicamente necessária para terminar o movimento, voltava a participar das possibilidades de embarque. Redesenhar a cor criava serviço em outro lugar enquanto a operação anterior ainda podia aceitar passageiros. Uma ação perfeitamente expressável na interface expunha o defeito.
+
+A \vcinco{} passou a acompanhar a geração de uma linha reutilizada e a identidade da ligação física. A retirada cancela reservas obsoletas e retira o serviço das opções de novas viagens. Um trem com passageiros pode alcançar uma plataforma, entregar quem chegou e deixar os demais para transferência. O estoque e as reservas são atualizados segundo o estado físico. Uma ligação reintroduzida entre as mesmas estações recebe identidade própria. A regra de retirada integra o mesmo motor usado para jogar, treinar e avaliar na \vcinco{}. O embarque antigo só é reproduzido nesta comparação histórica ou em controles experimentais separados. A apresentação diferencia a cor ativa do tom de retirada. Recolorir o vídeo histórico só altera sua leitura. Para medir o efeito nas regras, foi necessário reavaliar a política no motor corrigido.
+
+\subsection{Até onde vai a comparação com o original}
+A auditoria arquivada examinou estaticamente metadados IL2CPP e instruções arm64 do \textit{Mini Metro+} 1.10.0, build 94. O caminho de retirada devolve a cor ao estoque, cancela reservas e exclui a linha retirada do cálculo de conectividade. Um trem antigo pode descarregar passageiros na plataforma. Uma edição parcial marca os trilhos removidos, e a aparência de retirada usa uma mistura com a cor de fundo. Esses achados apoiam a distinção entre continuar um movimento e aceitar um novo passageiro. Os identificadores do binário e dos metadados estão no suplemento. A evidência é estática e cobre esse conjunto de regras. Não houve execução desta política no jogo comercial. Uma diferença temporal conhecida afeta justamente a ação mais usada pelo agente. No simulador \vquatro{}, uma locomotiva nova colocada na extremidade $B$ do trecho orientado $A\to B$ podia começar a atender $B$ no primeiro passo de movimento. Na referência comercial, o ciclo inicial de embarque ainda correspondia a $A$. A fase do relógio de passageiros influenciava quando $B$ passava a ser atendida. Já um trem transferido em movimento precisava chegar a uma plataforma de origem nos dois sistemas. As 1.123 edições aceitas no replay incluíram uma ordem ao trem no mesmo instante, e todas as 1.152 ordens aceitas de posicionamento pediram a extremidade. Uma diferença pequena de tempo poderia, portanto, importar perto da superlotação. Seu efeito no placar comercial não foi medido. O relatório técnico sobre posicionamento acompanha o suplemento.
+
+\section{Comportamento do modelo na semente 42}
+\subsection{Ligações breves e demanda nos dois sentidos}
+A primeira ordem ligou o círculo 2 ao triângulo 3 e colocou uma locomotiva junto ao círculo, quando as três estações iniciais ainda estavam sem passageiros. A rede logo passou a ser redesenhada para demandas visíveis. Na \vquatro{}, as três cores produziram 1.123 edições aceitas, sempre com dois pontos na nova rota. Houve 940 substituições sem estação comum com a rota anterior, ou 83,7\% das edições aceitas. As três cores atenderam 164 pares distintos não orientados ao longo da partida. O par 7--69, por exemplo, foi desenhado 60 vezes. O agente também soube esperar. Dos 3.795 instantes de decisão, 2.480 tiveram somente uma espera aceita. Com três oportunidades por segundo, muitas esperas curtas são compatíveis com rotas de curta duração.
+
+\begin{figure}[!t]\centering\includegraphics[width=\columnwidth]{duracao.pdf}
+\caption{Duração entre edições consecutivas da mesma cor. A distribuição usa 1.120 intervalos completos na v4 e 686 na v5. A última rota de cada cor fica censurada pela derrota e foi excluída. A mediana é 2,33 s na v4 e 2,00 s na v5.}\label{fig:duracao}\end{figure}
+
+A Fig.~\ref{fig:duracao} mede o tempo \emph{por cor}, desde uma edição até a próxima daquela mesma cor. As 1.123 edições históricas foram distribuídas entre 416, 395 e 312 nas cores 0, 1 e 2. Em 1.072 propostas aceitas de redesenho (95,46\%), a estação-alvo tinha pelo menos um passageiro querendo a forma da outra ponta. Somente 437 (38,91\%) miraram uma estação empatada ou isolada na maior fila visível. Isso combina com o mecanismo de nota. Uma fila menor, contendo destinos compatíveis e demanda de volta, pode justificar o envio de um trem. Esses números representam compatibilidade observada na proposta. Não são contagens de passageiros que efetivamente embarcaram.
+
+A \vcinco{} registrou 689 edições, das quais 565 foram substituições sem estação em comum, em 64 pares não orientados. A taxa de substituições totais foi de 44,6 por minuto na \vquatro{} e 43,2 na \vcinco{}. As durações de exposição diferem, mas a frequência normalizada mostra que um hábito central persistiu sob a correção. Mesmo peso, estilo semelhante e retornos distintos podem coexistir quando a transição implementada muda.
+
+\subsection{Uma decisão calculada até o veículo}
+No \tick{} 19.100, aos 5 min 18,33 s, a rede \vquatro{} tinha 14 estações, cinco trens, nenhum em estoque e 196 entregas. A linha 0 ainda ligava 7 a 69. No triângulo 43, duas pessoas queriam um círculo. No círculo 102, uma pessoa queria um triângulo. A estação 83 tinha quatro pessoas. A maior fila não determinou a ordem. A ação aceita redesenhou a linha 0 entre 43 e 102 e remanejou o trem 130 da linha 1 para a ponta junto ao triângulo.
+
+O relógio de serviço estava 80 \textit{ticks} depois da última tentativa. A parcela ponderada de momento de agir foi $-0{,}302$. O total $80/60-1-0{,}302\approx+0{,}032$ ultrapassou por pouco o limiar zero. Para o par 43--102, a parcela comum da rota, antes do veículo, foi 4,711. Os dois destinos compatíveis contribuíram $+1{,}176$ no termo básico. A estação sem cobertura contribuiu $+1{,}538$. A estimativa de serviço abandonado na linha 0 contribuiu $-0{,}747$, além dos demais termos. Esses valores reconstituem a conta de um comando aceito. Nenhum deles isoladamente explica o máximo sobre todas as propostas.
+
+\begin{figure}[!t]\centering\includegraphics[width=\columnwidth]{notas.pdf}
+\caption{Notas reconstruídas dos cinco trens para a mesma proposta 43--102, com arredondamento de apresentação. O desempate produziu o trem 130. As barras medem a função interna da política.}\label{fig:notas}\end{figure}
+
+Os trens 130 e 131 receberam notas idênticas de aproximadamente 3,898 (Fig.~\ref{fig:notas}). Ambos estavam vazios, vinham da mesma linha de origem e não tinham ordem de remanejamento recente registrada. A distância à plataforma era, entretanto, de cerca de 205 unidades para o 130 e 720 para o 131. A proximidade \emph{individual} nesse termo só era pontuada para um trem que já pertencia à linha escolhida. Os dois vinham de outra linha, e não havia proposta recusada na memória naquele instante. O 130 saiu da ordenação de empate. Assistindo ao vídeo, seria tentador atribuir a escolha à distância. O cálculo revela exatamente a distinção que o modelo deixou de fazer.
+
+\section{Resultados no tempo de jogo}
+\subsection{Três versões do mesmo caso}
+A Tabela~\ref{tab:motores} distingue a correção completa de um controle anterior mais estreito. No controle parcial, a \vquatro{} mantinha as demais regras e bloqueava o novo embarque se \emph{ambas} as estações do trecho tivessem desaparecido da linha. O mesmo agente atingiu 1.383 pontos e não embarcou ninguém nessa categoria. O controle não cobria trechos que ainda compartilhassem uma estação, como o primeiro caso da Fig.~\ref{fig:esquema}. É evidência mais específica para o mecanismo de embarque. A diferença entre 1.383 e 908 não estima o efeito dos 64 casos restantes. As duas trajetórias passam a divergir, e a correção completa altera também reservas, liberação de estoque e operações de retirada.
+
+\begin{table}[!t]\caption{Londres Normal, semente 42, mesmos pesos até a derrota natural.}\label{tab:motores}\centering\small
+\begin{tabular}{@{}lrrr@{}}\toprule
+Regra & Entregas & \textit{Tick} final & Decisões\\\midrule
+v4 histórica & 2.465 & 75.900 & 3.795\\
+v4, controle parcial & 1.383 & 57.171 & 2.859\\
+v5 corrigida & 908 & 47.128 & 2.357\\\bottomrule
+\end{tabular}\end{table}
+
+\begin{figure*}[!t]\centering
+\pic{v4-video-t28800.png}{(a) v4 histórica, 406 entregas.}\hfill
+\pic{v5-publicada-8min.png}{(b) v5 corrigida, 399 entregas.}
+\caption{Comparação no mesmo instante, oito minutos simulados. Na v5 ainda se pode ver a vermelha forte e um trecho claro ocupado. A auditoria de toda essa partida confirma zero novos embarques em ligação aposentada. Os placares próximos escondem estados de rede e históricos de viagem distintos.}\label{fig:oito}
+\end{figure*}
+
+\begin{figure*}[!t]\centering\includegraphics[width=.97\textwidth]{trajetorias.pdf}
+\caption{Contagens acumuladas diretamente dos eventos, com degraus nos \textit{ticks} de ocorrência. Cada curva termina na derrota da sua versão. A vertical pontilhada marca o último instante comum, 47.128 \textit{ticks}. As transferências são eventos e podem contar o mesmo passageiro mais de uma vez.}\label{fig:traj}\end{figure*}
+
+As diferenças observadas precederam o primeiro embarque irregular detectado. A primeira observação pública fisicamente diferente ocorreu no \tick{} 300 (5 s), nas informações dos trens. Para essa comparação ignoramos os campos administrativos de versão e revisão. As primeiras propostas diferentes foram emitidas no \tick{} 360 (6 s). Os placares divergiram pela primeira vez no \tick{} 832. O primeiro embarque em par retirado só viria no \tick{} 4.025. A ordem temporal impede que se identifique a correção inteira com aquele embarque individual.
+
+\subsection{Sobrevivência e composição do placar}
+A primeira entrega histórica ocorreu aos 13,87 s. A centésima chegou em 3 min 33,07 s e a 500ª em 8 min 53,70 s. A milésima ocorreu no \tick{} 47.130, apenas \emph{dois ticks} depois da derrota da outra versão. A rede antiga chegou a 1.500 em 16 min 19,18 s e a 2.000 em 18 min 57,10 s. Sua última entrega ocorreu três \textit{ticks} antes do término. Na corrigida, os marcos de 100 e 500 ficaram em 3 min 35,17 s e 9 min 14,33 s. A 900ª entrega veio a 5,10 s da derrota. Essa sequência mostra como duas curvas próximas no início podem terminar em regimes de demanda bem diferentes.
+
+Aos oito minutos, a diferença era de sete passageiros (Fig.~\ref{fig:oito}). Aos dez minutos, os placares eram 615 e 587. No instante $\tau_5=47.128$ (13 min 05,47 s), a \vcinco{} terminou com 908, contra 999 na \vquatro{} (Fig.~\ref{fig:traj}). A histórica ainda operou até $\tau_4=75.900$ (21 min 05 s). A decomposição da vantagem obedece à seguinte identidade contábil.
+\begin{align}
+D_4(\tau_4)-D_5(\tau_5)
+ &= [D_4(\tau_5)-D_5(\tau_5)] \nonumber\\
+ &\quad +[D_4(\tau_4)-D_4(\tau_5)]\nonumber\\
+ &= (999-908)+(2.465-999)\nonumber\\
+ &= 91+1.466=1.557. \label{eq:tempo}
+\end{align}
+Os $1.466/1.557=94{,}16\%$ localizam \emph{quando} a diferença apareceu. A conta não diz quantos pontos foram causados diretamente por passageiros embarcados fora do trilho ativo. Um único embarque pode aliviar uma fila antes da derrota, mudar a disponibilidade de um trem e alterar várias decisões futuras. Tampouco se deve prolongar a curva da versão derrotada e interpretar o prolongamento como tempo em operação.
+
+\begin{table}[!t]\caption{Eventos comparados no mesmo horizonte e no fim próprio de cada versão.}\label{tab:eventos}\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Yrrr@{}}\toprule
+ & \multicolumn{2}{c}{Até o \tick{} 47.128} & Até 75.900\\
+Medida & v4 & v5 (fim) & v4 (fim)\\\midrule
+Embarques & 1.108 & 1.985 & 2.616\\
+Embarques em par inativo & 95 & 0 & 304\\
+Transferências & 97 & 1.060 & 111\\
+Entregas & 999 & 908 & 2.465\\\bottomrule
+\end{tabularx}\end{table}
+
+O contraste operacional mais forte aparece na Tabela~\ref{tab:eventos}. No horizonte comum, os totais de entregas eram próximos, mas a \vcinco{} tinha registrado mais de dez vezes o número de transferências. Um desembarque para continuar a viagem pode decorrer de uma retirada forçada. A estatística conta eventos, não passageiros únicos nem somente baldeações voluntárias ou bem-sucedidas. Um desembarque em trecho retirado tampouco comprova irregularidade. Na \vcinco{}, a reconstrução independente identificou 492 entregas em ligações removidas ou substituídas na semente 42, coexistindo com zero novos embarques nessa categoria. A regra admite levar a uma plataforma quem já estava a bordo.
+
+\subsection{Uma fila melhora e a partida ainda termina}
+Aos 20 min 35 s da \vquatro{}, a estação circular 27 tinha onze pessoas na fila. Um terço de segundo depois, o agente ligou 27 a 35 e enviou uma locomotiva para a 27. Aos 20 min 37 s, a fila visível tinha caído para sete. O alívio durou pouco (Fig.~\ref{fig:final}). Aos 21 min, havia onze pessoas novamente, o anel marcava $62/64$ (96,9\%) e o placar era 2.452. Nos cinco segundos seguintes, outros treze passageiros chegaram aos seus destinos na cidade, e uma das estações já atingia o limite. A última observação antes da derrota ainda mostrava onze pessoas no círculo 27. Acompanhar o placar global e uma fila local permite ver como a rede continuou produzindo entregas até o fim.
+
+\begin{figure}[!t]\centering\includegraphics[width=\columnwidth]{estacao-final.pdf}
+\caption{Estação circular 27 nos últimos 30 segundos da v4. Acima, fila visível. Abaixo, fração do anel de superlotação. A linha vertical pontilhada marca a ordem para a estação aos 20 min 35,33 s. Cada degrau vem de uma observação a cada 20 \textit{ticks}. A última observação precede em um terço de segundo a derrota aos 21 min 05 s.}\label{fig:final}\end{figure}
+
+Na \vcinco{}, a ameaça final apareceu em outro lugar. Na última observação antes da derrota, apenas a estação quadrada 1 exibia pressão máxima, com nove passageiros visíveis. Nenhuma das duas trajetórias determina o que aconteceria se outro trem fosse enviado, ou se uma segunda estação falharia logo depois.
+
+\section{Intervenções arquivadas e interpretação causal}
+\subsection{Veto a substituições sem nenhuma estação em comum}
+As 36 avaliações são 24 combinações de seis sementes, duas versões e dois regimes, mais 12 bifurcações adicionais na semente 42. Uma \emph{troca total} substitui uma rota não vazia por outra rota não vazia sem estação em comum. No regime livre, vale o comando normal. No regime de veto, substituímos por uma espera qualquer proposta que contivesse tal troca. A proposta original recebeu uma recusa, de modo que a memória do agente reagiu como reagiria a uma recusa. O veto abrangeu o plano atômico completo, inclusive o envio de trem ou equipamento. A política não recebeu uma segunda escolha antes de o relógio avançar. O veto é uma intervenção de análise externa ao jogo.
+
+
+\begin{table}[!t]\caption{Pontuação final reproduzida em cada semente e regime.}\label{tab:seeds}\centering\footnotesize
+\begin{tabular}{@{}rrrrr@{}}\toprule
+Semente & v4 livre & v4 veto & v5 livre & v5 veto\\\midrule
+42 & 2.465&74&908&78\\43 & 1.836&209&752&89\\
+44 & 1.588&82&901&107\\45 & 1.809&190&884&93\\
+46 & 1.856&155&739&103\\47 & 1.538&187&872&84\\\midrule
+Mediana 43--47 & 1.809&187&872&93\\\bottomrule
+\end{tabular}\end{table}
+
+O veto reduziu a pontuação em ambas as versões nas seis sementes (Fig.~\ref{fig:veto} e Tabela~\ref{tab:seeds}). Na semente 42, o despachante livre obteve 908 em v5 mesmo sem um embarque indevido. Forçá-lo a esperar nas trocas totais o levou a 78. Há, portanto, utilidade operacional nos planos de redistribuição mesmo sob a regra corrigida. O experimento mede a dependência \emph{deste controlador e deste protocolo de espera}. Não determina o máximo de uma política que pudesse propor outra jogada no mesmo instante. Tampouco isola a contribuição de embarques irregulares. Nas 18 partidas v5 deste conjunto, o observador não registrou embarques em ligação física sem serviço.
+
+\begin{figure*}[!t]\centering\includegraphics[width=.96\textwidth]{veto.pdf}
+\caption{Resultados pareados nas seis sementes. Em cada segmento, o círculo é o desfecho sem intervenção e o quadrado é o desfecho com todas as propostas de troca total vetadas. Os dois painéis usam a mesma escala. São partidas até a derrota com um único conjunto de pesos.}\label{fig:veto}\end{figure*}
+
+\subsection{Pular uma única ordem}
+Nas partidas livres da semente 42, localizamos a primeira, a décima e a centésima troca total aceita. Para cada uma, o experimento partiu do início da mesma cidade, suprimiu apenas a ordem selecionada e voltou a deixar o agente reagir livremente. O controle local suprimiu a edição \emph{aceita} mais próxima no tempo que preservava pelo menos uma estação, mudava a rota e tinha a mesma sequência de tipos de comando. Em caso de empate, prevaleceu a edição anterior. Os horários foram escolhidos pelas ações, sem consultar o placar decorrente. Os resultados aparecem na Tabela~\ref{tab:local}.
+
+\begin{table}[!t]\caption{Efeito de pular um único plano. Cada célula mostra o instante da supressão e o placar final.}\label{tab:local}\centering\footnotesize
+\begin{tabular}{@{}lrrr@{}}\toprule
+Motor & Ordem & Troca total & Controle local\\\midrule
+v4 & 1ª   & 1.160 / 1.631 & 1.140 / 1.997\\
+v4 & 10ª  & 4.360 / 1.611 & 4.320 / 1.696\\
+v4 & 100ª & 13.880 / 2.323 & 12.940 / 1.919\\\midrule
+v5 & 1ª   & 880 / 811 & 740 / 579\\
+v5 & 10ª  & 3.360 / 845 & 3.100 / 814\\
+v5 & 100ª & 14.360 / 826 & 14.040 / 825\\\bottomrule
+\end{tabular}\end{table}
+
+Na \vquatro{}, a primeira troca aceita ocorreu aos 19,33 s. A ordem substituiu a vermelha 1--7 por 3--2 e colocou uma locomotiva. Pular só esse plano reduziu 2.465 para 1.631, uma diferença de 834. O controle pareado, aos 19,00 s, preservava uma estação e mesmo assim alterou o resultado para 1.997. Na \vcinco{}, pular a primeira troca total produziu 811, mas pular o controle correspondente produziu 579. Logo, a magnitude de uma bifurcação individual é sensível à trajetória inteira. Os 834 pontos não são o valor marginal de um passageiro nem uma medida universal da importância da primeira troca. Em alguns pares, suprimir a edição com estação comum foi até mais oneroso.
+
+
+
+\section{Discussão}
+\subsection{O que significa aprender a explorar neste caso}
+A política tinha um viés de projeto explícito. Seu gerador tornava barato propor viagens de duas estações orientadas à fila. A busca episódica favorecia combinações de pesos que entregavam mais passageiros. A antiga física permitia a algumas composições continuar embarcando enquanto a mesma cor era enviada a outra parte da cidade. Um coeficiente de cerca de $-0{,}775$ inclusive descontava da nota o serviço estimado que a rota abandonada perderia. O defeito deixava parte desse serviço continuar em certos trechos. Assim, uma decisão que já parecia boa depois de pagar esse custo na nota podia render atendimento simultâneo em dois lugares. Isso explica como uma avaliação local da fila expunha uma falha física que os pesos não descreviam explicitamente. O controle parcial, o desaparecimento dos embarques inválidos em v5 e os novos desfechos sustentam que a política se beneficiava da falha.
+
+Isso não identifica \emph{por que} cada peso histórico tomou seu valor. Os 76 coeficientes vieram de etapas e versões sucessivas. Não há uma série de checkpoints deste estudo que mostre a frequência de embarques inválidos crescendo com as gerações, nem dois treinos equivalentes diferindo apenas pela presença do defeito. A representação do ator não continha um sinal explícito de autorização para embarque no trilho retirado. Um comportamento pode ser vantajoso sob a regra errada sem que o agente represente a regra. A persistência de aproximadamente 43 trocas totais por minuto em v5 ajuda a separar o hábito de redistribuir serviço da vantagem adicional que ele recebia em v4.
+
+\subsection{Generalização e ameaças à validade}
+As sementes 43--47 foram selecionadas por vizinhança antes da leitura dos resultados dos vetos. Não se verificou que estivessem ausentes de toda busca histórica de pesos. Elas dão uma comparação descritiva entre cidades, sem garantir independência da história de treinamento. Os painéis de 32 sementes disjuntas avaliam o generalista na \vquatro{} e não estimam sua transferência para a versão corrigida. Como salientam Cobbe \emph{et al.}, separar cenários de treino e teste é parte da própria definição de generalização em RL~\cite{cobbe}. Mudar o motor acrescenta outra dimensão de transferência.
+
+As milhares de decisões de um episódio são temporalmente dependentes. Repetir a mesma trajetória determinística comprova reprodutibilidade, mas não aumenta o número de políticas treinadas independentemente. Por isso relatamos contagens, pares por semente e horários, sem intervalos de confiança que tratem decisões como amostras independentes. As seis cidades não estabelecem a distribuição de vantagens em todos os mapas. A \vcinco{} inclui mais de uma mudança relacionada à retirada de serviço. O recorte por pares na \vquatro{} pode ainda deixar passar uma ligação apagada e recriada entre as mesmas estações. O contador de 304 é demonstrável pelo critério observado e não certifica ausência de todo outro erro.
+
+\subsection{Uma lição para avaliar simuladores}
+Há três perguntas úteis diante de um recorde inesperado. \emph{A imagem é ambígua?} O quadro revisado separa os estados por cor. \emph{O evento é admissível?} O cruzamento de plataforma, trem e identidade de ligação identifica uma violação concreta. \emph{Quanto o agente dependia dessa possibilidade?} Os controles com pesos congelados e o horizonte comum dimensionam efeitos diferentes. O mesmo replay pode ser preservado como caso de regressão, verificando novos embarques após retirada e permitindo o desembarque legítimo. Fixar o recorde numérico como único teste favoreceria versões que repetissem o erro.
+
+\section{Conclusão}
+A imagem de duas linhas vermelhas era um indício, e a unidade certa de verificação foi o novo passageiro embarcando. Contamos 304 violações de adjacência em v4 e nenhuma violação observada entre 1.985 embarques na partida v5. O despachante congelado manteve uma frequência semelhante de trocas, mas o desfecho mudou de 2.465 para 908. Aos 13 min 05,47 s, antes de se acumular a maior parte da diferença final, as versões tinham 999 e 908 entregas e, respectivamente, 97 e 1.060 transferências. O agente aprendido expôs uma regra inconsistente e dela se beneficiou. Os resultados preservam a distinção entre observar esse benefício numa política pronta e provar sua origem no treinamento.
+
+\bibliographystyle{IEEEtran}
+\bibliography{referencias}
+\raggedbottom
+\appendices
+\section{Índices do vetor e reprodução}\label{ap:indices}
+Os índices abaixo pertencem ao único vetor do checkpoint. Os valores, arredondados a três casas, não são importâncias normalizadas. O tamanho de uma contribuição depende da escala do atributo, do estado e das demais parcelas. A coluna de descrição identifica o sinal. As divisões, indicadores e limites exatos estão na implementação de referência incluída no suplemento. O arquivo \ar{pesos.json} conserva toda a precisão.
+\input{coeficientes}
+\input{reproducao}
+\clearpage
+\onecolumn
+\input{galeria}
+\end{document}

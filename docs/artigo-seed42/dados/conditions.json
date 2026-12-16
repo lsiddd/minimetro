@@ -1,0 +1,64 @@
+{
+  "training_seeds": [
+    69014217,
+    69014221,
+    69014233,
+    69014243,
+    69014259,
+    69014267,
+    69014281,
+    69014287
+  ],
+  "settings": [
+    [
+      0.97,
+      0.97,
+      false
+    ],
+    [
+      0.995,
+      0.97,
+      false
+    ],
+    [
+      0.97,
+      0.995,
+      false
+    ],
+    [
+      0.995,
+      0.995,
+      false
+    ],
+    [
+      1.0,
+      1.0,
+      false
+    ],
+    [
+      0.95,
+      0.95,
+      false
+    ],
+    [
+      0.97,
+      0.97,
+      true
+    ],
+    [
+      0.995,
+      0.995,
+      true
+    ],
+    [
+      1.0,
+      1.0,
+      true
+    ]
+  ],
+  "model_sha256": "66185fa5d53954b6f06f6f04852d12581f76cdd67bd10de31b9750712b15dc9f",
+  "game_sha256": "1a1eb4525a46ca752a9ab004f46e7f1972b21a0a35831cff7edaa5739efbbddd",
+  "selection": "highest average raw return standardized within each training seed; baseline wins ties",
+  "decision_interval": 20,
+  "horizon": 1000000
+}
