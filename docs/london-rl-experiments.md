@@ -214,3 +214,15 @@ At 65 ticks with public masking, the frozen PPO weight average achieved 1,352.59
 On the six development cities 850001–850006, the same masked weights at input intervals of 32, 44, 53, 65 and 78 ticks averaged 752.83, 956.17, 1,295.50, 1,351.17 and 1,345.00 deliveries respectively. The prespecified six-city screen retained 65. On the ten remaining development cities this setting averaged 1,329.8. The policy RNG, evaluation temperature and simulation clock were fixed across the screen.
 
 The certified attention policy also played the historical seed 42 to natural game over and delivered 1,432 passengers. It extended a line to five stops, selected seven weekly rewards and installed two interchanges. The original recorded policy on the same seed drew 1,123 two-stop routes in the v4 game with the boarding bug. [Comparison across the three recordings](experiments/london-seed42-retired-track.md#os-comandos-usados-na-seed-42).
+
+## Controlled follow-ups to the 65-tick attention policy
+
+| Change | Outcome on separate complete games |
+| --- | --- |
+| Use temperature 0.40 for the action family and 0.22 for its operands | Gained 77.9 passengers on ten development cities after selection on six others. Gained 5.95 on the separate 20-city diagnostic, with 9 wins and 11 losses. Its paired 95% bootstrap interval was −64.0 to +73.7. |
+| Add a learned public estimate of acceptance to the train selector | Accepted 60.97% of compound transfers against 51.13% for the parent, over 16 development maps. The paired score gain was 1.06, with 7 wins and 9 losses. |
+| Train only three new projections for segment-preserving fleet orders | In six cities the engine accepted 51 such orders, including 45 transfers. The mean after three PPO updates was 1,192.17 against 1,372.67 for the frozen reference. |
+| Rank two spatial orders by a learned 16-decision delivery return | Trained and evaluated on 757 paired branches divided by city. The critic ranked 45.3% of the non-tied held-out pairs correctly. On four further cities the mean was 1,286.75 against 1,311.25, with one win. |
+| Perturb the two attention blocks and rank by final deliveries on four common fresh cities | In generation one the selected perturbation gained 111.0 points on those four cities and lost 12.0 on six others. In a second generation the selected variant lost 53.25 on the four new search cities and gained 42.83 on its six other cities. |
+
+Each experiment retained the previously certified checkpoint. The calibration diagnostic and the fleet pilot share some map seeds. The rows are separate experiments with different controls. [Paired scores, move counts and held-out comparisons](experiments/london-attention-followups-v6.json).

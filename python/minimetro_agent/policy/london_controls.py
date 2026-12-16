@@ -1,0 +1,207 @@
+"""Attention actor that selects one independent public control per decision."""
+
+import math
+
+import numpy as np
+import torch
+from torch import nn
+from torch.distributions import Categorical
+
+from .london_attention import IDX, OFFERS, select_operand
+from .london_control_actions import (
+    FIRST_CONTROL,
+    WITH_DESTINATION,
+    WITH_LINE,
+    WITH_SOURCE,
+    Control,
+    control_catalog,
+    control_plan,
+)
+from .london_links import LondonLinkAttention
+
+
+class LondonControlAttention(LondonLinkAttention):
+    """Use station, line, train and carriage pointers with common rollout and PPO support."""
+
+    to_plan = staticmethod(control_plan)
+
+    def __init__(self, width=64, heads=4, depth=2, legality=False):
+        super().__init__(width, heads, depth, legality)
+        self.config["controls"] = True
+        self.family = nn.Linear(width, len(Control))
+        self.kinds = nn.Embedding(len(Control), width)
+        self.carriage_features = nn.Linear(12, width)
+        self.carriage_query = nn.Linear(width, width, bias=False)
+
+    @torch.no_grad()
+    def transfer_parent(self, weights):
+        """Inherit the v6 spatial/link policy (8 families) or editor policy (13)."""
+        count = weights["family.bias"].shape[0]
+        if count == 8:
+            # wait, stock, move, extend, pivot, carriage, interchange and weekly offer
+            source = [0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 2, 6, 7, 4]
+        elif count == 13:
+            source = [0, 1, 8, 9, 3, 10, 12, 11, 5, 5, 2, 6, 7, 4]
+        else:
+            raise ValueError(
+                "expected an eight-family attention policy or its thirteen-family editor"
+            )
+        current = self.state_dict()
+        if set(weights) - set(current):
+            raise ValueError("unsupported parent encoder")
+        converted = {}
+        has_edges = any(k.startswith("edge_") for k in weights)
+        for k, v in current.items():
+            if k in ("family.weight", "family.bias", "kinds.weight"):
+                w = weights[k][source]
+                if k == "family.bias":
+                    w = w - w.new_tensor([math.log(source.count(s)) for s in source])
+            elif k in weights:
+                w = weights[k]
+            elif k.startswith("carriage_") or (k.startswith("edge_") and not has_edges):
+                w = torch.zeros_like(v) if k == "edge_gate" else v
+            else:
+                raise ValueError(f"missing parent weight {k}")
+            if w.shape != v.shape:
+                raise ValueError(f"incompatible parent dimensions for {k}")
+            converted[k] = w
+        self.load_state_dict(converted)
+
+    def decide(
+        self,
+        fs,
+        actions=None,
+        greedy=False,
+        uniforms=None,
+        temperature=1.0,
+        behavior_temperature=1.0,
+        actions_only=False,
+        return_forecast=False,
+    ):
+        if not fs or return_forecast or not behavior_temperature > 0 or not temperature > 0:
+            raise ValueError("expected public frames, positive temperatures and no forecast")
+        if actions_only and (
+            len(fs) != 1 or actions is not None or not (greedy or uniforms is not None)
+        ):
+            raise ValueError("fast decisions require one city and a fixed decoder")
+        fixed = None if actions is None else torch.as_tensor(actions, dtype=torch.long)
+        if fixed is not None and fixed.shape != (len(fs), 6):
+            raise ValueError("expected six control operands")
+        z, raw = self.encode(fs)
+        rows = torch.arange(len(fs))
+        current = [control_catalog(f, self.legality) for f in fs]
+        out = []
+        logp = z.new_zeros(len(fs))
+        entropy = z.new_zeros(len(fs))
+
+        def draw(logits, col, offset=0):
+            nonlocal current, logp, entropy
+            mask = np.zeros(logits.shape, bool)
+            for i, table in enumerate(current):
+                mask[i, table[:, col] - offset] = True
+            mask = torch.from_numpy(mask)
+            if fixed is not None:
+                a = fixed[:, col] - offset
+                if ((a < 0) | (a >= logits.shape[1])).any() or not mask[rows, a].all():
+                    raise ValueError(f"unsupported stored operand {col}")
+            if mask.sum(-1).max() == 1:
+                a = mask.long().argmax(-1)
+            else:
+                dist = Categorical(logits=(logits / behavior_temperature).masked_fill(~mask, -1e9))
+                if fixed is None:
+                    a = select_operand(dist, greedy, uniforms, col, temperature)
+                if not actions_only:
+                    logp = logp + dist.log_prob(a)
+                    entropy = entropy + dist.entropy()
+            values = a + offset
+            current = [
+                t[t[:, col] == v] if len(t) > 1 else t for t, v in zip(current, values.tolist())
+            ]
+            out.append(values)
+            return a
+
+        def pointer(i, nodes, ctx):
+            return (self.k[i](nodes) * self.q[i](ctx)[:, None]).sum(-1) / math.sqrt(z.size(-1))
+
+        def uses(kinds):
+            return torch.tensor([c in kinds for c in selected])[:, None]
+
+        count_s = torch.tensor([f.ns for f in fs])
+        count_l = torch.tensor([f.nl for f in fs])
+        n = max(1, max(max(f.nt, f.ns) for f in fs))
+
+        def entities(offset, width):
+            ix = (offset[:, None] + torch.arange(width)[None]).clamp_max(z.shape[1] - 1)
+            return z[rows[:, None], ix], raw[rows[:, None], ix]
+
+        def advance(i, ctx, nodes, chosen, enabled):
+            token = nodes[rows, chosen] * enabled
+            return self.ctx[i](torch.cat((ctx, token), -1))
+
+        g = z[:, 0]
+        kinds = draw(self.family(g), 0, FIRST_CONTROL)
+        selected = [Control(k) for k in out[0].tolist()]
+        ctx = self.ctx[0](torch.cat((g, self.kinds(kinds)), -1))
+        lines, _ = entities(1 + count_s, int(count_l.max()))
+        line = draw(pointer(0, lines, ctx), 1)
+        ctx = advance(1, ctx, lines, line, uses(WITH_LINE))
+        # Moving a carriage uses train tokens on both ends. Other pairs use station tokens.
+        is_carriage = uses({Control.CARRIAGE})
+        train_offset = 1 + count_s + count_l
+        offset = torch.where(is_carriage[:, 0], train_offset, torch.ones_like(count_s))
+        operands, features = entities(offset, n)
+        src = draw(pointer(1, operands, ctx), 2)
+        ctx = advance(2, ctx, operands, src, uses(WITH_SOURCE))
+        origin = features[rows, src][:, None]
+        delta = features[:, :, 24:26] - origin[:, :, 24:26]
+        forward = (origin[:, :, 14:24] * features[:, :, 4:14]).sum(-1)
+        reverse = (origin[:, :, 4:14] * features[:, :, 14:24]).sum(-1)
+        relation = torch.stack(
+            (
+                forward,
+                reverse,
+                origin[:, :, 27] * forward,
+                features[:, :, 27] * reverse,
+                delta.norm(dim=-1),
+                delta[:, :, 0],
+                delta[:, :, 1],
+                features[:, :, 26],
+                features[:, :, 29],
+            ),
+            -1,
+        )
+        # Waiting-passenger/shape features describe stations, not the receiving train of a carriage.
+        scores = pointer(2, operands, ctx) + self.pairs(relation).squeeze(-1) * (~is_carriage)
+        dst = draw(scores, 3)
+        ctx = advance(3, ctx, operands, dst, uses(WITH_DESTINATION))
+        trains, tr = entities(train_offset, max(1, max(f.nt for f in fs)))
+        same = tr.gather(2, (34 + line)[:, None, None].expand(-1, tr.size(1), 1)).squeeze(-1)
+        vehicle = torch.stack(
+            (
+                same,
+                (tr[:, :, 24:26] - origin[:, :, 24:26]).norm(dim=-1),
+                tr[:, :, 26],
+                tr[:, :, 30],
+                (tr[:, :, 14:24] * features[rows, dst][:, None, 4:14]).sum(-1),
+            ),
+            -1,
+        )
+        draw(pointer(3, trains, ctx) + self.vehicle(vehicle).squeeze(-1), 4)
+        offers = self.offer(g)
+        if is_carriage.any():
+            n_aux = max(len(OFFERS), 1 + max(int(t[:, 5].max()) for t in current))
+            car = np.zeros((len(fs), n_aux, 12), np.float32)
+            for i in is_carriage[:, 0].nonzero().flatten().tolist():
+                donor = fs[i].public["trains"][int(src[i])]
+                for j, passengers in enumerate(donor["passengers"][1:], 1):
+                    car[i, j, 0:2] = (j / donor["carriages"], len(passengers) / 6)
+                    for shape in passengers:
+                        car[i, j, 2 + IDX[shape.lower()]] += 1 / 6
+            choices = (
+                self.carriage_features(torch.from_numpy(car)) * self.carriage_query(ctx)[:, None]
+            ).sum(-1)
+            offers = torch.nn.functional.pad(offers, (0, n_aux - len(OFFERS)))
+            offers = torch.where(is_carriage, choices / math.sqrt(z.size(-1)), offers)
+        draw(offers, 5)
+        result = torch.stack(out, dim=1)
+        return (result,) if actions_only else (result, logp, self.value(g).squeeze(-1), entropy)

@@ -7,13 +7,28 @@ import os
 import random
 import time
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 import numpy as np
 import torch
 from minimetro_agent.engine.native import native_module
-from minimetro_agent.learning.london_branches import branch_advantages
+from minimetro_agent.learning.london_branches import (
+    branch_advantages,
+    branch_policy_weights,
+    branch_roots,
+)
+from minimetro_agent.learning.london_curriculum import PrefixArchive, replay_prefixes
+from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
+from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
+from minimetro_agent.learning.london_resume import (
+    check_resume_settings,
+    read_training_state,
+    restore_training_state,
+    runtime_versions,
+    training_settings,
+    write_training_state,
+)
 from minimetro_agent.policy.london_attention import (
     History,
     LondonAttention,
@@ -22,6 +37,15 @@ from minimetro_agent.policy.london_attention import (
     potential,
     to_plan,
 )
+from minimetro_agent.policy.london_controls import LondonControlAttention
+from minimetro_agent.policy.london_editor import LondonEditorAttention
+from minimetro_agent.policy.london_endgame import LondonEndgameAttention
+from minimetro_agent.policy.london_links import LondonLinkAttention
+from minimetro_agent.policy.london_mixed_controls import LondonMixedControlAttention
+from minimetro_agent.policy.london_pressure import LondonPressureAttention
+from minimetro_agent.policy.london_relations import LondonRelationAttention
+from minimetro_agent.policy.london_temporal import LondonTemporalAttention
+from minimetro_agent.policy.london_waypoint import LondonWaypointAttention
 from torch.nn import functional as F
 
 
@@ -31,20 +55,27 @@ def atomic_json(p, v):
     os.replace(tmp, p)
 
 
-def play(net, seeds, c, training, extras=None):
+def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=None):
     batch = native_module().SimBatch([int(s) for s in seeds], c.workers, "London")
     obs = batch.observe_objects()
     active = list(range(len(obs)))
-    H = [History() for _ in obs]
+    H = [getattr(net, "new_history", History)() for _ in obs]
+    if starts and not training:
+        raise ValueError("frozen evaluation must start from fresh cities")
+    obs = replay_prefixes(batch, obs, H, starts, c.interval)
+    first = [(o["tick"], o["score"]) for o in obs]
     seq = [[] for _ in obs]
     result = [None] * len(obs)
     counts = [Counter() for _ in obs]
+    waypoints = [Counter() for _ in obs]
     bad = [0] * len(obs)
     cached = {i: frame(o, H[i]) for i, o in enumerate(obs)}
     temp = getattr(c, "eval_temperature", 0.0) or 0.0
+    late_from = getattr(c, "endgame_score", 0)
+    switches = [None for _ in obs]
     streams = (
         [np.random.default_rng(getattr(c, "policy_rng", 362983)) for _ in seeds]
-        if not training and temp
+        if (not training or late_from) and temp
         else None
     )
     decision = 0
@@ -52,15 +83,27 @@ def play(net, seeds, c, training, extras=None):
         while active:
             fs = [cached[i] for i in active]
             if training and c.branches and decision % c.branch_every == 0:
-                expanded = branch_advantages(
-                    net, batch, active, obs, H, fs, c, (sum(seeds) + decision * 16777619) % (2**63)
-                )
-                extras.extend(expanded)
+                roots = branch_roots(active, fs, getattr(c, "branch_min_score", 0))
+                if roots:
+                    ids, states = zip(*roots)
+                    expanded = branch_advantages(
+                        net,
+                        batch,
+                        list(ids),
+                        obs,
+                        H,
+                        list(states),
+                        c,
+                        (sum(seeds) + decision * 16777619) % (2**63),
+                    )
+                    extras.extend(expanded)
             decision += 1
             with torch.no_grad():
                 u = np.asarray([streams[i].random(6) for i in active]) if streams else None
-                if training:
-                    act, prob, val, _ = net.decide(fs)
+                if training and late_from:
+                    act, prob, val = net.training_decisions(fs, u, temp, c.train_temperature)
+                elif training:
+                    act, prob, val, _ = net.decide(fs, behavior_temperature=c.train_temperature)
                 else:
                     act = frozen_decisions(net, fs, u, temp, actions_only=True)[0]
             acts = act.tolist()
@@ -80,10 +123,17 @@ def play(net, seeds, c, training, extras=None):
                 assert n["score"] - obs[i]["score"] == res["rewards"][j]
                 counts[i][a[0]] += 1
                 bad[i] += int(not ok)
+                if len(a) == 7 and a[0] in (1, 2) and a[2] != a[3] and f.ns >= 3:
+                    waypoints[i]["available"] += 1
+                    if a[6]:
+                        waypoints[i]["proposed"] += 1
+                        waypoints[i]["accepted"] += int(ok)
                 H[i].observe(obs[i]["tick"], p, ok)
                 nf = frame(n, H[i])
                 discount = c.gamma ** (elapsed / c.interval) if not n["terminal"] else 0.0
-                if training:
+                if late_from and switches[i] is None and f.public["score"] >= late_from:
+                    switches[i] = [f.public["tick"], f.public["score"]]
+                if training and (not late_from or f.public["score"] >= late_from):
                     reward = (
                         res["rewards"][j] + c.shaping * (discount * potential(nf) - potential(f))
                     ) / c.scale
@@ -91,14 +141,33 @@ def play(net, seeds, c, training, extras=None):
                 obs[i] = n
                 cached[i] = nf
                 if n["terminal"]:
+                    if training and forecast_targets is not None:
+                        forecast_targets.update(future_peak_pressures([z[0] for z in seq[i]], nf))
                     result[i] = dict(
                         seed=int(seeds[i]),
+                        start_tick=first[i][0],
+                        start_score=first[i][1],
+                        continuation_deliveries=n["score"] - first[i][1],
                         score=n["score"],
                         ticks=n["tick"],
                         terminal=True,
                         decisions=sum(counts[i].values()),
                         refusals=bad[i],
                         families=dict(counts[i]),
+                        **(
+                            {"independent_orders": sum(n for t, n in counts[i].items() if t >= 13)}
+                            if getattr(c, "mixed_controls", False)
+                            else {}
+                        ),
+                        **(
+                            {
+                                "endgame_entry_tick_score": switches[i],
+                                "endgame_gradient_steps": len(seq[i]),
+                            }
+                            if late_from
+                            else {}
+                        ),
+                        **({"optional_station": dict(waypoints[i])} if waypoints[i] else {}),
                     )
                 else:
                     keep.append(i)
@@ -108,7 +177,7 @@ def play(net, seeds, c, training, extras=None):
     return seq, result
 
 
-def update(net, opt, eps, c, rng, extras=()):
+def update(net, opt, eps, c, rng, extras=(), forecast_targets=None, grouped_advantages=None):
     flat = []
     aa = []
     targets = []
@@ -126,6 +195,17 @@ def update(net, opt, eps, c, rng, extras=()):
     aa = torch.tensor(aa, dtype=torch.float)
     aa = (aa - aa.mean()) / aa.std(unbiased=False).clamp_min(0.00001)
     main_samples = len(flat)
+    group_report = {}
+    if grouped_advantages is not None:
+        centered = grouped_advantages / max(25.0, grouped_advantages.std())
+        per_action = torch.from_numpy(
+            np.repeat(centered.clip(-3, 3), [len(ep) for ep in eps])
+        ).float()
+        aa = (1 - c.terminal_weight) * aa + c.terminal_weight * per_action
+        group_report = {
+            "raw_group_advantages": grouped_advantages.tolist(),
+            "terminal_mixing_weight": c.terminal_weight,
+        }
     if extras:
         branch_aa = torch.tensor([v[3] for v in extras], dtype=torch.float)
         # Each set of leave-one-out advantages has zero mean by construction.
@@ -134,12 +214,22 @@ def update(net, opt, eps, c, rng, extras=()):
             flat.append((f, a, p))
             targets.append(target)
     targets = torch.tensor(targets, dtype=torch.float)
+    pg_weights = branch_policy_weights(
+        main_samples, len(extras), getattr(c, "branch_policy_share", 0.0)
+    )
     order = np.arange(len(flat))
     W = net.blocks[0].attention.in_proj_weight
-    previous = W.detach().clone()
+    previous_weights = W.detach().clone()
     kls = []
     losses = []
+    forecast_losses = []
+    forecast_probe = {}
     pg_att = None
+    waypoint_grad = None
+    memory_grad = None
+    adapter = next(
+        (name for name in ("order", "edge", "relation") if hasattr(net, name + "_gate")), None
+    )
     for epoch in range(c.epochs):
         rng.shuffle(order)
         e = []
@@ -148,16 +238,67 @@ def update(net, opt, eps, c, rng, extras=()):
             fs = [flat[i][0] for i in ix]
             actions = [flat[i][1] for i in ix]
             old = torch.tensor([flat[i][2] for i in ix])
-            _, lp, v, ent = net.decide(fs, actions)
+            prediction = net.decide(
+                fs,
+                actions,
+                behavior_temperature=c.train_temperature,
+                return_forecast=forecast_targets is not None,
+            )
+            _, lp, v, ent = prediction[:4]
             ratio = (lp - old).exp()
             adv = aa[ix]
-            objective = -torch.minimum(
-                adv * ratio, adv * ratio.clamp(1 - c.clip, 1 + c.clip)
-            ).mean()
+            clipped = torch.minimum(adv * ratio, adv * ratio.clamp(1 - c.clip, 1 + c.clip))
+            objective = (
+                -(clipped * pg_weights[ix]).mean() if pg_weights is not None else -clipped.mean()
+            )
             if pg_att is None:
                 q, k, values = torch.autograd.grad(objective, W, retain_graph=True)[0].chunk(3)
                 pg_att = [float(y.norm().detach()) for y in (q, k, values)]
+            if hasattr(net, "waypoint_keys") and waypoint_grad is None:
+                grads = torch.autograd.grad(
+                    objective,
+                    (
+                        net.waypoint_query[0].weight,
+                        net.waypoint_keys.weight,
+                        net.waypoint_continue.weight,
+                    ),
+                    retain_graph=True,
+                    allow_unused=True,
+                )
+                if all(x is not None for x in grads):
+                    waypoint_grad = [float(x.norm()) for x in grads]
+            if adapter and memory_grad is None:
+                gate, projections = torch.autograd.grad(
+                    objective,
+                    (
+                        getattr(net, adapter + "_gate"),
+                        getattr(net, adapter + "_attention").in_proj_weight,
+                    ),
+                    retain_graph=True,
+                )
+                memory_grad = {
+                    "gate": float(gate.norm()),
+                    "qkv": [float(m.norm()) for m in projections.chunk(3)],
+                }
             loss = objective + 0.45 * F.smooth_l1_loss(v, targets[ix]) - c.entropy * ent.mean()
+            if forecast_targets is not None:
+                aux = forecast_loss(prediction[4], fs, forecast_targets)
+                loss = loss + c.forecast_weight * aux
+                forecast_losses.append(float(aux.detach()))
+                if not forecast_probe:
+                    preds = np.concatenate(
+                        [
+                            prediction[4][i, : f.ns].detach().sigmoid().numpy()
+                            for i, f in enumerate(fs)
+                        ]
+                    )
+                    target = np.concatenate([forecast_targets[id(f)] for f in fs])
+                    current_pressure = np.concatenate([f.x[1 : 1 + f.ns, 27] for f in fs])
+                    forecast_probe = {
+                        "forecast_mae": float(np.abs(preds - target).mean()),
+                        "current_pressure_mae": float(np.abs(current_pressure - target).mean()),
+                        "target_above_half_fraction": float(np.mean(target >= 0.5)),
+                    }
             if not torch.isfinite(loss):
                 raise RuntimeError("non-finite PPO loss")
             opt.zero_grad(set_to_none=True)
@@ -172,13 +313,40 @@ def update(net, opt, eps, c, rng, extras=()):
             break
     return dict(
         samples=len(flat),
+        **group_report,
         main_samples=main_samples,
         branch_samples=len(extras),
+        **(
+            {
+                "branch_root_minimum_score": min(t[0].public["score"] for t in extras),
+                "branch_pg_share": getattr(c, "branch_policy_share", 0.0)
+                or len(extras) / len(flat),
+            }
+            if extras
+            else {}
+        ),
         loss=float(np.mean(losses)),
         approx_kl=kls,
         policy_gradient_qkv=pg_att,
-        attention_weight_change=float((W.detach() - previous).norm()),
+        **({"waypoint_policy_gradient": waypoint_grad} if waypoint_grad is not None else {}),
+        attention_weight_change=float((W.detach() - previous_weights).norm()),
         epochs=len(kls),
+        **(
+            {
+                "pressure_forecast_loss": float(np.mean(forecast_losses)),
+                "forecast_probe": forecast_probe,
+            }
+            if forecast_losses
+            else {}
+        ),
+        **(
+            {
+                "adapter_policy_gradient": memory_grad,
+                "adapter_gate_norm": float(getattr(net, adapter + "_gate").detach().norm()),
+            }
+            if memory_grad is not None
+            else {}
+        ),
     )
 
 
@@ -187,6 +355,14 @@ def main():
     ap.add_argument("output", type=Path)
     ap.add_argument("--eval", type=str)
     ap.add_argument("--load", type=Path)
+    ap.add_argument(
+        "--save-training-state", action=argparse.BooleanOptionalAction, default=None,
+        help="save AdamW, random streams and weights in training.pt (default for PPO without a prefix archive)",
+    )
+    ap.add_argument(
+        "--resume", type=Path, metavar="TRAINING_PT",
+        help="continue in a new directory with inherited settings; --iterations is the total target",
+    )
     for key, value in dict(
         seed=701339,
         width=64,
@@ -212,14 +388,71 @@ def main():
         action="store_true",
         help="use Apple Metal for full spatial PPO minibatches; keep collection, Adam and evaluation on CPU",
     )
+    extra = ap.add_mutually_exclusive_group()
+    extra.add_argument("--temporal", action="store_true")
+    extra.add_argument("--links", action="store_true")
+    extra.add_argument("--edits", action="store_true")
+    extra.add_argument("--controls", action="store_true")
+    extra.add_argument("--mixed-controls", action="store_true")
+    extra.add_argument("--forecast", action="store_true")
+    extra.add_argument("--relations", action="store_true")
+    extra.add_argument("--waypoint", action="store_true")
+    extra.add_argument("--train-drop", action="store_true")
+    extra.add_argument("--endgame-score", type=int, default=0)
+    ap.add_argument("--forecast-weight", type=float, default=0.45)
+    ap.add_argument("--adapter-warmup", type=int, default=0)
+    ap.add_argument("--adapter-lr", type=float)
     ap.add_argument("--eval-temperature", type=float)
+    ap.add_argument("--train-temperature", type=float, default=1.0)
+    ap.add_argument("--prefix-fraction", type=float, default=0.0)
+    ap.add_argument("--group-size", type=int, default=1)
+    ap.add_argument("--endgame-reuses", type=int, default=0, help="train several on-policy completions from each exact frozen opening")
+    ap.add_argument("--terminal-weight", type=float, default=0.0)
     ap.add_argument("--policy-rng", type=int)
     ap.add_argument("--branches", type=int, default=0)
     ap.add_argument("--branch-every", type=int, default=12)
     ap.add_argument("--branch-depth", type=int, default=4)
+    ap.add_argument("--branch-min-score", type=int, default=0)
+    ap.add_argument("--branch-policy-share", type=float, default=0.0)
     c = ap.parse_args()
+    resume = resume_digest = None
+    if c.resume:
+        if c.eval or c.load:
+            ap.error("--resume cannot be combined with --eval or --load")
+        resume, resume_digest = read_training_state(c.resume)
+        if training_settings(c).keys() != resume["settings"].keys():
+            ap.error("stored training options differ from those supported by this trainer")
+        ap.set_defaults(**resume["settings"])
+        c = ap.parse_args()
+    if c.save_training_state is None:
+        c.save_training_state = not (c.eval or c.prefix_fraction)
+    c.links = c.links or c.edits or c.controls
+    if resume:
+        check_resume_settings(c, resume)
+    if c.save_training_state and (c.eval or c.prefix_fraction):
+        ap.error("training-state recovery supports PPO training without a prefix archive")
+    if not (c.group_size >= 1 and c.games % c.group_size == 0 and 0 <= c.terminal_weight <= 1):
+        raise ValueError("invalid complete-trajectory group settings")
+    if c.group_size > 1 and (c.prefix_fraction or c.branches):
+        raise ValueError("complete-trajectory groups require fresh games")
+    if c.terminal_weight and c.group_size < 2:
+        raise ValueError("a terminal baseline needs a second independent trajectory on each city")
+    if c.endgame_reuses and not (
+        c.endgame_score and not c.eval and 2 <= c.group_size <= c.endgame_reuses <= 4
+        and c.endgame_reuses % c.group_size == 0
+    ):
+        raise ValueError("opening reuse requires an endgame training run and complete groups of two to four")
     d = c.output.resolve()
-    d.mkdir(parents=True, exist_ok=False)
+    assert (
+        0 <= c.prefix_fraction <= 0.5
+        and np.isfinite(c.train_temperature)
+        and c.train_temperature > 0
+    )
+    assert (
+        c.branch_min_score >= 0
+        and 0 <= c.branch_policy_share < 1
+        and (c.branches or not (c.branch_min_score or c.branch_policy_share))
+    )
     assert (c.branches == 0 or c.branches >= 2) and c.branch_every > 0 and c.branch_depth > 0
     assert 1 <= c.dev_count <= 16 and c.games > 1 and 0 < c.gamma <= 1
     torch.set_num_threads(1)
@@ -227,41 +460,110 @@ def main():
     torch.manual_seed(c.seed)
     random.seed(c.seed)
     rng = np.random.default_rng(c.seed)
-    net = LondonAttention(c.width, c.heads, c.depth, legality=c.legality)
-    if c.load:
+    network = (
+        LondonLinkAttention
+        if c.links
+        else LondonTemporalAttention
+        if c.temporal
+        else LondonAttention
+    )
+    if c.edits:
+        network = LondonEditorAttention
+    if c.controls:
+        network = LondonControlAttention
+    if c.mixed_controls:
+        network = LondonMixedControlAttention
+    if c.forecast:
+        network = LondonPressureAttention
+    if c.relations:
+        network = LondonRelationAttention
+    if c.train_drop:
+        from minimetro_agent.policy.london_train_drop import LondonTrainDropAttention
+
+        network = LondonTrainDropAttention
+    if c.waypoint:
+        network = LondonWaypointAttention
+    if c.endgame_score:
+        if c.endgame_score < 0 or not (c.load or resume) or c.branches or c.prefix_fraction:
+            raise ValueError("late-game training requires a learned opening from a fresh city")
+        net = LondonEndgameAttention(c.width, c.heads, c.depth, c.legality, c.endgame_score)
+    else:
+        net = network(c.width, c.heads, c.depth, legality=c.legality)
+    if resume:
+        assert resume["policy"]["config"] == net.config
+        net.load_state_dict(resume["policy"]["model"])
+    elif c.load:
         state = torch.load(c.load, map_location="cpu", weights_only=True)
-        assert (
-            state["rules"] == 6
-            and state["config"] == net.config
-            and state["interval"] == c.interval
-        )
-        net.load_state_dict(state["model"])
+        assert state["rules"] == 6 and state["interval"] == c.interval
+        if c.endgame_score and not state["config"].get("endgame_score"):
+            assert state["config"] == {k: v for k, v in net.config.items() if k != "endgame_score"}
+            net.transfer_spatial_weights(state["model"])
+        elif c.train_drop and not state["config"].get("train_drop"):
+            assert state["config"] == {k: v for k, v in net.config.items() if k != "train_drop"}
+            net.transfer_parent(state["model"])
+        elif c.waypoint and not state["config"].get("waypoint"):
+            assert state["config"] == {k: v for k, v in net.config.items() if k != "waypoint"}
+            net.transfer_spatial_weights(state["model"])
+        elif c.relations and not state["config"].get("relations"):
+            assert state["config"] == {k: v for k, v in net.config.items() if k != "relations"}
+            net.transfer_spatial_weights(state["model"])
+        elif c.forecast and not state["config"].get("forecast"):
+            assert state["config"] == {k: v for k, v in net.config.items() if k != "forecast"}
+            net.transfer_spatial_weights(state["model"])
+        elif c.mixed_controls and not state["config"].get("mixed_controls"):
+            assert state["config"] == {k: v for k, v in net.config.items() if k != "mixed_controls"}
+            net.transfer_parent(state["model"])
+        elif c.controls and not state["config"].get("controls"):
+            src = {k: v for k, v in state["config"].items() if k not in ("links", "edits")}
+            assert src == {k: v for k, v in net.config.items() if k not in ("controls", "links")}
+            net.transfer_parent(state["model"])
+        elif c.edits and not state["config"].get("edits"):
+            assert state["config"] == {
+                k: v
+                for k, v in net.config.items()
+                if k != "edits" and (k != "links" or state["config"].get("links"))
+            }
+            net.transfer_parent(state["model"])
+        elif (c.temporal or c.links) and not (
+            state["config"].get("temporal") or state["config"].get("links")
+        ):
+            assert state["config"] == {
+                k: v for k, v in net.config.items() if k not in ("temporal", "links")
+            }
+            net.transfer_spatial_weights(state["model"])
+        else:
+            assert state["config"] == net.config
+            net.load_state_dict(state["model"])
         if c.eval_temperature is None:
             c.eval_temperature = state.get("evaluation_temperature", 0.0)
         if c.policy_rng is None:
             c.policy_rng = state.get("evaluation_rng", 362983)
+    if c.forecast and (c.branches or c.forecast_weight <= 0):
+        raise ValueError(
+            "forecast training requires full trajectories and a positive forecast loss"
+        )
     if c.eval_temperature is None:
         c.eval_temperature = 0.0
     if c.policy_rng is None:
         c.policy_rng = 362983
     assert np.isfinite(c.eval_temperature) and c.eval_temperature >= 0
 
+    def policy_checkpoint(k):
+        return dict(
+            model=net.state_dict(),
+            config=net.config,
+            architecture="london_attention_v1",
+            rules=6,
+            interval=c.interval,
+            iteration=k,
+            evaluation_temperature=c.eval_temperature,
+            evaluation_rng=c.policy_rng,
+        )
+
     def save(name, k):
         p = d / name
         t = d / (name + ".tmp")
-        torch.save(
-            dict(
-                model=net.state_dict(),
-                config=net.config,
-                architecture="london_attention_v1",
-                rules=6,
-                interval=c.interval,
-                iteration=k,
-                evaluation_temperature=c.eval_temperature,
-                evaluation_rng=c.policy_rng,
-            ),
-            t,
-        )
+        torch.save(policy_checkpoint(k), t)
         os.replace(t, p)
 
     dev = list(range(850001, 850001 + c.dev_count))
@@ -289,6 +591,13 @@ def main():
         + ", natural overcrowding, raw passengers",
         shaping="potential difference on publicly reachable and onboard passengers, terminal potential zero",
     )
+    runtime = runtime_versions(protocol)
+    if resume:
+        if resume["runtime"] != runtime:
+            raise ValueError("resume runtime differs in the simulator rules, native binding, PyTorch or NumPy")
+        protocol["weights"] = resume_digest
+        protocol["resumed_at_update"] = resume["policy"]["iteration"]
+    d.mkdir(parents=True, exist_ok=False)
     atomic_json(d / "protocol.json", protocol)
     if c.eval:
         assert c.load
@@ -300,15 +609,49 @@ def main():
         atomic_json(d / "episodes.json", rows)
         print("mean", np.mean([r["score"] for r in rows]), "n", len(rows), flush=True)
         return
-    opt = torch.optim.AdamW(net.parameters(), lr=c.lr, weight_decay=1e-4)
-    best = -1
+    if (
+        c.adapter_warmup < 0
+        or (c.adapter_warmup or c.adapter_lr)
+        and not (
+            c.links or c.temporal or c.forecast or c.relations or c.waypoint or c.mixed_controls
+        )
+    ):
+        raise ValueError(
+            "adapter settings require a model with an additional trainable head or attention block"
+        )
+    if c.links or c.temporal or c.forecast or c.relations or c.waypoint or c.mixed_controls:
+        prefix = (
+            "edge_"
+            if c.links
+            else "order_"
+            if c.temporal
+            else "pressure_"
+            if c.forecast
+            else "relation_"
+        )
+        if c.waypoint:
+            prefix = "waypoint_"
+        adaptation = (prefix, "family.", "kinds.") if c.edits else (prefix,)
+        if c.mixed_controls:
+            adaptation = ("controls.", "control_gate.")
+        if c.controls:
+            adaptation = (prefix, "family.", "kinds.", "carriage_features.", "carriage_query.")
+        base = [p for n, p in net.named_parameters() if not n.startswith(adaptation)]
+        module = [p for n, p in net.named_parameters() if n.startswith(adaptation)]
+        groups = [dict(params=base, lr=c.lr), dict(params=module, lr=c.adapter_lr or c.lr)]
+    else:
+        groups = net.parameters()
+    opt = torch.optim.AdamW(groups, lr=c.lr, weight_decay=1e-4)
+    best = resume["best_mean"] if resume else -1
+    start = resume["policy"]["iteration"] if resume else 0
     st = time.monotonic()
-    save("initial.pt", 0)
+    save("initial.pt", start)
     accelerator = None
     if c.ppo_mps_encoder:
         from minimetro_agent.learning.london_mps_encoder import MpsPpoEncoder
 
         accelerator = MpsPpoEncoder(net, batch_size=c.mini)
+    archive = PrefixArchive(d / "natural-prefixes") if c.prefix_fraction else None
 
     def test(k):
         nonlocal best
@@ -320,23 +663,72 @@ def main():
             save("best.pt", k)
         return avg
 
-    print("initial_development", test(0), flush=True)
-    for k in range(1, c.iterations + 1):
-        seeds = rng.integers(4_000_000, 2**40, size=c.games).tolist()
-        extras = []
-        eps, rows = play(net, seeds, c, True, extras)
-        with accelerator.updates() if accelerator else nullcontext():
-            metrics = update(net, opt, eps, c, rng, extras)
-        score = float(np.mean([e["score"] for e in rows]))
-        doc = dict(update=k, training_episodes=rows, train_mean=score, **metrics)
-        if k in (1, 3) or k % c.dev_every == 0:
-            doc["dev_mean"] = test(k)
-        save("last.pt", k)
-        atomic_json(d / f"update-{k:04}.json", doc)
-        print(
-            f"update={k} train={score:.1f} dev={doc.get('dev_mean')} best_dev={best:.1f} samples={metrics['samples']} dAttn={metrics['attention_weight_change']:.4f} qkv={metrics['policy_gradient_qkv']} wall={time.monotonic() - st:.0f}s",
-            flush=True,
-        )
+    root_cursor = resume["root_cursor"] if resume else None
+    if resume:
+        restore_training_state(d, resume, opt, rng)
+        print("resumed_update", start, "best_development", best, flush=True)
+    else:
+        print("initial_development", test(0), flush=True)
+    if c.save_training_state:
+        write_training_state(d, c, policy_checkpoint(start), opt, rng, best, root_cursor, runtime)
+    root_context = nullcontext()
+    if c.endgame_reuses:
+        from minimetro_agent.learning.london_endgame_roots import grouped_root_batches
+
+        root_context = closing(grouped_root_batches(net, c, rng, resume=root_cursor))
+    with root_context as root_batches:
+        for k in range(start + 1, c.iterations + 1):
+            extras = []
+            ft = {} if c.forecast else None
+            root_metrics = {}
+            if root_batches is not None:
+                eps, rows, root_metrics = next(root_batches)
+            else:
+                seeds = training_seeds(rng, c.games, c.group_size)
+                starts = []
+                if archive:
+                    chosen = archive.sample(int(c.games * c.prefix_fraction), rng)
+                    starts = chosen + [None] * (c.games - len(chosen))
+                    seeds = [r.seed for r in chosen] + seeds[len(chosen) :]
+                eps, rows = play(net, seeds, c, True, extras, starts=starts, forecast_targets=ft)
+                if archive:
+                    for i, ep in enumerate(eps):
+                        if starts[i] is None:
+                            archive.add(seeds[i], ep)
+            if c.adapter_warmup:
+                opt.param_groups[0]["lr"] = 0.0 if k <= c.adapter_warmup else c.lr
+            grouped = leave_one_out_returns(rows, c.group_size) if c.group_size > 1 else None
+            if c.endgame_score and not any(eps):
+                metrics = dict(
+                    samples=0,
+                    attention_weight_change=0.0,
+                    policy_gradient_qkv=[],
+                    no_reached_late_game=True,
+                )
+            else:
+                with accelerator.updates() if accelerator else nullcontext():
+                    metrics = update(
+                        net, opt, eps, c, rng, extras, forecast_targets=ft, grouped_advantages=grouped
+                    )
+            score = float(np.mean([e["score"] for e in rows if e["start_tick"] == 0]))
+            doc = dict(update=k, training_episodes=rows, train_mean=score, **metrics, **root_metrics)
+            if k in (1, 3) or k % c.dev_every == 0:
+                doc["dev_mean"] = test(k)
+            save("last.pt", k)
+            atomic_json(d / f"update-{k:04}.json", doc)
+            if c.save_training_state:
+                completed = root_metrics.get("completions_per_city_so_far", 0)
+                root_cursor = None
+                if completed < c.endgame_reuses:
+                    root_cursor = dict(
+                        seeds=[row["seed"] for row in rows[::c.group_size]],
+                        completed=completed,
+                    )
+                write_training_state(d, c, policy_checkpoint(k), opt, rng, best, root_cursor, runtime)
+            print(
+                f"update={k} train={score:.1f} dev={doc.get('dev_mean')} best_dev={best:.1f} samples={metrics['samples']} dAttn={metrics['attention_weight_change']:.4f} qkv={metrics['policy_gradient_qkv']} wall={time.monotonic() - st:.0f}s",
+                flush=True,
+            )
 
 
 if __name__ == "__main__":

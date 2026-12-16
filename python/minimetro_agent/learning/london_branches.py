@@ -8,6 +8,28 @@ import torch
 from minimetro_agent.policy.london_attention import frame, potential, to_plan
 
 
+def branch_roots(indices, frames, minimum_score):
+    """Select training comparisons using only the displayed number of deliveries."""
+    return [
+        (i, f) for i, f in zip(indices, frames, strict=True) if f.public["score"] >= minimum_score
+    ]
+
+
+def branch_policy_weights(main_count, branch_count, share):
+    """Expected share of the policy objective over one shuffled minibatch epoch."""
+    if not (main_count > 0 and branch_count >= 0 and 0.0 <= share < 1.0):
+        raise ValueError("invalid branch loss allocation")
+    if not share or not branch_count:
+        return None
+    total = main_count + branch_count
+    return torch.cat(
+        (
+            torch.full((main_count,), total * (1.0 - share) / main_count),
+            torch.full((branch_count,), total * share / branch_count),
+        )
+    )
+
+
 @torch.no_grad()
 def branch_advantages(net, batch, indices, obs, histories, root_frames, c, rng_seed):
     """Compare independently sampled first actions with common continuation randomness."""
@@ -32,7 +54,10 @@ def branch_advantages(net, batch, indices, obs, histories, root_frames, c, rng_s
                     torch.manual_seed(
                         (rng_seed + (branch + 1 if step == 0 else step * 65537)) % (2**63)
                     )
-                    a, lp, _, _ = net.decide([fs[i] for i in live])
+                    a, lp, _, _ = net.decide(
+                        [fs[i] for i in live],
+                        behavior_temperature=getattr(c, "train_temperature", 1.0),
+                    )
                     a = a.tolist()
                     if step == 0:
                         actions.append(a)

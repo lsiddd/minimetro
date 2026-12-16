@@ -40,3 +40,22 @@ def test_antithetic_search_compares_candidates_on_shared_cities():
     _, other, _ = select_parents(scores + np.array([800, 23]), pop, center, sigma)
     np.testing.assert_allclose(mean, other)
     assert (spread >= 0.15).all()
+
+
+def test_joint_trajectory_step_extrapolates_actual_ppo_weights_but_leaves_value_head_fixed():
+    from minimetro_agent.learning.london_weight_search import trajectory_directions
+
+    torch.manual_seed(309)
+    net = LondonAttention(32, 4, 1)
+    parent = {k: v.detach().clone() for k, v in net.state_dict().items()}
+    ref = {k: v.clone() for k, v in parent.items()}
+    for key, v in ref.items():
+        if key.startswith(("q.2.", "k.2.", "ctx.2.", "value.")):
+            v.add_(0.07)
+    steps = trajectory_directions(parent, ref)
+    assert len(steps) == 1 and steps[0][0] == "trajectory.pointer.2"
+    install(net, parent, steps, [-1])
+    for key, value in net.state_dict().items():
+        torch.testing.assert_close(
+            value, ref[key] if key.startswith(("q.2.", "k.2.", "ctx.2.")) else parent[key]
+        )

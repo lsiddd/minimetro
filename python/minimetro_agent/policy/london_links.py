@@ -1,0 +1,65 @@
+"""Neural attention over public consecutive rail segments, in either travel direction."""
+
+import numpy as np
+import torch
+from torch import nn
+
+from .london_attention import LondonAttention
+
+
+class LondonLinkAttention(LondonAttention):
+    def __init__(self, width=64, heads=4, depth=2, legality=False):
+        super().__init__(width, heads, depth, legality)
+        self.config["links"] = True
+        self.edge_ends = nn.Linear(2 * width, width)
+        self.edge_line = nn.Linear(width, width, bias=False)
+        self.edge_shape = nn.Linear(4, width, bias=False)
+        self.edge_norm = nn.LayerNorm(width)
+        self.edge_attention = nn.MultiheadAttention(width, heads, dropout=0.0, batch_first=True)
+        self.edge_gate = nn.Parameter(torch.zeros(width))
+
+    def transfer_spatial_weights(self, weights):
+        missing, extra = self.load_state_dict(weights, strict=False)
+        if extra or not missing or any(not k.startswith("edge_") for k in missing):
+            raise ValueError("incomplete spatial policy or unexpected edge weights")
+
+    def encode(self, frames):
+        z, raw = super().encode(frames)
+        segments = []
+        for f in frames:
+            edges = []
+            for j, route in enumerate(f.routes):
+                closed = f.public["lines"][j]["closed"]
+                count = len(route.positions) - (not closed)
+                for k, a, b in route.segments(closed):
+                    pa, pb = f.x[1 + a, 24:26], f.x[1 + b, 24:26]
+                    # Public shape is invariant to reversing the order of route stops.
+                    shape = (
+                        float(np.linalg.norm(pa - pb)),
+                        closed,
+                        0 if closed else min(k, count - 1 - k) / max(1, count),
+                        count / 12,
+                    )
+                    edges.append((1 + a, 1 + b, 1 + f.ns + j, shape))
+            segments.append(edges)
+        B, E = len(frames), 1 + max(map(len, segments))
+        ids = np.zeros((B, E, 3), np.int64)
+        geometry = np.zeros((B, E, 4), np.float32)
+        pad = np.ones((B, E), bool)
+        pad[:, 0] = False
+        for i, edges in enumerate(segments):
+            for j, (a, b, ln, shape) in enumerate(edges, 1):
+                ids[i, j] = (a, b, ln)
+                geometry[i, j] = shape
+                pad[i, j] = False
+        ix = torch.from_numpy(ids)
+        rows = torch.arange(B)[:, None]
+        a, b, ln = (z[rows, ix[:, :, k]] for k in range(3))
+        pair = torch.cat(((a + b) / 2, (a - b).abs()), dim=-1)
+        links = self.edge_norm(
+            self.edge_ends(pair) + self.edge_line(ln) + self.edge_shape(torch.from_numpy(geometry))
+        )
+        addition = self.edge_attention(
+            z, links, links, key_padding_mask=torch.from_numpy(pad), need_weights=False
+        )[0]
+        return z + self.edge_gate.tanh() * addition, raw

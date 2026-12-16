@@ -32,12 +32,41 @@ def directions(model):
     return changes
 
 
+def trajectory_directions(parent, reference):
+    """Joint changes actually made by PPO, grouped so related weights can move together."""
+    if set(parent) != set(reference) or any(parent[k].shape != reference[k].shape for k in parent):
+        raise ValueError("a PPO trajectory needs matching network parameters")
+    grouped = {}
+    for name, value in parent.items():
+        parts = name.split(".")
+        if parts[0] == "value":
+            continue
+        if parts[0] == "blocks":
+            group = ".".join(parts[:2])
+        elif parts[0] in ("q", "k", "ctx"):
+            group = "pointer." + parts[1]
+        elif parts[0] in ("family", "kinds", "offer"):
+            group = "family-and-upgrade"
+        elif parts[0] in ("input", "norm"):
+            group = "input-and-norm"
+        else:
+            group = parts[0]
+        delta = value.detach() - reference[name].detach()
+        if torch.count_nonzero(delta):
+            grouped.setdefault(group, {})[name] = delta
+    return [("trajectory." + group, terms) for group, terms in grouped.items()]
+
+
 @torch.no_grad()
 def install(model, parent, basis, vector):
     model.load_state_dict(parent)
     params = dict(model.named_parameters())
     for (name, delta), x in zip(basis, vector, strict=True):
-        params[name].add_(delta, alpha=float(x))
+        if isinstance(delta, dict):
+            for key, value in delta.items():
+                params[key].add_(value, alpha=float(x))
+        else:
+            params[name].add_(delta, alpha=float(x))
 
 
 def sample_population(rng, mean, std, count):

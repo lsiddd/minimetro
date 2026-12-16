@@ -1,0 +1,100 @@
+{
+  "rules": 6,
+  "parent_sha256": "e4ec963e525eaa3982dbd8e5232806b0568a73546feb2475d77e6d7e0f25aa21",
+  "binding_sha256": "294d01caf2b829399d7669d811945d3d2715bf54371a90ab5bfbc26836e7de7e",
+  "torch": "2.14.1",
+  "settings": {
+    "games": 2,
+    "seed": 69161031,
+    "iterations": 1,
+    "dev_count": 2,
+    "workers": 1,
+    "interval": 100,
+    "eval_temperature": 0.3,
+    "train_temperature": 1.0,
+    "policy_rng": 362983,
+    "legality": false
+  },
+  "development_before": [
+    {
+      "seed": 850001,
+      "score": 93,
+      "ticks": 14659,
+      "decisions": 147,
+      "refusals": 28
+    },
+    {
+      "seed": 850002,
+      "score": 67,
+      "ticks": 12020,
+      "decisions": 121,
+      "refusals": 28
+    }
+  ],
+  "training": [
+    {
+      "seed": 599499047943,
+      "score": 71,
+      "ticks": 12770,
+      "decisions": 128,
+      "refusals": 34
+    },
+    {
+      "seed": 330553737136,
+      "score": 111,
+      "ticks": 16763,
+      "decisions": 168,
+      "refusals": 36
+    }
+  ],
+  "development_after": [
+    {
+      "seed": 850001,
+      "score": 84,
+      "ticks": 13970,
+      "decisions": 140,
+      "refusals": 34
+    },
+    {
+      "seed": 850002,
+      "score": 34,
+      "ticks": 9370,
+      "decisions": 94,
+      "refusals": 26
+    }
+  ],
+  "samples": 296,
+  "epochs": 4,
+  "policy_gradient_qkv": [
+    0.1641193926334381,
+    0.13538119196891785,
+    0.08994623273611069
+  ],
+  "attention_weight_change": 0.20087888836860657,
+  "recall_count_in_development_after": 39,
+  "reload": {
+    "accepted": 29,
+    "actions_and_outcomes_sha256": "f7e7fcdd643fb09194ba283986308b56199f4b590946c6515ebfc354372c1c44",
+    "artifact": "last.pt",
+    "checkpoint_sha256": "c78fce1c29b2d86499a50ab7e3e2839f897334ce9232534faaeaa3131dde86a8",
+    "decisions_identical": 36,
+    "fixture_seed": 6501241,
+    "public_session_matches_actor": true,
+    "rules": 6,
+    "single_command_plans": 36,
+    "types": {
+      "deploy_train_at": 5,
+      "move_train_to": 7,
+      "recall_train": 3,
+      "set_line": 15,
+      "wait": 6
+    }
+  },
+  "source_sha256": {
+    "protocol.json": "a88287dc34b7edc543dd47669f78364a7d6b49a2f28ee446b8b1e8b2d5f43895",
+    "dev-0000.json": "3cd534f8c5732b6e3db1691ab95e1b039dbf108d8ca132bad786c1a6e6a6b915",
+    "update-0001.json": "aa34cc6373b1cd63f2a1120bca88f9c7db5e0e76c3a1c5f7ef1e75fedb2cef6b",
+    "dev-0001.json": "1b966f03fdc30a1af371b278ae7f7c0da64d806cecf617e0d6e072380a0deb16",
+    "serialization-check.json": "543d167ff4cfbf9628182282dddcb0e80265373f78d1ebc7f7c384509c27d32d"
+  }
+}

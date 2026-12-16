@@ -1,0 +1,92 @@
+import copy
+
+import numpy as np
+import pytest
+import torch
+from minimetro_agent.engine.native import native_module
+from minimetro_agent.policy.london_attention import STOCK, History, LondonAttention, frame
+from minimetro_agent.policy.london_relations import public_relations
+from minimetro_agent.policy.london_session import LondonAttentionConfig
+
+
+def maps():
+    batch = native_module().SimBatch([6_415_521], 1, "London")
+    try:
+        o = batch.observe_objects()[0]
+    finally:
+        batch.close()
+    for i in range(2):
+        o["stations"].append(dict(o["stations"][0], id=71 + i))
+    for i, s in enumerate(o["stations"]):
+        s["x"], s["y"] = i * 65.5, (i % 2) * 68.75
+    a, b, c, d, e = [s["id"] for s in o["stations"]]
+    o["stations"][0]["queue"] = [o["stations"][2]["shape"]] * 3
+    o["lines"][0]["stops"] = [a, b, c, d, e]
+    alt = copy.deepcopy(o)
+    alt["lines"][0]["stops"] = [a, c, b, d, e]
+    return o, alt
+
+
+def test_relations_derive_directional_demand_and_exact_visible_rails():
+    base, alt = maps()
+    f, g = (frame(o, History()) for o in (base, alt))
+    raw = torch.from_numpy(np.stack((f.x, g.x)))
+    r = public_relations([f, g], raw)
+    assert r.shape == (2, len(f.x), len(f.x), 8)
+    assert r[0, 1, 3, 3] == r[0, 3, 1, 4] == 0.5
+    assert r[0, 1, 2, 6] == 1 and r[1, 1, 2, 6] == 0
+    line = f.ns + 1
+    assert r[0, line, 1, 7] == 1 and r[0, line, 2, 7] == 0
+    base["lines"][0]["closed"] = True
+    loop = frame(base, History())
+    rr = public_relations([loop], torch.from_numpy(loop.x)[None])[0]
+    assert rr[1, 5, 6] == 1 and rr[:, :, 7].sum() == 0
+
+
+def test_relation_attention_learns_from_actions_and_preserves_parent_at_transfer():
+    original, changed = maps()
+    f, g = (frame(o, History()) for o in (original, changed))
+    assert np.array_equal(f.x, g.x)
+    torch.manual_seed(887)
+    base = LondonAttention(32, 4, 1).eval()
+    net = LondonAttentionConfig(width=32, heads=4, depth=1, relations=True).model().eval()
+    net.transfer_spatial_weights(base.state_dict())
+    z, _ = base.encode([f, g])
+    assert torch.equal(z, net.encode([f, g])[0])
+    actions = [[STOCK, 0, 0, 2, 0, 0]] * 2
+    loss = -net.decide([f, g], actions)[1].sum()
+    loss.backward()
+    assert net.relation_gate.grad.norm() > 0
+    with torch.no_grad():
+        net.relation_gate.fill_(0.5)
+    net.zero_grad(set_to_none=True)
+    zz, _ = net.encode([f, g])
+    assert (zz[0, 0] - zz[1, 0]).abs().max() > 1e-7
+    _, lp, *_ = net.decide([f, g], actions)
+    (-lp.sum()).backward()
+    assert all(g.norm() > 0 for g in net.relation_attention.in_proj_weight.grad.chunk(3))
+    assert net.relation_bias[0].weight.grad.norm() > 0
+    assert net.relation_readout.weight.grad.norm() > 0
+    reversed_order = copy.deepcopy(original)
+    reversed_order["lines"][0]["stops"].reverse()
+    torch.testing.assert_close(zz[:1], net.encode([frame(reversed_order, History())])[0])
+    with pytest.raises(ValueError):
+        LondonAttentionConfig(relations=True, links=True)
+
+
+def test_padding_and_station_order_do_not_leak_into_relation_attention():
+    orig, other = maps()
+    other["stations"] = other["stations"][:3]
+    other["lines"][0]["stops"] = []
+    f, small = (frame(o, History()) for o in (orig, other))
+    reordered = copy.deepcopy(orig)
+    reordered["stations"].reverse()
+    reordered = frame(reordered, History())
+    net = LondonAttentionConfig(width=32, heads=4, depth=1, relations=True).model().eval()
+    with torch.no_grad():
+        net.relation_gate.fill_(0.7)
+        z = net.encode([f, small])[0]
+        torch.testing.assert_close(z[1, : len(small.x)], net.encode([small])[0][0])
+        p = net.encode([reordered])[0][0]
+        torch.testing.assert_close(z[0, 0], p[0])
+        torch.testing.assert_close(z[0, 1 : 1 + f.ns], p[1 : 1 + f.ns].flip(0))

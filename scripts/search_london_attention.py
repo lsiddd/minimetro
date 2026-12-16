@@ -16,6 +16,7 @@ from minimetro_agent.learning.london_weight_search import (
     install,
     sample_population,
     select_parents,
+    trajectory_directions,
 )
 from minimetro_agent.policy.london_attention import (
     History,
@@ -30,7 +31,7 @@ MODEL = None
 BASIS = None
 
 
-def setup(path):
+def setup(path, trajectory_reference=None):
     global PARENT, MODEL, BASIS
     torch.set_num_threads(1)
     PARENT = torch.load(path, map_location="cpu", weights_only=True)
@@ -41,6 +42,11 @@ def setup(path):
     MODEL = LondonAttention(**PARENT["config"]).eval()
     MODEL.load_state_dict(PARENT["model"])
     BASIS = directions(MODEL)
+    if trajectory_reference is not None:
+        previous = torch.load(trajectory_reference, map_location="cpu", weights_only=True)
+        if previous["config"] != PARENT["config"] or previous["rules"] != PARENT["rules"]:
+            raise ValueError("incompatible PPO reference")
+        BASIS.extend(trajectory_directions(PARENT["model"], previous["model"]))
 
 
 def score(job):
@@ -93,10 +99,11 @@ def main():
     ap.add_argument("--policy-rng", type=int, default=362983)
     ap.add_argument("--interval", type=int)
     ap.add_argument("--initial-std", type=float, default=0.6)
+    ap.add_argument("--trajectory-reference", type=Path)
     c = ap.parse_args()
     if not (1 <= c.dev <= 16 and c.train_cities >= 2 and c.initial_std > 0 and c.temperature >= 0):
         ap.error("invalid development size, number of training cities, spread or temperature")
-    setup(c.input)
+    setup(c.input, c.trajectory_reference)
     interval = PARENT["interval"] if c.interval is None else c.interval
     if interval <= 0:
         ap.error("the command interval must be positive")
@@ -112,6 +119,11 @@ def main():
         dict(
             parent_sha256=hashlib.sha256(c.input.read_bytes()).hexdigest(),
             parent_update=PARENT["iteration"],
+            ppo_trajectory_reference_sha256=(
+                hashlib.sha256(c.trajectory_reference.read_bytes()).hexdigest()
+                if c.trajectory_reference
+                else None
+            ),
             dimension=n,
             weights_changed=[name for name, _ in BASIS],
             temperature=c.temperature,
@@ -131,7 +143,9 @@ def main():
     def job(x, cities):
         return x, cities, c.temperature, interval, c.policy_rng
 
-    with mp.get_context("spawn").Pool(c.workers, initializer=setup, initargs=(c.input,)) as pool:
+    with mp.get_context("spawn").Pool(
+        c.workers, initializer=setup, initargs=(c.input, c.trajectory_reference)
+    ) as pool:
         base = pool.apply(score, (job(mean, dev),))
         best = statistics.mean(base)
         print("parent", best, base, flush=True)

@@ -18,6 +18,18 @@ class LondonAttentionConfig:
     heads: int = 4
     depth: int = 2
     legality: bool = False
+    temporal: bool = False
+    links: bool = False
+    edits: bool = False
+    controls: bool = False
+    mixed_controls: bool = False
+    move_acceptance: bool = False
+    fleet_pointer: bool = False
+    train_drop: bool = False
+    forecast: bool = False
+    relations: bool = False
+    waypoint: bool = False
+    endgame_score: int = 0
 
     def __post_init__(self):
         if (
@@ -25,18 +37,99 @@ class LondonAttentionConfig:
             or any(type(k) is not int or k < 1 for k in (self.width, self.heads, self.depth))
             or self.width < 4
             or self.width % self.heads
+            or type(self.temporal) is not bool
+            or type(self.links) is not bool
+            or type(self.mixed_controls) is not bool
+            or type(self.train_drop) is not bool
+            or type(self.move_acceptance) is not bool
+            or type(self.fleet_pointer) is not bool
+            or type(self.controls) is not bool
+            or (self.controls and (not self.links or self.edits))
+            or type(self.edits) is not bool
+            or type(self.forecast) is not bool
+            or type(self.relations) is not bool
+            or type(self.waypoint) is not bool
+            or type(self.endgame_score) is not int
+            or self.endgame_score < 0
+            or sum(
+                (
+                    self.forecast,
+                    self.links,
+                    self.temporal,
+                    self.relations,
+                    self.waypoint,
+                    bool(self.endgame_score),
+                    self.mixed_controls,
+                    self.move_acceptance,
+                    self.fleet_pointer,
+                    self.train_drop,
+                )
+            )
+            > 1
+            or (self.waypoint and self.legality)
+            or (self.edits and not self.links)
             or type(self.legality) is not bool
         ):
             raise ValueError("invalid London attention architecture")
 
     def model(self):
+        if self.move_acceptance:
+            from .london_move_acceptance import LondonMoveAcceptanceAttention
+
+            return LondonMoveAcceptanceAttention(self.width, self.heads, self.depth, self.legality)
+        if self.train_drop:
+            from .london_train_drop import LondonTrainDropAttention
+
+            return LondonTrainDropAttention(self.width, self.heads, self.depth, self.legality)
+        if self.fleet_pointer:
+            from .london_fleet_pointer import LondonFleetPointer
+
+            return LondonFleetPointer(self.width, self.heads, self.depth, self.legality)
+        if self.mixed_controls:
+            from .london_mixed_controls import LondonMixedControlAttention
+
+            return LondonMixedControlAttention(self.width, self.heads, self.depth, self.legality)
+        if self.controls:
+            from .london_controls import LondonControlAttention
+
+            return LondonControlAttention(self.width, self.heads, self.depth, self.legality)
+        if self.endgame_score:
+            from .london_endgame import LondonEndgameAttention
+
+            return LondonEndgameAttention(
+                self.width, self.heads, self.depth, self.legality, self.endgame_score
+            )
+        if self.waypoint:
+            from .london_waypoint import LondonWaypointAttention
+
+            return LondonWaypointAttention(self.width, self.heads, self.depth, self.legality)
+        if self.relations:
+            from .london_relations import LondonRelationAttention
+
+            return LondonRelationAttention(self.width, self.heads, self.depth, self.legality)
+        if self.forecast:
+            from .london_pressure import LondonPressureAttention
+
+            return LondonPressureAttention(self.width, self.heads, self.depth, self.legality)
+        if self.edits:
+            from .london_editor import LondonEditorAttention
+
+            return LondonEditorAttention(self.width, self.heads, self.depth, self.legality)
+        if self.links:
+            from .london_links import LondonLinkAttention
+
+            return LondonLinkAttention(self.width, self.heads, self.depth, self.legality)
+        if self.temporal:
+            from .london_temporal import LondonTemporalAttention
+
+            return LondonTemporalAttention(self.width, self.heads, self.depth, self.legality)
         return LondonAttention(self.width, self.heads, self.depth, self.legality)
 
 
 class LondonAttentionSession(PlanSession):
     def reset(self):
         super().reset()
-        self.history = History()
+        self.history = getattr(self.model, "new_history", History)()
         self.temperature = getattr(self.model, "evaluation_temperature", 0.0)
         self.policy_rng = np.random.default_rng(getattr(self.model, "evaluation_rng", 362983))
         self.uniforms = self.policy_rng.random(6)

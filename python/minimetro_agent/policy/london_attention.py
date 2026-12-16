@@ -13,6 +13,15 @@ from torch.distributions import Categorical
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.features.graph import SHAPES
 
+from .london_route_edits import (
+    INSERT_STOP,
+    MOVE_ON_ROUTE,
+    REMOVE_STOP,
+    STOCK_ON_ROUTE,
+    SWITCH_LOOP,
+    neighboring_stations,
+    route_edit_plan,
+)
 from .london_visible_routes import VisibleRoute
 
 D = 52
@@ -35,9 +44,32 @@ class History:
     pickup: dict = field(default_factory=dict)
     refused: bool = False
     blocked: dict = field(default_factory=dict)
+    orders: list = field(default_factory=list)
 
     def observe(self, tick, plan, ok):
         self.refused = not ok
+        actions = plan["actions"]
+        if actions and actions[0]["type"] != "wait":
+            edit = next((c for c in actions if c["type"] == "set_line"), {})
+            slot = next(
+                (c for c in actions if c["type"] in ("deploy_train_at", "move_train_to")),
+                actions[-1],
+            )
+            stops = edit.get("stops", ())
+            role = {
+                "deploy_train_at": 0,
+                "move_train_to": 1,
+                "set_line": 2,
+                "attach_carriage": 3,
+                "install_interchange": 4,
+                "choose_upgrade": 5,
+            }.get(slot["type"], 6)
+            a = slot.get("to", slot.get("station", stops[0] if stops else None))
+            b = slot.get("from", stops[-1] if stops else None)
+            self.orders.append(
+                (int(tick), role, bool(ok), slot.get("line"), a, b, slot.get("train"), len(stops))
+            )
+            del self.orders[:-12]
         self.blocked = {k: when for k, when in self.blocked.items() if tick - when < 420}
         if not ok:
             self.blocked[plan_key(plan)] = tick
@@ -66,7 +98,9 @@ class Frame:
     upgraded: np.ndarray
     public: dict
     blocked: frozenset
+    orders: tuple = ()
     legal: dict = field(default_factory=dict)
+    move_context: tuple | None = None
 
 
 def frame(o, h):
@@ -162,6 +196,8 @@ def frame(o, h):
         upgraded,
         o,
         frozenset(k for k, when in h.blocked.items() if tick - when < 420),
+        tuple(h.orders),
+        move_context=h.capture(o) if hasattr(h, "capture") else None,
     )
 
 
@@ -308,9 +344,18 @@ class LondonAttention(EntityEncoder):
         greedy=False,
         uniforms=None,
         temperature=1.0,
+        behavior_temperature=1.0,
         actions_only=False,
+        return_forecast=False,
+        _encoded=None,
     ):
-        z, raw = self.encode(fs)
+        z, raw = self.encode(fs) if _encoded is None else _encoded
+        pressure = None
+        if hasattr(self, "pressure_head"):
+            pressure = self.pressure_head(z).squeeze(-1)
+            z = z + self.pressure_gate.tanh() * pressure.sigmoid()[:, :, None] * raw[:, :, 1:2]
+        if return_forecast and (pressure is None or actions_only):
+            raise ValueError("a training forecast requires a forecast head and a full decision")
         B = len(fs)
         if actions_only and (B != 1 or actions is not None or not (greedy or uniforms is not None)):
             raise ValueError("fast decisions require one frozen city and a fixed decoder")
@@ -338,7 +383,7 @@ class LondonAttention(EntityEncoder):
                 ok[~active, 0] = True
             if not ok.any(1).all():
                 raise ValueError(("empty operand mask", col))
-            masked = logits.masked_fill(~ok, -1.0e9)
+            masked = (logits / behavior_temperature).masked_fill(~ok, -1.0e9)
             if actions_only:
                 # Use the same logsumexp as Categorical, including before greedy
                 # selection. Changing rounding here can change a later trajectory.
@@ -391,7 +436,9 @@ class LondonAttention(EntityEncoder):
         g = z[:, 0]
         alive = torch.ones(B, dtype=torch.bool)
         fam = []
-        mask_l = np.zeros((B, 8, L), bool)
+        families = self.family.out_features
+        edits = families > 8
+        mask_l = np.zeros((B, families, L), bool)
         ends = np.zeros((B, L, S), bool)
         inside = ends.copy()
         for i, f in enumerate(fs):
@@ -405,7 +452,7 @@ class LondonAttention(EntityEncoder):
                 False,
                 f.interchanges > 0 and not f.upgraded.all(),
                 bool(f.offers),
-            ]
+            ] + [False] * (families - 8)
             for j, r in enumerate(f.routes):
                 c = f.sources.count(j)
                 count = len(r.positions)
@@ -417,12 +464,24 @@ class LondonAttention(EntityEncoder):
                 m[EXTEND, j] = count >= 2 and bool(r.ends) and outside
                 m[PIVOT, j] = m[EXTEND, j] and r.complete
                 m[CARRIAGE, j] = f.carriages > 0 and c > 0
+                if edits:
+                    closed = f.public["lines"][j]["closed"]
+                    segments = list(r.segments(closed))
+                    m[STOCK_ON_ROUTE, j] = f.locomotives > 0 and c < 4 and bool(segments)
+                    m[MOVE_ON_ROUTE, j] = f.nt > 0 and bool(segments)
+                    m[INSERT_STOP, j] = bool(segments) and outside
+                    m[SWITCH_LOOP, j] = count >= 3
+                    m[REMOVE_STOP, j] = count >= 3 and bool(r.visible)
                 ends[i, j, r.ends] = True
                 inside[i, j, r.visible] = True
             for j in (STOCK, MOVE, EXTEND, PIVOT, CARRIAGE):
                 availability[j] = m[j].any()
+            if edits:
+                for j in range(8, families):
+                    availability[j] = m[j].any()
             if f.offers:
-                availability = [False] * 7 + [True]
+                availability = [False] * families
+                availability[UPGRADE] = True
             fam.append(availability)
         kind = draw(self.family(g), tensor(fam), alive, 0)
         single_kind = int(kind[0]) if actions_only else None
@@ -443,22 +502,36 @@ class LondonAttention(EntityEncoder):
         def ptr(i, nodes, c):
             return (self.k[i](nodes) * self.q[i](c)[:, None]).sum(-1) / (z.shape[-1] ** 0.5)
 
-        line_needed = (kind >= STOCK) & (kind <= CARRIAGE)
+        line_needed = ((kind >= STOCK) & (kind <= CARRIAGE)) | (kind >= 8)
         line = draw(ptr(0, lz, ctx), tensor(mask_l)[rows, kind], line_needed, 1)
-        if single_kind == CARRIAGE:
+        if single_kind in (CARRIAGE, SWITCH_LOOP):
             return complete()
         ctx = self.ctx[1](torch.cat((ctx, lz[rows, line] * line_needed[:, None]), -1))
         route = (kind == EXTEND) | (kind == PIVOT)
         service = (kind == STOCK) | (kind == MOVE)
-        has_o = route | service | (kind == INTERCHANGE)
+        keep_track = (kind == STOCK_ON_ROUTE) | (kind == MOVE_ON_ROUTE)
+        modifying = keep_track | (kind == INSERT_STOP) | (kind == REMOVE_STOP)
+        has_o = route | service | (kind == INTERCHANGE) | modifying
         sm = ar(S)[None] < ns[:, None]
         sm = torch.where(route[:, None], tensor(ends)[rows, line], sm)
+        if edits:
+            sm = torch.where(modifying[:, None], tensor(inside)[rows, line], sm)
+            for i in (keep_track | (kind == INSERT_STOP)).nonzero().flatten().tolist():
+                j = int(line[i])
+                r = fs[i].routes[j]
+                closed = fs[i].public["lines"][j]["closed"]
+                segments = list(r.segments(closed))
+                origins = [a for _, a, _ in segments]
+                if kind[i] != INSERT_STOP:
+                    origins.extend(b for _, _, b in segments)
+                sm[i] = False
+                sm[i, origins] = True
         um = np.zeros((B, S), bool)
         for i, f in enumerate(fs):
             um[i, : f.ns] = f.upgraded
         sm = sm & ~((kind == INTERCHANGE)[:, None] & tensor(um))
         origin = draw(ptr(1, sz, ctx), sm, has_o, 2)
-        if single_kind == INTERCHANGE:
+        if single_kind in (INTERCHANGE, REMOVE_STOP):
             return complete()
         ctx = self.ctx[2](torch.cat((ctx, sz[rows, origin] * has_o[:, None]), -1))
         so = sr[rows, origin][:, None, :]
@@ -480,28 +553,42 @@ class LondonAttention(EntityEncoder):
             -1,
         )
         dm = (ar(S)[None] < ns[:, None]) & (ar(S)[None] != origin[:, None])
-        dm = dm & ~(route[:, None] & tensor(inside)[rows, line])
+        dm = dm & ~((route | (kind == INSERT_STOP))[:, None] & tensor(inside)[rows, line])
+        if edits:
+            for i in keep_track.nonzero().flatten().tolist():
+                dm[i, : fs[i].ns] &= torch.from_numpy(
+                    neighboring_stations(fs[i], int(line[i]), int(origin[i]))
+                )
         conditioned = {}
         if self.legality:
             for i, (f, op, ln, src) in enumerate(
                 zip(fs, kind.tolist(), line.tolist(), origin.tolist())
             ):
-                if op not in (STOCK, MOVE, EXTEND, PIVOT):
+                if op not in (
+                    STOCK,
+                    MOVE,
+                    EXTEND,
+                    PIVOT,
+                    INSERT_STOP,
+                    MOVE_ON_ROUTE,
+                    STOCK_ON_ROUTE,
+                ):
                     continue
                 ds, vs = legal_destinations(f, op, ln, src)
                 dm[i, : f.ns] &= torch.from_numpy(ds)
                 if not dm[i].any():
                     dm[i, src] = True
                 conditioned[i] = vs
-        dest = draw(ptr(2, sz, ctx) + self.pairs(rel).squeeze(-1), dm, route | service, 3)
-        if actions_only and single_kind != MOVE:
+        has_dest = route | service | keep_track | (kind == INSERT_STOP)
+        dest = draw(ptr(2, sz, ctx) + self.pairs(rel).squeeze(-1), dm, has_dest, 3)
+        if actions_only and single_kind not in (MOVE, MOVE_ON_ROUTE):
             return complete()
-        ctx = self.ctx[3](torch.cat((ctx, sz[rows, dest] * (route | service)[:, None]), -1))
+        ctx = self.ctx[3](torch.cat((ctx, sz[rows, dest] * has_dest[:, None]), -1))
         tm = ar(T)[None] < nt[:, None]
         same = tr.gather(2, (34 + line)[:, None, None].expand(-1, T, 1)).squeeze(2)
         room = lr[rows, line, 27] < 1
         tm = tm & (room[:, None] | (same > 0))
-        has_train = kind == MOVE
+        has_train = (kind == MOVE) | (kind == MOVE_ON_ROUTE)
         if self.legality:
             has_train = has_train & (origin != dest)
             for i in has_train.nonzero().flatten().tolist():
@@ -516,18 +603,50 @@ class LondonAttention(EntityEncoder):
             ),
             -1,
         )
-        draw(ptr(3, tz, ctx) + self.vehicle(vehicle_rel).squeeze(-1), tm, has_train, 4)
+        vehicle_logits = ptr(3, tz, ctx) + self.vehicle(vehicle_rel).squeeze(-1)
+        if hasattr(self, "move_prior"):
+            vehicle_logits = vehicle_logits + self.move_prior(fs, kind, line, origin, dest, tz, has_train)
+        draw(vehicle_logits, tm, has_train, 4)
         if actions_only:
             return complete()
         offers = np.zeros((B, len(OFFERS)), bool)
         for i, f in enumerate(fs):
             offers[i, f.offers] = True
         draw(self.offer(g), tensor(offers), kind == UPGRADE, 5)
-        return torch.stack(chosen, 1), logp, self.value(g).squeeze(-1), entropy
+        result = torch.stack(chosen, 1), logp, self.value(g).squeeze(-1), entropy
+        return (*result, pressure[:, 1 : S + 1]) if return_forecast else result
 
 
 def to_plan(o, a):
-    kind, line_id, src, dst, t, u = map(int, a)
+    kind, line_id, src, dst, t, u = map(int, a[:6])
+    if kind in (27, 28):
+        from .london_train_drop import drop_plan
+
+        return drop_plan(o, a)
+    if 13 <= kind <= 26:
+        from .london_control_actions import control_plan
+
+        return control_plan(o, a)
+
+    if len(a) == 7 and int(a[6]):
+        third = int(a[6]) - 1
+        if (
+            kind not in (STOCK, MOVE)
+            or not 0 <= third < len(o["stations"])
+            or len({src, dst, third}) != 3
+        ):
+            raise ValueError("invalid optional station for a fleet command")
+        stops = [o["stations"][i]["id"] for i in (src, dst, third)]
+        r = o["lines"][line_id]
+        fixed = r["stops"] in (stops, stops[::-1]) and not r["closed"]
+        cmds = [] if fixed else [dict(type="set_line", line=line_id, stops=stops, closed=False)]
+        # The first segment and direction are exactly those of the ordinary two-stop order.
+        cmds.append(to_plan(o, a[:6])["actions"][-1])
+        return dict(actions=cmds)
+    if len(a) not in (6, 7):
+        raise ValueError("unexpected London action width")
+    if kind >= 8:
+        return route_edit_plan(o, a[:6])
     if kind == WAIT or (kind in (STOCK, MOVE, EXTEND, PIVOT) and src == dst):
         cmds = [dict(type="wait")]
     elif kind == UPGRADE:
@@ -584,10 +703,12 @@ def legal_destinations(f, op, line_id, src):
     candidates = []
     queries = []
     for dst in range(f.ns):
-        if src == dst or (op in (EXTEND, PIVOT) and dst in f.routes[line_id].visible):
+        if src == dst or (op in (EXTEND, PIVOT, INSERT_STOP) and dst in f.routes[line_id].visible):
+            continue
+        if op in (MOVE_ON_ROUTE, STOCK_ON_ROUTE) and not neighboring_stations(f, line_id, src)[dst]:
             continue
         plan = to_plan(o, (op, line_id, src, dst, 0, 0))
-        if op == MOVE:
+        if op in (MOVE, MOVE_ON_ROUTE):
             for k in range(f.nt):
                 if f.sources.count(line_id) >= 4 and f.sources[k] != line_id:
                     continue
