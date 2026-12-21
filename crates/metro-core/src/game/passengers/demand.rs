@@ -198,6 +198,33 @@ impl DemandCalendar {
     ) -> Vec<(Entity, Shape)> {
         use crate::game::state::DAY_SECONDS;
         let day = (elapsed / DAY_SECONDS).floor() as u32;
+        // Between births, days and station edits there is no work. Restores may
+        // reorder entity IDs, so compare against the sorted origins by ID too.
+        if self.agendas.len() == topology.origins.len()
+            && self
+                .agendas
+                .iter()
+                .zip(&topology.origins)
+                .all(|(agenda, origin)| {
+                    if agenda.day < day
+                        || agenda
+                            .pending
+                            .first()
+                            .is_some_and(|birth| birth.at <= elapsed + 1e-9)
+                    {
+                        return false;
+                    }
+                    if agenda.station == origin.station {
+                        return agenda.origin == origin.shape;
+                    }
+                    topology
+                        .origins
+                        .binary_search_by_key(&agenda.station.to_bits(), |o| o.station.to_bits())
+                        .is_ok_and(|i| topology.origins[i].shape == agenda.origin)
+                })
+        {
+            return Vec::new();
+        }
         self.agendas.retain(|agenda| {
             topology
                 .origins
@@ -476,6 +503,45 @@ mod tests {
             demand_profile::tension(700, 0.08)
         );
     }
+    #[test]
+    fn idle_calendar_still_observes_replacements_reshapes_and_due_births() {
+        let mut topology = DemandTopology {
+            origins: [1, 2]
+                .map(|id| Origin {
+                    station: Entity::from_bits(id),
+                    shape: Shape::Circle,
+                    weight: 1,
+                })
+                .into(),
+            available: [true; 10],
+            ..default()
+        };
+        let mut calendar = DemandCalendar::default();
+        let mut random = Random::seeded(601);
+        calendar.advance(0., &mut random, &topology, 1., GameMode::Normal);
+        calendar.agendas.reverse();
+        calendar.agendas[0].pending = vec![ScheduledBirth {
+            at: 0.5,
+            destination: Shape::Triangle,
+        }];
+        let saved = u64::from(random);
+        assert!(
+            calendar
+                .advance(0.2, &mut random, &topology, 1., GameMode::Normal)
+                .is_empty()
+        );
+        assert_eq!(u64::from(random), saved);
+        assert_eq!(
+            calendar.advance(0.5, &mut random, &topology, 1., GameMode::Normal),
+            [(Entity::from_bits(2), Shape::Triangle)]
+        );
+        topology.origins[0].shape = Shape::Square;
+        topology.origins[1].station = Entity::from_bits(3);
+        calendar.advance(0.6, &mut random, &topology, 1., GameMode::Normal);
+        assert_eq!(calendar.agendas[0].origin, Shape::Square);
+        assert_eq!(calendar.agendas[1].station, Entity::from_bits(3));
+    }
+
     #[test]
     fn fractional_draws_calendar_and_birth_order_survive_a_save_and_entity_remap() {
         let station = Entity::from_bits(1);
