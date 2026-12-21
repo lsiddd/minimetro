@@ -73,8 +73,6 @@ def audit(weights, output, seeds, workers, program):
         if check.stdout:
             row = json.loads(check.stdout)
             row["transcript_sha256"] = hashlib.sha256(content).hexdigest()
-            if controls:
-                row["controls"] = metrics[i].report()
             reports.append(row)
         if check.returncode:
             (output / "failed.json").write_text(
@@ -94,8 +92,10 @@ def audit(weights, output, seeds, workers, program):
         median=statistics.median(r["score"] for r in reports),
         n=len(reports),
         episodes=reports,
-        **control_summary(reports),
     )
+    # The certification verifier compares each episode field with Rust's output.
+    if controls:
+        summary.update(control_summary([{"controls": m.report()} for m in metrics]))
     (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
 
