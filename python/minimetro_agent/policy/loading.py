@@ -15,6 +15,7 @@ from .config import ModelConfig as ModelConfig
 from .dispatch import DISPATCH_WIDTHS, DispatchConfig, DispatchModel, DispatchPolicy
 from .linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
 from .london_attention import LondonAttention
+from .london_search import SearchConfig
 from .london_session import LondonAttentionConfig, LondonAttentionSession
 from .network import PlanPolicyValue
 from .session import NeuralPolicy
@@ -133,6 +134,7 @@ def load_policy(checkpoint, *, seed=0):
                     "evaluation_temperature", LondonAttention.evaluation_temperature
                 ),
                 "rng": payload.get("evaluation_rng", LondonAttention.evaluation_rng),
+                "search": payload.get("evaluation_search"),
             },
         }
     if payload.get("schema_version") != CHECKPOINT_SCHEMA or "model_state" not in payload:
@@ -144,6 +146,8 @@ def load_policy(checkpoint, *, seed=0):
     model.eval()
     if isinstance(model, LondonAttention):
         ev = payload.get("evaluation_policy", {})
+        if not isinstance(ev, dict):
+            raise ValueError("invalid evaluation policy")
         temp = ev.get("temperature", model.evaluation_temperature)
         prng = ev.get("rng", model.evaluation_rng)
         if (
@@ -156,6 +160,14 @@ def load_policy(checkpoint, *, seed=0):
             raise ValueError("invalid evaluation sampling configuration")
         model.evaluation_temperature = float(temp)
         model.evaluation_rng = prng
+        search = ev.get("search")
+        if search is not None:
+            if model.config.get("control_version") != 2 or not isinstance(search, dict):
+                raise ValueError("public search requires London graph controls and a configuration")
+            try:
+                setattr(model, "evaluation_search", SearchConfig(**search))
+            except TypeError as exc:
+                raise ValueError("invalid public search configuration") from exc
     policy = policy_for_model(model, seed=seed)
     # A duration in the action catalog counts policy intervals, even when a
     # desktop host polls more frequently. Model-only exports retain 60 ticks.
