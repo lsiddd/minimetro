@@ -81,3 +81,24 @@ def test_prefix_values_cannot_see_later_operands_and_active_log_probs_reconstruc
     assert lp[~active].count_nonzero() == 0
     assert entropy[~active].count_nonzero() == 0
     assert (entropy <= 1.00001).all()
+
+
+def test_control_rollout_matches_categorical_statistics_and_rng():
+    torch.manual_seed(785)
+    actor = LondonControlAttention(16, 4, 1)
+    batch = native_module().SimBatch([6501241, 6501242], 1, "London")
+    try:
+        city, weekly = batch.observe_objects(controls=True)
+    finally:
+        batch.close()
+    weekly["upgrade_offers"] = ["Line", "Carriage"]
+    frames = [frame(o, actor.new_history()) for o in (city, weekly)]
+    state = torch.get_rng_state()
+    expected = actor.decide(frames, return_tokens=True, behavior_temperature=0.6)
+    after = torch.get_rng_state()
+    torch.set_rng_state(state)
+    with torch.no_grad():
+        actual = actor.decide(frames, return_tokens=True, behavior_temperature=0.6)
+    assert torch.equal(after, torch.get_rng_state())
+    for a, b in zip(actual, expected, strict=True):
+        assert torch.equal(a, b)

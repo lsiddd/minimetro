@@ -9,7 +9,7 @@ import torch
 from torch import nn
 from torch.distributions import Categorical
 
-from .london_attention import IDX, OFFERS, select_operand
+from .london_attention import IDX, OFFERS, frozen_operand, sample_operand, select_operand
 from .london_control_actions import (
     ADVANCE_TICKS,
     FIRST_CONTROL,
@@ -208,15 +208,28 @@ class LondonControlAttention(LondonLinkAttention):
                 a = mask.long().argmax(-1)
                 out[col] = a + offset
                 return a
-            dist = Categorical(logits=(logits / behavior_temperature).masked_fill(~mask, -1e9))
-            if fixed is None:
-                a = select_operand(dist, greedy, uniforms, col, temperature)
-            if return_tokens:
-                token_logp.append(dist.log_prob(a))
-                token_entropy.append(dist.entropy() / count.float().log().clamp_min(1.0))
-            elif not actions_only:
-                logp = logp + dist.log_prob(a)
-                entropy = entropy + dist.entropy()
+            masked = (logits / behavior_temperature).masked_fill(~mask, -1e9)
+            if actions_only:
+                a = frozen_operand(masked, greedy, uniforms, col, temperature)
+            else:
+                if (
+                    fixed is None
+                    and not greedy
+                    and uniforms is None
+                    and not torch.is_grad_enabled()
+                ):
+                    a, lp, ent = sample_operand(masked)
+                else:
+                    dist = Categorical(logits=masked)
+                    if fixed is None:
+                        a = select_operand(dist, greedy, uniforms, col, temperature)
+                    lp, ent = dist.log_prob(a), dist.entropy()
+                if return_tokens:
+                    token_logp.append(lp)
+                    token_entropy.append(ent / count.float().log().clamp_min(1.0))
+                else:
+                    logp = logp + lp
+                    entropy = entropy + ent
             values = a + offset
             if col != 5 and len(current) > len(fs):
                 keep = current[:, col] == values.numpy()[0 if owners is None else owners]

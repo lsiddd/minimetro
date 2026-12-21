@@ -259,6 +259,22 @@ def select_operand(distribution, greedy, uniforms=None, head=0, temperature=1.0)
     return inverse_cdf(distribution.logits, uniforms, head, temperature)
 
 
+def frozen_operand(masked, greedy, uniforms, head, temperature):
+    # Preserve Categorical rounding before argmax and inverse-CDF sampling.
+    norm = masked - masked.logsumexp(dim=-1, keepdim=True)
+    return norm.argmax(-1) if greedy else inverse_cdf(norm, uniforms, head, temperature)
+
+
+def sample_operand(masked):
+    norm = masked - masked.logsumexp(dim=-1, keepdim=True)
+    if torch.isnan(norm).any():
+        raise ValueError("invalid categorical logits")
+    prob = norm.softmax(-1)
+    choice = torch.multinomial(prob, 1, replacement=True)
+    terms = norm.clamp_min(torch.finfo(norm.dtype).min) * prob
+    return choice.squeeze(1), norm.gather(-1, choice).squeeze(1), -terms.sum(-1)
+
+
 def inverse_cdf(logits, uniforms, head, temperature):
     mass = torch.softmax(logits / temperature, dim=-1).double().cumsum(dim=-1)
     # Normalize by the accumulated mass before inverse-CDF selection; zero-mass
@@ -439,22 +455,11 @@ class LondonAttention(EntityEncoder):
                 raise ValueError(("empty operand mask", col))
             masked = (logits / behavior_temperature).masked_fill(~ok, -1.0e9)
             if actions_only:
-                # Use the same logsumexp as Categorical, including before greedy
-                # selection. Changing rounding here can change a later trajectory.
-                norm = masked - masked.logsumexp(dim=-1, keepdim=True)
-                a = norm.argmax(-1) if greedy else inverse_cdf(norm, uniforms, col, temperature)
+                a = frozen_operand(masked, greedy, uniforms, col, temperature)
             elif sample_training:
-                # A separate training-only path preserves the six RNG draws. The
-                # probability, log-probability and entropy expressions use the
-                # same normalization as torch.distributions.Categorical.
-                norm = masked - masked.logsumexp(dim=-1, keepdim=True)
-                if torch.isnan(norm).any():
-                    raise ValueError("invalid categorical logits")
-                prob = norm.softmax(-1)
-                a = torch.multinomial(prob, 1, replacement=True).squeeze(1)
-                logp = logp + norm.gather(-1, a[:, None]).squeeze(1) * active
-                terms = norm.clamp_min(torch.finfo(norm.dtype).min) * prob
-                entropy = entropy - terms.sum(-1) * active
+                a, lp, ent = sample_operand(masked)
+                logp = logp + lp * active
+                entropy = entropy + ent * active
             else:
                 d = Categorical(logits=masked)
                 a = (
