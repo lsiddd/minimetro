@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -273,6 +274,8 @@ class Block(nn.Module):
 
 
 class EntityEncoder(nn.Module):
+    update_encoder: Callable[[list[Frame]], tuple[torch.Tensor, torch.Tensor]] | None = None
+
     def __init__(self, width, heads, depth):
         super().__init__()
         if width % heads or depth < 1:
@@ -283,6 +286,11 @@ class EntityEncoder(nn.Module):
         self.norm = nn.LayerNorm(d)
 
     def encode(self, fs):
+        if self.update_encoder is not None:
+            return self.update_encoder(fs)
+        return self.encode_cpu(fs)
+
+    def encode_cpu(self, fs):
         # During a gradient pass only, group the encoder rows by length to
         # reduce padding. All rows stay in the original optimizer mini-batch
         # and regain their original order ahead of the command and value heads.

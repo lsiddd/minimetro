@@ -100,6 +100,9 @@ def test_partial_updates_and_frozen_or_stochastic_rollouts_always_use_the_cpu(mo
 
     monkeypatch.setattr(wrapper.prototype, "forward", unexpected)
     with pytest.raises(RuntimeError, match="cleanup"), wrapper.updates():
+        with wrapper.updates():
+            assert n.update_encoder == wrapper.encode
+        assert n.update_encoder == wrapper.encode
         n.decide(f[:1], [[0, 0, 0, 0, 0, 0]])  # grad enabled but below the batch size
         with torch.no_grad():
             torch.random.set_rng_state(rng)
@@ -110,3 +113,4 @@ def test_partial_updates_and_frozen_or_stochastic_rollouts_always_use_the_cpu(mo
             assert all(torch.equal(a, b) for a, b in zip(reference, got))
         raise RuntimeError("cleanup")
     assert "encode" not in vars(n)
+    assert n.update_encoder is None

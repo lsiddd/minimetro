@@ -46,12 +46,11 @@ class MpsPpoEncoder:
         self.sizes = [p.numel() for _, p in self.weights]
         # A separately owned stateless module prevents transient replacement of the public actor.
         self.prototype = copy.deepcopy(source).to("meta").train()
-        self.cpu_encode = actor.encode
 
     def encode(self, fs):
         # A partial final minibatch stays on CPU to avoid compiling a one-off Metal graph.
         if len(fs) != self.batch_size or not (self.actor.training and torch.is_grad_enabled()):
-            return self.cpu_encode(fs)
+            return self.actor.encode_cpu(fs)
         n = max(len(f.x) for f in fs)
         data = np.zeros((len(fs), n, D), np.float32)
         padding = np.ones((len(fs), n), np.bool_)
@@ -78,13 +77,9 @@ class MpsPpoEncoder:
     def updates(self):
         # Install only in the synchronous PPO update. Frozen evaluation and no-grad sampling
         # still dispatch to the original encoder even if called inside this scope.
-        was_overridden = "encode" in vars(self.actor)
-        previous = self.actor.encode
-        self.actor.encode = self.encode
+        previous = self.actor.update_encoder
+        self.actor.update_encoder = self.encode
         try:
             yield
         finally:
-            if was_overridden:
-                self.actor.encode = previous
-            else:
-                del self.actor.encode
+            self.actor.update_encoder = previous
