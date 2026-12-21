@@ -242,10 +242,13 @@ pub fn public_line_choices(
     py.detach(move || -> Result<_, String> {
         let view = serde_json::from_value(source).map_err(|e| e.to_string())?;
         let preview = PublicRoutePreview::with_visible_occupied_tracks(&view)?;
-        Ok(edits
-            .iter()
-            .map(|(index, stops, closed)| preview.allows_line(*index, stops, *closed))
-            .collect())
+        let allowed =
+            |(index, stops, closed): &LineEdit| preview.allows_line(*index, stops, *closed);
+        if edits.len() < 12 {
+            return Ok(edits.iter().map(allowed).collect());
+        }
+        use rayon::prelude::*;
+        Ok(edits.par_iter().with_min_len(3).map(allowed).collect())
     })
     .map_err(PyValueError::new_err)
 }

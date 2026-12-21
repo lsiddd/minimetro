@@ -12,9 +12,9 @@ use crate::game::{
 use bevy::prelude::*;
 use serde::Serialize;
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::RefCell,
     collections::{HashMap, HashSet},
-    sync::LazyLock,
+    sync::{LazyLock, Mutex, OnceLock},
 };
 
 fn public_tunnel_query(city: CityMap) -> &'static TunnelQuery<'static> {
@@ -168,9 +168,9 @@ pub struct PublicRoutePreview {
     view: PublicNetwork,
     city: CityMap,
     free_tunnels: usize,
-    displayed_budget: OnceCell<usize>,
-    base_costs: OnceCell<[usize; 7]>,
-    centerlines: RefCell<Centerlines>,
+    displayed_budget: OnceLock<usize>,
+    base_costs: OnceLock<[usize; 7]>,
+    centerlines: Mutex<Centerlines>,
     occupied_crossings: Vec<(usize, Entity, Entity)>,
     mode: GameMode,
 }
@@ -185,9 +185,9 @@ impl PublicRoutePreview {
             view,
             city: observation.map,
             free_tunnels: observation.stock.tunnels,
-            displayed_budget: OnceCell::new(),
-            base_costs: OnceCell::new(),
-            centerlines: RefCell::default(),
+            displayed_budget: OnceLock::new(),
+            base_costs: OnceLock::new(),
+            centerlines: Mutex::default(),
             occupied_crossings: Vec::new(),
             mode: observation.mode,
         })
@@ -263,16 +263,15 @@ impl PublicRoutePreview {
             return Some(line);
         }
         if fast {
-            self.centerlines.borrow_mut().bound_cache();
+            let mut screen = self.centerlines.lock().unwrap_or_else(|e| e.into_inner());
+            screen.bound_cache();
             let base_costs = self.base_costs.get_or_init(|| {
-                let mut screen = self.centerlines.borrow_mut();
                 self.view
                     .base
                     .lines
                     .each_ref()
                     .map(|line| screen.count(line, &self.view, self.city))
             });
-            let mut screen = self.centerlines.borrow_mut();
             let mut total = screen.count(&line, &self.view, self.city);
             for (other, route) in network.lines.iter().enumerate() {
                 if other != index {
