@@ -37,9 +37,14 @@ class _Workers:
 @contextmanager
 def search_workers(model, config, games, *, reuse=None):
     processes = min(4, games, config.workers // 2) if config else 0
-    # Device rollout has a live encoder installed on the caller. Its weights
-    # and execution context must stay in that process.
-    if processes < 2 or model.update_encoder is not None or mp.current_process().daemon:
+    # Device rollout and diagnostic hooks (including attention ablations)
+    # have process-local state that can't be sent to spawned workers.
+    if (
+        processes < 2
+        or model.update_encoder is not None
+        or mp.current_process().daemon
+        or any(m._forward_hooks or m._forward_pre_hooks for m in model.modules())
+    ):
         yield None
         return
     if reuse is not None:
