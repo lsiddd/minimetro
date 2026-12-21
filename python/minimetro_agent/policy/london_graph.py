@@ -105,6 +105,7 @@ class RailAttention(nn.Module):
             batch, n, 3, self.heads, self.head_dim
         )
         q, k, v = qkv.permute(2, 0, 3, 1, 4).unbind(0)
+        keys = k.mT
         edge_k, edge_v, bias = self.edges(relations).split((self.rank, self.rank, self.heads), -1)
         product: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = torch.matmul
         relation_product = message_product = product
@@ -117,11 +118,14 @@ class RailAttention(nn.Module):
             elif self.head_dim == 48:
                 if batch >= 4:
                     message_product = _head_product
+                    if self.heads == 4 and 3 <= n <= 9:
+                        keys = keys.contiguous()
+                        product = _head_product
                 # At 4 × 8 × 13 the relation product also switches to BLAS rounding.
                 if self.heads == 4 and n >= 13:
                     relation_product = _head_product
         query = self._project_heads(q, self.key_basis).transpose(1, 2)
-        score = product(q, k.mT) + relation_product(query, edge_k.mT).transpose(1, 2)
+        score = product(q, keys) + relation_product(query, edge_k.mT).transpose(1, 2)
         score = (score + bias.permute(0, 3, 1, 2)) / math.sqrt(self.head_dim)
         weights = (score + padding[:, None, None, :]).softmax(-1)
         edges = message_product(weights.transpose(1, 2), edge_v).transpose(1, 2)
