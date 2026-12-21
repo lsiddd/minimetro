@@ -90,7 +90,7 @@ class RailBlock(nn.Module):
         return x + self.reduce(F.silu(gate) * values)
 
 
-def graph_batch(frames):
+def graph_batch(frames, *, retain=False):
     n = max(len(f.x) for f in frames)
     data = np.zeros((len(frames), n, D), np.float32)
     mask = np.full((len(frames), n), -np.inf, np.float32)
@@ -98,4 +98,4 @@ def graph_batch(frames):
         data[i, : len(f.x)] = f.x
         mask[i, : len(f.x)] = 0
     raw = torch.from_numpy(data)
-    return raw, torch.from_numpy(mask), rail_relations(frames, raw)
+    return raw, torch.from_numpy(mask), rail_relations(frames, raw, retain=retain)

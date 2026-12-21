@@ -1,5 +1,6 @@
 """Relation-aware attention using rail topology and the visible passenger destinations."""
 
+import zlib
 from functools import lru_cache
 
 import numpy as np
@@ -157,9 +158,16 @@ def _arrivals(f, data, times):
 RELATION_DIM = 8 + 29 + 2
 
 
-def rail_relations(frames, raw):
+def rail_relations(frames, raw, *, retain=False):
     extra = np.zeros((*raw.shape[:2], raw.size(1), 29), np.float32)
     for i, f in enumerate(frames):
+        size = len(f.x)
+        data = extra[i, 1:size, 1:size]
+        if f.rail_features is not None:
+            data[:] = np.frombuffer(zlib.decompress(f.rail_features), np.float32).reshape(
+                data.shape
+            )
+            continue
         points = tuple((s["x"], s["y"]) for s in f.public["stations"])
         shapes = tuple(IDX[s["shape"].lower()] for s in f.public["stations"])
         active = {
@@ -173,9 +181,11 @@ def rail_relations(frames, raw):
             for j, route in enumerate(f.routes)
         )
         graph, times = _rail_features(points, shapes, routes)
-        data = extra[i, 1:, 1:]
         data[: len(graph), : len(graph), :27] = graph
         _arrivals(f, data, times)
+        if retain:
+            # PPO revisits this exact snapshot with different padding after every shuffle.
+            f.rail_features = zlib.compress(np.ascontiguousarray(data), level=1)
     base = public_relations(frames, raw)
     weighted = base[..., 3] * (raw[..., 27] * raw[..., 1])[:, :, None]
     return torch.cat(

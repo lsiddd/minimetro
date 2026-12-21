@@ -107,6 +107,7 @@ class Frame:
     edits_left: int | None = None
     link_features: tuple[bool, np.ndarray, np.ndarray] | None = None
     memory: tuple = ()
+    rail_features: bytes | None = None
 
 
 def frame(o, h):

@@ -130,3 +130,22 @@ def test_every_control_block_uses_edge_keys_values_and_bias_and_ignores_padding(
     for block in blocks:
         key, value, bias = block.attention.edges.weight.grad.chunk(3)
         assert all(part.norm() > 0 for part in (key, value, bias))
+
+
+def test_training_reuses_rail_geometry_after_shuffle_and_padding_changes(monkeypatch):
+    from minimetro_agent.policy import london_relations
+    from minimetro_agent.policy.london_graph import graph_batch
+
+    base, alt = maps()
+    alt["stations"].append(dict(alt["stations"][0], id=444))
+    f, g = (frame(o, History()) for o in (base, alt))
+    expected = graph_batch([g, f])[2]
+    assert f.rail_features is None and g.rail_features is None
+    graph_batch([f], retain=True)
+    graph_batch([g], retain=True)
+
+    def unexpected(*args):
+        pytest.fail("recomputed a retained railway")
+
+    monkeypatch.setattr(london_relations, "_rail_features", unexpected)
+    assert torch.equal(expected, graph_batch([g, f])[2])

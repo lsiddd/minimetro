@@ -138,7 +138,7 @@ class LondonControlAttention(LondonLinkAttention):
         self.load_state_dict(converted)
 
     def graph_inputs(self, fs):
-        raw, mask, relations = graph_batch(fs)
+        raw, mask, relations = graph_batch(fs, retain=self.training and not torch.is_grad_enabled())
         return self.memory(fs, raw, self.input), mask, relations, raw
 
     @torch.no_grad()
