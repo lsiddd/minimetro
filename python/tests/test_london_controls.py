@@ -432,3 +432,16 @@ def test_entity_memory_replays_shuffled_ppo_frames_and_resets_reused_lines():
     reset = frame(o, history)
     assert (2, 0, 1) in reset.memory[-1].rows and (2, 0, 1) not in reset.memory[-2].rows
     assert len(frame(o, actor.new_history()).memory) == 1
+
+
+def test_warm_start_preserves_each_old_attention_head_and_both_halves_of_context():
+    old = LondonControlAttention(16, 4, 1, control_version=1)
+    actor = LondonControlAttention(32, 4, 2)
+    actor.transfer_parent(old.state_dict())
+    before = old.blocks[0].attention.in_proj_weight.view(3, 4, 4, 16)
+    after = actor.blocks[0].attention.in_proj_weight.view(3, 4, 8, 32)
+    assert torch.equal(before, after[:, :, :4, :16])
+    assert torch.equal(
+        old.ctx[0][0].weight.view(16, 2, 16), actor.ctx[0][0].weight.view(32, 2, 32)[:16, :, :16]
+    )
+    assert torch.equal(actor.value[2].weight[:, :16], old.value[2].weight)

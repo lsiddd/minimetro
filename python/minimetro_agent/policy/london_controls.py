@@ -63,9 +63,28 @@ class LondonControlAttention(LondonLinkAttention):
         self.carriage_features = nn.Linear(12, width)
         self.carriage_query = nn.Linear(width, width, bias=False)
 
+    def _widen(self, name, parent, target, old_width):
+        width = self.config["width"]
+        heads = self.config["heads"]
+        if width <= old_width or old_width % heads or parent.ndim != target.ndim:
+            raise ValueError(f"incompatible parent dimensions for {name}")
+
+        def groups(tensor, d):
+            if name.endswith(("attention.in_proj_weight", "attention.in_proj_bias")):
+                return tensor.view(3, heads, d // heads, *tensor.shape[1:])
+            if name.endswith("attention.out_proj.weight"):
+                return tensor.view(d, heads, d // heads)
+            if name.endswith(".weight") and name.startswith(("ctx.", "edge_ends.")):
+                return tensor.view(d, 2, d)
+            return tensor
+
+        src = groups(parent, old_width)
+        dest = groups(target, width)
+        dest[tuple(slice(0, n) for n in src.shape)].copy_(src)
+        return target
+
     @torch.no_grad()
     def transfer_parent(self, weights):
-        """Inherit the v6 spatial/link policy (8 families) or editor policy (13)."""
         count = weights["family.bias"].shape[0]
         if "advance_head.weight" in weights:
             source = list(range(len(Control)))
@@ -103,8 +122,8 @@ class LondonControlAttention(LondonLinkAttention):
                 w = weights["edge_shape.weight"]
             elif k.startswith("edge_shape.") and k not in weights:
                 w = v
-            elif k.startswith("value.2."):
-                w = v  # Scalar regression weights cannot initialize a categorical support.
+            elif k.startswith("value.2.") and "advance_head.weight" not in weights:
+                w = v
             elif k in weights:
                 w = weights[k]
             elif k.startswith(("carriage_", "stock_", "advance_")) or (
@@ -114,7 +133,7 @@ class LondonControlAttention(LondonLinkAttention):
             else:
                 raise ValueError(f"missing parent weight {k}")
             if w.shape != v.shape:
-                raise ValueError(f"incompatible parent dimensions for {k}")
+                w = self._widen(k, w, v.clone(), weights["input.0.bias"].numel())
             converted[k] = w
         self.load_state_dict(converted)
 

@@ -492,9 +492,9 @@ def main():
     )
     for key, value in dict(
         seed=701339,
-        width=192,
+        width=None,
         heads=4,
-        depth=4,
+        depth=None,
         iterations=220,
         games=8,
         workers=4,
@@ -556,10 +556,30 @@ def main():
             ap.error("stored training options differ from those supported by this trainer")
         ap.set_defaults(**resume["settings"])
         c = ap.parse_args()
+    default_controls = (
+        not resume
+        and not c.eval
+        and not any(
+            (
+                c.temporal,
+                c.links,
+                c.edits,
+                c.mixed_controls,
+                c.forecast,
+                c.relations,
+                c.waypoint,
+                c.train_drop,
+                c.endgame_score,
+                c.branches,
+            )
+        )
+    )
     state = torch.load(c.load, map_location="cpu", weights_only=True) if c.load else None
     if state:
         # A frozen evaluation must recover its original architecture and clock.
-        keys = ("width", "heads", "depth", "legality")
+        keys = ("heads", "legality")
+        if c.eval or state["config"].get("control_version") or not (c.controls or default_controls):
+            keys += ("width", "depth")
         if c.eval:
             keys += (
                 "controls",
@@ -578,25 +598,12 @@ def main():
             **{k: state["config"][k] for k in keys if k in state["config"]},
         )
         c = ap.parse_args()
-    if (
-        not resume
-        and not c.eval
-        and not any(
-            (
-                c.temporal,
-                c.links,
-                c.edits,
-                c.mixed_controls,
-                c.forecast,
-                c.relations,
-                c.waypoint,
-                c.train_drop,
-                c.endgame_score,
-                c.branches,
-            )
-        )
-    ):
+    if default_controls:
         c.controls = True
+    if c.width is None:
+        c.width = 192 if c.controls else 64
+    if c.depth is None:
+        c.depth = 4 if c.controls else 2
     if c.controls:
         if c.branches:
             ap.error("the historical fixed-interval branching collector cannot replay paused edits")
@@ -674,7 +681,10 @@ def main():
     else:
         net = network(c.width, c.heads, c.depth, legality=c.legality)
     if resume:
-        assert resume["policy"]["config"] == net.config
+        if resume["policy"]["config"] != net.config:
+            ap.error(
+                "resume requires the same architecture. Use --load with a policy checkpoint to migrate weights."
+            )
         net.load_state_dict(resume["policy"]["model"])
     elif c.load:
         assert state["rules"] == 6 and (c.controls or state["interval"] == c.interval)
@@ -704,12 +714,12 @@ def main():
             src = {
                 k: v
                 for k, v in state["config"].items()
-                if k not in ("links", "edits", "legality", "controls")
+                if k not in ("links", "edits", "legality", "controls", "width", "depth")
             }
             assert src == {
                 k: v
                 for k, v in net.config.items()
-                if k not in ("controls", "links", "legality", "control_version")
+                if k not in ("controls", "links", "legality", "control_version", "width", "depth")
             }
             net.transfer_parent(state["model"])
         elif c.edits and not state["config"].get("edits"):
