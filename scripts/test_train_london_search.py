@@ -52,7 +52,10 @@ def test_search_imitation_and_private_crisis_ppo_use_separate_samples(crisis):
         assert stats["approx_kl"] == []
 
 
-def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monkeypatch):
+def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    import train_london_attention
     from minimetro_agent.learning import london_collection
     from train_london_attention import play
 
@@ -75,7 +78,12 @@ def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monk
             return
 
     monkeypatch.setattr(london_collection._Collection, "steps", one_decision)
+    clock = iter([0, 25, 61])
+    monkeypatch.setattr(
+        train_london_attention, "time", SimpleNamespace(monotonic=lambda: next(clock))
+    )
     eps, rows = play(actor, [41112, 57910], config, True, compact=True, search_iteration=9)
+    assert "simulations=32" in capsys.readouterr().out
     for ep, row in zip(eps, rows, strict=True):
         assert row["decisions"] == len(ep) == 1
         assert row["search"]["simulations"] == 16

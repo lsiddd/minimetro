@@ -156,9 +156,10 @@ def play(
         decision = 0
         crisis_weeks = [None] * len(obs)
         search_stats = [Counter() for _ in obs]
+        report_at = time.monotonic() + 60
 
         def decide(active, physics, group):
-            nonlocal decision
+            nonlocal decision, report_at
             batch = group.batch
             prob = val = active_heads = None
             fs = [cached[i] for i in active]
@@ -223,6 +224,17 @@ def play(
                         simulated_ticks=choice.simulated_ticks,
                         decisions=choice.decisions,
                     )
+                    now = time.monotonic()
+                    if now >= report_at:
+                        simulations = sum(row["simulations"] for row in search_stats)
+                        print(
+                            f"search={'train' if training else 'eval'} "
+                            f"completed_games={len(obs) - result.count(None)}/{len(obs)} "
+                            f"main_decisions={sum(row.total() for row in counts)} "
+                            f"simulations={simulations}",
+                            flush=True,
+                        )
+                        report_at = now + 60
                 act = np.stack([r.action for r in prob])
             elif training and late_from:
                 act, prob, val = net.training_decisions(fs, u, temp, c.train_temperature)
