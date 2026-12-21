@@ -605,7 +605,9 @@ class LondonAttention(EntityEncoder):
         )
         vehicle_logits = ptr(3, tz, ctx) + self.vehicle(vehicle_rel).squeeze(-1)
         if hasattr(self, "move_prior"):
-            vehicle_logits = vehicle_logits + self.move_prior(fs, kind, line, origin, dest, tz, has_train)
+            vehicle_logits = vehicle_logits + self.move_prior(
+                fs, kind, line, origin, dest, tz, has_train
+            )
         draw(vehicle_logits, tm, has_train, 4)
         if actions_only:
             return complete()
