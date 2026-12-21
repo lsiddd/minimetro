@@ -90,3 +90,24 @@ def test_padding_and_station_order_do_not_leak_into_relation_attention():
         p = net.encode([reordered])[0][0]
         torch.testing.assert_close(z[0, 0], p[0])
         torch.testing.assert_close(z[0, 1 : 1 + f.ns], p[1 : 1 + f.ns].flip(0))
+
+
+def test_public_kinematics_transfers_route_order_and_gaps():
+    from minimetro_agent.policy.london_relations import _rail_features
+
+    points = ((0, 0), (30, 0), (180, 0), (260, 0))
+    shapes = (0, 1, 0, 2)
+    routes = (((0, 1, 2), False, True), ((2, 3), False, True))
+    x, durations = _rail_features(points, shapes, routes)
+    assert durations[0, 0, 1][0] > 30 / 65
+    assert x[0, 3, 4] == 1
+    assert x[0, 3, 2] * 60 == pytest.approx(
+        sum(durations[key][0] for key in [(0, 0, 1), (0, 1, 2), (1, 2, 3)])
+    )
+    assert x[4, 0, 14] < x[4, 1, 14] < x[4, 2, 14]
+    assert x[4, 0, 16] == pytest.approx(1 / 12)
+    assert x[4, 0, 17] == -1
+    gaps, _ = _rail_features(points, shapes, (((0, None, 2), False, True), routes[1]))
+    assert gaps[0, 3, 6] == 1 and gaps[0, 2, 7] == 0
+    empty, _ = _rail_features(points, shapes, ((routes[0][0], False, False), routes[1]))
+    assert empty[0, 2, 6] and empty[0, 1, 7]

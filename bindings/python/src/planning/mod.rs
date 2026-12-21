@@ -229,6 +229,18 @@ pub fn plan_catalog(
     Ok(crate::objects::convert(py, result)?.unbind())
 }
 
+use metro_sim::application::agent::plan_cost::rail_graph::{RailGraph, Route, london_tracks};
+
+#[pyfunction]
+pub fn public_london_tracks(
+    py: Python<'_>,
+    points: Vec<[f32; 2]>,
+    routes: Vec<Route>,
+) -> PyResult<RailGraph> {
+    py.detach(move || london_tracks(points, routes))
+        .map_err(PyValueError::new_err)
+}
+
 mod line_choices;
 pub use line_choices::public_line_choices;
 

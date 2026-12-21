@@ -1,10 +1,14 @@
 """Relation-aware attention using rail topology and the visible passenger destinations."""
 
+from functools import lru_cache
+
 import numpy as np
 import torch
 from torch import nn
 
-from .london_attention import LondonAttention
+from minimetro_agent.engine.native import native_module
+
+from .london_attention import IDX, LondonAttention
 
 
 def public_relations(frames, raw):
@@ -77,3 +81,109 @@ class LondonRelationAttention(LondonAttention):
         summary = self.relation_summary((weights[..., None] * extra).sum(1))
         extra = extra + raw[:, :, :1] * summary[:, None, :]
         return z + self.relation_gate.tanh() * extra, raw
+
+
+@lru_cache(maxsize=192)
+def _rail_features(points, shapes, routes):
+    matrix, legs = native_module().public_london_tracks(points, routes)
+    n = len(points)
+    data = np.zeros((n + len(routes), n + len(routes), 27), np.float32)
+    if n:
+        direct, tunnel, travel, changes = np.asarray(matrix, np.float32).transpose(2, 0, 1)
+        data[:n, :n, 0] = direct / 10
+        data[:n, :n, 1] = tunnel
+        data[:n, :n, 2] = np.maximum(0, travel) / 60
+        data[:n, :n, 3:7] = np.eye(4)[np.where(changes < 0, 3, changes.clip(0, 2)).astype(int)]
+    times = {}
+    for line, a, b, normal, fast, crosses in legs:
+        times[line, a, b] = times[line, b, a] = (normal, fast)
+        data[a, b, 7 + line] = data[b, a, 7 + line] = 1
+        data[a, b, 25:27] = data[b, a, 25:27] = normal / 10, crosses
+    for line, (stops, closed, _) in enumerate(routes):
+        count = len(stops)
+        for i, a in enumerate(stops):
+            if a is None:
+                continue
+            fields = data[n + line, a]
+            fields[14] = (i + 1) / count
+            distances = fields[15:25]
+            distances.fill(-1)
+            for direction in (-1, 1):
+                for d in range(count):
+                    k = i + direction * d
+                    if not closed and not 0 <= k < count:
+                        break
+                    b = stops[k % count]
+                    if b is None:
+                        break
+                    glyph = shapes[b]
+                    if distances[glyph] < 0 or d / 12 < distances[glyph]:
+                        distances[glyph] = d / 12
+            data[a, n + line] = fields
+    data.flags.writeable = False
+    return data, times
+
+
+def _arrivals(f, data, times):
+    index = {s["id"]: i for i, s in enumerate(f.public["stations"])}
+    for j, train in enumerate(f.public["trains"]):
+        state = train.get("service")
+        if not state or not state["active"] or state["retired_track"]:
+            continue
+        a, b = index.get(state["from"]), index.get(state["to"])
+        line = train["line"]
+        if (line, a, b) not in times:
+            continue
+        row = f.ns + f.nl + j
+        stops = f.routes[line].positions
+        closed = f.public["lines"][line]["closed"]
+        count = len(stops)
+        k = stops.index(b)
+        direction = 1 if stops[(k - 1) % count] == a else -1
+        eta = state["eta"]
+        for _ in range(count if closed else 2 * count):
+            if not data[row, b, 28]:
+                data[row, b, 27:29] = data[b, row, 27:29] = eta / 60, 1
+            if not closed and not 0 <= k + direction < count:
+                direction = -direction
+            k = (k + direction) % count
+            c = stops[k]
+            if c is None or (line, b, c) not in times:
+                break
+            eta += times[line, b, c][int(train.get("shinkansen", False))]
+            b = c
+
+
+RELATION_DIM = 8 + 29 + 2
+
+
+def rail_relations(frames, raw):
+    extra = np.zeros((*raw.shape[:2], raw.size(1), 29), np.float32)
+    for i, f in enumerate(frames):
+        points = tuple((s["x"], s["y"]) for s in f.public["stations"])
+        shapes = tuple(IDX[s["shape"].lower()] for s in f.public["stations"])
+        active = {
+            t["line"]
+            for t in f.public["trains"]
+            if t.get("service", {}).get("active", True)
+            and not t.get("service", {}).get("retired_track", False)
+        }
+        routes = tuple(
+            (tuple(route.positions), f.public["lines"][j]["closed"], j in active)
+            for j, route in enumerate(f.routes)
+        )
+        graph, times = _rail_features(points, shapes, routes)
+        data = extra[i, 1:, 1:]
+        data[: len(graph), : len(graph)] = graph
+        _arrivals(f, data, times)
+    base = public_relations(frames, raw)
+    weighted = base[..., 3] * (raw[..., 27] * raw[..., 1])[:, :, None]
+    return torch.cat(
+        (
+            base,
+            torch.from_numpy(extra),
+            weighted.unsqueeze(-1),
+            weighted.transpose(1, 2).unsqueeze(-1),
+        ),
+        dim=-1,
+    )

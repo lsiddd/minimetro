@@ -107,6 +107,7 @@ fn crosses_water(city: CityMap, start: Vec2, end: Vec2) -> bool {
 }
 
 mod centerlines;
+pub mod rail_graph;
 use centerlines::Centerlines;
 
 struct PublicNetwork {
