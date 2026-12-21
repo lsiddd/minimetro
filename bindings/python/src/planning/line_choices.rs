@@ -83,3 +83,76 @@ pub fn public_line_choices(
     })
     .map_err(PyValueError::new_err)
 }
+
+/// A sampled control needs only one legal witness per family until that family wins.
+#[pyclass]
+pub struct LineSupport {
+    preview: PublicRoutePreview,
+    edits: Vec<LineEdit>,
+    families: Vec<u8>,
+    checked: Vec<Option<bool>>,
+    #[pyo3(get)]
+    representatives: Vec<usize>,
+}
+
+#[pymethods]
+impl LineSupport {
+    #[new]
+    fn new(
+        py: Python<'_>,
+        observation: &Bound<'_, PyAny>,
+        edits: Vec<LineEdit>,
+        families: &[u8],
+    ) -> PyResult<Self> {
+        if families.len() != edits.len() {
+            return Err(PyValueError::new_err("expected one family per line edit"));
+        }
+        let source = crate::objects::extract(observation)?;
+        let view =
+            serde_json::from_value(source).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let preview = PublicRoutePreview::with_visible_occupied_tracks(&view)
+            .map_err(PyValueError::new_err)?;
+        let mut checked = vec![None; edits.len()];
+        let mut representatives = Vec::new();
+        py.detach(|| {
+            let mut check = preview.line_validator();
+            let mut seen = [false; 256];
+            for (i, (line, stops, closed)) in edits.iter().enumerate() {
+                let family = families[i] as usize;
+                if !seen[family] {
+                    let ok = check(*line, stops, *closed);
+                    checked[i] = Some(ok);
+                    if ok {
+                        seen[family] = true;
+                        representatives.push(i);
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            preview,
+            edits,
+            families: families.to_vec(),
+            checked,
+            representatives,
+        })
+    }
+
+    fn matching(&mut self, py: Python<'_>, family: u8) -> Vec<usize> {
+        py.detach(|| {
+            let mut check = self.preview.line_validator();
+            self.edits
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (line, stops, closed))| {
+                    if self.families[i] != family {
+                        return None;
+                    }
+                    self.checked[i]
+                        .get_or_insert_with(|| check(*line, stops, *closed))
+                        .then_some(i)
+                })
+                .collect()
+        })
+    }
+}

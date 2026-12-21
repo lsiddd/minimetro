@@ -147,3 +147,37 @@ def test_forced_vehicle_choices_skip_the_train_head_and_retain_compact_support(m
     assert not actions[:, 4].any()
     (replayed,) = actor.decide([f] * len(actions), actions, logp_only=True)
     np.testing.assert_allclose(replayed.detach().numpy(), logp, atol=2e-6)
+
+
+def test_sampled_route_families_expand_to_exact_ordered_support():
+    from copy import deepcopy
+
+    from minimetro_agent.policy.london_control_actions import expand_selected, sampled_catalogs
+
+    batch = native_module().SimBatch([42], 1, "London")
+    try:
+        city = batch.observe_objects(controls=True)[0]
+    finally:
+        batch.close()
+    city["stations"] = [
+        dict(city["stations"][0], id=i + 1, x=x, y=y)
+        for i, (x, y) in enumerate(
+            [(-250, -140), (-250, 160), (20, 160), (240, 140), (250, -130), (100, -200)]
+        )
+    ]
+    city["lines"][0].update(stops=[1, 2, 3, 4])
+    city["lines"][1].update(stops=[2, 3])
+    for tunnels in (0, 3, 0):
+        city["stock"]["tunnels"] = tunnels
+        frames = [frame(deepcopy(city), History()) for _ in range(2)]
+        catalogs, pending = sampled_catalogs(frames)
+        full = control_catalogs(frames, True)
+        assert len(pending) == 2
+        kinds = set(full[0][:, 0])
+        assert set(catalogs[0][:, 0]) == kinds
+        for kind in kinds:
+            selected = [C(kind), C.ADVANCE]
+            for table, expected, op in zip(
+                expand_selected(catalogs, pending, selected), full, selected, strict=True
+            ):
+                np.testing.assert_array_equal(table, expected[expected[:, 0] == op])

@@ -312,6 +312,55 @@ def control_catalogs(frames, geometry=False):
     return [f.legal[key] for f in frames]
 
 
+def sampled_catalogs(frames):
+    """Find one legal edit per family before decoding the sampled operands."""
+    if not hasattr(_route_masks, "partial"):
+        _route_masks.partial = OrderedDict()
+    cache = _route_masks.partial
+    catalogs = []
+    pending = {}
+    key = ("london-controls", True)
+    for i, f in enumerate(frames):
+        if key in f.legal:
+            catalogs.append(f.legal[key])
+            continue
+        actions, routes = _actions(f)
+        if not routes:
+            _store_catalog(f, key, actions, routes)
+            catalogs.append(f.legal[key])
+            continue
+        shape = _geometry_key(f.public)
+        if not isinstance(shape, tuple) or any(denied for _, _, _, denied in routes):
+            catalogs.append(control_catalog(f, True))
+            continue
+        if shape in cache:
+            cache.move_to_end(shape)
+            rows, support, first = cache[shape]
+        else:
+            rows = np.concatenate([table for _, table, _, _ in routes])
+            edits = [edit for _, _, changes, _ in routes for edit in changes]
+            support = native_module().LineSupport(
+                f.public, edits, rows[:, 0].astype(np.uint8).tobytes()
+            )
+            first = rows[support.representatives]
+            cache[shape] = rows, support, first
+            if len(cache) > 128:
+                cache.popitem(last=False)
+        pending[i] = rows, support
+        catalogs.append(np.concatenate([np.asarray(actions, dtype=np.int32), first]))
+    return catalogs, pending
+
+
+def expand_selected(catalogs, pending, selected):
+    for i, kind in enumerate(selected):
+        if i in pending and kind in ROUTE:
+            rows, support = pending[i]
+            yield rows[support.matching(kind)]
+        else:
+            table = catalogs[i]
+            yield table[table[:, 0] == kind]
+
+
 def control_catalog(f, geometry=False):
     return control_catalogs([f], geometry)[0]
 

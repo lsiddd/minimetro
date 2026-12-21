@@ -13,14 +13,17 @@ from .london_attention import IDX, OFFERS, frozen_operand, sample_operand, selec
 from .london_control_actions import (
     ADVANCE_TICKS,
     FIRST_CONTROL,
+    ROUTE,
     WITH_DESTINATION,
     WITH_LINE,
     WITH_SOURCE,
     Control,
     control_catalogs,
     control_plan,
+    expand_selected,
     replay_control_masks,
     retain_control_masks,
+    sampled_catalogs,
 )
 from .london_control_state import ControlHistory
 from .london_critic import ControlCritic
@@ -232,12 +235,19 @@ class LondonControlAttention(LondonLinkAttention):
         state_rows = rows if encoded_rows is None else encoded_rows
         g = z[:, 0] if encoded_rows is None else z[encoded_rows, 0]
         recorded: dict[int, np.ndarray] = {}
+
+        def combine(tables):
+            if len(tables) == 1:
+                return tables[0], None
+            return np.concatenate(tables), np.repeat(np.arange(len(tables)), list(map(len, tables)))
+
+        pending = {}
         if replay is None:
-            catalogs = control_catalogs(fs, self.legality)
-            current = catalogs[0] if len(fs) == 1 else np.concatenate(catalogs)
-            owners = (
-                None if len(fs) == 1 else np.repeat(np.arange(len(fs)), list(map(len, catalogs)))
-            )
+            if actions_only and self.legality:
+                catalogs, pending = sampled_catalogs(fs)
+            else:
+                catalogs = control_catalogs(fs, self.legality)
+            current, owners = combine(catalogs)
         # Keep the stored six-column layout independent of the sampling order.
         out = [torch.zeros_like(rows) if actions_only else rows] * 6
         token_logp, token_entropy, token_active = [], [], []
@@ -335,6 +345,8 @@ class LondonControlAttention(LondonLinkAttention):
 
         kinds = draw(self.family(g), 0, FIRST_CONTROL)
         selected = [Control(k) for k in out[0].tolist()]
+        if pending and any(selected[i] in ROUTE for i in pending):
+            current, owners = combine(list(expand_selected(catalogs, pending, selected)))
         if actions_only and all(c in (Control.ADVANCE, Control.UPGRADE) for c in selected):
             if all(c == Control.ADVANCE for c in selected):
                 draw(durations(), 5)
