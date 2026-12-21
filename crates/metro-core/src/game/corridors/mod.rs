@@ -260,8 +260,7 @@ fn overlap_ranges(a: &TrackPath, b: &TrackPath) -> Vec<(f32, f32)> {
     let mut ranges = Vec::new();
     let mut start = None;
     let mut previous = 0.;
-    for distance in a.sample_distances(6.) {
-        let (other, error) = b.project(a.position_at(distance));
+    let mut record = |distance, (other, error)| {
         let matches = error <= 1.5 && a.tangent(distance).dot(b.tangent(other)).abs() >= 0.985;
         if matches {
             if start.is_none() {
@@ -273,6 +272,17 @@ fn overlap_ranges(a: &TrackPath, b: &TrackPath) -> Vec<(f32, f32)> {
             ranges.push((start, previous));
         }
         previous = distance;
+    };
+    let samples = a.sample_distances(6.);
+    let (groups, tail) = samples.as_chunks::<4>();
+    for distances in groups {
+        let points = distances.map(|d| a.position_at(d));
+        for (&d, projected) in distances.iter().zip(b.project_four(points)) {
+            record(d, projected);
+        }
+    }
+    for &d in tail {
+        record(d, b.project(a.position_at(d)));
     }
     if let Some(start) = start
         && previous - start >= 18.

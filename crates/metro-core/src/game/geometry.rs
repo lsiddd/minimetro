@@ -156,6 +156,31 @@ impl TrackPath {
         best
     }
 
+    /// Project four samples onto the same track, retaining the scalar tie order.
+    pub(crate) fn project_four(&self, points: [Vec2; 4]) -> [(f32, f32); 4] {
+        let x = Vec4::from_array(points.map(|p| p.x));
+        let y = Vec4::from_array(points.map(|p| p.y));
+        let mut arc = Vec4::ZERO;
+        let mut error = Vec4::from_array(points.map(|p| p.distance(self.points[0])));
+        for (i, pair) in self.points.windows(2).enumerate() {
+            let dx = Vec4::splat(pair[1].x - pair[0].x);
+            let dy = Vec4::splat(pair[1].y - pair[0].y);
+            let start_x = Vec4::splat(pair[0].x);
+            let start_y = Vec4::splat(pair[0].y);
+            let squared = dx * dx + dy * dy;
+            let t =
+                (((x - start_x) * dx + (y - start_y) * dy) / squared).clamp(Vec4::ZERO, Vec4::ONE);
+            let ex = x - (start_x + dx * t);
+            let ey = y - (start_y + dy * t);
+            let distance = (ex * ex + ey * ey).sqrt();
+            let closer = distance.cmplt(error);
+            let along = Vec4::splat(self.cumulative[i]) + squared.sqrt() * t;
+            arc = Vec4::select(closer, along, arc);
+            error = Vec4::select(closer, distance, error);
+        }
+        std::array::from_fn(|i| (arc[i], error[i]))
+    }
+
     /// Returns a position and tangent angle, clamped to the track's endpoints.
     pub fn sample(&self, distance: f32) -> (Vec2, f32) {
         let (point, delta) = self.interpolate(distance);
@@ -188,6 +213,27 @@ impl TrackPath {
 #[cfg(test)]
 mod track_tests {
     use super::*;
+    #[test]
+    fn batched_projections_match_scalar_errors_and_arc_distances() {
+        let start = Vec2::new(-83.25, 19.5);
+        let corner = Vec2::new(32., -87.5);
+        for end in [start, Vec2::new(-83.25, 125.), Vec2::new(208.5, -107.75)] {
+            let direct = TrackPath::between(start, end);
+            for path in [
+                direct.reversed(),
+                direct.parallel(4.),
+                TrackPath::from_points(vec![start, corner, end, corner]),
+                direct,
+            ] {
+                for d in path.sample_distances(1.5) {
+                    let p = path.position_at(d);
+                    let queries = [start, p, p + Vec2::splat(1.5), p + Vec2::new(-1.25, 0.25)];
+                    assert_eq!(path.project_four(queries), queries.map(|q| path.project(q)));
+                }
+            }
+        }
+    }
+
     #[test]
     fn reverse_travel_uses_exactly_the_same_track() {
         let a = Vec2::new(-100.0, 20.0);
