@@ -1,0 +1,202 @@
+"""Planning from the London player's observations, with independent simulated worlds."""
+
+import json
+import math
+from contextlib import closing
+from dataclasses import dataclass, field
+
+import numpy as np
+import torch
+from torch.nn.utils.rnn import pad_sequence
+
+from minimetro_agent.contracts import plan, public_observation
+from minimetro_agent.engine.native import native_module
+
+from .london_attention import frame
+from .london_control_actions import MAX_EDITS, control_plan, control_ticks
+from .london_halving import HalvingResult, q_improvement, sequential_halving
+from .london_values import discounts, value_estimates
+
+CANDIDATES = 16
+
+
+@dataclass(frozen=True)
+class SearchConfig:
+    simulations: int = 32
+    seconds: int = 20
+    workers: int = 4
+    scale: float = 5.0
+    shaping: float = 1.0
+
+    def __post_init__(self):
+        for name, low, high in (("simulations", 16, 32), ("seconds", 20, 40), ("workers", 1, 256)):
+            value = getattr(self, name)
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f"search {name} must be an integer in {low}..{high}")
+        if (
+            any(
+                type(x) not in (float, int) or not math.isfinite(x)
+                for x in (self.scale, self.shaping)
+            )
+            or self.scale <= 0
+        ):
+            raise ValueError("search needs a finite shaping coefficient and positive reward scale")
+
+
+@dataclass
+class SearchResult:
+    actions: np.ndarray
+    tree: HalvingResult
+    simulated_ticks: int
+    decisions: int
+
+    @property
+    def action(self):
+        return self.actions[self.tree.selected]
+
+
+@dataclass
+class _Edge:
+    proposals: int = 0
+    visits: int = 0
+    total: np.ndarray = field(default_factory=lambda: np.zeros(2))
+    children: dict = field(default_factory=dict)
+
+
+class _Node:
+    """Use the empirical prior of controls drawn with replacement at an interior node."""
+
+    def __init__(self):
+        self.edges: dict[tuple, _Edge] = {}
+
+    def choose(self, proposal, prior_value):
+        proposed = tuple(proposal)
+        self.edges.setdefault(proposed, _Edge()).proposals += 1
+        if len(self.edges) == 1:
+            return proposed, self.edges[proposed]
+        edges = list(self.edges.values())
+        visits = np.array([e.visits for e in edges])
+        completed = (prior_value + sum(e.total for e in edges)) / (1 + visits.sum())
+        q = np.array([e.total / e.visits if e.visits else completed for e in edges])
+        weights = np.array([e.proposals for e in edges]) * np.exp(q_improvement(q, visits))
+        index = int(np.argmax(weights / weights.sum() - visits / (1 + visits.sum())))
+        return list(self.edges)[index], edges[index]
+
+
+class _Search:
+    def __init__(self, model, root, history, actions, rng, config, temperature):
+        self.model = model
+        self.observation = public_observation(root.public, copy=False)
+        self.history = history
+        self.actions = actions
+        self.rng = rng
+        self.config = config
+        self.temperature = temperature
+        self.deadline = self.observation["tick"] + config.seconds * 60
+        self.roots = [_Edge() for _ in actions]
+        self.simulated_ticks = self.decisions = 0
+
+    def evaluate(self, indices):
+        seeds = self.rng.integers(0, 2**63, size=len(indices), dtype=np.uint64).tolist()
+        workers = min(self.config.workers, len(indices))
+        with closing(native_module().fork_public_belief(self.observation, seeds, workers)) as batch:
+            return self._simulate(batch, indices)
+
+    def _simulate(self, batch, indices):
+        active = list(range(len(indices)))
+        observations = [self.observation] * len(indices)
+        histories = [self.history.fork() for _ in indices]
+        paths: list[list] = [[] for _ in indices]
+        edges = [self.roots[i] for i in indices]
+        phi = batch.training_potentials()
+        depth = 0
+        while active:
+            # Search a full edit combination. Then let service run to the horizon,
+            # stopping for mandatory weekly choices and natural terminal states.
+            tail = depth > MAX_EDITS
+            actions = {}
+            if depth == 0:
+                actions = {i: self.actions[j] for i, j in enumerate(indices)}
+            else:
+                work = [i for i in active if not tail or observations[i]["upgrade_offers"]]
+                if work:
+                    fs = [frame(observations[i], histories[i]) for i in work]
+                    acts, _, logits, _ = self.model.decide(
+                        fs, uniforms=self.rng.random((len(fs), 6)), temperature=self.temperature
+                    )
+                    values = value_estimates(logits).numpy()
+                    for i, proposal, value in zip(work, acts.tolist(), values, strict=True):
+                        key = (
+                            histories[i].refused,
+                            json.dumps(observations[i], separators=(",", ":")),
+                        )
+                        node = edges[i].children.setdefault(key, _Node())
+                        actions[i], edges[i] = node.choose(proposal, value)
+            commands, ticks = [], []
+            for i in active:
+                left = self.deadline - observations[i]["tick"]
+                if i in actions:
+                    commands.append(control_plan(observations[i], actions[i]))
+                    ticks.append(min(control_ticks(actions[i]), left))
+                else:
+                    commands.append(plan())
+                    ticks.append(left)
+            result = batch.step_active(active, commands, ticks, controls=True, events=not tail)
+            if result["indices"] != active or any(result["truncated"]):
+                raise RuntimeError("incomplete public search transition")
+            next_phi = batch.training_potentials()
+            self.decisions += len(actions)
+            keep = []
+            for j, i in enumerate(active):
+                after = result["observations"][j]
+                elapsed = result["executed_ticks"][j]
+                accepted = result["outcomes"][j]["accepted"]
+                if (
+                    tail
+                    and not elapsed
+                    and not after["terminal"]
+                    and (not accepted or (i not in actions and not after["upgrade_offers"]))
+                ):
+                    raise RuntimeError("public search failed to advance the event clock")
+                self.simulated_ticks += elapsed
+                gamma = discounts(elapsed, after["terminal"])
+                reward = result["rewards"][j] + self.config.shaping * (gamma * next_phi[i] - phi[i])
+                paths[i].append(
+                    (edges[i] if i in actions else None, reward / self.config.scale, gamma)
+                )
+                histories[i].observe(observations[i]["tick"], commands[j], accepted)
+                observations[i] = after
+                if not after["terminal"] and after["tick"] < self.deadline:
+                    keep.append(i)
+            phi, active = next_phi, keep
+            depth += 1
+
+        estimates = np.zeros((len(indices), 2))
+        live = [i for i, obs in enumerate(observations) if not obs["terminal"]]
+        if live:
+            fs = [frame(observations[i], histories[i]) for i in live]
+            raw = pad_sequence([torch.from_numpy(f.x) for f in fs], batch_first=True)
+            state = self.model.critic(raw, None, fs)
+            estimates[live] = value_estimates(self.model.value(state)).numpy()
+        for i, path in enumerate(paths):
+            for edge, reward, gamma in reversed(path):
+                estimates[i] = reward + gamma * estimates[i]
+                if edge is not None:
+                    edge.total += estimates[i]
+                    edge.visits += 1
+        return estimates
+
+
+def public_search_rng(seed, decision):
+    """Replaying a public choice must not depend on city seeds or batch neighbors."""
+    return np.random.default_rng([seed, decision])
+
+
+@torch.inference_mode()
+def search_control(model, root, history, rng, config, *, temperature=1.0):
+    if model.config.get("control_version") != 2 or root.public["terminal"]:
+        raise ValueError("planning requires a live London graph control policy")
+    actions, logp, scores = model.gumbel_candidates(root, CANDIDATES, rng, temperature=temperature)
+    search = _Search(model, root, history, actions, rng, config, temperature)
+    tree = sequential_halving(logp, scores, config.simulations, search.evaluate)
+    return SearchResult(actions, tree, search.simulated_ticks, search.decisions)

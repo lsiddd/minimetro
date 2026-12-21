@@ -26,7 +26,7 @@ class ControlHistory(History):
 
     def fork(self):
         """Share encoded GRU steps. A future commits or replaces its pending step independently."""
-        shared = {id(self.memory): self.memory}
+        shared: dict[int, object] = {id(self.memory): self.memory}
         if self.pending is not None and self.pending.hidden is not None:
             shared[id(self.pending)] = self.pending
         return deepcopy(self, shared)

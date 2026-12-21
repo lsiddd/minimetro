@@ -1,0 +1,66 @@
+from contextlib import closing
+
+import numpy as np
+import pytest
+import torch
+from minimetro_agent.engine.native import native_module
+from minimetro_agent.policy.london_attention import frame
+from minimetro_agent.policy.london_control_actions import control_catalog
+from minimetro_agent.policy.london_controls import LondonControlAttention
+from minimetro_agent.policy.london_search import SearchConfig, search_control
+
+
+def test_public_search_is_reproducible_without_the_parent_or_its_random_stream():
+    torch.manual_seed(202)
+    actor = LondonControlAttention(16, 4, 1, True).eval()
+    with closing(native_module().SimBatch([2])) as batch:
+        public = batch.observe_objects(controls=True)[0]
+    rng = torch.get_rng_state()
+    results = []
+    for workers in (1, 4):
+        h = actor.new_history()
+        f = frame(dict(public, seed=workers, hidden=[workers]), h)
+        result = search_control(
+            actor, f, h, np.random.default_rng(78), SearchConfig(workers=workers)
+        )
+        assert not h.memory and h.pending is f.memory[-1] and h.pending.hidden is not None
+        assert h.previous_action is None and h.edits == 0
+        assert result.simulated_ticks == 32 * 20 * 60
+        assert result.tree.visits.sum() == 32 and len(result.actions) == 16
+        assert tuple(result.action) in set(map(tuple, control_catalog(f, True)))
+        np.testing.assert_allclose(result.tree.value, result.tree.policy @ result.tree.q)
+        results.append(result)
+    a, b = results
+    np.testing.assert_array_equal(a.action, b.action)
+    np.testing.assert_array_equal(a.tree.q, b.tree.q)
+    assert torch.equal(torch.get_rng_state(), rng)
+
+
+def test_public_search_services_weekly_offers_during_the_rollout():
+    actor = LondonControlAttention(16, 4, 1, True)
+    with closing(native_module().SimBatch([1])) as batch:
+        public = batch.observe_objects(controls=True)[0]
+    public.update(tick=7300, elapsed_seconds=7300 / 60)
+    h = actor.new_history()
+    result = search_control(
+        actor, frame(public, h), h, np.random.default_rng(11), SearchConfig(simulations=16)
+    )
+    assert result.simulated_ticks == 16 * 20 * 60
+    assert result.decisions == 16 * 6
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        dict(simulations=15),
+        dict(simulations=33),
+        dict(seconds=19),
+        dict(seconds=41),
+        dict(workers=0),
+        dict(scale=0),
+        dict(shaping=float("nan")),
+    ],
+)
+def test_search_limits(settings):
+    with pytest.raises(ValueError):
+        SearchConfig(**settings)
