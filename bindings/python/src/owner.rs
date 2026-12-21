@@ -260,11 +260,22 @@ impl Owner {
             .recv()
             .map_err(|_| "simulator owner stopped")?
     }
-    pub fn shutdown(&self) {
+    pub fn shutdown_all(owners: &[Self]) {
+        // Let every partition drop its Bevy worlds before waiting on any one thread.
+        for owner in owners {
+            owner.disconnect();
+        }
+        for owner in owners {
+            owner.join();
+        }
+    }
+    fn disconnect(&self) {
         self.sender
             .lock()
             .unwrap_or_else(|lock| lock.into_inner())
             .take();
+    }
+    fn join(&self) {
         if let Some(owner) = self
             .owner
             .lock()
@@ -277,6 +288,7 @@ impl Owner {
 }
 impl Drop for Owner {
     fn drop(&mut self) {
-        self.shutdown();
+        self.disconnect();
+        self.join();
     }
 }

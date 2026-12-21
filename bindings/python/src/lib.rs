@@ -148,9 +148,7 @@ impl SimBatch {
         }
         if let Some(error) = error {
             *state = None;
-            for owner in &self.owners {
-                owner.shutdown();
-            }
+            Owner::shutdown_all(&self.owners);
             return Err(error);
         }
         Ok(values)
@@ -484,9 +482,7 @@ impl SimBatch {
                 .lock()
                 .unwrap_or_else(|lock| lock.into_inner());
             *state = None;
-            for owner in &self.owners {
-                owner.shutdown();
-            }
+            Owner::shutdown_all(&self.owners);
         });
     }
 }
