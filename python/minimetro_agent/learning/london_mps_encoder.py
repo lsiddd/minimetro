@@ -15,14 +15,14 @@ from minimetro_agent.policy.london_controls import LondonControlAttention
 class _SpatialStack(nn.Module):
     def __init__(self, actor):
         super().__init__()
-        self.input = actor.input
+        self.input = nn.Identity() if actor.config.get("control_version") else actor.input
         self.blocks = actor.blocks
         self.norm = actor.norm
 
-    def forward(self, x, padding):
+    def forward(self, x, padding, *relations):
         z = self.input(x)
         for block in self.blocks:
-            z = block(z, padding)
+            z = block(z, padding, *relations)
         return self.norm(z)
 
 
@@ -55,6 +55,9 @@ class MpsPpoEncoder:
         # A partial final minibatch stays on CPU to avoid compiling a one-off Metal graph.
         if len(fs) != self.batch_size or not (self.actor.training and torch.is_grad_enabled()):
             return self.actor.encode_cpu(fs)
+        if self.actor.config.get("control_version"):
+            tokens, mask, edges, raw = self.actor.graph_inputs(fs)
+            return self._encode(tokens, mask, edges), raw
         n = max(len(f.x) for f in fs)
         data = np.zeros((len(fs), n, D), np.float32)
         padding = np.full((len(fs), n), -np.inf, np.float32)
@@ -62,8 +65,10 @@ class MpsPpoEncoder:
             data[i, : len(f.x)] = f.x
             padding[i, : len(f.x)] = 0
         raw = torch.from_numpy(data)
-        x = raw.to("mps", non_blocking=True)
-        mask = torch.from_numpy(padding).to("mps", non_blocking=True)
+        return self._encode(raw, torch.from_numpy(padding)), raw
+
+    def _encode(self, *features):
+        device_inputs = tuple(x.to("mps", non_blocking=True) for x in features)
         # One differentiable CPU → MPS copy of all current weights. Backward splits a single
         # return gradient among the original CPU Parameters, including in torch.autograd.grad.
         packed = torch.cat([p.reshape(-1) for _, p in self.weights]).to("mps", non_blocking=True)
@@ -71,8 +76,7 @@ class MpsPpoEncoder:
             name: part.view(p.shape)
             for (name, p), part in zip(self.weights, packed.split(self.sizes))
         }
-        z = functional_call(self.prototype, inputs, (x, mask), strict=True)
-        return z, raw
+        return functional_call(self.prototype, inputs, device_inputs, strict=True)
 
     @contextmanager
     def updates(self):

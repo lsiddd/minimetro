@@ -174,7 +174,7 @@ def rail_relations(frames, raw):
         )
         graph, times = _rail_features(points, shapes, routes)
         data = extra[i, 1:, 1:]
-        data[: len(graph), : len(graph)] = graph
+        data[: len(graph), : len(graph), :27] = graph
         _arrivals(f, data, times)
     base = public_relations(frames, raw)
     weighted = base[..., 3] * (raw[..., 27] * raw[..., 1])[:, :, None]

@@ -21,7 +21,7 @@ from .london_control_actions import (
     control_plan,
 )
 from .london_control_state import ControlHistory
-from .london_graph import EntityInputs
+from .london_graph import EntityInputs, RailBlock, graph_batch
 from .london_links import LondonLinkAttention
 
 VALUE_BINS = 101
@@ -42,7 +42,10 @@ class LondonControlAttention(LondonLinkAttention):
             self.new_history = partial(ControlHistory, graph=False)
         else:
             self.config["control_version"] = 2
+            del self.pairs
             self.input = EntityInputs(width)
+            self.blocks = nn.ModuleList(RailBlock(width, heads) for _ in range(depth))
+            self.norm = nn.RMSNorm(width)
             self.edge_shape = nn.Sequential(
                 nn.Linear(4, width, bias=False), nn.SiLU(), nn.Linear(width, width, bias=False)
             )
@@ -90,6 +93,8 @@ class LondonControlAttention(LondonLinkAttention):
                         w = w[:, fields]
                 else:
                     w = v
+            elif k.startswith("blocks.") and k not in weights:
+                w = v
             elif k.startswith("edge_shape.0.") and "edge_shape.weight" in weights:
                 w = weights["edge_shape.weight"]
             elif k.startswith("edge_shape.") and k not in weights:
@@ -108,6 +113,18 @@ class LondonControlAttention(LondonLinkAttention):
                 raise ValueError(f"incompatible parent dimensions for {k}")
             converted[k] = w
         self.load_state_dict(converted)
+
+    def graph_inputs(self, fs):
+        raw, mask, relations = graph_batch(fs)
+        return self.input(raw), mask, relations, raw
+
+    def encode_cpu(self, fs):
+        if not self.config.get("control_version"):
+            return super().encode_cpu(fs)
+        x, mask, relations, raw = self.graph_inputs(fs)
+        for block in self.blocks:
+            x = block(x, mask, relations)
+        return self.norm(x), raw
 
     def decide(
         self,
@@ -208,25 +225,27 @@ class LondonControlAttention(LondonLinkAttention):
             return (torch.tensor(current, dtype=torch.long),)
         ctx = advance(1, ctx, operands, src, uses(WITH_SOURCE))
         origin = features[rows, src][:, None]
-        delta = features[:, :, 24:26] - origin[:, :, 24:26]
-        forward = (origin[:, :, 14:24] * features[:, :, 4:14]).sum(-1)
-        reverse = (origin[:, :, 4:14] * features[:, :, 14:24]).sum(-1)
-        relation = torch.stack(
-            (
-                forward,
-                reverse,
-                origin[:, :, 27] * forward,
-                features[:, :, 27] * reverse,
-                delta.norm(dim=-1),
-                delta[:, :, 0],
-                delta[:, :, 1],
-                features[:, :, 26],
-                features[:, :, 29],
-            ),
-            -1,
-        )
-        # Waiting-passenger/shape features describe stations, not the receiving train of a carriage.
-        scores = pointer(2, operands, ctx) + self.pairs(relation).squeeze(-1) * (~is_carriage)
+        scores = pointer(2, operands, ctx)
+        if not self.config.get("control_version"):
+            delta = features[:, :, 24:26] - origin[:, :, 24:26]
+            forward = (origin[:, :, 14:24] * features[:, :, 4:14]).sum(-1)
+            reverse = (origin[:, :, 4:14] * features[:, :, 14:24]).sum(-1)
+            relation = torch.stack(
+                (
+                    forward,
+                    reverse,
+                    origin[:, :, 27] * forward,
+                    features[:, :, 27] * reverse,
+                    delta.norm(dim=-1),
+                    delta[:, :, 0],
+                    delta[:, :, 1],
+                    features[:, :, 26],
+                    features[:, :, 29],
+                ),
+                -1,
+            )
+            # Waiting-passenger/shape features describe stations, not the receiving train of a carriage.
+            scores = scores + self.pairs(relation).squeeze(-1) * (~is_carriage)
         dst = draw(scores, 3)
         if actions_only and len(current) == 1:
             return (torch.tensor(current, dtype=torch.long),)

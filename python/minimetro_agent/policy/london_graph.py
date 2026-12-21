@@ -1,4 +1,12 @@
+import math
+
+import numpy as np
+import torch
 from torch import nn
+from torch.nn import functional as F
+
+from .london_attention import D
+from .london_relations import RELATION_DIM, rail_relations
 
 
 class EntityInputs(nn.Module):
@@ -27,3 +35,60 @@ class EntityInputs(nn.Module):
             if ids.numel():
                 result[ids] = encoder(flat.index_select(0, ids)[:, fields])
         return result.view(*x.shape[:-1], self.width)
+
+
+class RailAttention(nn.Module):
+    def __init__(self, width, heads):
+        super().__init__()
+        self.heads = heads
+        self.head_dim = width // heads
+        self.rank = min(8, self.head_dim)
+        self.in_proj_weight = nn.Parameter(torch.empty(3 * width, width))
+        self.in_proj_bias = nn.Parameter(torch.zeros(3 * width))
+        self.out_proj = nn.Linear(width, width)
+        self.edges = nn.Linear(RELATION_DIM, 2 * self.rank + heads, bias=False)
+        self.key_basis = nn.Parameter(torch.empty(heads, self.head_dim, self.rank))
+        self.value_basis = nn.Parameter(torch.empty(heads, self.rank, self.head_dim))
+        for w in (self.in_proj_weight, self.key_basis, self.value_basis):
+            nn.init.xavier_uniform_(w)
+
+    def forward(self, x, padding, relations):
+        batch, n, width = x.shape
+        qkv = F.linear(x, self.in_proj_weight, self.in_proj_bias).view(
+            batch, n, 3, self.heads, self.head_dim
+        )
+        q, k, v = qkv.permute(2, 0, 3, 1, 4).unbind(0)
+        edge_k, edge_v, bias = self.edges(relations).split((self.rank, self.rank, self.heads), -1)
+        score = q @ k.transpose(-1, -2)
+        score = score + torch.einsum("bhir,bijr->bhij", q @ self.key_basis, edge_k)
+        score = (score + bias.permute(0, 3, 1, 2)) / math.sqrt(self.head_dim)
+        weights = (score + padding[:, None, None, :]).softmax(-1)
+        message = torch.einsum("bhij,bijr->bhir", weights, edge_v) @ self.value_basis
+        out = (weights @ v + message).transpose(1, 2).reshape(batch, n, width)
+        return self.out_proj(out)
+
+
+class RailBlock(nn.Module):
+    def __init__(self, width, heads):
+        super().__init__()
+        self.n1 = nn.RMSNorm(width)
+        self.attention = RailAttention(width, heads)
+        self.n2 = nn.RMSNorm(width)
+        self.expand = nn.Linear(width, 4 * width)
+        self.reduce = nn.Linear(2 * width, width)
+
+    def forward(self, x, padding, relations):
+        x = x + self.attention(self.n1(x), padding, relations)
+        gate, values = self.expand(self.n2(x)).chunk(2, dim=-1)
+        return x + self.reduce(F.silu(gate) * values)
+
+
+def graph_batch(frames):
+    n = max(len(f.x) for f in frames)
+    data = np.zeros((len(frames), n, D), np.float32)
+    mask = np.full((len(frames), n), -np.inf, np.float32)
+    for i, f in enumerate(frames):
+        data[i, : len(f.x)] = f.x
+        mask[i, : len(f.x)] = 0
+    raw = torch.from_numpy(data)
+    return raw, torch.from_numpy(mask), rail_relations(frames, raw)

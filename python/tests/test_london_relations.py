@@ -111,3 +111,22 @@ def test_public_kinematics_transfers_route_order_and_gaps():
     assert gaps[0, 3, 6] == 1 and gaps[0, 2, 7] == 0
     empty, _ = _rail_features(points, shapes, ((routes[0][0], False, False), routes[1]))
     assert empty[0, 2, 6] and empty[0, 1, 7]
+
+
+def test_every_control_block_uses_edge_keys_values_and_bias_and_ignores_padding():
+    from minimetro_agent.policy.london_graph import RailBlock
+    from minimetro_agent.policy.london_relations import RELATION_DIM
+
+    torch.manual_seed(44)
+    blocks = [RailBlock(16, 4) for _ in range(4)]
+    x = torch.randn(1, 4, 16)
+    relations = torch.randn(1, 4, 4, RELATION_DIM, requires_grad=True)
+    mask = torch.tensor([[0.0, 0.0, 0.0, -torch.inf]])
+    for block in blocks:
+        x = block(x, mask, relations)
+    x[0, 0, 0].backward()
+    assert relations.grad[0, :3, :3].abs().sum() > 0
+    assert relations.grad[0, :, 3].count_nonzero() == 0
+    for block in blocks:
+        key, value, bias = block.attention.edges.weight.grad.chunk(3)
+        assert all(part.norm() > 0 for part in (key, value, bias))
