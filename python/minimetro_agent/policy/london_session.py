@@ -156,7 +156,7 @@ class LondonAttentionSession(PlanSession):
             raise ValueError("batch requires shared weights and independent episode histories")
         work = []
         frames = []
-        result = [None] * len(policies)
+        result: dict[int, Decision] = {}
         for i, (p, o) in enumerate(zip(policies, observations)):
             o = public_observation(o, copy=False)
             if o["terminal"] or (o["tick"] < p.hold_until and not o["upgrade_offers"]):
@@ -171,11 +171,11 @@ class LondonAttentionSession(PlanSession):
                 actions = frozen_decisions(model, frames, u, temp, actions_only=True)[0].tolist()
             else:
                 actions = model.decide(frames)[0].tolist()
-            for (i, p, o), a in zip(work, actions):
+            for (i, p, o), a in zip(work, actions, strict=True):
                 cmd = to_plan(o, a)
                 p.remember_choice(o, {"duration": 1}, cmd)
                 result[i] = Decision(cmd, {"family": cmd["actions"][-1]["type"], "duration": 1})
-        return result
+        return [result[i] for i in range(len(policies))]
 
     def remember_rejection(self, observation, proposal, feedback_tick):
         self.outcome(observation["tick"], proposal, False)
