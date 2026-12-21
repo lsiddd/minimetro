@@ -504,6 +504,21 @@ fn public_structure_compatible(
     Ok(observation(before)?.structure_compatible(&observation(after)?))
 }
 
+/// Create independent hypotheses from the player's sensor, never from a live slot.
+#[pyfunction]
+#[pyo3(signature=(observation,seeds,workers=1))]
+fn fork_public_belief(
+    py: Python<'_>,
+    observation: &Bound<'_, PyAny>,
+    seeds: Vec<u64>,
+    workers: usize,
+) -> PyResult<SimBatch> {
+    let root: PublicObservation = serde_json::from_value(objects::extract(observation)?)
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    py.detach(move || SimBatch::create(seeds, workers, root.map, Some(vec![root])))
+        .map_err(PyRuntimeError::new_err)
+}
+
 #[pyfunction]
 fn public_plan_costs(
     py: Python<'_>,
@@ -525,6 +540,7 @@ fn public_plan_costs(
 #[pymodule]
 fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<SimBatch>()?;
+    module.add_function(wrap_pyfunction!(fork_public_belief, module)?)?;
     module.add_class::<dispatch::DispatchSession>()?;
     module.add_function(wrap_pyfunction!(
         planning::afterstate::afterstate_features,
@@ -546,7 +562,7 @@ fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(public_plan_costs, module)?)?;
     module.add_function(wrap_pyfunction!(public_structure_compatible, module)?)?;
-    module.add("API_VERSION", 7)?;
+    module.add("API_VERSION", 8)?;
     module.add("RULES_VERSION", metro_sim::game::RULES_VERSION)?;
     Ok(())
 }
