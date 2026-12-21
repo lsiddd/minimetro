@@ -133,9 +133,10 @@ class EntityMemory(nn.Module):
         tokens, signals, initial, active = self.prepare(frames, raw, project, live)
         hidden = self.replay(tokens, signals, initial, active)
         if not torch.is_grad_enabled():
+            states = hidden.view(batch, count, self.width).numpy()
             for i, f in enumerate(frames):
                 if f.memory:
-                    f.memory[-1].hidden = hidden[i * count : i * count + len(f.x)].numpy().copy()
+                    f.memory[-1].hidden = states[i, : len(f.x)].copy()
         result = tokens[-1] + hidden
         if live is not None:
             padded = result.new_zeros((batch * count, self.width))
