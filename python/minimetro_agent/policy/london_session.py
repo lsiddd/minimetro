@@ -9,6 +9,7 @@ from minimetro_agent.contracts import Decision, plan, public_observation
 
 from .london_attention import History, LondonAttention, frame, frozen_decisions, to_plan
 from .london_control_actions import control_ticks
+from .london_search import public_search_rng, search_control
 from .options import PlanSession
 
 
@@ -164,9 +165,11 @@ class LondonAttentionSession(PlanSession):
         self.temperature = self.model.evaluation_temperature
         self.policy_rng = np.random.default_rng(self.model.evaluation_rng)
         self.uniforms = self.policy_rng.random(6)
+        self.search_step = 0
 
     def outcome(self, t, proposal, ok):
         self.history.observe(t, proposal, ok)
+        self.search_step += 1
         if self.temperature:
             self.uniforms = self.policy_rng.random(6)
 
@@ -196,16 +199,32 @@ class LondonAttentionSession(PlanSession):
             work.append((i, p, o))
             frames.append(frame(o, p.history))
         if work:
-            if deterministic:
+            search = getattr(model, "evaluation_search", None)
+            if search is not None:
+                choices = [
+                    search_control(
+                        model,
+                        f,
+                        p.history,
+                        public_search_rng(model.evaluation_rng, p.search_step),
+                        search,
+                        temperature=p.temperature or 1.0,
+                    )
+                    for (_, p, _), f in zip(work, frames, strict=True)
+                ]
+                actions = [choice.action.tolist() for choice in choices]
+            elif deterministic:
                 temp = work[0][1].temperature
                 u = np.asarray([p.uniforms for _, p, _ in work]) if temp else None
                 actions = frozen_decisions(model, frames, u, temp, actions_only=True)[0].tolist()
             else:
                 actions = model.decide(frames)[0].tolist()
-            for (i, p, o), a in zip(work, actions, strict=True):
+            for j, ((i, p, o), a) in enumerate(zip(work, actions, strict=True)):
                 cmd = to_plan(o, a)
                 p.remember_choice(o, {"duration": 1}, cmd)
                 diagnostics = {"family": cmd["actions"][-1]["type"], "duration": 1}
+                if search is not None:
+                    diagnostics["search_simulations"] = int(choices[j].tree.visits.sum())
                 if p.event_clock:
                     diagnostics["advance_ticks"] = control_ticks(a)
                     # The event-aware engine returns only when another decision is due.
@@ -217,7 +236,7 @@ class LondonAttentionSession(PlanSession):
         self.outcome(observation["tick"], proposal, False)
 
     def observe_transition(self, before, decision, following, outcomes, executed_ticks):
-        if decision.diagnostics.get("holding"):
+        if decision.diagnostics.get("holding") or self.confirmed_action is not None:
             return
         super().observe_transition(before, decision, following, outcomes, executed_ticks)
         if self.confirmed_action:
