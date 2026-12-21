@@ -151,9 +151,14 @@ def test_rail_prewarm_batches_distinct_layouts_and_reuses_them_in_any_order(monk
     assert torch.equal(fg[0], graph_batch([duplicate])[2][0])
     assert torch.equal(fg[1], graph_batch([g])[2][0])
     assert calls == [2]
+    assert f.link_features is duplicate.link_features and f.link_features is not g.link_features
+    assert f.link_features is not None and not f.link_features[2].flags.writeable
     alt["stations"][0]["x"] += 0.01
-    graph_batch([frame(alt, History())])
+    moved = frame(alt, History())
+    graph_batch([moved])
     assert calls == [2, 1]
+    assert moved.link_features is not g.link_features
+    assert not np.array_equal(moved.link_features[2], g.link_features[2])
 
 
 def test_every_control_block_uses_edge_keys_values_and_bias_and_ignores_padding():

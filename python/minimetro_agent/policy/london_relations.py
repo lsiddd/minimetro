@@ -13,6 +13,7 @@ from torch import nn
 from minimetro_agent.engine.native import native_module
 
 from .london_attention import IDX, LondonAttention
+from .london_links import _segments
 
 
 def public_relations(frames, raw):
@@ -168,6 +169,7 @@ RELATION_DIM = 8 + 29 + 2
 class _RailTopology:
     data: np.ndarray
     times: dict
+    links: tuple[bool, np.ndarray, np.ndarray] | None = None
 
     @cached_property
     def packed(self):
@@ -235,6 +237,11 @@ def rail_relations(frames, raw, *, retain=False):
             data[: f.ns, size:, 27:] = arrivals.transpose(1, 0, 2)
             continue
         graph = graphs[id(f)]
+        if graph.links is None:
+            ids, shapes = _segments(f, ordered=True)
+            ids.flags.writeable = shapes.flags.writeable = False
+            graph.links = True, ids, shapes
+        f.link_features = graph.links
         data[:size, :size, :27] = graph.data
         _arrivals(f, data, graph.times)
         if retain:
