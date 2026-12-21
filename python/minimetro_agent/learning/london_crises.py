@@ -1,5 +1,7 @@
 """Counterfactual training at public London pressure peaks."""
 
+from dataclasses import dataclass
+
 import numpy as np
 
 WEEK_TICKS = 7 * 20 * 60
@@ -32,3 +34,23 @@ def crisis_seeds(city, iteration, slot, tick, count):
     rng = np.random.default_rng([int(city), iteration, slot, tick])
     future = rng.choice(2**62, size=count, replace=False) + 4_000_000
     return future.tolist(), int(rng.integers(2**62))
+
+
+@dataclass
+class CrisisGroup:
+    week: int
+    score: int
+    decisions: int
+    roots: list
+    values: np.ndarray
+    returns: np.ndarray
+
+    def targets(self):
+        """Compare independent continuations and adjust each prefix by its critic value."""
+        count = len(self.roots)
+        if count < 2 or self.returns.shape != (count, 2) or self.values.shape != (count, 6, 2):
+            raise ValueError("expected grouped London controls with two return horizons")
+        others = (self.returns.sum(0) - self.returns) / (count - 1)
+        relative = (self.returns - others)[:, None, :]
+        advantage = relative - (self.values - self.values[:, :1])
+        return advantage, np.broadcast_to(self.returns[:, None, :], self.values.shape)

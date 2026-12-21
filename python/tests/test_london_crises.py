@@ -50,3 +50,20 @@ def test_crisis_randomness_is_reproducible_and_independent_of_slot_and_update():
     for other, stream in (seeds(slot=1), seeds(update=52)):
         assert set(future).isdisjoint(other)
         assert policy != stream
+
+
+def test_leave_one_out_compares_futures_before_conditioning_each_operand():
+    from minimetro_agent.learning.london_crises import CrisisGroup
+
+    values = np.zeros((3, 6, 2))
+    values[:, 0] = [1, 2]
+    values[:, 1] = [3, 1]
+    returns = np.array([[4, 6], [2, 4], [0, 20]])
+    group = CrisisGroup(6, 800, 72, [None] * 3, values, returns)
+    advantages, targets = group.targets()
+    np.testing.assert_allclose(advantages[:, 0], [[3, -6], [0, -9], [-3, 15]])
+    np.testing.assert_allclose(advantages[0, 1], [1, -5])
+    np.testing.assert_array_equal(targets, returns[:, None].repeat(6, axis=1))
+    group.returns[0] += 6
+    shifted, _ = group.targets()
+    np.testing.assert_array_equal(shifted[0] - advantages[0], np.full((6, 2), 6))
