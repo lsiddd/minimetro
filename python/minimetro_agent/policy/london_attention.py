@@ -346,6 +346,9 @@ class LondonAttention(EntityEncoder):
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         return z, None
 
+    def move_prior(self, fs, kind, line, origin, dest, tz, has_train) -> torch.Tensor | None:
+        return None
+
     def decide(
         self,
         fs,
@@ -635,10 +638,9 @@ class LondonAttention(EntityEncoder):
             -1,
         )
         vehicle_logits = ptr(3, tz, ctx) + self.vehicle(vehicle_rel).squeeze(-1)
-        if hasattr(self, "move_prior"):
-            vehicle_logits = vehicle_logits + self.move_prior(
-                fs, kind, line, origin, dest, tz, has_train
-            )
+        prior = self.move_prior(fs, kind, line, origin, dest, tz, has_train)
+        if prior is not None:
+            vehicle_logits = vehicle_logits + prior
         draw(vehicle_logits, tm, has_train, 4)
         if actions_only:
             return complete()
