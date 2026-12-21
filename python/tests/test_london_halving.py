@@ -1,0 +1,77 @@
+import numpy as np
+import pytest
+from minimetro_agent.policy.london_halving import sequential_halving
+
+
+def test_full_search_concentrates_its_budget_on_the_highest_returns():
+    logp = np.full(16, -np.log(16))
+    batches = []
+
+    def evaluate(indices):
+        batches.append(indices.tolist())
+        return np.column_stack((indices, indices * 2))
+
+    result = sequential_halving(logp, logp, 32, evaluate)
+    assert batches == [list(range(16)), list(range(15, 7, -1)), [15, 14, 13, 12], [15, 14] * 2]
+    np.testing.assert_array_equal(result.visits, [1] * 8 + [2] * 4 + [3] * 2 + [5] * 2)
+    assert result.selected == result.policy.argmax() == 15
+    assert result.policy.sum() == pytest.approx(1)
+    np.testing.assert_allclose(result.value, result.policy @ result.q)
+    assert result.value[0] > np.arange(16).mean()
+    assert result.value[1] == pytest.approx(2 * result.value[0])
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 5, 9, 16])
+def test_even_the_smallest_budget_visits_every_action_and_spends_exactly_the_requested_total(n):
+    prior = np.log(np.arange(1, n + 1) / sum(range(1, n + 1)))
+    priority = -np.arange(n)
+    for budget in {n, n + 1, 16, 23, 31, 32}:
+        result = sequential_halving(prior, priority, budget, lambda ids: np.ones((len(ids), 2)))
+        assert (result.visits >= 1).all()
+        assert result.visits.sum() == budget
+        assert result.selected == 0
+        np.testing.assert_allclose(result.policy, np.exp(prior))
+
+
+def test_mean_rollout_values_can_change_the_winner_without_reviving_eliminated_candidates():
+    observations = iter(
+        [
+            ([0, 1, 2, 3], [[9, 0], [8, 2], [7, 3], [6, 4]]),
+            ([0, 1, 0, 1], [[0, 1], [3, 2], [0, 2], [4, 2]]),
+        ]
+    )
+
+    def evaluate(ids):
+        expected, returns = next(observations)
+        assert ids.tolist() == expected
+        return returns
+
+    prior = np.full(4, -np.log(4))
+    result = sequential_halving(prior, prior, 8, evaluate, short_weight=1)
+    assert result.selected == 1
+    np.testing.assert_allclose(result.q, [[3, 1], [5, 2], [7, 3], [6, 4]])
+    assert (result.policy > 0).all()
+
+
+def test_both_horizons_affect_ranking_and_only_the_tree_policy_weights_the_value():
+    prior = np.full(2, -np.log(2))
+
+    def evaluate(ids):
+        return np.array([[2, 0], [0, 2]])[ids]
+
+    short = sequential_halving(prior, prior, 2, evaluate, short_weight=1)
+    long = sequential_halving(prior, prior, 2, evaluate, short_weight=0)
+    assert short.selected == 0 and long.selected == 1
+    np.testing.assert_allclose(short.policy, long.policy[::-1])
+    np.testing.assert_allclose(short.value, long.value[::-1])
+    assert short.value[0] > short.value[1]
+
+
+def test_bad_inputs_fail_before_rolling_out_and_invalid_returns_are_rejected():
+    prior = [-1.0, -1.0]
+    for scores, budget, weight in ((prior, 1, 0.5), ([1], 2, 0.5), (prior, 2, 1.1)):
+        with pytest.raises(ValueError):
+            sequential_halving(prior, scores, budget, None, short_weight=weight)
+    for values in ([1.0, 2.0], [[1, 2], [3, np.nan]]):
+        with pytest.raises(ValueError, match="returns"):
+            sequential_halving(prior, prior, 2, lambda _: values)

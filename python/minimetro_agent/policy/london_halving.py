@@ -1,0 +1,66 @@
+"""Allocate London planning simulations across sampled compound controls."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class HalvingResult:
+    selected: int
+    policy: np.ndarray
+    value: np.ndarray
+    visits: np.ndarray
+    q: np.ndarray
+
+
+def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.5):
+    """Rank by the original perturbed log probabilities plus two-horizon rollout values."""
+    logp = np.asarray(logp, dtype=np.float64)
+    scores = np.asarray(gumbel_scores, dtype=np.float64)
+    n = logp.size
+    if (
+        logp.ndim != 1
+        or not 1 <= n <= 16
+        or scores.shape != logp.shape
+        or not np.isfinite(logp).all()
+        or not np.isfinite(scores).all()
+    ):
+        raise ValueError("expected scores for 1..16 sampled London controls")
+    if type(budget) is not int or not n <= budget <= 32:
+        raise ValueError("expected at least one simulation per candidate and at most 32")
+    if not 0 <= short_weight <= 1:
+        raise ValueError("expected a short-horizon weight in [0, 1]")
+
+    active = np.arange(n)
+    visits = np.zeros(n, dtype=np.int64)
+    totals = np.zeros((n, 2))
+    remaining = budget
+    while True:
+        size = len(active)
+        rounds = max(1, (size - 1).bit_length())
+        per_action = max(1, remaining // (rounds * size))
+        # Cycle over the survivors. The last two share all remaining simulations.
+        count = remaining if size <= 2 else min(remaining, size * per_action)
+        indices = np.resize(active, count)
+        returns = np.asarray(evaluate(indices), dtype=np.float64)
+        if returns.shape != (count, 2) or not np.isfinite(returns).all():
+            raise ValueError("expected two finite returns per simulation")
+        np.add.at(totals, indices, returns)
+        np.add.at(visits, indices, 1)
+        remaining -= count
+
+        q = totals / visits[:, None]
+        mixed = short_weight * q[:, 0] + (1 - short_weight) * q[:, 1]
+        # Gumbel MuZero's visit scaling with a one-unit floor for near-tied returns.
+        scaled = (mixed - mixed.max()) / max(1.0, np.ptp(mixed))
+        improvement = (50 + visits.max()) * 0.1 * scaled
+        ranking = np.argsort(-(scores + improvement)[active], kind="stable")
+        active = active[ranking[: (size + 1) // 2]]
+        if remaining == 0:
+            break
+
+    target = logp + improvement
+    policy = np.exp(target - target.max())
+    policy /= policy.sum()
+    return HalvingResult(int(active[0]), policy, policy @ q, visits, q)
