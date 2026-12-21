@@ -24,3 +24,31 @@ def test_ranked_preview_can_skip_an_invalid_edit_without_reordering_or_mutation(
         assert game.step([proposals[1]], 0)["outcomes"][0]["accepted"]
         with pytest.raises(ValueError, match="only actions"):
             preview(observation, [{"actions": [], "seed": 1}], fast=fast)
+
+
+def test_compact_line_preview_matches_complete_commands_in_original_order():
+    from itertools import permutations
+
+    with NativeBatch([6501241]) as game:
+        o = game.observe()[0]
+        ids = [s["id"] for s in o["stations"]]
+        o = game.step([plan([dict(type="set_line", line=0, stops=ids[:2], closed=False)])], 100)[
+            "observations"
+        ][0]
+        changes = [
+            (line, list(stops), closed)
+            for line in (0, 1, 2)
+            for n in (2, 3)
+            for stops in permutations(ids, n)
+            for closed in (False, True)
+        ]
+        changes.extend([(0, [], False), (1, [ids[0]] * 2, False), changes[0]])
+        plans = [plan([dict(type="set_line", line=i, stops=s, closed=c)]) for i, s, c in changes]
+        native = native_module()
+        expected = native.public_route_choices(o, plans, fast=False, occupied=True)
+        for batch in (changes, changes[:3], []):
+            mask = native.public_line_choices(o, batch)
+            assert len(mask) == len(batch)
+            assert [i for i, allowed in enumerate(mask) if allowed] == [
+                i for i in expected if i < len(batch)
+            ]

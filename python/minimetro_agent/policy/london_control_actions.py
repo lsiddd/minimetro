@@ -46,28 +46,34 @@ def control_ticks(action):
     return ADVANCE_TICKS[int(action[5])] if action[0] == Control.ADVANCE else 0
 
 
+def _line_edit(o, op, line, src, dst, *_):
+    stations = o["stations"]
+    r = o["lines"][line]
+    stops, closed = list(r["stops"]), r["closed"]
+    if op == Control.OPEN:
+        stops, closed = [stations[src]["id"], stations[dst]["id"]], False
+    elif op == Control.EXTEND:
+        at = 0 if stations[src]["id"] == stops[0] else len(stops)
+        stops.insert(at, stations[dst]["id"])
+    elif op == Control.INSERT:
+        stops.insert(stops.index(stations[src]["id"]) + 1, stations[dst]["id"])
+    elif op == Control.REMOVE:
+        stops.remove(stations[src]["id"])
+        closed = closed and len(stops) >= 3
+    elif op == Control.LOOP:
+        closed = not closed
+    else:
+        stops, closed = [], False
+    return line, stops, closed
+
+
 def control_plan(o, action):
     """Decode offsets into public object IDs; no action emits a second command."""
     op, line, src, dst, train, aux = map(int, action)
     op = Control(op)
     stations, trains = o["stations"], o["trains"]
     if op in ROUTE:
-        r = o["lines"][line]
-        stops, closed = list(r["stops"]), r["closed"]
-        if op == Control.OPEN:
-            stops, closed = [stations[src]["id"], stations[dst]["id"]], False
-        elif op == Control.EXTEND:
-            at = 0 if stations[src]["id"] == stops[0] else len(stops)
-            stops.insert(at, stations[dst]["id"])
-        elif op == Control.INSERT:
-            stops.insert(stops.index(stations[src]["id"]) + 1, stations[dst]["id"])
-        elif op == Control.REMOVE:
-            stops.remove(stations[src]["id"])
-            closed = closed and len(stops) >= 3
-        elif op == Control.LOOP:
-            closed = not closed
-        else:
-            stops, closed = [], False
+        _, stops, closed = _line_edit(o, op, line, src, dst)
         cmd = dict(type="set_line", line=line, stops=stops, closed=closed)
     elif op == Control.ALLOCATE:
         kind = "deploy_train_at" if train == 0 else "move_train_to"
@@ -184,11 +190,9 @@ def control_catalog(f, geometry=False):
     if geometry:
         edits = [i for i, row in enumerate(actions) if row[0] in ROUTE]
         if edits:
-            plans = [control_plan(f.public, actions[i]) for i in edits]
-            allowed = native_module().public_route_choices(
-                f.public, plans, fast=False, occupied=True
-            )
-            rejected = set(edits).difference(edits[i] for i in allowed)
+            changes = [_line_edit(f.public, *actions[i]) for i in edits]
+            allowed = native_module().public_line_choices(f.public, changes)
+            rejected = {i for i, ok in zip(edits, allowed, strict=True) if not ok}
             actions = [a for i, a in enumerate(actions) if i not in rejected]
     if f.blocked and not f.offers:
         actions = [

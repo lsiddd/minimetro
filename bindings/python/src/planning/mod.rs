@@ -229,6 +229,27 @@ pub fn plan_catalog(
     Ok(crate::objects::convert(py, result)?.unbind())
 }
 
+type LineEdit = (usize, Vec<u64>, bool);
+
+#[pyfunction]
+pub fn public_line_choices(
+    py: Python<'_>,
+    observation: &Bound<'_, PyAny>,
+    edits: Vec<LineEdit>,
+) -> PyResult<Vec<bool>> {
+    use metro_sim::application::agent::plan_cost::PublicRoutePreview;
+    let source = crate::objects::extract(observation)?;
+    py.detach(move || -> Result<_, String> {
+        let view = serde_json::from_value(source).map_err(|e| e.to_string())?;
+        let preview = PublicRoutePreview::with_visible_occupied_tracks(&view)?;
+        Ok(edits
+            .iter()
+            .map(|(index, stops, closed)| preview.allows_line(*index, stops, *closed))
+            .collect())
+    })
+    .map_err(PyValueError::new_err)
+}
+
 /// Indices of plans passing the quantized public route preview, preserving
 /// caller priority. A bounded result can stop at the first playable proposal.
 /// `fast` uses rounded centerlines. `occupied` retains visible train crossings

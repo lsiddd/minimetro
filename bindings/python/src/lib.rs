@@ -448,6 +448,7 @@ fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(planning::action_catalog, module)?)?;
     module.add_function(wrap_pyfunction!(planning::plan_catalog, module)?)?;
     module.add_function(wrap_pyfunction!(planning::plan_features, module)?)?;
+    module.add_function(wrap_pyfunction!(planning::public_line_choices, module)?)?;
     module.add_function(wrap_pyfunction!(planning::public_route_choices, module)?)?;
     module.add_function(wrap_pyfunction!(
         planning::afterstate::public_scenario_choice,
