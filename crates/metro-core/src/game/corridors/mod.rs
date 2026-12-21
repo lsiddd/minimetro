@@ -1,4 +1,5 @@
 //! Geometric corridor discovery and memoized lane geometry, including partial overlaps.
+mod lane_cache;
 use crate::game::{
     geometry::{TrackPath, route_points},
     network::Network,
@@ -199,6 +200,7 @@ struct Edge {
     to: Entity,
     control: [Vec2; 3],
     base: TrackPath,
+    radius: f32,
 }
 impl Edge {
     fn same_connection(&self, other: &Self) -> bool {
@@ -294,6 +296,7 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
                 to,
                 control: route_points(start, end),
                 base: TrackPath::between(start, end),
+                radius: 16.,
             });
         }
     }
@@ -315,17 +318,23 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
             .map(|other| edges[*other].line)
             .chain([edges[index].line])
             .collect::<BTreeSet<_>>();
-        edges[index].base = TrackPath::rounded(
-            edges[index].control[0],
-            edges[index].control[2],
-            16. + (lines.len() - 1) as f32 * 0.5 * LANE_SPACING,
-        );
+        let edge = &mut edges[index];
+        edge.radius = 16. + (lines.len() - 1) as f32 * 0.5 * LANE_SPACING;
+        edge.base = TrackPath::rounded(edge.control[0], edge.control[2], edge.radius);
     }
+    let lanes: Vec<_> = candidates
+        .iter()
+        .enumerate()
+        .map(|(i, peers)| lane_cache::Lane::lookup(&edges, i, peers))
+        .collect();
     let mut neighbours = (0..edges.len())
         .map(|_| Vec::new())
         .collect::<Vec<Vec<Neighbour>>>();
     for a in 0..edges.len() {
         for &b in candidates[a].iter().filter(|b| **b > a) {
+            if lanes[a].path.is_some() && lanes[b].path.is_some() {
+                continue;
+            }
             let ab = overlap_ranges(&edges[a].base, &edges[b].base);
             let ba = overlap_ranges(&edges[b].base, &edges[a].base);
             if !ab.is_empty() && !ba.is_empty() {
@@ -341,8 +350,10 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
         }
     }
     let mut layout = Layout::default();
-    for (index, edge) in edges.iter().enumerate() {
-        let path = if candidates[index].is_empty() {
+    for (index, (edge, mut lane)) in edges.iter().zip(lanes).enumerate() {
+        let path = if let Some(path) = lane.path.take() {
+            path
+        } else if candidates[index].is_empty() {
             edge.base.clone()
         } else if neighbours[index].is_empty() {
             TrackPath::between(edge.control[0], edge.control[2])
@@ -361,6 +372,7 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
         } else {
             partial_path(index, &edges, &neighbours[index])
         };
+        lane.store(&path);
         // Sum in reverse order to preserve the exact length produced by
         // TrackPath::reversed, including floating point accumulation order.
         let reverse_length = path
