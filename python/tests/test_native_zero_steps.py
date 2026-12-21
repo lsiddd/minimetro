@@ -119,3 +119,18 @@ def test_observe_after_active_step_refreshes_only_the_changed_slot_and_separates
         assert "room" in controls[1]["lines"][0]
         assert "room" not in plain[1]["lines"][0]
         assert plain == batch.observe_objects()
+
+
+def test_sparse_active_steps_keep_global_indices_across_idle_partitions():
+    from contextlib import closing
+
+    with closing(native_module().SimBatch(list(range(11)), 5)) as batch:
+        for changed in ([], [9, 3], [5, 6], [10, 0]):
+            result = batch.step_active(changed, [plan()] * len(changed), [25] * len(changed))
+            assert result["indices"] == sorted(changed)
+            assert result["executed_ticks"] == [25] * len(changed)
+        with pytest.raises(RuntimeError, match="invalid active batch"):
+            batch.step_active([6, 6], [plan(), plan()], [25, 25])
+        assert [o["tick"] for o in batch.observe_objects()] == [
+            25, 0, 0, 25, 0, 25, 25, 0, 0, 25, 25
+        ]

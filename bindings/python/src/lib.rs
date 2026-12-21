@@ -12,6 +12,7 @@ use pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyBytes};
 
 use std::{collections::HashSet, sync::Mutex};
 
+const MAX_SLOTS: usize = 256;
 const MAX_CHECKPOINTS: usize = 64;
 
 #[pyclass]
@@ -25,7 +26,7 @@ struct SimBatch {
 }
 impl SimBatch {
     fn spawn(size: usize, workers: usize, city: CityMap) -> Result<Self, String> {
-        if !(1..=256).contains(&size) || !(1..=256).contains(&workers) {
+        if !(1..=MAX_SLOTS).contains(&size) || !(1..=256).contains(&workers) {
             return Err("batch requires 1..256 seeds and workers".into());
         }
         let count = workers.min(size);
@@ -125,11 +126,19 @@ impl SimBatch {
             .owners
             .iter()
             .zip(operations)
-            .map(|(owner, op)| owner.enqueue(op))
+            .map(|(owner, op)| match &op {
+                Operation::Step(entries, ..) if entries.is_empty() => None,
+                Operation::TrainingRoot(None) => None,
+                _ => Some(owner.enqueue(op)),
+            })
             .collect::<Vec<_>>();
         let mut values = Vec::with_capacity(replies.len());
         let mut error = None;
         for reply in replies {
+            let Some(reply) = reply else {
+                values.push(BatchData::Empty);
+                continue;
+            };
             match reply.and_then(Owner::receive) {
                 Ok(value) => values.push(value),
                 Err(value) => {
@@ -241,7 +250,7 @@ impl SimBatch {
         workers: usize,
     ) -> PyResult<Self> {
         if slot >= self.size
-            || !(2..=256).contains(&seeds.len())
+            || !(2..=MAX_SLOTS).contains(&seeds.len())
             || seeds.iter().collect::<HashSet<_>>().len() != seeds.len()
         {
             return Err(PyRuntimeError::new_err(
@@ -368,15 +377,14 @@ impl SimBatch {
         events: bool,
     ) -> PyResult<Py<PyAny>> {
         let plans = objects::plans(plans)?;
+        let mut seen = [false; MAX_SLOTS];
         if indices.len() != plans.len()
             || indices.len() != ticks.len()
-            || indices.iter().any(|i| *i >= self.size)
-            || ticks.iter().any(|n| *n > 1_000_000)
+            || indices.len() > self.size
             || indices
                 .iter()
-                .collect::<std::collections::HashSet<_>>()
-                .len()
-                != indices.len()
+                .any(|&i| i >= self.size || std::mem::replace(&mut seen[i], true))
+            || ticks.iter().any(|n| *n > 1_000_000)
         {
             return Err(PyRuntimeError::new_err(
                 "invalid active batch dimensions, slots or budgets",
@@ -384,11 +392,7 @@ impl SimBatch {
         }
         let mut chunks = vec![Vec::new(); self.owners.len()];
         for ((index, plan), ticks) in indices.into_iter().zip(plans).zip(ticks) {
-            let partition = self
-                .ranges
-                .iter()
-                .position(|range| range.contains(&index))
-                .unwrap();
+            let partition = self.ranges.partition_point(|range| range.end <= index);
             chunks[partition].push((index - self.ranges[partition].start, plan, ticks));
         }
         let results = py
