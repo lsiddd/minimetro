@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,16 @@ pytest.importorskip("streamlit")
 pytest.importorskip("plotly")
 from minimetro_agent import dashboard
 from streamlit.testing.v1 import AppTest
+
+
+@pytest.fixture(autouse=True)
+def restore_main_module():
+    # AppTest leaves its temporary script as __main__, which spawn would run in workers.
+    main = sys.modules["__main__"]
+    try:
+        yield
+    finally:
+        sys.modules["__main__"] = main
 
 
 def dashboard_app(directory):
