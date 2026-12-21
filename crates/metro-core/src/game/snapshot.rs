@@ -217,6 +217,24 @@ impl Snapshot {
             || ![1., 2.].contains(&self.speed)
             || !(1..=self.maps.active.rules().maximum_lines).contains(&self.network.unlocked)
             || self.network.selected >= self.network.unlocked
+            || self.network.revision == u64::MAX
+            || self
+                .network
+                .generations
+                .iter()
+                .any(|r| *r > self.network.revision)
+            || self
+                .network
+                .link_revisions
+                .iter()
+                .enumerate()
+                .any(|(index, links)| {
+                    (!links.is_empty()
+                        && links.len() != self.network.lines[index].connections().count())
+                        || links.iter().any(|r| {
+                            *r > self.network.revision || *r < self.network.generations[index]
+                        })
+                })
             || self.network.lines.iter().any(|line| {
                 line.stops.len() > 10_000
                     || line.stops.iter().any(|id| !station_ids.contains(id))
@@ -230,7 +248,12 @@ impl Snapshot {
                 .filter(|t| t.motion.shinkansen == Some(true))
                 .count()
                 > self.fleet.shinkansens
-            || self.fleet.serviced.iter().any(|line| *line >= 7)
+            || self.fleet.serviced.iter().any(|(line, generation)| {
+                self.network
+                    .generations
+                    .get(*line)
+                    .is_none_or(|current| generation > current)
+            })
             || self.trains.len() > self.fleet.locomotives
             || self
                 .trains
@@ -295,6 +318,7 @@ impl Snapshot {
                     .station
                     .is_some_and(|id| !station_ids.contains(&id))
                 || t.train.line >= 7
+                || t.train.track_revision > self.network.revision
                 || !t.motion.speed.is_finite()
                 || !(0. ..=t.motion.max_speed()).contains(&t.motion.speed)
                 || ![-1, 1].contains(&t.train.direction)
@@ -315,8 +339,11 @@ impl Snapshot {
             {
                 return invalid();
             }
-            if let Some(PendingTransfer::Locomotive(Some(p))) = t.transfer
-                && (p.line >= 7 || !p.distance.is_finite() || p.distance < 0.)
+            if let Some(PendingTransfer::Locomotive(Some(p), revision, _)) = t.transfer
+                && (p.line >= 7
+                    || revision > self.network.revision
+                    || !p.distance.is_finite()
+                    || p.distance < 0.)
             {
                 return invalid();
             }
@@ -411,7 +438,7 @@ impl Snapshot {
                 map_passenger(p, mapper);
             }
             match &mut t.transfer {
-                Some(PendingTransfer::Locomotive(Some(p))) => {
+                Some(PendingTransfer::Locomotive(Some(p), _, _)) => {
                     p.from = mapper.get_mapped(p.from);
                     p.to = mapper.get_mapped(p.to);
                 }

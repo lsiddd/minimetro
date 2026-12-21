@@ -1,0 +1,92 @@
+{
+  "checkpoint_sha256": "94e814e1a143490894d5e5d7debdb0552b5db43aaf450b8f2783d21491719028",
+  "prior_certified": "ppo120",
+  "source_ppo_updates": [
+    144,
+    152,
+    160
+  ],
+  "decision_ticks": 65,
+  "policy_temperature": 0.3,
+  "policy_rng": 362983,
+  "public_action_mask": true,
+  "source_unique_training_cities": 1280,
+  "source_training_decisions": 418078,
+  "bootstrap": "20000 paired resamples of seeds with replacement, Python random.Random(98752), empirical 2.5th and 97.5th percentiles",
+  "panels": {
+    "official": {
+      "mean": 1352.59375,
+      "median": 1371.0,
+      "range": [
+        1121,
+        1609
+      ],
+      "previous_mean": 1068.6875,
+      "paired_gain": 283.90625,
+      "paired_median": 200.0,
+      "wins": 31,
+      "ties": 0,
+      "losses": 1,
+      "paired_bootstrap95": [
+        188.15625,
+        396.78125
+      ],
+      "at_least_1000": 32,
+      "at_least_1500": 7,
+      "at_least_2000": 0,
+      "boardings": 57679,
+      "ticks": 1847349,
+      "locomotive_returns": 15463,
+      "checks": {
+        "boarded_off_active_edge": 0,
+        "boarded_off_service_rail": 0,
+        "boarded_at_wrong_origin": 0,
+        "boarded_during_withdrawal": 0,
+        "boarded_while_placement_pending": 0,
+        "passenger_balance_failures": 0,
+        "score_event_failures": 0,
+        "fleet_limit_failures": 0,
+        "fleet_grant_failures": 0,
+        "return_away_from_platform": 0,
+        "return_with_passengers": 0
+      }
+    },
+    "confirmation": {
+      "mean": 1340.8125,
+      "median": 1374.0,
+      "range": [
+        1064,
+        1642
+      ],
+      "previous_mean": 1113.25,
+      "paired_gain": 227.5625,
+      "paired_median": 179.0,
+      "wins": 31,
+      "ties": 0,
+      "losses": 1,
+      "paired_bootstrap95": [
+        163.46875,
+        304.1875
+      ],
+      "at_least_1000": 32,
+      "at_least_1500": 4,
+      "at_least_2000": 0,
+      "boardings": 56810,
+      "ticks": 1838758,
+      "locomotive_returns": 15364,
+      "checks": {
+        "boarded_off_active_edge": 0,
+        "boarded_off_service_rail": 0,
+        "boarded_at_wrong_origin": 0,
+        "boarded_during_withdrawal": 0,
+        "boarded_while_placement_pending": 0,
+        "passenger_balance_failures": 0,
+        "score_event_failures": 0,
+        "fleet_limit_failures": 0,
+        "fleet_grant_failures": 0,
+        "return_away_from_platform": 0,
+        "return_with_passengers": 0
+      }
+    }
+  }
+}

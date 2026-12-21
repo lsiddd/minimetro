@@ -154,6 +154,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             passengers.extend([Passenger::new(Shape::Square); 3 * TRAIN_CAPACITY]);
             world.spawn((
                 Train {
+                    track_revision: 0,
                     line: 0,
                     distance: 0.,
                     direction: 1,
@@ -181,6 +182,7 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
                     world
                         .spawn((
                             Train {
+                                track_revision: 0,
                                 line,
                                 distance: 0.,
                                 direction: 1,

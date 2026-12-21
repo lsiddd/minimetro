@@ -1,0 +1,147 @@
+{
+  "seed": 42,
+  "historical_endpoint_policy": [
+    {
+      "rules": 4,
+      "score": 2465.0,
+      "episode_sha256": "d7c6fdbcefeeb0b329a5fc754a8b10da8e603f329897debd4655eacc97460e5e",
+      "accepted": {
+        "set_line": 1123,
+        "deploy_train_at": 797,
+        "wait": 2480,
+        "move_train_to": 355,
+        "choose_upgrade": 9,
+        "install_interchange": 2,
+        "attach_carriage": 57
+      },
+      "set_line_lengths": {
+        "2": 1123
+      },
+      "weekly_choices": {
+        "carriage": 5,
+        "interchange": 2,
+        "tunnels": 2
+      },
+      "largest_observed_tunnel_allocation": 5
+    },
+    {
+      "rules": 5,
+      "score": 908,
+      "episode_sha256": "cc9a3bcb56628d6062fbf3632d3530da853ac48f4c7d6c4f4a6312550f248212",
+      "accepted": {
+        "set_line": 689,
+        "deploy_train_at": 576,
+        "wait": 1497,
+        "move_train_to": 132,
+        "choose_upgrade": 5,
+        "install_interchange": 2
+      },
+      "set_line_lengths": {
+        "2": 689
+      },
+      "weekly_choices": {
+        "carriage": 2,
+        "interchange": 2,
+        "tunnels": 1
+      },
+      "largest_observed_tunnel_allocation": 5
+    }
+  ],
+  "spatial_ppo_controls": {
+    "seed": 42,
+    "score": 1432,
+    "accepted": {
+      "set_line": 628,
+      "deploy_train_at": 440,
+      "wait": 76,
+      "move_train_to": 126,
+      "choose_upgrade": 7,
+      "attach_carriage": 18,
+      "install_interchange": 2
+    },
+    "weekly_choices": {
+      "carriage": 3,
+      "tunnels": 1,
+      "interchange": 2,
+      "line": 1
+    },
+    "presented_options": {
+      "carriage": 6,
+      "line": 3,
+      "interchange": 4,
+      "tunnels": 1
+    },
+    "set_line_lengths": {
+      "2": 557,
+      "3": 63,
+      "4": 7,
+      "5": 1
+    },
+    "set_line_with_train": {
+      "2": 557
+    },
+    "set_line_without_train": {
+      "3": 63,
+      "4": 7,
+      "5": 1
+    },
+    "longest": {
+      "tick_before_command": 15810,
+      "score": 129,
+      "line": 1,
+      "stops": [
+        14,
+        41,
+        30,
+        3,
+        8
+      ]
+    },
+    "starting_tunnels": 3,
+    "largest_observed_tunnel_allocation": 5,
+    "observations_with_allocated_tunnel": 898,
+    "first_observed_tunnel_allocation": {
+      "tick": 65,
+      "granted": 3,
+      "available": 2
+    }
+  },
+  "spatial_ppo_audit": {
+    "weights_sha256": "94e814e1a143490894d5e5d7debdb0552b5db43aaf450b8f2783d21491719028",
+    "rules": 6,
+    "interval": 65,
+    "mean": 1432,
+    "median": 1432,
+    "n": 1,
+    "episodes": [
+      {
+        "seed": 42,
+        "rules_version": 6,
+        "ticks": 59100,
+        "decisions": 915,
+        "terminal": true,
+        "score": 1432,
+        "generated": 1706,
+        "boarded": 1811,
+        "delivered": 1432,
+        "transferred": 349,
+        "boarded_off_active_edge": 0,
+        "boarded_off_service_rail": 0,
+        "boarded_at_wrong_origin": 0,
+        "boarded_during_withdrawal": 0,
+        "boarded_while_placement_pending": 0,
+        "passenger_balance_failures": 0,
+        "score_event_failures": 0,
+        "accepted_stock_placements": 440,
+        "locomotive_returns": 488,
+        "max_owned_locomotives": 10,
+        "max_simultaneous_locomotives": 10,
+        "fleet_limit_failures": 0,
+        "fleet_grant_failures": 0,
+        "return_away_from_platform": 0,
+        "return_with_passengers": 0,
+        "transcript_sha256": "c8bf63a9a7feda847733b5483141567b618f233018b6d9e34db57666e5ec3fc2"
+      }
+    ]
+  }
+}

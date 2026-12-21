@@ -599,6 +599,7 @@ fn a_train_near_a_terminal_does_not_steal_the_station_drag() {
     let position = f.point(b);
     f.app.world_mut().spawn((
         crate::game::simulation::Train {
+            track_revision: 0,
             line: 0,
             distance: 0.,
             direction: 1,

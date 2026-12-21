@@ -1,0 +1,3032 @@
+[
+  {
+    "seed": 830001,
+    "arm": "base",
+    "horizons": {
+      "1/4": 14047,
+      "2/4": 28095,
+      "3/4": 42143,
+      "4/4": 56191
+    },
+    "scores_at_horizons": {
+      "1/4": 103,
+      "2/4": 353,
+      "3/4": 744,
+      "4/4": 1253
+    },
+    "ticks": 56191,
+    "score": 1253,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 347,
+        "set_line": 115,
+        "move_train_to": 1,
+        "wait": 27,
+        "set_line+move_train_to": 65,
+        "choose_upgrade": 6,
+        "attach_carriage": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 1,
+        "set_line": 34,
+        "move_train_to": 0,
+        "wait": 0,
+        "set_line+move_train_to": 33,
+        "choose_upgrade": 0,
+        "attach_carriage": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 347,
+        "set_line": 115,
+        "move_train_to": 1,
+        "wait": 27,
+        "set_line+move_train_to": 65,
+        "choose_upgrade": 6,
+        "attach_carriage": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 1,
+        "set_line": 34,
+        "move_train_to": 0,
+        "wait": 0,
+        "set_line+move_train_to": 33,
+        "choose_upgrade": 0,
+        "attach_carriage": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 47,
+      "Train cannot be moved": 17,
+      "Train already follows the selected directed segment": 1,
+      "Invalid route geometry": 3
+    },
+    "rejected_command": {
+      "set_line": 50,
+      "move_train_to": 18
+    }
+  },
+  {
+    "seed": 830001,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 14047,
+      "2/4": 28095,
+      "3/4": 42143,
+      "4/4": 56191
+    },
+    "scores_at_horizons": {
+      "1/4": 104,
+      "2/4": 347,
+      "3/4": 757,
+      "4/4": 1275
+    },
+    "ticks": 59942,
+    "score": 1450,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 492,
+        "wait": 114,
+        "move_train_to": 4,
+        "set_line+move_train_to": 98,
+        "set_line": 199,
+        "choose_upgrade": 7,
+        "deploy_train_at": 3,
+        "attach_carriage": 10,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "wait": 0,
+        "move_train_to": 1,
+        "set_line+move_train_to": 49,
+        "set_line": 3,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 438,
+        "wait": 114,
+        "move_train_to": 4,
+        "set_line+move_train_to": 95,
+        "set_line": 199,
+        "choose_upgrade": 6,
+        "deploy_train_at": 3,
+        "attach_carriage": 10,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "wait": 0,
+        "move_train_to": 1,
+        "set_line+move_train_to": 46,
+        "set_line": 3,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+move_train_to": 3,
+        "set_line+deploy_train_at": 54,
+        "choose_upgrade": 1
+      },
+      "refusals_tail": {
+        "set_line+move_train_to": 3,
+        "set_line+deploy_train_at": 0,
+        "choose_upgrade": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 6,
+      "Train cannot be moved": 43,
+      "Train already follows the selected directed segment": 3,
+      "Invalid route geometry": 1
+    },
+    "rejected_command": {
+      "set_line": 7,
+      "move_train_to": 46
+    }
+  },
+  {
+    "seed": 830002,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13854,
+      "2/4": 27709,
+      "3/4": 41563,
+      "4/4": 55418
+    },
+    "scores_at_horizons": {
+      "1/4": 100,
+      "2/4": 356,
+      "3/4": 746,
+      "4/4": 1257
+    },
+    "ticks": 55418,
+    "score": 1257,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 314,
+        "set_line": 132,
+        "set_line+move_train_to": 74,
+        "wait": 23,
+        "move_train_to": 2,
+        "choose_upgrade": 6,
+        "install_interchange": 1,
+        "attach_carriage": 3
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 20,
+        "set_line+move_train_to": 33,
+        "wait": 0,
+        "move_train_to": 1,
+        "choose_upgrade": 0,
+        "install_interchange": 0,
+        "attach_carriage": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 314,
+        "set_line": 132,
+        "set_line+move_train_to": 74,
+        "wait": 23,
+        "move_train_to": 2,
+        "choose_upgrade": 6,
+        "install_interchange": 1,
+        "attach_carriage": 3
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 20,
+        "set_line+move_train_to": 33,
+        "wait": 0,
+        "move_train_to": 1,
+        "choose_upgrade": 0,
+        "install_interchange": 0,
+        "attach_carriage": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 19,
+      "Invalid route geometry": 7,
+      "Train cannot be moved": 25,
+      "Train already follows the selected directed segment": 3
+    },
+    "rejected_command": {
+      "set_line": 26,
+      "move_train_to": 28
+    }
+  },
+  {
+    "seed": 830002,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13854,
+      "2/4": 27709,
+      "3/4": 41563,
+      "4/4": 55418
+    },
+    "scores_at_horizons": {
+      "1/4": 110,
+      "2/4": 365,
+      "3/4": 759,
+      "4/4": 1274
+    },
+    "ticks": 59100,
+    "score": 1439,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 405,
+        "set_line": 213,
+        "wait": 88,
+        "set_line+move_train_to": 178,
+        "move_train_to": 3,
+        "choose_upgrade": 7,
+        "install_interchange": 1,
+        "attach_carriage": 19,
+        "deploy_train_at": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 3,
+        "wait": 0,
+        "set_line+move_train_to": 77,
+        "move_train_to": 1,
+        "choose_upgrade": 0,
+        "install_interchange": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 367,
+        "set_line": 212,
+        "wait": 88,
+        "set_line+move_train_to": 163,
+        "move_train_to": 2,
+        "choose_upgrade": 6,
+        "install_interchange": 1,
+        "attach_carriage": 19
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 3,
+        "wait": 0,
+        "set_line+move_train_to": 72,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "install_interchange": 0,
+        "attach_carriage": 0
+      },
+      "orders_tail": {
+        "set_line+move_train_to": 15,
+        "set_line+deploy_train_at": 38,
+        "set_line": 1,
+        "move_train_to": 1,
+        "deploy_train_at": 1,
+        "choose_upgrade": 1
+      },
+      "refusals_tail": {
+        "set_line+move_train_to": 5,
+        "set_line+deploy_train_at": 0,
+        "set_line": 0,
+        "move_train_to": 1,
+        "deploy_train_at": 0,
+        "choose_upgrade": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 4,
+      "Train cannot be moved": 69,
+      "Train already follows the selected directed segment": 7,
+      "Invalid route geometry": 1
+    },
+    "rejected_command": {
+      "set_line": 5,
+      "move_train_to": 76
+    }
+  },
+  {
+    "seed": 830003,
+    "arm": "base",
+    "horizons": {
+      "1/4": 14598,
+      "2/4": 29197,
+      "3/4": 43795,
+      "4/4": 58394
+    },
+    "scores_at_horizons": {
+      "1/4": 110,
+      "2/4": 394,
+      "3/4": 813,
+      "4/4": 1378
+    },
+    "ticks": 58394,
+    "score": 1378,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 378,
+        "set_line": 110,
+        "set_line+move_train_to": 52,
+        "wait": 25,
+        "move_train_to": 3,
+        "choose_upgrade": 6,
+        "attach_carriage": 8,
+        "deploy_train_at": 1,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 2,
+        "set_line": 25,
+        "set_line+move_train_to": 20,
+        "wait": 0,
+        "move_train_to": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 378,
+        "set_line": 110,
+        "set_line+move_train_to": 52,
+        "wait": 25,
+        "move_train_to": 3,
+        "choose_upgrade": 6,
+        "attach_carriage": 8,
+        "deploy_train_at": 1,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 2,
+        "set_line": 25,
+        "set_line+move_train_to": 20,
+        "wait": 0,
+        "move_train_to": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 26,
+      "Train already follows the selected directed segment": 4,
+      "Train cannot be moved": 11,
+      "Invalid route geometry": 8
+    },
+    "rejected_command": {
+      "set_line": 34,
+      "move_train_to": 15
+    }
+  },
+  {
+    "seed": 830003,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 14598,
+      "2/4": 29197,
+      "3/4": 43795,
+      "4/4": 58394
+    },
+    "scores_at_horizons": {
+      "1/4": 108,
+      "2/4": 398,
+      "3/4": 821,
+      "4/4": 1381
+    },
+    "ticks": 59918,
+    "score": 1443,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 474,
+        "wait": 80,
+        "move_train_to": 8,
+        "set_line": 216,
+        "set_line+move_train_to": 124,
+        "deploy_train_at": 2,
+        "choose_upgrade": 7,
+        "attach_carriage": 16,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "wait": 0,
+        "move_train_to": 3,
+        "set_line": 5,
+        "set_line+move_train_to": 55,
+        "deploy_train_at": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 450,
+        "wait": 80,
+        "move_train_to": 8,
+        "set_line": 216,
+        "set_line+move_train_to": 124,
+        "deploy_train_at": 2,
+        "choose_upgrade": 6,
+        "attach_carriage": 16,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "wait": 0,
+        "move_train_to": 3,
+        "set_line": 5,
+        "set_line+move_train_to": 55,
+        "deploy_train_at": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 24,
+        "choose_upgrade": 1
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0,
+        "choose_upgrade": 0
+      }
+    },
+    "rejection_reasons": {
+      "Train already follows the selected directed segment": 6,
+      "tunnel_budget": 8,
+      "Train cannot be moved": 49,
+      "No train can accept a carriage": 1
+    },
+    "rejected_command": {
+      "move_train_to": 55,
+      "set_line": 8,
+      "attach_carriage": 1
+    }
+  },
+  {
+    "seed": 830004,
+    "arm": "base",
+    "horizons": {
+      "1/4": 14953,
+      "2/4": 29907,
+      "3/4": 44861,
+      "4/4": 59815
+    },
+    "scores_at_horizons": {
+      "1/4": 120,
+      "2/4": 407,
+      "3/4": 850,
+      "4/4": 1384
+    },
+    "ticks": 59815,
+    "score": 1384,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 411,
+        "set_line": 69,
+        "wait": 16,
+        "set_line+move_train_to": 80,
+        "move_train_to": 1,
+        "choose_upgrade": 7,
+        "attach_carriage": 12,
+        "install_interchange": 2,
+        "deploy_train_at": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 8,
+        "set_line": 16,
+        "wait": 0,
+        "set_line+move_train_to": 42,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 411,
+        "set_line": 69,
+        "wait": 16,
+        "set_line+move_train_to": 80,
+        "move_train_to": 1,
+        "choose_upgrade": 7,
+        "attach_carriage": 12,
+        "install_interchange": 2,
+        "deploy_train_at": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 8,
+        "set_line": 16,
+        "wait": 0,
+        "set_line+move_train_to": 42,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0,
+        "deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 34,
+      "Train cannot be moved": 26,
+      "Invalid route geometry": 5,
+      "Train already follows the selected directed segment": 1,
+      "No train can accept a carriage": 1
+    },
+    "rejected_command": {
+      "set_line": 39,
+      "move_train_to": 27,
+      "attach_carriage": 1
+    }
+  },
+  {
+    "seed": 830004,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 14953,
+      "2/4": 29907,
+      "3/4": 44861,
+      "4/4": 59815
+    },
+    "scores_at_horizons": {
+      "1/4": 121,
+      "2/4": 410,
+      "3/4": 872,
+      "4/4": 1411
+    },
+    "ticks": 61320,
+    "score": 1469,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 502,
+        "set_line": 158,
+        "wait": 51,
+        "set_line+move_train_to": 187,
+        "choose_upgrade": 7,
+        "attach_carriage": 39,
+        "move_train_to": 3,
+        "install_interchange": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 3,
+        "wait": 0,
+        "set_line+move_train_to": 84,
+        "choose_upgrade": 0,
+        "attach_carriage": 3,
+        "move_train_to": 1,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 479,
+        "set_line": 158,
+        "wait": 51,
+        "set_line+move_train_to": 187,
+        "choose_upgrade": 7,
+        "attach_carriage": 39,
+        "move_train_to": 3,
+        "install_interchange": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 3,
+        "wait": 0,
+        "set_line+move_train_to": 84,
+        "choose_upgrade": 0,
+        "attach_carriage": 3,
+        "move_train_to": 1,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 23
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 8,
+      "Train cannot be moved": 76,
+      "Train already follows the selected directed segment": 4,
+      "No train can accept a carriage": 3
+    },
+    "rejected_command": {
+      "set_line": 8,
+      "move_train_to": 80,
+      "attach_carriage": 3
+    }
+  },
+  {
+    "seed": 830005,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13523,
+      "2/4": 27047,
+      "3/4": 40570,
+      "4/4": 54094
+    },
+    "scores_at_horizons": {
+      "1/4": 97,
+      "2/4": 350,
+      "3/4": 735,
+      "4/4": 1224
+    },
+    "ticks": 59591,
+    "score": 1435,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 394,
+        "set_line": 72,
+        "set_line+move_train_to": 88,
+        "wait": 15,
+        "move_train_to": 1,
+        "choose_upgrade": 7,
+        "attach_carriage": 17,
+        "deploy_train_at": 1,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 15,
+        "set_line": 22,
+        "set_line+move_train_to": 49,
+        "wait": 0,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 341,
+        "set_line": 72,
+        "set_line+move_train_to": 88,
+        "wait": 15,
+        "move_train_to": 1,
+        "choose_upgrade": 6,
+        "attach_carriage": 17,
+        "deploy_train_at": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 15,
+        "set_line": 22,
+        "set_line+move_train_to": 49,
+        "wait": 0,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 53,
+        "choose_upgrade": 1,
+        "install_interchange": 1
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0,
+        "choose_upgrade": 0,
+        "install_interchange": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 58,
+      "Train cannot be moved": 28
+    },
+    "rejected_command": {
+      "set_line": 58,
+      "move_train_to": 28
+    }
+  },
+  {
+    "seed": 830005,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13523,
+      "2/4": 27047,
+      "3/4": 40570,
+      "4/4": 54094
+    },
+    "scores_at_horizons": {
+      "1/4": 104,
+      "2/4": 353,
+      "3/4": 741,
+      "4/4": 1156
+    },
+    "ticks": 54094,
+    "score": 1156,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 419,
+        "set_line": 132,
+        "wait": 68,
+        "set_line+move_train_to": 166,
+        "move_train_to": 4,
+        "choose_upgrade": 6,
+        "attach_carriage": 40,
+        "deploy_train_at": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 8,
+        "wait": 0,
+        "set_line+move_train_to": 80,
+        "move_train_to": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 419,
+        "set_line": 132,
+        "wait": 68,
+        "set_line+move_train_to": 166,
+        "move_train_to": 4,
+        "choose_upgrade": 6,
+        "attach_carriage": 40,
+        "deploy_train_at": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 8,
+        "wait": 0,
+        "set_line+move_train_to": 80,
+        "move_train_to": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "Train cannot be moved": 74,
+      "Train already follows the selected directed segment": 4,
+      "tunnel_budget": 12,
+      "No train can accept a carriage": 1
+    },
+    "rejected_command": {
+      "move_train_to": 78,
+      "set_line": 12,
+      "attach_carriage": 1
+    }
+  },
+  {
+    "seed": 830006,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13353,
+      "2/4": 26707,
+      "3/4": 40061,
+      "4/4": 53415
+    },
+    "scores_at_horizons": {
+      "1/4": 89,
+      "2/4": 338,
+      "3/4": 686,
+      "4/4": 1142
+    },
+    "ticks": 53415,
+    "score": 1142,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 361,
+        "set_line": 56,
+        "wait": 15,
+        "set_line+move_train_to": 82,
+        "deploy_train_at": 2,
+        "choose_upgrade": 6,
+        "move_train_to": 1,
+        "attach_carriage": 10,
+        "install_interchange": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 32,
+        "set_line": 26,
+        "wait": 0,
+        "set_line+move_train_to": 51,
+        "deploy_train_at": 0,
+        "choose_upgrade": 0,
+        "move_train_to": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 361,
+        "set_line": 56,
+        "wait": 15,
+        "set_line+move_train_to": 82,
+        "deploy_train_at": 2,
+        "choose_upgrade": 6,
+        "move_train_to": 1,
+        "attach_carriage": 10,
+        "install_interchange": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 32,
+        "set_line": 26,
+        "wait": 0,
+        "set_line+move_train_to": 51,
+        "deploy_train_at": 0,
+        "choose_upgrade": 0,
+        "move_train_to": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 87,
+      "Invalid route geometry": 2,
+      "Train cannot be moved": 17,
+      "Train already follows the selected directed segment": 3
+    },
+    "rejected_command": {
+      "set_line": 89,
+      "move_train_to": 20
+    }
+  },
+  {
+    "seed": 830006,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13353,
+      "2/4": 26707,
+      "3/4": 40061,
+      "4/4": 53415
+    },
+    "scores_at_horizons": {
+      "1/4": 92,
+      "2/4": 329,
+      "3/4": 692,
+      "4/4": 1152
+    },
+    "ticks": 56738,
+    "score": 1279,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 459,
+        "set_line": 132,
+        "wait": 56,
+        "set_line+move_train_to": 190,
+        "choose_upgrade": 6,
+        "attach_carriage": 29,
+        "move_train_to": 2,
+        "deploy_train_at": 2,
+        "install_interchange": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 3,
+        "set_line": 9,
+        "wait": 0,
+        "set_line+move_train_to": 94,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "move_train_to": 2,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 414,
+        "set_line": 132,
+        "wait": 56,
+        "set_line+move_train_to": 184,
+        "choose_upgrade": 6,
+        "attach_carriage": 29,
+        "move_train_to": 2,
+        "deploy_train_at": 2,
+        "install_interchange": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 3,
+        "set_line": 9,
+        "wait": 0,
+        "set_line+move_train_to": 89,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "move_train_to": 2,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 45,
+        "set_line+move_train_to": 6
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0,
+        "set_line+move_train_to": 5
+      }
+    },
+    "rejection_reasons": {
+      "Train cannot be moved": 81,
+      "tunnel_budget": 23,
+      "Train already follows the selected directed segment": 4,
+      "No train can accept a carriage": 1
+    },
+    "rejected_command": {
+      "move_train_to": 85,
+      "set_line": 23,
+      "attach_carriage": 1
+    }
+  },
+  {
+    "seed": 830007,
+    "arm": "base",
+    "horizons": {
+      "1/4": 15029,
+      "2/4": 30058,
+      "3/4": 45087,
+      "4/4": 60117
+    },
+    "scores_at_horizons": {
+      "1/4": 117,
+      "2/4": 415,
+      "3/4": 857,
+      "4/4": 1442
+    },
+    "ticks": 60117,
+    "score": 1442,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 393,
+        "set_line": 72,
+        "move_train_to": 3,
+        "wait": 15,
+        "set_line+move_train_to": 99,
+        "choose_upgrade": 7,
+        "attach_carriage": 12,
+        "deploy_train_at": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 8,
+        "set_line": 21,
+        "move_train_to": 2,
+        "wait": 0,
+        "set_line+move_train_to": 54,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 393,
+        "set_line": 72,
+        "move_train_to": 3,
+        "wait": 15,
+        "set_line+move_train_to": 99,
+        "choose_upgrade": 7,
+        "attach_carriage": 12,
+        "deploy_train_at": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 8,
+        "set_line": 21,
+        "move_train_to": 2,
+        "wait": 0,
+        "set_line+move_train_to": 54,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 40,
+      "Train cannot be moved": 40,
+      "Train already follows the selected directed segment": 5
+    },
+    "rejected_command": {
+      "set_line": 40,
+      "move_train_to": 45
+    }
+  },
+  {
+    "seed": 830007,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 15029,
+      "2/4": 30058,
+      "3/4": 45087,
+      "4/4": 60117
+    },
+    "scores_at_horizons": {
+      "1/4": 116,
+      "2/4": 415,
+      "3/4": 856,
+      "4/4": 1425
+    },
+    "ticks": 60886,
+    "score": 1454,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 482,
+        "wait": 69,
+        "move_train_to": 6,
+        "set_line": 143,
+        "set_line+move_train_to": 198,
+        "choose_upgrade": 7,
+        "attach_carriage": 36,
+        "deploy_train_at": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "wait": 0,
+        "move_train_to": 5,
+        "set_line": 2,
+        "set_line+move_train_to": 95,
+        "choose_upgrade": 0,
+        "attach_carriage": 4,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 470,
+        "wait": 69,
+        "move_train_to": 6,
+        "set_line": 143,
+        "set_line+move_train_to": 198,
+        "choose_upgrade": 7,
+        "attach_carriage": 36,
+        "deploy_train_at": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "wait": 0,
+        "move_train_to": 5,
+        "set_line": 2,
+        "set_line+move_train_to": 95,
+        "choose_upgrade": 0,
+        "attach_carriage": 4,
+        "deploy_train_at": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 12
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "Train cannot be moved": 94,
+      "tunnel_budget": 5,
+      "Train already follows the selected directed segment": 3,
+      "No train can accept a carriage": 4
+    },
+    "rejected_command": {
+      "move_train_to": 97,
+      "set_line": 5,
+      "attach_carriage": 4
+    }
+  },
+  {
+    "seed": 830008,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13097,
+      "2/4": 26195,
+      "3/4": 39292,
+      "4/4": 52390
+    },
+    "scores_at_horizons": {
+      "1/4": 99,
+      "2/4": 351,
+      "3/4": 705,
+      "4/4": 1170
+    },
+    "ticks": 52390,
+    "score": 1170,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 317,
+        "set_line": 77,
+        "move_train_to": 4,
+        "wait": 15,
+        "set_line+move_train_to": 89,
+        "choose_upgrade": 6,
+        "attach_carriage": 15,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 18,
+        "set_line": 20,
+        "move_train_to": 0,
+        "wait": 0,
+        "set_line+move_train_to": 41,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 317,
+        "set_line": 77,
+        "move_train_to": 4,
+        "wait": 15,
+        "set_line+move_train_to": 89,
+        "choose_upgrade": 6,
+        "attach_carriage": 15,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 18,
+        "set_line": 20,
+        "move_train_to": 0,
+        "wait": 0,
+        "set_line+move_train_to": 41,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 49,
+      "Train cannot be moved": 30
+    },
+    "rejected_command": {
+      "set_line": 49,
+      "move_train_to": 30
+    }
+  },
+  {
+    "seed": 830008,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13097,
+      "2/4": 26195,
+      "3/4": 39292,
+      "4/4": 52390
+    },
+    "scores_at_horizons": {
+      "1/4": 103,
+      "2/4": 345,
+      "3/4": 705,
+      "4/4": 1174
+    },
+    "ticks": 59363,
+    "score": 1481,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 462,
+        "set_line": 133,
+        "wait": 53,
+        "move_train_to": 8,
+        "set_line+move_train_to": 226,
+        "choose_upgrade": 7,
+        "deploy_train_at": 3,
+        "attach_carriage": 26,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 5,
+        "set_line": 1,
+        "wait": 0,
+        "move_train_to": 2,
+        "set_line+move_train_to": 130,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 376,
+        "set_line": 133,
+        "wait": 53,
+        "move_train_to": 8,
+        "set_line+move_train_to": 205,
+        "choose_upgrade": 6,
+        "deploy_train_at": 3,
+        "attach_carriage": 26,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 5,
+        "set_line": 1,
+        "wait": 0,
+        "move_train_to": 2,
+        "set_line+move_train_to": 118,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+move_train_to": 21,
+        "set_line+deploy_train_at": 86,
+        "choose_upgrade": 1
+      },
+      "refusals_tail": {
+        "set_line+move_train_to": 12,
+        "set_line+deploy_train_at": 0,
+        "choose_upgrade": 0
+      }
+    },
+    "rejection_reasons": {
+      "Train already follows the selected directed segment": 9,
+      "Train cannot be moved": 122,
+      "tunnel_budget": 7,
+      "No train can accept a carriage": 1
+    },
+    "rejected_command": {
+      "move_train_to": 131,
+      "set_line": 7,
+      "attach_carriage": 1
+    }
+  },
+  {
+    "seed": 830009,
+    "arm": "base",
+    "horizons": {
+      "1/4": 14297,
+      "2/4": 28595,
+      "3/4": 42893,
+      "4/4": 57191
+    },
+    "scores_at_horizons": {
+      "1/4": 118,
+      "2/4": 405,
+      "3/4": 822,
+      "4/4": 1328
+    },
+    "ticks": 58493,
+    "score": 1377,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 392,
+        "set_line": 86,
+        "set_line+move_train_to": 69,
+        "wait": 20,
+        "move_train_to": 1,
+        "choose_upgrade": 6,
+        "attach_carriage": 10,
+        "deploy_train_at": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 22,
+        "set_line+move_train_to": 29,
+        "wait": 0,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 379,
+        "set_line": 86,
+        "set_line+move_train_to": 69,
+        "wait": 20,
+        "move_train_to": 1,
+        "choose_upgrade": 6,
+        "attach_carriage": 10,
+        "deploy_train_at": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 22,
+        "set_line+move_train_to": 29,
+        "wait": 0,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 13
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 27,
+      "Train cannot be moved": 18,
+      "Invalid route geometry": 5,
+      "Train already follows the selected directed segment": 1
+    },
+    "rejected_command": {
+      "set_line": 32,
+      "move_train_to": 19
+    }
+  },
+  {
+    "seed": 830009,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 14297,
+      "2/4": 28595,
+      "3/4": 42893,
+      "4/4": 57191
+    },
+    "scores_at_horizons": {
+      "1/4": 119,
+      "2/4": 401,
+      "3/4": 835,
+      "4/4": 1326
+    },
+    "ticks": 57191,
+    "score": 1326,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 491,
+        "wait": 47,
+        "set_line": 145,
+        "set_line+move_train_to": 161,
+        "move_train_to": 1,
+        "choose_upgrade": 6,
+        "attach_carriage": 34
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 2,
+        "wait": 0,
+        "set_line": 6,
+        "set_line+move_train_to": 76,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 4
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 491,
+        "wait": 47,
+        "set_line": 145,
+        "set_line+move_train_to": 161,
+        "move_train_to": 1,
+        "choose_upgrade": 6,
+        "attach_carriage": 34
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 2,
+        "wait": 0,
+        "set_line": 6,
+        "set_line+move_train_to": 76,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 4
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 10,
+      "Train cannot be moved": 65,
+      "Train already follows the selected directed segment": 7,
+      "Invalid route geometry": 2,
+      "No train can accept a carriage": 4
+    },
+    "rejected_command": {
+      "set_line": 12,
+      "move_train_to": 72,
+      "attach_carriage": 4
+    }
+  },
+  {
+    "seed": 830010,
+    "arm": "base",
+    "horizons": {
+      "1/4": 8105,
+      "2/4": 16210,
+      "3/4": 24315,
+      "4/4": 32420
+    },
+    "scores_at_horizons": {
+      "1/4": 39,
+      "2/4": 138,
+      "3/4": 286,
+      "4/4": 440
+    },
+    "ticks": 32420,
+    "score": 440,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 102,
+        "set_line": 95,
+        "set_line+move_train_to": 89,
+        "wait": 20,
+        "move_train_to": 2,
+        "choose_upgrade": 3,
+        "deploy_train_at": 1,
+        "attach_carriage": 13
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 10,
+        "set_line": 21,
+        "set_line+move_train_to": 44,
+        "wait": 0,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 102,
+        "set_line": 95,
+        "set_line+move_train_to": 89,
+        "wait": 20,
+        "move_train_to": 2,
+        "choose_upgrade": 3,
+        "deploy_train_at": 1,
+        "attach_carriage": 13
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 10,
+        "set_line": 21,
+        "set_line+move_train_to": 44,
+        "wait": 0,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 33,
+      "Train cannot be moved": 34,
+      "Invalid route geometry": 7,
+      "Train already follows the selected directed segment": 1
+    },
+    "rejected_command": {
+      "set_line": 40,
+      "move_train_to": 35
+    }
+  },
+  {
+    "seed": 830010,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 8105,
+      "2/4": 16210,
+      "3/4": 24315,
+      "4/4": 32420
+    },
+    "scores_at_horizons": {
+      "1/4": 46,
+      "2/4": 131,
+      "3/4": 286,
+      "4/4": 493
+    },
+    "ticks": 54610,
+    "score": 1249,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 397,
+        "wait": 71,
+        "set_line": 184,
+        "set_line+move_train_to": 144,
+        "move_train_to": 6,
+        "deploy_train_at": 3,
+        "choose_upgrade": 6,
+        "attach_carriage": 34
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 2,
+        "wait": 0,
+        "set_line": 4,
+        "set_line+move_train_to": 66,
+        "move_train_to": 3,
+        "deploy_train_at": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 1
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 132,
+        "wait": 56,
+        "set_line": 154,
+        "set_line+move_train_to": 126,
+        "move_train_to": 5,
+        "deploy_train_at": 3,
+        "choose_upgrade": 3,
+        "attach_carriage": 23
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 2,
+        "wait": 0,
+        "set_line": 4,
+        "set_line+move_train_to": 55,
+        "move_train_to": 3,
+        "deploy_train_at": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 1
+      },
+      "orders_tail": {
+        "set_line": 30,
+        "set_line+deploy_train_at": 265,
+        "attach_carriage": 11,
+        "choose_upgrade": 3,
+        "wait": 15,
+        "set_line+move_train_to": 18,
+        "move_train_to": 1
+      },
+      "refusals_tail": {
+        "set_line": 0,
+        "set_line+deploy_train_at": 0,
+        "attach_carriage": 0,
+        "choose_upgrade": 0,
+        "wait": 0,
+        "set_line+move_train_to": 11,
+        "move_train_to": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 6,
+      "Train cannot be moved": 63,
+      "Train already follows the selected directed segment": 5,
+      "No train can accept a carriage": 1,
+      "Invalid route geometry": 1
+    },
+    "rejected_command": {
+      "set_line": 7,
+      "move_train_to": 68,
+      "attach_carriage": 1
+    }
+  },
+  {
+    "seed": 830011,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13016,
+      "2/4": 26033,
+      "3/4": 39050,
+      "4/4": 52067
+    },
+    "scores_at_horizons": {
+      "1/4": 86,
+      "2/4": 300,
+      "3/4": 682,
+      "4/4": 1125
+    },
+    "ticks": 52067,
+    "score": 1125,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 289,
+        "set_line": 72,
+        "wait": 15,
+        "set_line+move_train_to": 126,
+        "move_train_to": 1,
+        "choose_upgrade": 6,
+        "attach_carriage": 10,
+        "install_interchange": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 22,
+        "set_line": 29,
+        "wait": 0,
+        "set_line+move_train_to": 79,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 289,
+        "set_line": 72,
+        "wait": 15,
+        "set_line+move_train_to": 126,
+        "move_train_to": 1,
+        "choose_upgrade": 6,
+        "attach_carriage": 10,
+        "install_interchange": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 22,
+        "set_line": 29,
+        "wait": 0,
+        "set_line+move_train_to": 79,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 94,
+      "Train cannot be moved": 32,
+      "Train already follows the selected directed segment": 2,
+      "Invalid route geometry": 2
+    },
+    "rejected_command": {
+      "set_line": 96,
+      "move_train_to": 34
+    }
+  },
+  {
+    "seed": 830011,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13016,
+      "2/4": 26033,
+      "3/4": 39050,
+      "4/4": 52067
+    },
+    "scores_at_horizons": {
+      "1/4": 89,
+      "2/4": 315,
+      "3/4": 687,
+      "4/4": 1135
+    },
+    "ticks": 53492,
+    "score": 1183,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 377,
+        "set_line": 115,
+        "wait": 67,
+        "set_line+move_train_to": 220,
+        "move_train_to": 8,
+        "choose_upgrade": 6,
+        "attach_carriage": 30,
+        "deploy_train_at": 3,
+        "install_interchange": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 1,
+        "set_line": 7,
+        "wait": 0,
+        "set_line+move_train_to": 109,
+        "move_train_to": 4,
+        "choose_upgrade": 0,
+        "attach_carriage": 2,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 357,
+        "set_line": 115,
+        "wait": 67,
+        "set_line+move_train_to": 218,
+        "move_train_to": 8,
+        "choose_upgrade": 6,
+        "attach_carriage": 30,
+        "deploy_train_at": 3,
+        "install_interchange": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 1,
+        "set_line": 7,
+        "wait": 0,
+        "set_line+move_train_to": 108,
+        "move_train_to": 4,
+        "choose_upgrade": 0,
+        "attach_carriage": 2,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 20,
+        "set_line+move_train_to": 2
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0,
+        "set_line+move_train_to": 1
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 13,
+      "Train already follows the selected directed segment": 6,
+      "Train cannot be moved": 102,
+      "No train can accept a carriage": 2
+    },
+    "rejected_command": {
+      "set_line": 13,
+      "move_train_to": 108,
+      "attach_carriage": 2
+    }
+  },
+  {
+    "seed": 830012,
+    "arm": "base",
+    "horizons": {
+      "1/4": 14130,
+      "2/4": 28260,
+      "3/4": 42390,
+      "4/4": 56520
+    },
+    "scores_at_horizons": {
+      "1/4": 105,
+      "2/4": 372,
+      "3/4": 740,
+      "4/4": 1267
+    },
+    "ticks": 56520,
+    "score": 1267,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 392,
+        "set_line": 66,
+        "set_line+move_train_to": 76,
+        "wait": 15,
+        "move_train_to": 2,
+        "choose_upgrade": 6,
+        "attach_carriage": 7,
+        "install_interchange": 1,
+        "deploy_train_at": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 16,
+        "set_line": 26,
+        "set_line+move_train_to": 35,
+        "wait": 0,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 392,
+        "set_line": 66,
+        "set_line+move_train_to": 76,
+        "wait": 15,
+        "move_train_to": 2,
+        "choose_upgrade": 6,
+        "attach_carriage": 7,
+        "install_interchange": 1,
+        "deploy_train_at": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 16,
+        "set_line": 26,
+        "set_line+move_train_to": 35,
+        "wait": 0,
+        "move_train_to": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0,
+        "deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 58,
+      "Train cannot be moved": 18,
+      "Train already follows the selected directed segment": 1
+    },
+    "rejected_command": {
+      "set_line": 58,
+      "move_train_to": 19
+    }
+  },
+  {
+    "seed": 830012,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 14130,
+      "2/4": 28260,
+      "3/4": 42390,
+      "4/4": 56520
+    },
+    "scores_at_horizons": {
+      "1/4": 109,
+      "2/4": 370,
+      "3/4": 748,
+      "4/4": 1249
+    },
+    "ticks": 57042,
+    "score": 1276,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 504,
+        "set_line": 134,
+        "wait": 63,
+        "set_line+move_train_to": 138,
+        "move_train_to": 4,
+        "choose_upgrade": 6,
+        "attach_carriage": 32,
+        "install_interchange": 1,
+        "deploy_train_at": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 5,
+        "wait": 0,
+        "set_line+move_train_to": 71,
+        "move_train_to": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 2,
+        "install_interchange": 0,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 496,
+        "set_line": 134,
+        "wait": 63,
+        "set_line+move_train_to": 138,
+        "move_train_to": 4,
+        "choose_upgrade": 6,
+        "attach_carriage": 32,
+        "install_interchange": 1,
+        "deploy_train_at": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 5,
+        "wait": 0,
+        "set_line+move_train_to": 71,
+        "move_train_to": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 2,
+        "install_interchange": 0,
+        "deploy_train_at": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 8
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 11,
+      "Train cannot be moved": 63,
+      "Train already follows the selected directed segment": 4,
+      "No train can accept a carriage": 2
+    },
+    "rejected_command": {
+      "set_line": 11,
+      "move_train_to": 67,
+      "attach_carriage": 2
+    }
+  },
+  {
+    "seed": 830013,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13173,
+      "2/4": 26346,
+      "3/4": 39519,
+      "4/4": 52693
+    },
+    "scores_at_horizons": {
+      "1/4": 100,
+      "2/4": 332,
+      "3/4": 683,
+      "4/4": 1115
+    },
+    "ticks": 52693,
+    "score": 1115,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 321,
+        "set_line": 54,
+        "set_line+move_train_to": 123,
+        "wait": 11,
+        "choose_upgrade": 6,
+        "attach_carriage": 8,
+        "move_train_to": 1,
+        "deploy_train_at": 2,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 20,
+        "set_line": 28,
+        "set_line+move_train_to": 75,
+        "wait": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "move_train_to": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 321,
+        "set_line": 54,
+        "set_line+move_train_to": 123,
+        "wait": 11,
+        "choose_upgrade": 6,
+        "attach_carriage": 8,
+        "move_train_to": 1,
+        "deploy_train_at": 2,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 20,
+        "set_line": 28,
+        "set_line+move_train_to": 75,
+        "wait": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "move_train_to": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 82,
+      "Train already follows the selected directed segment": 4,
+      "Train cannot be moved": 37,
+      "No train can accept a carriage": 1
+    },
+    "rejected_command": {
+      "set_line": 82,
+      "move_train_to": 41,
+      "attach_carriage": 1
+    }
+  },
+  {
+    "seed": 830013,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13173,
+      "2/4": 26346,
+      "3/4": 39519,
+      "4/4": 52693
+    },
+    "scores_at_horizons": {
+      "1/4": 104,
+      "2/4": 343,
+      "3/4": 692,
+      "4/4": 1147
+    },
+    "ticks": 58692,
+    "score": 1371,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 500,
+        "wait": 42,
+        "set_line": 123,
+        "set_line+move_train_to": 205,
+        "move_train_to": 3,
+        "choose_upgrade": 6,
+        "attach_carriage": 27,
+        "install_interchange": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 4,
+        "wait": 0,
+        "set_line": 7,
+        "set_line+move_train_to": 114,
+        "move_train_to": 1,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 410,
+        "wait": 42,
+        "set_line": 123,
+        "set_line+move_train_to": 203,
+        "move_train_to": 3,
+        "choose_upgrade": 6,
+        "attach_carriage": 27,
+        "install_interchange": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 4,
+        "wait": 0,
+        "set_line": 7,
+        "set_line+move_train_to": 113,
+        "move_train_to": 1,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 90,
+        "set_line+move_train_to": 2
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0,
+        "set_line+move_train_to": 1
+      }
+    },
+    "rejection_reasons": {
+      "Train cannot be moved": 104,
+      "tunnel_budget": 18,
+      "Train already follows the selected directed segment": 4,
+      "No train can accept a carriage": 1
+    },
+    "rejected_command": {
+      "move_train_to": 108,
+      "set_line": 18,
+      "attach_carriage": 1
+    }
+  },
+  {
+    "seed": 830014,
+    "arm": "base",
+    "horizons": {
+      "1/4": 14686,
+      "2/4": 29372,
+      "3/4": 44058,
+      "4/4": 58744
+    },
+    "scores_at_horizons": {
+      "1/4": 102,
+      "2/4": 377,
+      "3/4": 811,
+      "4/4": 1361
+    },
+    "ticks": 59869,
+    "score": 1410,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 410,
+        "set_line": 83,
+        "set_line+move_train_to": 68,
+        "wait": 14,
+        "choose_upgrade": 7,
+        "attach_carriage": 15,
+        "install_interchange": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 9,
+        "set_line": 20,
+        "set_line+move_train_to": 34,
+        "wait": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 400,
+        "set_line": 83,
+        "set_line+move_train_to": 68,
+        "wait": 14,
+        "choose_upgrade": 6,
+        "attach_carriage": 15,
+        "install_interchange": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 9,
+        "set_line": 20,
+        "set_line+move_train_to": 34,
+        "wait": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "choose_upgrade": 1,
+        "set_line+deploy_train_at": 10
+      },
+      "refusals_tail": {
+        "choose_upgrade": 0,
+        "set_line+deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 38,
+      "Train cannot be moved": 18,
+      "Invalid route geometry": 6,
+      "Train already follows the selected directed segment": 1
+    },
+    "rejected_command": {
+      "set_line": 44,
+      "move_train_to": 19
+    }
+  },
+  {
+    "seed": 830014,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 14686,
+      "2/4": 29372,
+      "3/4": 44058,
+      "4/4": 58744
+    },
+    "scores_at_horizons": {
+      "1/4": 106,
+      "2/4": 383,
+      "3/4": 845,
+      "4/4": 1347
+    },
+    "ticks": 58744,
+    "score": 1347,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 506,
+        "set_line": 161,
+        "wait": 55,
+        "set_line+move_train_to": 134,
+        "move_train_to": 4,
+        "choose_upgrade": 6,
+        "attach_carriage": 39,
+        "deploy_train_at": 2,
+        "install_interchange": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 3,
+        "set_line": 4,
+        "wait": 0,
+        "set_line+move_train_to": 54,
+        "move_train_to": 3,
+        "choose_upgrade": 0,
+        "attach_carriage": 3,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 506,
+        "set_line": 161,
+        "wait": 55,
+        "set_line+move_train_to": 134,
+        "move_train_to": 4,
+        "choose_upgrade": 6,
+        "attach_carriage": 39,
+        "deploy_train_at": 2,
+        "install_interchange": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 3,
+        "set_line": 4,
+        "wait": 0,
+        "set_line+move_train_to": 54,
+        "move_train_to": 3,
+        "choose_upgrade": 0,
+        "attach_carriage": 3,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 8,
+      "Train cannot be moved": 53,
+      "Train already follows the selected directed segment": 2,
+      "Invalid route geometry": 1,
+      "No train can accept a carriage": 3
+    },
+    "rejected_command": {
+      "set_line": 9,
+      "move_train_to": 55,
+      "attach_carriage": 3
+    }
+  },
+  {
+    "seed": 830015,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13648,
+      "2/4": 27296,
+      "3/4": 40944,
+      "4/4": 54593
+    },
+    "scores_at_horizons": {
+      "1/4": 101,
+      "2/4": 355,
+      "3/4": 727,
+      "4/4": 1244
+    },
+    "ticks": 56280,
+    "score": 1311,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 327,
+        "set_line": 62,
+        "move_train_to": 5,
+        "wait": 13,
+        "set_line+move_train_to": 141,
+        "choose_upgrade": 6,
+        "attach_carriage": 9
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 26,
+        "set_line": 29,
+        "move_train_to": 4,
+        "wait": 0,
+        "set_line+move_train_to": 88,
+        "choose_upgrade": 0,
+        "attach_carriage": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 312,
+        "set_line": 62,
+        "move_train_to": 4,
+        "wait": 13,
+        "set_line+move_train_to": 140,
+        "choose_upgrade": 6,
+        "attach_carriage": 9
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 26,
+        "set_line": 29,
+        "move_train_to": 3,
+        "wait": 0,
+        "set_line+move_train_to": 88,
+        "choose_upgrade": 0,
+        "attach_carriage": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 15,
+        "set_line+move_train_to": 1,
+        "move_train_to": 1
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0,
+        "set_line+move_train_to": 0,
+        "move_train_to": 1
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 94,
+      "Train cannot be moved": 51,
+      "Train already follows the selected directed segment": 2
+    },
+    "rejected_command": {
+      "set_line": 94,
+      "move_train_to": 53
+    }
+  },
+  {
+    "seed": 830015,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13648,
+      "2/4": 27296,
+      "3/4": 40944,
+      "4/4": 54593
+    },
+    "scores_at_horizons": {
+      "1/4": 100,
+      "2/4": 349,
+      "3/4": 735,
+      "4/4": 1252
+    },
+    "ticks": 54593,
+    "score": 1252,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 362,
+        "wait": 47,
+        "set_line": 90,
+        "set_line+move_train_to": 320,
+        "move_train_to": 3,
+        "choose_upgrade": 6,
+        "attach_carriage": 16,
+        "deploy_train_at": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 3,
+        "wait": 0,
+        "set_line": 4,
+        "set_line+move_train_to": 194,
+        "move_train_to": 1,
+        "choose_upgrade": 0,
+        "attach_carriage": 2,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 362,
+        "wait": 47,
+        "set_line": 90,
+        "set_line+move_train_to": 320,
+        "move_train_to": 3,
+        "choose_upgrade": 6,
+        "attach_carriage": 16,
+        "deploy_train_at": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 3,
+        "wait": 0,
+        "set_line": 4,
+        "set_line+move_train_to": 194,
+        "move_train_to": 1,
+        "choose_upgrade": 0,
+        "attach_carriage": 2,
+        "deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "Train already follows the selected directed segment": 4,
+      "Train cannot be moved": 186,
+      "tunnel_budget": 11,
+      "No train can accept a carriage": 2,
+      "Invalid route geometry": 1
+    },
+    "rejected_command": {
+      "move_train_to": 190,
+      "set_line": 12,
+      "attach_carriage": 2
+    }
+  },
+  {
+    "seed": 830016,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13279,
+      "2/4": 26558,
+      "3/4": 39837,
+      "4/4": 53117
+    },
+    "scores_at_horizons": {
+      "1/4": 101,
+      "2/4": 310,
+      "3/4": 667,
+      "4/4": 1159
+    },
+    "ticks": 53117,
+    "score": 1159,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 321,
+        "set_line": 109,
+        "set_line+move_train_to": 67,
+        "wait": 25,
+        "choose_upgrade": 6,
+        "attach_carriage": 3,
+        "deploy_train_at": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 1,
+        "set_line": 40,
+        "set_line+move_train_to": 45,
+        "wait": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 321,
+        "set_line": 109,
+        "set_line+move_train_to": 67,
+        "wait": 25,
+        "choose_upgrade": 6,
+        "attach_carriage": 3,
+        "deploy_train_at": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 1,
+        "set_line": 40,
+        "set_line+move_train_to": 45,
+        "wait": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 68,
+      "Train cannot be moved": 15,
+      "Train already follows the selected directed segment": 1,
+      "Invalid route geometry": 2
+    },
+    "rejected_command": {
+      "set_line": 70,
+      "move_train_to": 16
+    }
+  },
+  {
+    "seed": 830016,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13279,
+      "2/4": 26558,
+      "3/4": 39837,
+      "4/4": 53117
+    },
+    "scores_at_horizons": {
+      "1/4": 96,
+      "2/4": 316,
+      "3/4": 679,
+      "4/4": 1166
+    },
+    "ticks": 55168,
+    "score": 1234,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 425,
+        "wait": 101,
+        "move_train_to": 10,
+        "set_line+move_train_to": 101,
+        "set_line": 202,
+        "choose_upgrade": 6,
+        "attach_carriage": 8,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 3,
+        "wait": 0,
+        "move_train_to": 4,
+        "set_line+move_train_to": 45,
+        "set_line": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 395,
+        "wait": 101,
+        "move_train_to": 10,
+        "set_line+move_train_to": 99,
+        "set_line": 202,
+        "choose_upgrade": 6,
+        "attach_carriage": 8,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 3,
+        "wait": 0,
+        "move_train_to": 4,
+        "set_line+move_train_to": 44,
+        "set_line": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 30,
+        "set_line+move_train_to": 2
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0,
+        "set_line+move_train_to": 1
+      }
+    },
+    "rejection_reasons": {
+      "Train already follows the selected directed segment": 7,
+      "tunnel_budget": 9,
+      "Train cannot be moved": 37,
+      "Invalid route geometry": 1
+    },
+    "rejected_command": {
+      "move_train_to": 44,
+      "set_line": 10
+    }
+  },
+  {
+    "seed": 830017,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13910,
+      "2/4": 27821,
+      "3/4": 41731,
+      "4/4": 55642
+    },
+    "scores_at_horizons": {
+      "1/4": 102,
+      "2/4": 371,
+      "3/4": 751,
+      "4/4": 1280
+    },
+    "ticks": 55642,
+    "score": 1280,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 342,
+        "set_line": 123,
+        "move_train_to": 1,
+        "wait": 23,
+        "set_line+move_train_to": 55,
+        "choose_upgrade": 6,
+        "deploy_train_at": 1,
+        "attach_carriage": 6
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 1,
+        "set_line": 16,
+        "move_train_to": 0,
+        "wait": 0,
+        "set_line+move_train_to": 16,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 342,
+        "set_line": 123,
+        "move_train_to": 1,
+        "wait": 23,
+        "set_line+move_train_to": 55,
+        "choose_upgrade": 6,
+        "deploy_train_at": 1,
+        "attach_carriage": 6
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 1,
+        "set_line": 16,
+        "move_train_to": 0,
+        "wait": 0,
+        "set_line+move_train_to": 16,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 14,
+      "Train cannot be moved": 13,
+      "Train already follows the selected directed segment": 1,
+      "Invalid route geometry": 5
+    },
+    "rejected_command": {
+      "set_line": 19,
+      "move_train_to": 14
+    }
+  },
+  {
+    "seed": 830017,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13910,
+      "2/4": 27821,
+      "3/4": 41731,
+      "4/4": 55642
+    },
+    "scores_at_horizons": {
+      "1/4": 108,
+      "2/4": 370,
+      "3/4": 757,
+      "4/4": 1273
+    },
+    "ticks": 56520,
+    "score": 1297,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 472,
+        "set_line": 200,
+        "wait": 81,
+        "set_line+move_train_to": 97,
+        "choose_upgrade": 6,
+        "attach_carriage": 15,
+        "deploy_train_at": 3,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 6,
+        "wait": 0,
+        "set_line+move_train_to": 43,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 458,
+        "set_line": 200,
+        "wait": 81,
+        "set_line+move_train_to": 97,
+        "choose_upgrade": 6,
+        "attach_carriage": 15,
+        "deploy_train_at": 3,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 6,
+        "wait": 0,
+        "set_line+move_train_to": 43,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 14
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 12,
+      "Train already follows the selected directed segment": 1,
+      "Train cannot be moved": 36
+    },
+    "rejected_command": {
+      "set_line": 12,
+      "move_train_to": 37
+    }
+  },
+  {
+    "seed": 830018,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13512,
+      "2/4": 27025,
+      "3/4": 40537,
+      "4/4": 54050
+    },
+    "scores_at_horizons": {
+      "1/4": 102,
+      "2/4": 363,
+      "3/4": 734,
+      "4/4": 1250
+    },
+    "ticks": 54767,
+    "score": 1283,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 337,
+        "set_line": 100,
+        "set_line+move_train_to": 71,
+        "move_train_to": 1,
+        "wait": 23,
+        "deploy_train_at": 5,
+        "choose_upgrade": 6,
+        "install_interchange": 2,
+        "attach_carriage": 3
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 22,
+        "set_line+move_train_to": 30,
+        "move_train_to": 0,
+        "wait": 0,
+        "deploy_train_at": 0,
+        "choose_upgrade": 0,
+        "install_interchange": 0,
+        "attach_carriage": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 330,
+        "set_line": 100,
+        "set_line+move_train_to": 71,
+        "move_train_to": 1,
+        "wait": 23,
+        "deploy_train_at": 5,
+        "choose_upgrade": 6,
+        "install_interchange": 2,
+        "attach_carriage": 3
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 22,
+        "set_line+move_train_to": 30,
+        "move_train_to": 0,
+        "wait": 0,
+        "deploy_train_at": 0,
+        "choose_upgrade": 0,
+        "install_interchange": 0,
+        "attach_carriage": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 7
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 26,
+      "Train cannot be moved": 22,
+      "Invalid route geometry": 3,
+      "Train already follows the selected directed segment": 1
+    },
+    "rejected_command": {
+      "set_line": 29,
+      "move_train_to": 23
+    }
+  },
+  {
+    "seed": 830018,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13512,
+      "2/4": 27025,
+      "3/4": 40537,
+      "4/4": 54050
+    },
+    "scores_at_horizons": {
+      "1/4": 100,
+      "2/4": 375,
+      "3/4": 737,
+      "4/4": 1256
+    },
+    "ticks": 54050,
+    "score": 1256,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 384,
+        "wait": 80,
+        "move_train_to": 4,
+        "set_line+move_train_to": 144,
+        "set_line": 202,
+        "choose_upgrade": 6,
+        "deploy_train_at": 2,
+        "install_interchange": 2,
+        "attach_carriage": 13
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 1,
+        "wait": 0,
+        "move_train_to": 0,
+        "set_line+move_train_to": 61,
+        "set_line": 10,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0,
+        "attach_carriage": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 384,
+        "wait": 80,
+        "move_train_to": 4,
+        "set_line+move_train_to": 144,
+        "set_line": 202,
+        "choose_upgrade": 6,
+        "deploy_train_at": 2,
+        "install_interchange": 2,
+        "attach_carriage": 13
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 1,
+        "wait": 0,
+        "move_train_to": 0,
+        "set_line+move_train_to": 61,
+        "set_line": 10,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0,
+        "attach_carriage": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 22,
+      "Train already follows the selected directed segment": 1,
+      "Train cannot be moved": 49
+    },
+    "rejected_command": {
+      "set_line": 22,
+      "move_train_to": 50
+    }
+  },
+  {
+    "seed": 830019,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13579,
+      "2/4": 27159,
+      "3/4": 40738,
+      "4/4": 54318
+    },
+    "scores_at_horizons": {
+      "1/4": 97,
+      "2/4": 339,
+      "3/4": 716,
+      "4/4": 1220
+    },
+    "ticks": 54318,
+    "score": 1220,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 359,
+        "set_line": 89,
+        "set_line+move_train_to": 65,
+        "wait": 22,
+        "move_train_to": 1,
+        "choose_upgrade": 6,
+        "install_interchange": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 22,
+        "set_line+move_train_to": 33,
+        "wait": 0,
+        "move_train_to": 1,
+        "choose_upgrade": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 359,
+        "set_line": 89,
+        "set_line+move_train_to": 65,
+        "wait": 22,
+        "move_train_to": 1,
+        "choose_upgrade": 6,
+        "install_interchange": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 22,
+        "set_line+move_train_to": 33,
+        "wait": 0,
+        "move_train_to": 1,
+        "choose_upgrade": 0,
+        "install_interchange": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 30,
+      "Invalid route geometry": 2,
+      "Train cannot be moved": 22,
+      "Train already follows the selected directed segment": 2
+    },
+    "rejected_command": {
+      "set_line": 32,
+      "move_train_to": 24
+    }
+  },
+  {
+    "seed": 830019,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13579,
+      "2/4": 27159,
+      "3/4": 40738,
+      "4/4": 54318
+    },
+    "scores_at_horizons": {
+      "1/4": 97,
+      "2/4": 339,
+      "3/4": 736,
+      "4/4": 1247
+    },
+    "ticks": 56204,
+    "score": 1320,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 449,
+        "set_line": 193,
+        "wait": 71,
+        "set_line+move_train_to": 126,
+        "move_train_to": 6,
+        "choose_upgrade": 6,
+        "deploy_train_at": 2,
+        "attach_carriage": 16,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 5,
+        "wait": 0,
+        "set_line+move_train_to": 59,
+        "move_train_to": 4,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 422,
+        "set_line": 193,
+        "wait": 71,
+        "set_line+move_train_to": 124,
+        "move_train_to": 6,
+        "choose_upgrade": 6,
+        "deploy_train_at": 2,
+        "attach_carriage": 16,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 0,
+        "set_line": 5,
+        "wait": 0,
+        "set_line+move_train_to": 57,
+        "move_train_to": 4,
+        "choose_upgrade": 0,
+        "deploy_train_at": 0,
+        "attach_carriage": 0,
+        "install_interchange": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 27,
+        "set_line+move_train_to": 2
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0,
+        "set_line+move_train_to": 2
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 7,
+      "Train cannot be moved": 58,
+      "Train already follows the selected directed segment": 3
+    },
+    "rejected_command": {
+      "set_line": 7,
+      "move_train_to": 61
+    }
+  },
+  {
+    "seed": 830020,
+    "arm": "base",
+    "horizons": {
+      "1/4": 13504,
+      "2/4": 27008,
+      "3/4": 40512,
+      "4/4": 54016
+    },
+    "scores_at_horizons": {
+      "1/4": 101,
+      "2/4": 362,
+      "3/4": 713,
+      "4/4": 1200
+    },
+    "ticks": 54016,
+    "score": 1200,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 324,
+        "set_line": 102,
+        "set_line+move_train_to": 67,
+        "wait": 24,
+        "choose_upgrade": 6,
+        "attach_carriage": 16,
+        "deploy_train_at": 1,
+        "install_interchange": 1
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 7,
+        "set_line": 24,
+        "set_line+move_train_to": 34,
+        "wait": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 324,
+        "set_line": 102,
+        "set_line+move_train_to": 67,
+        "wait": 24,
+        "choose_upgrade": 6,
+        "attach_carriage": 16,
+        "deploy_train_at": 1,
+        "install_interchange": 1
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 7,
+        "set_line": 24,
+        "set_line+move_train_to": 34,
+        "wait": 0,
+        "choose_upgrade": 0,
+        "attach_carriage": 0,
+        "deploy_train_at": 0,
+        "install_interchange": 0
+      }
+    },
+    "rejection_reasons": {
+      "tunnel_budget": 43,
+      "Invalid route geometry": 5,
+      "Train cannot be moved": 13,
+      "Train already follows the selected directed segment": 4
+    },
+    "rejected_command": {
+      "set_line": 48,
+      "move_train_to": 17
+    }
+  },
+  {
+    "seed": 830020,
+    "arm": "candidate",
+    "horizons": {
+      "1/4": 13504,
+      "2/4": 27008,
+      "3/4": 40512,
+      "4/4": 54016
+    },
+    "scores_at_horizons": {
+      "1/4": 102,
+      "2/4": 363,
+      "3/4": 733,
+      "4/4": 1208
+    },
+    "ticks": 55141,
+    "score": 1254,
+    "groups": {
+      "orders": {
+        "set_line+deploy_train_at": 453,
+        "set_line": 205,
+        "wait": 55,
+        "set_line+move_train_to": 99,
+        "move_train_to": 3,
+        "choose_upgrade": 6,
+        "attach_carriage": 28,
+        "install_interchange": 2,
+        "deploy_train_at": 2
+      },
+      "refusals": {
+        "set_line+deploy_train_at": 2,
+        "set_line": 7,
+        "wait": 0,
+        "set_line+move_train_to": 41,
+        "move_train_to": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0,
+        "deploy_train_at": 0
+      },
+      "orders_common": {
+        "set_line+deploy_train_at": 438,
+        "set_line": 205,
+        "wait": 55,
+        "set_line+move_train_to": 97,
+        "move_train_to": 3,
+        "choose_upgrade": 6,
+        "attach_carriage": 28,
+        "install_interchange": 2,
+        "deploy_train_at": 2
+      },
+      "refusals_common": {
+        "set_line+deploy_train_at": 2,
+        "set_line": 7,
+        "wait": 0,
+        "set_line+move_train_to": 40,
+        "move_train_to": 2,
+        "choose_upgrade": 0,
+        "attach_carriage": 1,
+        "install_interchange": 0,
+        "deploy_train_at": 0
+      },
+      "orders_tail": {
+        "set_line+deploy_train_at": 15,
+        "set_line+move_train_to": 2
+      },
+      "refusals_tail": {
+        "set_line+deploy_train_at": 0,
+        "set_line+move_train_to": 1
+      }
+    },
+    "rejection_reasons": {
+      "Train already follows the selected directed segment": 4,
+      "tunnel_budget": 10,
+      "Train cannot be moved": 37,
+      "No train can accept a carriage": 1,
+      "Invalid route geometry": 1
+    },
+    "rejected_command": {
+      "move_train_to": 41,
+      "set_line": 11,
+      "attach_carriage": 1
+    }
+  }
+]

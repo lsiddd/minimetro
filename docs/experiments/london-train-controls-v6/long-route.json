@@ -1,0 +1,99 @@
+{
+  "seed": 850013,
+  "ticks": 59100,
+  "score": 1374,
+  "terminal": true,
+  "counts": {
+    "all_decisions": 591,
+    "accepted": 487,
+    "direct_proposed": 18,
+    "direct_accepted": 11,
+    "move_existing": 11
+  },
+  "accepted_direct_by_route_length": {
+    "3": 8,
+    "5": 2,
+    "4": 1
+  },
+  "examples": [
+    {
+      "tick": 1200,
+      "score": 0,
+      "route": {
+        "index": 2,
+        "stops": [
+          1,
+          2,
+          3
+        ],
+        "closed": false
+      },
+      "plan": {
+        "actions": [
+          {
+            "type": "move_train_to",
+            "line": 2,
+            "from": 3,
+            "to": 2,
+            "fraction": 1.0,
+            "train": 5
+          }
+        ]
+      }
+    },
+    {
+      "tick": 5000,
+      "score": 19,
+      "route": {
+        "index": 0,
+        "stops": [
+          1,
+          2,
+          9
+        ],
+        "closed": false
+      },
+      "plan": {
+        "actions": [
+          {
+            "type": "move_train_to",
+            "line": 0,
+            "from": 2,
+            "to": 1,
+            "fraction": 1.0,
+            "train": 4
+          }
+        ]
+      }
+    },
+    {
+      "tick": 5200,
+      "score": 19,
+      "route": {
+        "index": 0,
+        "stops": [
+          1,
+          2,
+          9
+        ],
+        "closed": false
+      },
+      "plan": {
+        "actions": [
+          {
+            "type": "move_train_to",
+            "line": 0,
+            "from": 2,
+            "to": 1,
+            "fraction": 1.0,
+            "train": 10
+          }
+        ]
+      }
+    }
+  ],
+  "client_matches_pilot_every_decision": true,
+  "match_includes_rejected_orders": true,
+  "action_digest": "281d8a4e2383d8689f54428135c2a321fd0010c7049f24948ace1b4b3851ce1d",
+  "policy_sha256": "462487ec5de86c782270ffb85d61c618df8da63fadabcc57e5aa819ba14ca2ad"
+}

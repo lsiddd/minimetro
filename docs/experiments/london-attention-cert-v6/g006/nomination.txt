@@ -1,0 +1,2 @@
+07afc31ddff1670544cf5262a4263100f2abda69d9a180525995a827428b971f  artifacts/agents/londres-fiel/attention-neural-search-01/best-g006.pt
+Nominated at generation 6 using development results only. London Normal v6, fixed seeds 890001 through 890032, one complete game each, temperature 0.3 with policy rng 362983, one city per frozen forward pass. No use of official per-seed traces for fitting.

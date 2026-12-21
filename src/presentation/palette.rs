@@ -7,7 +7,36 @@ struct LineMaterial {
     index: usize,
     alpha: f32,
     city: Option<crate::game::maps::CityMap>,
-    occupancy: bool,
+    paint: LinePaint,
+}
+
+#[derive(Clone, Copy)]
+enum LinePaint {
+    Active,
+    Occupancy,
+    Retired,
+}
+
+impl LinePaint {
+    fn color(self, line: Color, background: Color) -> Color {
+        match self {
+            Self::Active => line,
+            Self::Occupancy => occupancy_color(line),
+            Self::Retired => {
+                let a = line.to_srgba();
+                let b = background.to_srgba();
+                // The original averages the encoded colour channels with the map background.
+                let half = |a: f32, b: f32| {
+                    (((a * 255.).round() as u16 + (b * 255.).round() as u16) / 2) as u8
+                };
+                Color::srgb_u8(
+                    half(a.red, b.red),
+                    half(a.green, b.green),
+                    half(a.blue, b.blue),
+                )
+            }
+        }
+    }
 }
 pub const ALTERNATIVE: [Color; 7] = [
     Color::srgb(230. / 255., 159. / 255., 0.),
@@ -125,14 +154,28 @@ pub fn materials(
     registry: &mut LineMaterials,
     alpha: f32,
 ) -> [Handle<ColorMaterial>; 7] {
+    register(assets, registry, alpha, None, LinePaint::Active)
+}
+
+fn register(
+    assets: &mut Assets<ColorMaterial>,
+    registry: &mut LineMaterials,
+    alpha: f32,
+    city: Option<crate::game::maps::CityMap>,
+    paint: LinePaint,
+) -> [Handle<ColorMaterial>; 7] {
+    let colors = city.map_or(LINE_COLORS, standard);
     std::array::from_fn(|index| {
-        let handle = assets.add(crate::presentation::palette::LINE_COLORS[index].with_alpha(alpha));
+        let base = paint
+            .color(colors[index], super::config::BACKGROUND)
+            .with_alpha(alpha);
+        let handle = assets.add(base);
         registry.0.push(LineMaterial {
             handle: handle.clone(),
             index,
             alpha,
-            city: None,
-            occupancy: false,
+            city,
+            paint,
         });
         handle
     })
@@ -163,17 +206,13 @@ pub fn occupancy_materials(
     assets: &mut Assets<ColorMaterial>,
     registry: &mut LineMaterials,
 ) -> [Handle<ColorMaterial>; 7] {
-    std::array::from_fn(|index| {
-        let handle = assets.add(occupancy_color(LINE_COLORS[index]));
-        registry.0.push(LineMaterial {
-            handle: handle.clone(),
-            index,
-            alpha: 1.,
-            city: None,
-            occupancy: true,
-        });
-        handle
-    })
+    register(assets, registry, 1., None, LinePaint::Occupancy)
+}
+pub(super) fn retired_materials(
+    assets: &mut Assets<ColorMaterial>,
+    registry: &mut LineMaterials,
+) -> [Handle<ColorMaterial>; 7] {
+    register(assets, registry, 1., None, LinePaint::Retired)
 }
 /// Fixed-city previews keep their palette when another city's game is suspended.
 pub fn city_materials(
@@ -181,17 +220,7 @@ pub fn city_materials(
     registry: &mut LineMaterials,
     city: crate::game::maps::CityMap,
 ) -> [Handle<ColorMaterial>; 7] {
-    std::array::from_fn(|index| {
-        let handle = assets.add(standard(city)[index]);
-        registry.0.push(LineMaterial {
-            handle: handle.clone(),
-            index,
-            alpha: 1.,
-            city: Some(city),
-            occupancy: false,
-        });
-        handle
-    })
+    register(assets, registry, 1., Some(city), LinePaint::Active)
 }
 #[cfg(test)]
 pub(crate) fn apply(
@@ -224,7 +253,7 @@ pub(crate) fn apply_theme(
         index,
         alpha,
         city: fixed_city,
-        occupancy,
+        paint,
     } in &registry.0
     {
         let color = if !alternative && let Some(city) = fixed_city {
@@ -232,12 +261,8 @@ pub(crate) fn apply_theme(
         } else {
             colors[*index]
         };
-        let color = if *occupancy {
-            occupancy_color(color)
-        } else {
-            color
-        }
-        .with_alpha(*alpha);
+        let background = super::appearance::ThemeRole::MapBackground.color(night, city);
+        let color = paint.color(color, background).with_alpha(*alpha);
         if assets
             .get(handle)
             .is_some_and(|material| material.color != color)
@@ -259,6 +284,21 @@ pub const LINE_COLORS: [Color; 7] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_retired_london_rail_uses_the_midpoint_to_the_current_background() {
+        use crate::game::maps::CityMap;
+        let mut registry = LineMaterials::default();
+        let mut assets = Assets::default();
+        let retired = retired_materials(&mut assets, &mut registry);
+        for (night, expected) in [
+            (false, Color::srgb_u8(238, 143, 138)),
+            (true, Color::srgb_u8(140, 64, 44)),
+        ] {
+            apply_theme(false, night, CityMap::London, &registry, &mut assets);
+            assert_eq!(assets.get(&retired[1]).unwrap().color, expected);
+        }
+    }
+
     #[test]
     fn london_occupancy_uses_the_recovered_hsl_material_rule() {
         use crate::game::maps::CityMap;

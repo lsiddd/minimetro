@@ -1,0 +1,22 @@
+{
+  "map": "London",
+  "rules": 6,
+  "observation_sha256": "9cf7e992052ee1552169009b472494f4261891cf6861b2381806c4f98f38c01b",
+  "detached_public_candidates_exactly_equal_after_simulator_closed": true,
+  "query_did_not_advance_or_mutate_live_observation": true,
+  "recent_refusal_blocks_proposal_at_tick_419": true,
+  "proposal_allowed_again_at_tick_420": true,
+  "same_public_geometry_memory_probe": [
+    0,
+    1
+  ],
+  "synthetic_offscreen_stop": {
+    "rust_preview_success": true,
+    "rust_returned_indices": [
+      0
+    ],
+    "common_neural_frame_raised_key_error_for_missing_id": 987654321,
+    "affects": "both arms",
+    "note": "Synthetic partial viewport only. No substitution or drop of diagnostic cities."
+  }
+}

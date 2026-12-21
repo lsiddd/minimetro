@@ -1,0 +1,58 @@
+import random
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+from minimetro_agent.learning.london_resume import (
+    check_resume_settings,
+    read_training_state,
+    restore_training_state,
+    write_training_state,
+)
+
+
+def test_atomic_state_restores_optimizer_streams_and_guarded_training_settings(tmp_path):
+    rng = np.random.default_rng(137)
+    settings = SimpleNamespace(iterations=10, seed=137, lr=0.001, ppo_mps_encoder=False)
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "best.pt").write_bytes(b"best policy bytes")
+    parameter = torch.nn.Parameter(torch.tensor(3.0))
+    optimizer = torch.optim.AdamW([parameter], lr=settings.lr)
+    parameter.square().backward()
+    optimizer.step()
+    policy = {"iteration": 2, "model": {"example": parameter.detach()}}
+    write_training_state(src, settings, policy, optimizer, rng, 123, None, {"rules": 6})
+    state, digest = read_training_state(src / "training.pt")
+    assert len(digest) == 64
+    expected = (rng.integers(1 << 32), random.random(), torch.rand(2))
+    resumed_rng = np.random.default_rng(99)
+    resumed_param = torch.nn.Parameter(state["policy"]["model"]["example"].clone())
+    resumed_opt = torch.optim.AdamW([resumed_param])
+    restore_training_state(dst, state, resumed_opt, resumed_rng)
+    assert resumed_rng.integers(1 << 32) == expected[0]
+    assert random.random() == expected[1]
+    assert torch.equal(torch.rand(2), expected[2])
+    assert (dst / "best.pt").read_bytes() == b"best policy bytes"
+    for p, opt in ((parameter, optimizer), (resumed_param, resumed_opt)):
+        opt.zero_grad()
+        p.square().backward()
+        opt.step()
+    assert torch.equal(parameter, resumed_param)
+    for name, value in optimizer.state[parameter].items():
+        assert torch.equal(value, resumed_opt.state[resumed_param][name])
+    check_resume_settings(settings, state)
+    settings.iterations = 100
+    check_resume_settings(settings, state)
+    settings.lr = 0.1
+    with pytest.raises(ValueError, match="lr"):
+        check_resume_settings(settings, state)
+
+
+def test_deployment_checkpoint_cannot_be_used_as_optimizer_state(tmp_path):
+    p = tmp_path / "last.pt"
+    torch.save(dict(architecture="london_attention_v1", iteration=3), p)
+    with pytest.raises(ValueError, match="training.pt"):
+        read_training_state(p)

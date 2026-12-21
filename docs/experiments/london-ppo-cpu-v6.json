@@ -1,0 +1,96 @@
+{
+  "development_seed": 850001,
+  "public_states": 196,
+  "reference_trace_sha256": "ab98d23c86722dd5071341aab77762371e932930feb3ecb722b27325b6593072",
+  "torch": "2.14.1",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "compute_threads": 1,
+  "interop_threads": 1,
+  "patch_sha256": "66f0f6bd1dd12f69d0eb1b3b6186f0e4dfae31895979fad55bc14c1d0dbff34a",
+  "data": {
+    "decisions_replayed": 769,
+    "terminal_score": 969,
+    "last_tick": 49674,
+    "rule_version": 6
+  },
+  "reference_history": {
+    "commit": "ce269fe6ab6132737dcb1a26b2205d72cb0ebd6c",
+    "committed_spatial_source_sha256": "b469e0fe3221aec4e13bff4d7a9bbedb7f9807a5408131582f66e46855d34115",
+    "benchmarked_working_spatial_source_sha256": "add4f7dbaef0671f8fe2226ccaa537b6363ca471eec6f39c2090f027f5eb1ec5",
+    "self_contained_regression_passed_on_committed_source_plus_patch": true
+  },
+  "measurement": {
+    "clock": "one process user plus system CPU time; five repeats; reference/patch order alternates",
+    "includes": "actor stochastic sampling or fixed-action forward plus clipped PPO loss and backward; gradients of the full shared network",
+    "excludes": "simulator, frame construction, optimizer step, manager and file I/O",
+    "new_episodes_trained": 0,
+    "frozen_eval_changed": false
+  },
+  "spatial": {
+    "sha256": "3b537a746a90d1fbb262ac6d02057729770c9d7c576d13fddde69ea07293b4d9",
+    "checkpoint": "models/london-attention-1000-v6.pt",
+    "config": {
+      "width": 64,
+      "heads": 4,
+      "depth": 2
+    },
+    "test": {
+      "collect": {
+        "batches": 24,
+        "batch_size": 8,
+        "actions_identical": true,
+        "rng_after_identical": true,
+        "output_max_abs": 0.0,
+        "loss_max_abs": 0.0,
+        "gradient_max_abs": 0.0,
+        "gradient_relative_l2_max": 0.0,
+        "parameter_gradients_compared": 0,
+        "cpu_s_per_batch_reference": [
+          0.006770666666666665,
+          0.006208374999999988,
+          0.006911291666666671,
+          0.0068979583333333245,
+          0.0070890416666666844
+        ],
+        "cpu_s_per_batch_patch": [
+          0.006588166666666673,
+          0.0060611250000000005,
+          0.006003041666666671,
+          0.005791249999999988,
+          0.006094875000000018
+        ],
+        "median_cpu_s_reference": 0.0068979583333333245,
+        "median_cpu_s_patch": 0.0060611250000000005,
+        "cpu_saving_fraction": 0.12131608990582843
+      },
+      "update": {
+        "batches": 4,
+        "batch_size": 128,
+        "actions_identical": true,
+        "rng_after_identical": true,
+        "output_max_abs": 2.86102294921875e-06,
+        "loss_max_abs": 2.2351741790771484e-08,
+        "gradient_max_abs": 7.748603820800781e-07,
+        "gradient_relative_l2_max": 1.8270029651749325e-06,
+        "parameter_gradients_compared": 63,
+        "cpu_s_per_batch_reference": [
+          0.10400824999999991,
+          0.10361949999999998,
+          0.10455375,
+          0.11299375000000023,
+          0.10582974999999983
+        ],
+        "cpu_s_per_batch_patch": [
+          0.08438774999999987,
+          0.08506000000000014,
+          0.08528200000000008,
+          0.08176925000000002,
+          0.07853775000000018
+        ],
+        "median_cpu_s_reference": 0.10455375,
+        "median_cpu_s_patch": 0.08438774999999987,
+        "cpu_saving_fraction": 0.1928768695527432
+      }
+    }
+  }
+}

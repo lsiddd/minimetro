@@ -1,0 +1,120 @@
+"""Compare training on CPU with a dense encoder and the categorical reference."""
+
+import torch
+from minimetro_agent.policy.london_attention import History, LondonAttention, frame
+from torch.nn import functional as F
+from torch.nn.utils.rnn import pad_sequence
+
+
+class DenseAttention(LondonAttention):
+    def encode(self, frames):
+        values = [torch.from_numpy(f.x) for f in frames]
+        raw = pad_sequence(values, batch_first=True)
+        sizes = torch.tensor([len(x) for x in values])
+        padding = torch.arange(raw.shape[1])[None, :] >= sizes[:, None]
+        z = self.input(raw)
+        for block in self.blocks:
+            z = block(z, padding)
+        return self.norm(z), raw
+
+
+def public_frame(i):
+    n = (3, 12, 24, 6)[i % 4]
+    shapes = ("Circle", "Triangle", "Square")
+    stations = [
+        dict(
+            id=k + 1,
+            shape=shapes[k % 3],
+            x=19.0 * k,
+            y=13.0 * (k % 5),
+            queue=[shapes[(k + 1) % 3]] * ((k + i) % 5),
+            pressure=(k % 5) * 0.15,
+            interchange=k == 1,
+        )
+        for k in range(n)
+    ]
+    trains = (
+        [dict(line=0, id=101, x=10.0, y=15.0, angle=1.0, passengers=[["Square"]], carriages=0)]
+        if i % 3
+        else []
+    )
+    if trains and i % 2:
+        trains.append({**trains[0], "id": 102, "line": 2, "x": 35.0})
+    observation = dict(
+        rules_version=6,
+        map="London",
+        mode="Normal",
+        tick=65 * i,
+        stations=stations,
+        lines=[dict(stops=stops, closed=False) for stops in ([1, 2], [], [2, 3])],
+        trains=trains,
+        stock=dict(locomotives=2, carriages=1, tunnels=3, interchanges=1),
+        upgrade_offers=["Line", "Tunnels"] if i % 9 == 0 else [],
+    )
+    return frame(observation, History())
+
+
+def test_spatial_training_matches_dense_categorical_outputs_rng_and_gradients():
+    frames = [public_frame(i) for i in range(68)]
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(354)
+        dense = DenseAttention(16, 4, 2).train()
+        # Make train moves frequent enough to exercise the vehicle pointer.
+        with torch.no_grad():
+            dense.family.bias[2] += 2.0
+        fast = LondonAttention(16, 4, 2).train()
+        fast.load_state_dict(dense.state_dict())
+
+        # Enabled gradients select the ordinary Categorical path. Both encoders
+        # have training-mode MultiheadAttention and zero dropout.
+        torch.manual_seed(71)
+        with torch.enable_grad():
+            expected = dense.decide(frames)
+        expected_rng = torch.get_rng_state()
+        torch.manual_seed(71)
+        with torch.no_grad():
+            actual = fast.decide(frames)
+        assert torch.equal(torch.get_rng_state(), expected_rng)
+        for x, y in zip(expected, actual, strict=True):
+            assert torch.equal(x, y)
+        actions, ref_logp, ref_value, _ = expected
+        assert 7 in actions[:, 0]  # Weekly offers take a different operand path.
+        assert (actions[:, 0] == 2).any()  # At least one sampled train move.
+
+        advantage = torch.linspace(-1.0, 1.0, len(frames))
+        old_logp = ref_logp.detach() + advantage * 0.37
+        target = ref_value.detach() - advantage
+        dense_prediction = None
+        seen = []
+        hook = fast.input.register_forward_pre_hook(
+            lambda _module, args: seen.append(tuple(args[0].shape[:2]))
+        )
+        try:
+            for model in (dense, fast):
+                fixed, lp, value, entropy = model.decide(frames, actions)
+                ratio = (lp - old_logp).exp()
+                objective = -torch.minimum(advantage * ratio, advantage * ratio.clamp(0.82, 1.18))
+                loss = objective.mean() + 0.45 * F.smooth_l1_loss(value, target)
+                loss = loss - 0.012 * entropy.mean()
+                assert torch.equal(fixed, actions)
+                prediction = (lp.detach(), value.detach(), entropy.detach(), loss.detach())
+                if dense_prediction is None:
+                    dense_prediction = prediction
+                else:
+                    for x, y in zip(dense_prediction, prediction, strict=True):
+                        torch.testing.assert_close(x, y, atol=1e-5, rtol=3e-5)
+                loss.backward()
+        finally:
+            hook.remove()
+        assert len(seen) > 1
+        assert sum(batch * tokens for batch, tokens in seen) < len(frames) * max(
+            len(f.x) for f in frames
+        )
+        for (key, p), (other, q) in zip(
+            dense.named_parameters(), fast.named_parameters(), strict=True
+        ):
+            assert key == other
+            assert p.grad is not None and q.grad is not None, key
+            torch.testing.assert_close(p.grad, q.grad, atol=4e-6, rtol=5e-5)
+        for block in fast.blocks:
+            assert all(g.norm() > 0 for g in block.attention.in_proj_weight.grad.chunk(3))

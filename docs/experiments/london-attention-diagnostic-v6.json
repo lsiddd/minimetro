@@ -1,0 +1,835 @@
+{
+  "seeds": [
+    840001,
+    840002,
+    840003,
+    840004,
+    840005,
+    840006,
+    840007,
+    840008,
+    840009,
+    840010,
+    840011,
+    840012,
+    840013,
+    840014,
+    840015,
+    840016,
+    840017,
+    840018,
+    840019,
+    840020,
+    840021,
+    840022,
+    840023,
+    840024,
+    840025,
+    840026,
+    840027,
+    840028,
+    840029,
+    840030,
+    840031,
+    840032
+  ],
+  "map": "London",
+  "mode": "Normal",
+  "rules_version": 6,
+  "interval": 100,
+  "architecture": "two self-attention blocks, four heads each, width 64; conditional pointer decoder",
+  "policy": "deterministic argmax per head",
+  "reward_reported": "passengers delivered at natural game over",
+  "training": "on-policy PPO, 8 full games per update, no demonstrations or warm start",
+  "initialization_sha256": "90248bfa9c0e5da5c7591ad2d125e29aa67567e771dba09c64c8d25f14c59642",
+  "frozen_sha256": "1640c8d4eb94c4d9dfddb59d08fa3b48b9e5510a148344e95a5af081e81b7412",
+  "update": 40,
+  "means": {
+    "trained": 196.1875,
+    "uniform_encoder_attention": 159.1875,
+    "initial": 0
+  },
+  "encoder_ablation": "set both query and key projections and their biases to zero in both encoder blocks; preserve values, padding mask, decoder and all other weights",
+  "paired": {
+    "mean": 37.0,
+    "wins": 16,
+    "ties": 2,
+    "losses": 14,
+    "bootstrap95": [
+      -21.93828125,
+      102.78125
+    ],
+    "replicates": 20000,
+    "rng_seed": 700140
+  },
+  "episodes": [
+    {
+      "seed": 840001,
+      "trained": {
+        "score": 88,
+        "ticks": 13970,
+        "terminal": true,
+        "refusals": 88,
+        "decisions": 140
+      },
+      "uniform_encoder_attention": {
+        "score": 230,
+        "ticks": 24120,
+        "terminal": true,
+        "refusals": 152,
+        "decisions": 242
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840002,
+      "trained": {
+        "score": 192,
+        "ticks": 22015,
+        "terminal": true,
+        "refusals": 158,
+        "decisions": 221
+      },
+      "uniform_encoder_attention": {
+        "score": 228,
+        "ticks": 24020,
+        "terminal": true,
+        "refusals": 190,
+        "decisions": 241
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840003,
+      "trained": {
+        "score": 387,
+        "ticks": 31320,
+        "terminal": true,
+        "refusals": 152,
+        "decisions": 314
+      },
+      "uniform_encoder_attention": {
+        "score": 187,
+        "ticks": 22370,
+        "terminal": true,
+        "refusals": 171,
+        "decisions": 224
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840004,
+      "trained": {
+        "score": 95,
+        "ticks": 17695,
+        "terminal": true,
+        "refusals": 152,
+        "decisions": 177
+      },
+      "uniform_encoder_attention": {
+        "score": 222,
+        "ticks": 22920,
+        "terminal": true,
+        "refusals": 158,
+        "decisions": 230
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840005,
+      "trained": {
+        "score": 132,
+        "ticks": 18970,
+        "terminal": true,
+        "refusals": 128,
+        "decisions": 190
+      },
+      "uniform_encoder_attention": {
+        "score": 210,
+        "ticks": 23570,
+        "terminal": true,
+        "refusals": 154,
+        "decisions": 236
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840006,
+      "trained": {
+        "score": 310,
+        "ticks": 27820,
+        "terminal": true,
+        "refusals": 201,
+        "decisions": 279
+      },
+      "uniform_encoder_attention": {
+        "score": 152,
+        "ticks": 18970,
+        "terminal": true,
+        "refusals": 125,
+        "decisions": 190
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840007,
+      "trained": {
+        "score": 227,
+        "ticks": 25500,
+        "terminal": true,
+        "refusals": 196,
+        "decisions": 255
+      },
+      "uniform_encoder_attention": {
+        "score": 102,
+        "ticks": 15170,
+        "terminal": true,
+        "refusals": 115,
+        "decisions": 152
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840008,
+      "trained": {
+        "score": 36,
+        "ticks": 8700,
+        "terminal": true,
+        "refusals": 57,
+        "decisions": 87
+      },
+      "uniform_encoder_attention": {
+        "score": 220,
+        "ticks": 22820,
+        "terminal": true,
+        "refusals": 163,
+        "decisions": 229
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840009,
+      "trained": {
+        "score": 26,
+        "ticks": 7970,
+        "terminal": true,
+        "refusals": 75,
+        "decisions": 80
+      },
+      "uniform_encoder_attention": {
+        "score": 92,
+        "ticks": 14420,
+        "terminal": true,
+        "refusals": 131,
+        "decisions": 145
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840010,
+      "trained": {
+        "score": 184,
+        "ticks": 21620,
+        "terminal": true,
+        "refusals": 161,
+        "decisions": 217
+      },
+      "uniform_encoder_attention": {
+        "score": 214,
+        "ticks": 22920,
+        "terminal": true,
+        "refusals": 171,
+        "decisions": 230
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840011,
+      "trained": {
+        "score": 367,
+        "ticks": 30070,
+        "terminal": true,
+        "refusals": 178,
+        "decisions": 301
+      },
+      "uniform_encoder_attention": {
+        "score": 149,
+        "ticks": 19394,
+        "terminal": true,
+        "refusals": 143,
+        "decisions": 194
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840012,
+      "trained": {
+        "score": 218,
+        "ticks": 22820,
+        "terminal": true,
+        "refusals": 147,
+        "decisions": 229
+      },
+      "uniform_encoder_attention": {
+        "score": 183,
+        "ticks": 19320,
+        "terminal": true,
+        "refusals": 155,
+        "decisions": 194
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840013,
+      "trained": {
+        "score": 25,
+        "ticks": 9370,
+        "terminal": true,
+        "refusals": 90,
+        "decisions": 94
+      },
+      "uniform_encoder_attention": {
+        "score": 25,
+        "ticks": 9370,
+        "terminal": true,
+        "refusals": 90,
+        "decisions": 94
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840014,
+      "trained": {
+        "score": 144,
+        "ticks": 19320,
+        "terminal": true,
+        "refusals": 136,
+        "decisions": 194
+      },
+      "uniform_encoder_attention": {
+        "score": 120,
+        "ticks": 17100,
+        "terminal": true,
+        "refusals": 116,
+        "decisions": 171
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840015,
+      "trained": {
+        "score": 225,
+        "ticks": 24020,
+        "terminal": true,
+        "refusals": 178,
+        "decisions": 241
+      },
+      "uniform_encoder_attention": {
+        "score": 79,
+        "ticks": 12770,
+        "terminal": true,
+        "refusals": 97,
+        "decisions": 128
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840016,
+      "trained": {
+        "score": 417,
+        "ticks": 31320,
+        "terminal": true,
+        "refusals": 155,
+        "decisions": 314
+      },
+      "uniform_encoder_attention": {
+        "score": 279,
+        "ticks": 26420,
+        "terminal": true,
+        "refusals": 169,
+        "decisions": 265
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840017,
+      "trained": {
+        "score": 244,
+        "ticks": 25999,
+        "terminal": true,
+        "refusals": 190,
+        "decisions": 260
+      },
+      "uniform_encoder_attention": {
+        "score": 183,
+        "ticks": 20420,
+        "terminal": true,
+        "refusals": 156,
+        "decisions": 205
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840018,
+      "trained": {
+        "score": 812,
+        "ticks": 46620,
+        "terminal": true,
+        "refusals": 168,
+        "decisions": 467
+      },
+      "uniform_encoder_attention": {
+        "score": 102,
+        "ticks": 15620,
+        "terminal": true,
+        "refusals": 111,
+        "decisions": 157
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840019,
+      "trained": {
+        "score": 228,
+        "ticks": 24120,
+        "terminal": true,
+        "refusals": 139,
+        "decisions": 242
+      },
+      "uniform_encoder_attention": {
+        "score": 215,
+        "ticks": 22820,
+        "terminal": true,
+        "refusals": 173,
+        "decisions": 229
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840020,
+      "trained": {
+        "score": 61,
+        "ticks": 12795,
+        "terminal": true,
+        "refusals": 103,
+        "decisions": 128
+      },
+      "uniform_encoder_attention": {
+        "score": 72,
+        "ticks": 12770,
+        "terminal": true,
+        "refusals": 106,
+        "decisions": 128
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840021,
+      "trained": {
+        "score": 83,
+        "ticks": 15620,
+        "terminal": true,
+        "refusals": 133,
+        "decisions": 157
+      },
+      "uniform_encoder_attention": {
+        "score": 280,
+        "ticks": 27370,
+        "terminal": true,
+        "refusals": 206,
+        "decisions": 274
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840022,
+      "trained": {
+        "score": 24,
+        "ticks": 7970,
+        "terminal": true,
+        "refusals": 77,
+        "decisions": 80
+      },
+      "uniform_encoder_attention": {
+        "score": 24,
+        "ticks": 7970,
+        "terminal": true,
+        "refusals": 77,
+        "decisions": 80
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840023,
+      "trained": {
+        "score": 22,
+        "ticks": 7220,
+        "terminal": true,
+        "refusals": 69,
+        "decisions": 73
+      },
+      "uniform_encoder_attention": {
+        "score": 308,
+        "ticks": 27570,
+        "terminal": true,
+        "refusals": 176,
+        "decisions": 276
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6020,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 61
+      }
+    },
+    {
+      "seed": 840024,
+      "trained": {
+        "score": 366,
+        "ticks": 30120,
+        "terminal": true,
+        "refusals": 146,
+        "decisions": 302
+      },
+      "uniform_encoder_attention": {
+        "score": 139,
+        "ticks": 17970,
+        "terminal": true,
+        "refusals": 137,
+        "decisions": 180
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840025,
+      "trained": {
+        "score": 208,
+        "ticks": 22570,
+        "terminal": true,
+        "refusals": 115,
+        "decisions": 226
+      },
+      "uniform_encoder_attention": {
+        "score": 118,
+        "ticks": 17962,
+        "terminal": true,
+        "refusals": 114,
+        "decisions": 180
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840026,
+      "trained": {
+        "score": 277,
+        "ticks": 26370,
+        "terminal": true,
+        "refusals": 185,
+        "decisions": 264
+      },
+      "uniform_encoder_attention": {
+        "score": 92,
+        "ticks": 14547,
+        "terminal": true,
+        "refusals": 104,
+        "decisions": 146
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840027,
+      "trained": {
+        "score": 231,
+        "ticks": 24770,
+        "terminal": true,
+        "refusals": 154,
+        "decisions": 248
+      },
+      "uniform_encoder_attention": {
+        "score": 110,
+        "ticks": 15170,
+        "terminal": true,
+        "refusals": 109,
+        "decisions": 152
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840028,
+      "trained": {
+        "score": 118,
+        "ticks": 17100,
+        "terminal": true,
+        "refusals": 128,
+        "decisions": 171
+      },
+      "uniform_encoder_attention": {
+        "score": 146,
+        "ticks": 19970,
+        "terminal": true,
+        "refusals": 151,
+        "decisions": 200
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840029,
+      "trained": {
+        "score": 63,
+        "ticks": 12020,
+        "terminal": true,
+        "refusals": 88,
+        "decisions": 121
+      },
+      "uniform_encoder_attention": {
+        "score": 204,
+        "ticks": 22920,
+        "terminal": true,
+        "refusals": 180,
+        "decisions": 230
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840030,
+      "trained": {
+        "score": 37,
+        "ticks": 9370,
+        "terminal": true,
+        "refusals": 88,
+        "decisions": 94
+      },
+      "uniform_encoder_attention": {
+        "score": 61,
+        "ticks": 12770,
+        "terminal": true,
+        "refusals": 95,
+        "decisions": 128
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840031,
+      "trained": {
+        "score": 230,
+        "ticks": 26170,
+        "terminal": true,
+        "refusals": 181,
+        "decisions": 262
+      },
+      "uniform_encoder_attention": {
+        "score": 69,
+        "ticks": 12770,
+        "terminal": true,
+        "refusals": 118,
+        "decisions": 128
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    },
+    {
+      "seed": 840032,
+      "trained": {
+        "score": 201,
+        "ticks": 22920,
+        "terminal": true,
+        "refusals": 143,
+        "decisions": 230
+      },
+      "uniform_encoder_attention": {
+        "score": 279,
+        "ticks": 27270,
+        "terminal": true,
+        "refusals": 170,
+        "decisions": 273
+      },
+      "initial": {
+        "score": 0,
+        "ticks": 6770,
+        "terminal": true,
+        "refusals": 0,
+        "decisions": 68
+      }
+    }
+  ]
+}

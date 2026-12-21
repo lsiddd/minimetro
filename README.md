@@ -1,26 +1,44 @@
 # Mini Metro
 
 A Rust/Bevy metro simulation with a desktop game and a headless reinforcement
-learning environment. Train a policy from scratch using population search,
-recurrent PPO or a recurrent world model.
+learning environment. Train a policy from scratch using Transformer PPO,
+recurrent PPO, a recurrent world model or population search.
 The workspace uses the toolchain in `rust-toolchain.toml` and one root `Cargo.lock`.
 
-## Watch the trained agent
+## Train and watch the London attention agent
 
-The included London policy learned from passenger deliveries, starting with zero
-weights. On simulation rules v3 it averaged **1,660.8 passengers** in the 32 fixed London Normal games
-and **1,711.1** in 32 independent confirmation games. It checks the visible
-map three times per simulated second and learns when to dispatch a train, wait
-or add equipment to the same order. Start the desktop game with the exported
-policy.
+The [SWA160 Transformer](models/london-attention-swa160-mask65-v6.pt) averaged
+**1,352.59 deliveries** on 32 London Normal games and **1,340.81** on 32 independent
+confirmation games under simulation rules v6. The policy uses the public map and
+checks potential routes every 65 ticks. [Scores and verification](docs/experiments/london-attention-cert-v6/swa160-mask65/README.md).
+
+To watch the certified agent in the desktop game, run
 
 ```sh
 uv sync --python 3.11 --frozen
-cargo run --locked -- --agent-model models/london-normal.pt --agent-city London
+cargo run --locked -- --agent-model models/london-attention-swa160-mask65-v6.pt --agent-city London
 ```
 
-The experiment log describes training, the benchmark and the earlier policies.
-[Policy weights](models/london-normal.pt) · [Experiment log](docs/london-rl-experiments.md) · [Individual scores](docs/experiments/dispatch-adaptive-london-v3.json)
+To train a new Transformer from random weights with PPO, use a fresh run directory.
+The agent learns from passenger deliveries. Evaluation reports the raw score at
+game over. The following commands train and play a development checkpoint.
+
+```sh
+uv sync --python 3.11 --frozen
+uv run --no-sync python scripts/train_london_attention.py artifacts/agents/london-attention --legality
+cargo run --locked -- --agent-model artifacts/agents/london-attention/best.pt --agent-city London
+```
+
+Training and model selection exclude the certification seeds (890001–890032)
+and confirmation seeds (870001–870032). The [experiment log](docs/london-rl-experiments.md)
+separates results by rules version. Use the matching simulator for historical checkpoints.
+
+The [earlier dispatcher](models/london-dispatch-adaptive-v3.pt) averaged
+[1,660.8 and 1,711.1 deliveries under rules v3](docs/experiments/dispatch-adaptive-london-v3.json).
+The [paired v6 evaluation](docs/experiments/london-placement-v6.json) measures
+dispatch performance with the corrected placement clock.
+
+The [volunteer comparison protocol](docs/experiments/london-human-comparison-v6.md) records first attempts on the same 32 London seeds through the usual desktop controls and compares them with the frozen attention agent.
 
 ## Layout and boundaries
 
@@ -202,7 +220,10 @@ records; partial final records require an explicit opt-in.
 Retention keeps the initial checkpoint, the current checkpoint, the configured recent set and
 protected validation winners. Finite episode and tick runs with validation enabled also
 evaluate the final batch. Compact episode logs keep public observations, decisions and
-outcomes for playback. Use `--record-behavior` to retain full behavior catalogs
+outcomes for playback. The desktop checks the simulation rules in the episode header
+or its observations before playback. Old recordings keep their original scores and
+require the matching engine. A recording with no rules version cannot be verified.
+Use `--record-behavior` to retain full behavior catalogs
 and, for recurrent policies, the inputs and likelihood used for learning.
 Increasing an episode horizon invalidates prior calibration and
 best-model selection while preserving the old winner. Other learning-configuration changes

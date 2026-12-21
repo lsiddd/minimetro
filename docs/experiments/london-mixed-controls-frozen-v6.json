@@ -1,0 +1,30 @@
+{
+  "120": {
+    "checkpoint": "pure-u0120-nominated.pt",
+    "sha256": "3b537a746a90d1fbb262ac6d02057729770c9d7c576d13fddde69ea07293b4d9",
+    "city_seed": 6501241,
+    "stream_seed": 362983,
+    "evaluation_temperature": 0.3,
+    "gate_bias": -1000,
+    "tick_interval": 100,
+    "compared": 36,
+    "accepted": 21,
+    "state_actor_values_logp_entropy_and_actions_bitwise_equal": true,
+    "public_session_plans_and_histories_equal": true,
+    "trace_sha256": "b79d70e4e55b25ccb590855166203bebabd895d67d927038f82f0c18ea1a67fc"
+  },
+  "144": {
+    "checkpoint": "pure-u0144-canonical.pt",
+    "sha256": "e4ec963e525eaa3982dbd8e5232806b0568a73546feb2475d77e6d7e0f25aa21",
+    "city_seed": 6501241,
+    "stream_seed": 362983,
+    "evaluation_temperature": 0.3,
+    "gate_bias": -1000,
+    "tick_interval": 100,
+    "compared": 36,
+    "accepted": 30,
+    "state_actor_values_logp_entropy_and_actions_bitwise_equal": true,
+    "public_session_plans_and_histories_equal": true,
+    "trace_sha256": "161fc9efca8e2fb32dc538a2ddfc1332781b9210a8c78ebccb852388eacfc5ff"
+  }
+}

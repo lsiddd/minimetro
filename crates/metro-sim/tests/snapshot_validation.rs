@@ -69,6 +69,7 @@ fn a_snapshot_accounts_for_stock_across_the_entire_fleet() {
     for _ in 0..2 {
         world.spawn((
             Train {
+                track_revision: 0,
                 line: 0,
                 direction: 1,
                 distance: 0.,

@@ -25,6 +25,46 @@ fn public_tunnel_query(city: CityMap) -> &'static TunnelQuery<'static> {
     &QUERIES[city.index()]
 }
 
+/// The public terrains above are immutable. Cache only their exact intersection
+/// with a directed polyline. Nearby parallel lanes may share both end stations.
+#[derive(Default)]
+struct PublicPathCrossings {
+    city: Option<CityMap>,
+    paths: HashMap<Vec<[u32; 2]>, bool>,
+    scratch: Vec<[u32; 2]>,
+}
+
+impl PublicPathCrossings {
+    fn crosses(&mut self, city: CityMap, path: &TrackPath) -> bool {
+        const MAX_PATHS: usize = 2048;
+        const MAX_POINTS_PER_PATH: usize = 256;
+        if self.city != Some(city) {
+            self.paths.clear();
+            self.city = Some(city);
+        }
+        if path.points().len() > MAX_POINTS_PER_PATH {
+            return public_tunnel_query(city).needs_tunnel(path);
+        }
+        self.scratch.clear();
+        self.scratch
+            .extend(path.points().iter().map(|p| [p.x.to_bits(), p.y.to_bits()]));
+        if let Some(&crosses) = self.paths.get(self.scratch.as_slice()) {
+            return crosses;
+        }
+        let crosses = public_tunnel_query(city).needs_tunnel(path);
+        if self.paths.len() == MAX_PATHS {
+            self.paths.clear();
+        }
+        self.paths.insert(self.scratch.clone(), crosses);
+        crosses
+    }
+}
+
+fn path_crosses_water(city: CityMap, path: &TrackPath) -> bool {
+    thread_local! { static PATHS: RefCell<PublicPathCrossings> = RefCell::default(); }
+    PATHS.with_borrow_mut(|cache| cache.crosses(city, path))
+}
+
 type CrossingKey = (CityMap, [u32; 2], [u32; 2]);
 thread_local! {
     // Successive catalogs often revisit an edge after the trains move. Cache only
@@ -131,7 +171,6 @@ pub struct PublicRoutePreview {
     displayed_budget: OnceCell<usize>,
     base_costs: OnceCell<[usize; 7]>,
     centerlines: RefCell<Centerlines>,
-    crossings: RefCell<HashMap<Vec<[u32; 2]>, bool>>,
     occupied_crossings: Vec<(usize, Entity, Entity)>,
     mode: GameMode,
 }
@@ -149,7 +188,6 @@ impl PublicRoutePreview {
             displayed_budget: OnceCell::new(),
             base_costs: OnceCell::new(),
             centerlines: RefCell::default(),
-            crossings: RefCell::default(),
             occupied_crossings: Vec::new(),
             mode: observation.mode,
         })
@@ -183,7 +221,7 @@ impl PublicRoutePreview {
             // Both path endpoints and train positions have been rounded onto
             // the public pixel grid. A train well away may be on a former leg.
             if trains.any(|t| path.project(Vec2::new(t.x, t.y)).1 <= 3.)
-                && public_tunnel_query(preview.city).needs_tunnel(&path)
+                && path_crosses_water(preview.city, &path)
             {
                 preview.occupied_crossings.push((index, *a, *b));
             }
@@ -206,20 +244,8 @@ impl PublicRoutePreview {
     }
 
     fn tunnels(&self, network: &Network) -> usize {
-        // Candidate routes usually share most rendered paths. Cache the exact
-        // path bytes, so a lane displaced by a neighbouring track is repriced.
-        let query = public_tunnel_query(self.city);
-        let mut cache = self.crossings.borrow_mut();
         active_tunnel_count(network, &self.view.positions, |path| {
-            let key = path
-                .points()
-                .iter()
-                .map(|p| [p.x.to_bits(), p.y.to_bits()])
-                .collect::<Vec<_>>();
-            if cache.len() >= 2048 {
-                cache.clear();
-            }
-            *cache.entry(key).or_insert_with(|| query.needs_tunnel(path))
+            path_crosses_water(self.city, path)
         })
     }
 
@@ -456,6 +482,22 @@ mod tests {
     }
 
     #[test]
+    fn exact_path_crossings_follow_the_bend_and_the_city_across_previews() {
+        let start = Vec2::new(-200., -300.);
+        let end = Vec2::new(200., -300.);
+        let dry = TrackPath::from_points(vec![start, end]);
+        let bent = TrackPath::from_points(vec![start, Vec2::new(-200., 300.), end]);
+        assert!(!path_crosses_water(CityMap::Procedural, &dry));
+        assert!(path_crosses_water(CityMap::Procedural, &bent));
+        assert!(!path_crosses_water(CityMap::Procedural, &dry));
+        // The procedural river reaches x = 2400. The Thames ends before it.
+        let path = TrackPath::from_points(vec![Vec2::new(2400., 195.), Vec2::new(2402., 197.)]);
+        assert!(path_crosses_water(CityMap::Procedural, &path));
+        assert!(!path_crosses_water(CityMap::London, &path));
+        assert!(path_crosses_water(CityMap::Procedural, &path));
+    }
+
+    #[test]
     fn action_preview_uses_rounded_track_and_available_tunnels() {
         let mut observation = public_fixture(&[vec![1, 2], vec![]]);
         // The first line already consumes the only crossing. Removing it can
@@ -530,6 +572,18 @@ mod tests {
             assert!(!check(&preview, &edit));
         }
         assert!(preview.allows_line(0, &[2, 1], false));
+        observation.stock.tunnels = 1;
+        assert!(
+            PublicRoutePreview::with_visible_occupied_tracks(&observation)
+                .unwrap()
+                .allows(&edit)
+        );
+        observation.stock.tunnels = 0;
+        assert!(
+            !PublicRoutePreview::with_visible_occupied_tracks(&observation)
+                .unwrap()
+                .allows(&edit)
+        );
         observation.trains[0].x = 350.;
         assert!(
             PublicRoutePreview::with_visible_occupied_tracks(&observation)

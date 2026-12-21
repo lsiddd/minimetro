@@ -3,6 +3,7 @@ use crate::game::geometry::TrackPath;
 fn vehicle(entity: u64, from: Entity, to: Entity, distance: f32) -> VehiclePosition {
     VehiclePosition {
         entity: Entity::from_bits(entity),
+        track_revision: 0,
         line: 0,
         direction: 1,
         from,
@@ -205,6 +206,7 @@ fn a_loaded_follower_waits_for_a_dwelling_consist_then_resumes_without_losing_ri
     let follower = world
         .spawn((
             Train {
+                track_revision: 0,
                 line: 0,
                 distance: 10.,
                 direction: 1,

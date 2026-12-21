@@ -48,10 +48,8 @@ struct RecordedObservation {
     rules_version: Option<u32>,
 }
 
-fn check_rules(version: Option<u32>, line: usize) -> Result<(), String> {
-    if let Some(version) = version
-        && version != crate::game::RULES_VERSION
-    {
+fn check_rules(version: u32, line: usize) -> Result<(), String> {
+    if version != crate::game::RULES_VERSION {
         return Err(format!(
             "Replay line {line} requires simulation rules {version} (this engine uses {})",
             crate::game::RULES_VERSION
@@ -75,6 +73,7 @@ impl ReplayData {
 
     fn read(reader: impl BufRead) -> Result<Self, String> {
         let mut replay: Option<Self> = None;
+        let mut rules_known = false;
         for (index, text) in reader.lines().enumerate() {
             let line = index + 1;
             let text = text.map_err(|e| format!("Replay line {line}: {e}"))?;
@@ -97,7 +96,10 @@ impl ReplayData {
                     if schema_version != 1 {
                         return Err("Unsupported replay version".into());
                     }
-                    check_rules(rules_version, line)?;
+                    if let Some(version) = rules_version {
+                        check_rules(version, line)?;
+                        rules_known = true;
+                    }
                     if mode.is_some_and(|mode| !mode.eq_ignore_ascii_case("normal")) {
                         return Err("Replay requires a Normal-mode episode".into());
                     }
@@ -125,7 +127,10 @@ impl ReplayData {
                     },
                 ) if data.final_tick.is_none() => {
                     // Older recordings carry the simulation rules on each observation.
-                    check_rules(observation.and_then(|frame| frame.rules_version), line)?;
+                    if let Some(version) = observation.and_then(|frame| frame.rules_version) {
+                        check_rules(version, line)?;
+                        rules_known = true;
+                    }
                     if data.decisions.back().is_some_and(|(last, _)| tick < *last) {
                         return Err(format!(
                             "Replay line {line}: decisions must be ordered by tick"
@@ -169,7 +174,13 @@ impl ReplayData {
                 _ => return Err(format!("Unexpected replay record at line {line}")),
             }
         }
-        replay.ok_or_else(|| "Replay has no episode header".into())
+        let replay = replay.ok_or("Replay has no episode header")?;
+        if !rules_known {
+            return Err(
+                "Replay has no simulation rules version in its header or observations".into(),
+            );
+        }
+        Ok(replay)
     }
 }
 
@@ -181,10 +192,19 @@ mod tests {
     const DECISION: &str = r#"{"type":"decision","tick":3,"plan":[{"type":"wait"}]}"#;
     const RESULT: &str = r#"{"type":"result","ticks":3,"score":4.0}"#;
 
+    fn current_header() -> String {
+        serde_json::json!({
+            "type": "episode", "schema_version": 1, "rules_version": crate::game::RULES_VERSION,
+            "seed": 42,
+        })
+        .to_string()
+    }
+
     #[test]
     fn both_plan_formats_and_float_scores_survive_loading() {
         let nested = r#"{"type":"decision","tick":3,"plan":{"actions":[{"type":"wait"}]},"observation":{"tick":3}}"#;
-        let source = [HEADER, "", DECISION, nested, RESULT].join("\n");
+        let header = current_header();
+        let source = [header.as_str(), "", DECISION, nested, RESULT].join("\n");
         let data = ReplayData::read(source.as_bytes()).unwrap();
         assert_eq!(data.seed, 42);
         assert_eq!(data.final_tick, Some(3));
@@ -192,13 +212,13 @@ mod tests {
         assert_eq!(data.decisions.len(), 2);
         assert_eq!(data.decisions[0], data.decisions[1]);
         assert_eq!(data.decisions[0].1.actions, [GameCommand::Wait]);
-        let unfinished = ReplayData::read(HEADER.as_bytes()).unwrap();
+        let unfinished = ReplayData::read(header.as_bytes()).unwrap();
         assert_eq!(unfinished.final_tick, None);
     }
 
     #[test]
     fn reject_mismatched_rules_in_a_header_or_a_legacy_decision_observation() {
-        for old_rules in [2, 3] {
+        for old_rules in [2, 3, 4] {
             let wrong_header = serde_json::json!({
                 "type": "episode", "schema_version": 1, "rules_version": old_rules, "seed": 42,
             });
@@ -206,7 +226,11 @@ mod tests {
                 "type": "decision", "tick": 3, "plan": [{"type": "wait"}],
                 "observation": {"rules_version": old_rules},
             });
-            for source in [wrong_header.to_string(), format!("{HEADER}\n{legacy}")] {
+            for source in [
+                wrong_header.to_string(),
+                format!("{HEADER}\n{legacy}"),
+                format!("{}\n{legacy}", current_header()),
+            ] {
                 assert!(
                     ReplayData::read(source.as_bytes())
                         .unwrap_err()
@@ -214,19 +238,27 @@ mod tests {
                 );
             }
         }
-        let current = serde_json::json!({
-            "type": "episode", "schema_version": 1, "rules_version": crate::game::RULES_VERSION,
-            "seed": 42,
-        })
-        .to_string();
-        assert!(ReplayData::read(current.as_bytes()).is_ok());
+        assert!(ReplayData::read(current_header().as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn unversioned_episodes_cannot_be_replayed_under_assumed_rules() {
+        let source = [HEADER, DECISION, RESULT].join("\n");
+        for source in [HEADER, source.as_str()] {
+            assert!(
+                ReplayData::read(source.as_bytes())
+                    .unwrap_err()
+                    .contains("no simulation rules version")
+            );
+        }
     }
 
     #[test]
     fn normal_mode_recordings_accept_every_city_and_preserve_legacy_london_headers() {
         for city in CityMap::ALL {
             let header = serde_json::json!({
-                "type": "episode", "schema_version": 1, "seed": 42, "map": city, "mode": "Normal",
+                "type": "episode", "schema_version": 1, "rules_version": crate::game::RULES_VERSION,
+                "seed": 42, "map": city, "mode": "Normal",
             })
             .to_string();
             assert_eq!(ReplayData::read(header.as_bytes()).unwrap().city, city);
@@ -235,16 +267,20 @@ mod tests {
             HEADER,
             r#"{"type":"episode","schema_version":1,"seed":42,"map":"lOnDoN"}"#,
         ] {
+            let observed = serde_json::json!({
+                "type": "decision", "tick": 0, "plan": [{"type": "wait"}],
+                "observation": {"rules_version": crate::game::RULES_VERSION},
+            });
+            let source = format!("{header}\n{observed}");
             assert_eq!(
-                ReplayData::read(header.as_bytes()).unwrap().city,
+                ReplayData::read(source.as_bytes()).unwrap().city,
                 CityMap::London
             );
         }
-        for header in [
-            r#"{"type":"episode","schema_version":1,"seed":42,"map":"Unknown"}"#,
-            r#"{"type":"episode","schema_version":1,"seed":42,"mode":"Creative"}"#,
-        ] {
-            assert!(ReplayData::read(header.as_bytes()).is_err());
+        for (key, invalid) in [("map", "Unknown"), ("mode", "Creative")] {
+            let mut header: serde_json::Value = serde_json::from_str(&current_header()).unwrap();
+            header[key] = invalid.into();
+            assert!(ReplayData::read(header.to_string().as_bytes()).is_err());
         }
     }
 
@@ -258,7 +294,7 @@ mod tests {
             vec![r#"{"type":"result","tick":0,"score":1.5}"#],
             vec![r#"{"type":"result","tick":0,"score":"zero"}"#],
         ] {
-            let source = format!("{HEADER}\n{}", suffix.join("\n"));
+            let source = format!("{}\n{}", current_header(), suffix.join("\n"));
             assert!(ReplayData::read(source.as_bytes()).is_err(), "{source}");
         }
     }

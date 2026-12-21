@@ -1,0 +1,211 @@
+{
+  "development_seeds": [
+    850001,
+    850002,
+    850003,
+    850004,
+    850005,
+    850006,
+    850007,
+    850008,
+    850009,
+    850010,
+    850011,
+    850012,
+    850013,
+    850014,
+    850015,
+    850016
+  ],
+  "quick_seeds": [
+    850001,
+    850002,
+    850003,
+    850004,
+    850005,
+    850006
+  ],
+  "runs": {
+    "attention-ppo-05-late": {
+      "parent_sha256": "f3536b85a30b3ddaa62a81702ba86b159e0612c7ed7526ec81c4ee390635d751",
+      "parameters": 142609,
+      "budget_updates": 16,
+      "six_map_means": {
+        "0": 858.0,
+        "1": 694.0,
+        "3": 872.3333333333334,
+        "4": 764.3333333333334,
+        "8": 896.5,
+        "12": 886.5,
+        "16": 960.5
+      },
+      "best_checkpoint_in_window": 16,
+      "selected_six_scores": [
+        812,
+        1019,
+        1003,
+        1090,
+        1125,
+        714
+      ]
+    },
+    "attention-ppo-06-links": {
+      "parent_sha256": "f391032b302300e94b4f190727562b2a6695e36117f47fd1ef2114145b6be156",
+      "parameters": 172049,
+      "budget_updates": 12,
+      "six_map_means": {
+        "0": 943.8333333333334,
+        "1": 992.3333333333334,
+        "3": 814.5,
+        "6": 972.0,
+        "12": 999.8333333333334
+      },
+      "best_checkpoint_in_window": 12,
+      "selected_six_scores": [
+        968,
+        1076,
+        960,
+        969,
+        1083,
+        943
+      ]
+    },
+    "attention-ppo-07-memory": {
+      "parent_sha256": "f391032b302300e94b4f190727562b2a6695e36117f47fd1ef2114145b6be156",
+      "parameters": 176657,
+      "budget_updates": 12,
+      "six_map_means": {
+        "0": 943.8333333333334,
+        "1": 926.0,
+        "3": 974.5,
+        "6": 1042.6666666666667,
+        "12": 1014.3333333333334
+      },
+      "best_checkpoint_in_window": 6,
+      "selected_six_scores": [
+        966,
+        1070,
+        935,
+        1201,
+        983,
+        1101
+      ]
+    },
+    "attention-ppo-08-editor": {
+      "parent_sha256": "3959c820e60e013ef966819fcd1c17228011712a32a47c9c481d8469b4d4c499",
+      "parameters": 172694,
+      "budget_updates": 10,
+      "six_map_means": {
+        "0": 970.5,
+        "1": 623.1666666666666,
+        "3": 974.6666666666666,
+        "5": 969.8333333333334,
+        "10": 985.8333333333334
+      },
+      "best_checkpoint_in_window": 10,
+      "selected_six_scores": [
+        984,
+        1040,
+        925,
+        1028,
+        991,
+        947
+      ]
+    },
+    "attention-ppo-09b-forecast-pure": {
+      "parent_sha256": "21190669fa2351c18ded9e5e0124fed5e3104d6c7dc89625bbd06e9a4ffb4cfc",
+      "parameters": 144786,
+      "budget_updates": 6,
+      "six_map_means": {
+        "0": 1044.3333333333333,
+        "1": 1146.5,
+        "3": 1161.8333333333333,
+        "6": 1192.5
+      },
+      "best_checkpoint_in_window": 6,
+      "selected_six_scores": [
+        1292,
+        1125,
+        1117,
+        1308,
+        1275,
+        1038
+      ]
+    }
+  },
+  "broader": {
+    "memory_parent": [
+      969,
+      1039,
+      1027,
+      1091,
+      809,
+      728,
+      1081,
+      1253,
+      845,
+      1184,
+      965,
+      1003,
+      1008,
+      960,
+      1007,
+      969
+    ],
+    "memory_selected": [
+      966,
+      1070,
+      935,
+      1201,
+      983,
+      1101,
+      988,
+      1042,
+      536,
+      1108,
+      1067,
+      829,
+      1078,
+      1054,
+      1092,
+      1011
+    ],
+    "forecast_parent": [
+      1095,
+      1092,
+      1084,
+      1309,
+      1241,
+      445,
+      1119,
+      1367,
+      504,
+      1367,
+      1172,
+      1101,
+      1362,
+      1142,
+      1115,
+      1261
+    ],
+    "forecast_selected": [
+      1292,
+      1125,
+      1117,
+      1308,
+      1275,
+      1038,
+      1065,
+      119,
+      820,
+      1346,
+      1204,
+      1164,
+      1204,
+      1117,
+      1224,
+      1219
+    ]
+  },
+  "scope": "The confirmation and official seeds were excluded. A budget can show the measured outcome of a pilot without identifying the independent effect of an architecture."
+}

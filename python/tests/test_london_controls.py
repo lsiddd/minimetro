@@ -1,0 +1,189 @@
+import copy
+
+import numpy as np
+import pytest
+import torch
+from minimetro_agent.engine.native import native_module
+from minimetro_agent.policy.london_attention import (
+    History,
+    LondonAttention,
+    frame,
+    frozen_decisions,
+)
+from minimetro_agent.policy.london_control_actions import Control as C
+from minimetro_agent.policy.london_control_actions import control_catalog, control_plan
+from minimetro_agent.policy.london_controls import LondonControlAttention
+from minimetro_agent.policy.london_editor import LondonEditorAttention
+
+
+def initial():
+    b = native_module().SimBatch([6501241], 1, "London")
+    try:
+        return b.observe_objects()[0]
+    finally:
+        b.close()
+
+
+def action(kind, line=0, src=0, dst=0, train=0, aux=0):
+    return [kind, line, src, dst, train, aux]
+
+
+def contains(table, choice):
+    return np.any(np.all(table == choice, axis=1))
+
+
+def test_independent_controls_are_accepted_and_fleet_actions_keep_the_route():
+    native = native_module()
+    o = initial()
+    o["stock"]["carriages"] = 2
+    b = native.SimBatch.scenario_from_objects([o], [1], 1)
+    try:
+        o = b.observe_objects()[0]
+
+        def step(a):
+            nonlocal o
+            assert contains(control_catalog(frame(o, History()), True), a)
+            proposal = control_plan(o, a)
+            assert len(proposal["actions"]) == 1
+            r = b.step_active([0], [proposal], [100])
+            assert r["outcomes"][0]["accepted"], r["outcomes"][0]
+            o = r["observations"][0]
+            return proposal["actions"][0]
+
+        ids = [s["id"] for s in o["stations"]]
+        assert step(action(C.OPEN, dst=1))["type"] == "set_line"
+        assert len(o["trains"]) == 1 and o["stock"]["locomotives"] == 2
+        step(action(C.EXTEND, src=1, dst=2))
+        route = copy.deepcopy(o["lines"][0])
+        assert route["stops"] == ids
+        assert step(action(C.DEPLOY, src=0, dst=1))["type"] == "deploy_train_at"
+        assert o["lines"][0] == route and len(o["trains"]) == 2
+        step(action(C.ATTACH))
+        donor, recipient = o["trains"]
+        assert step(action(C.CARRIAGE, src=0, dst=1, aux=1)) == {
+            "type": "move_carriage",
+            "train": donor["id"],
+            "target": recipient["id"],
+            "index": 1,
+        }
+        assert [t["carriages"] for t in o["trains"]] == [0, 1]
+        step(action(C.DEPLOY, src=1, dst=2))
+        assert o["stock"]["locomotives"] == 0
+        assert step(action(C.OPEN, line=1, src=0, dst=1))["type"] == "set_line"
+        assert not any(t["line"] == 1 for t in o["trains"]) and o["lines"][1]["stops"] == ids[:2]
+        assert step(action(C.RECALL)) == {"type": "recall_train", "line": 0}
+        assert o["lines"][0] == route
+    finally:
+        b.close()
+
+
+def test_internal_edits_include_the_closing_segment_and_preserve_nonparticipants():
+    o = initial()
+    ids = [s["id"] for s in o["stations"]]
+    o["stations"].append(dict(o["stations"][0], id=41, x=50, y=80))
+    o["lines"][0].update(stops=ids, closed=True)
+    f = frame(o, History())
+    table = control_catalog(f)
+    assert not any(table[:, 0] == C.EXTEND)
+    last = action(C.INSERT, src=2, dst=3)
+    assert contains(table, last)
+    assert control_plan(o, last)["actions"] == [
+        {"type": "set_line", "line": 0, "stops": ids + [41], "closed": True}
+    ]
+    assert control_plan(o, action(C.INSERT, src=0, dst=3))["actions"][0]["stops"] == [
+        ids[0],
+        41,
+        *ids[1:],
+    ]
+    opened = control_plan(o, action(C.LOOP))["actions"][0]
+    assert opened["stops"] == ids and opened["closed"] is False
+    removed = control_plan(o, action(C.REMOVE, src=1))["actions"][0]
+    assert removed["stops"] == [ids[0], ids[2]] and removed["closed"] is False
+    assert control_plan(o, action(C.CLOSE))["actions"][0]["stops"] == []
+    h = History()
+    h.observe(0, control_plan(o, last), False)
+    assert not contains(control_catalog(frame(o, h)), last)
+    assert contains(control_catalog(frame(dict(o, tick=420), h)), last)
+
+
+def test_action_probabilities_replay_exactly_for_small_city_and_weekly_offers():
+    torch.manual_seed(717)
+    base = LondonAttention(16, 4, 1)
+    model = LondonControlAttention(16, 4, 1)
+    model.transfer_parent(base.state_dict())
+    o = initial()
+    f = frame(o, History())
+    assert torch.equal(model.input[0].weight, base.input[0].weight)
+    assert torch.equal(model.family.weight[int(C.OPEN) - int(C.WAIT)], base.family.weight[1])
+    assert model.edge_gate.count_nonzero() == 0
+    options = control_catalog(f)
+    # With no trains, the outcomes consist only of waiting and opening a directed line.
+    assert len(options) == 19
+    decisions, p, v, ent = model.decide([f] * len(options), np.array(options))
+    assert decisions.tolist() == options.tolist()
+    torch.testing.assert_close(p.exp().sum(), torch.tensor(1.0))
+    (-p[1] + v.mean() - 0.001 * ent.mean()).backward()
+    assert model.blocks[0].attention.in_proj_weight.grad.norm() > 0
+    offer = copy.deepcopy(o)
+    offer["upgrade_offers"] = ["Carriage", "Interchange"]
+    weekly = frame(offer, History())
+    u = np.random.default_rng(65).random((2, 6))
+    for temp in (0, 0.31):
+        combined = frozen_decisions(model, [weekly, f], u, temp)
+        fast = frozen_decisions(model, [weekly, f], u, temp, actions_only=True)
+        assert torch.equal(combined[0], fast[0])
+        _, lp, value, _ = model.decide([weekly, f], combined[0])
+        torch.testing.assert_close(lp, combined[1], atol=2e-6, rtol=2e-6)
+        torch.testing.assert_close(value, combined[2], atol=2e-6, rtol=2e-6)
+        assert int(fast[0][0, 0]) == C.UPGRADE
+        assert control_plan(offer, fast[0][0])["actions"][0]["type"] == "choose_upgrade"
+    with pytest.raises(ValueError, match="unsupported stored operand"):
+        model.decide([f], [action(C.DEPLOY)])
+
+
+def test_donor_receiver_and_carriage_index_are_distinct_trainable_operands():
+    torch.manual_seed(384)
+    o = initial()
+    o["lines"][0].update(stops=[1, 2], closed=False)
+    o["trains"] = [
+        dict(
+            id=89 + k,
+            line=0,
+            x=2,
+            y=3,
+            angle=0,
+            carriages=c,
+            passengers=[[]] + [["Circle"]] * c,
+            shinkansen=False,
+        )
+        for k, c in enumerate((2, 1, 0))
+    ]
+    h = History()
+    f = frame(o, h)
+    model = LondonControlAttention(16, 4, 1)
+    model.transfer_parent(LondonEditorAttention(16, 4, 1).state_dict())
+    a = action(C.CARRIAGE, src=0, dst=2, aux=2)
+    assert control_plan(o, a)["actions"] == [
+        {"type": "move_carriage", "train": 89, "target": 91, "index": 2}
+    ]
+    assert control_plan(o, action(C.MOVE, src=1, dst=0, train=2))["actions"] == [
+        {"type": "move_train_to", "train": 91, "line": 0, "from": 1, "to": 2, "fraction": 1.0}
+    ]
+    for invalid in (
+        action(C.CARRIAGE, src=0, dst=0, aux=1),
+        action(C.CARRIAGE, src=1, dst=2, aux=2),
+    ):
+        assert not contains(control_catalog(f), invalid)
+    acts, p, _, _ = model.decide([f], [a])
+    assert acts[0].tolist() == a
+    (-p).backward()
+    assert model.carriage_query.weight.grad.norm() > 0
+    with torch.no_grad():
+        model.family.bias.fill_(-30.0)
+        model.family.bias[int(C.CARRIAGE) - int(C.WAIT)] = 30.0
+    u = np.random.default_rng(91).random((1, 6))
+    full = frozen_decisions(model, [f], u, 0.5)[0]
+    fast = frozen_decisions(model, [f], u, 0.5, actions_only=True)[0]
+    assert torch.equal(fast, full)
+    cmd = control_plan(o, fast[0])["actions"][0]
+    assert cmd["type"] == "move_carriage" and cmd["train"] != cmd["target"] and cmd["index"] >= 1

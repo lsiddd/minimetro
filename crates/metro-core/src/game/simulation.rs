@@ -23,9 +23,24 @@ pub const STATION_DWELL: f32 = crate::game::passengers::DEPARTURE_DELAY_SECONDS;
 )]
 pub struct Train {
     pub line: usize,
+    /// Creation revision of the physical link this locomotive occupies.
+    pub track_revision: u64,
     pub distance: f32,
     pub direction: i8,
     pub dwell: f32,
+}
+
+impl Train {
+    /// Only the line that owns this locomotive can offer rides or assign it work.
+    pub fn route<'a>(&self, network: &'a Network) -> Option<&'a Line> {
+        network.lines.get(self.line).filter(|line| {
+            self.track_revision >= network.generations[self.line] && line.stops.len() >= 2
+        })
+    }
+
+    pub fn serves_leg(&self, network: &Network, leg: &RailLeg) -> bool {
+        network.retains_link(self.line, leg.from, leg.to, self.track_revision)
+    }
 }
 
 #[derive(Component, Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -166,9 +181,10 @@ fn sync_trains(
         .as_ref()
         .map_or(crate::game::modes::GameMode::Normal, |mode| mode.active);
     let mut load = crate::game::allocation::LineLoad::collect(
+        &network,
         trains
             .iter()
-            .map(|(entity, train, pending)| (entity, train.line, pending.copied())),
+            .map(|(entity, train, pending)| (entity, train, pending.copied())),
         None,
     );
     let mut used = trains.iter().count() + held.as_ref().map_or(0, |d| d.locomotives);
@@ -177,11 +193,14 @@ fn sync_trains(
             fleet.serviced.remove(&index);
             continue;
         }
-        if trains.iter().any(|(_, t, _)| t.line == index) {
-            fleet.serviced.insert(index);
+        if trains
+            .iter()
+            .any(|(_, t, _)| t.line == index && t.route(&network).is_some())
+        {
+            fleet.serviced.insert(index, network.generations[index]);
             continue;
         }
-        if fleet.serviced.contains(&index)
+        if fleet.serviced.get(&index) == Some(&network.generations[index])
             || used >= fleet.locomotives
             || !load.allows(index, None, mode)
         {
@@ -198,7 +217,7 @@ fn sync_trains(
         )
         .is_some()
         {
-            fleet.serviced.insert(index);
+            fleet.serviced.insert(index, network.generations[index]);
             used += 1;
             load.reserve(index);
         }
@@ -269,10 +288,26 @@ fn move_trains(
         );
         let mut travelled = 0.0;
         let mut remaining = time.delta_secs();
+        // The logical origin cycle precedes physical movement, even when the
+        // requested geometric coordinate is the destination platform.
+        if motion.placement_departure_pending {
+            if train.dwell + 1e-6 >= remaining {
+                train.dwell = (train.dwell - remaining).max(0.);
+                continue;
+            }
+            remaining -= train.dwell;
+            train.dwell = 0.;
+            motion.placement_departure_pending = false;
+        }
         let mut transitions = 0;
         // Preserve overshoot and dwell time, independent of frame rate.
         while remaining > 0.000001 {
-            if stop.holds_at(leg.from) && train.distance <= 0.001 {
+            let route = train.route(&network);
+            // A stopped train on a retired line empties this platform. A
+            // moving one keeps its physical rail until the next platform.
+            if (stop.holds_at(leg.from) || (route.is_none() && motion.speed <= 0.001))
+                && train.distance <= 0.001
+            {
                 motion.speed = 0.;
                 break;
             }
@@ -288,7 +323,9 @@ fn move_trains(
             // Large catch-up steps can cross an empty station in this loop.
             // Recheck mandatory turnarounds for the newly entered leg too.
             let mut direction = train.direction;
-            if next_stop(&network.lines[train.line], leg.to, &mut direction).is_none()
+            if route
+                .and_then(|line| next_stop(line, leg.to, &mut direction))
+                .is_none()
                 || direction != train.direction
             {
                 motion.stop_at_next = true;
@@ -347,8 +384,7 @@ fn move_trains(
                     station: arrived,
                 });
             }
-            let line = &network.lines[train.line];
-            let next = next_stop(line, arrived, &mut train.direction);
+            let next = route.and_then(|line| next_stop(line, arrived, &mut train.direction));
             let Some(next) = next else {
                 // A removed station cannot invent a new connecting rail or tunnel.
                 // Unload here and let the empty vehicle be redeployed to the current route.
@@ -372,6 +408,9 @@ fn move_trains(
                 to: next,
                 path,
             };
+            train.track_revision = network
+                .link_revision(train.line, arrived, next)
+                .expect("next stop is connected");
             train.distance = 0.0;
             train.dwell = if !stopping {
                 0.

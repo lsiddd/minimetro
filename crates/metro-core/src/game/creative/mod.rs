@@ -228,19 +228,23 @@ pub(crate) fn delete_station(world: &mut World, station: Entity) {
         .query::<(Entity, &Train, &RailLeg)>()
         .iter(world)
         .filter(|(_, _, leg)| leg.from == station || leg.to == station)
-        .map(|(entity, train, _)| (entity, train.line))
+        .map(|(entity, train, _)| (entity, train.line, train.track_revision))
         .collect::<Vec<_>>();
     let mut passengers = world
         .get::<StationQueue>(station)
         .unwrap()
         .settled_passengers()
         .collect::<Vec<_>>();
-    for (entity, line) in affected {
+    for (entity, line, generation) in affected {
         passengers.extend_from_slice(&world.get::<Onboard>(entity).unwrap().passengers);
-        world
-            .resource_mut::<crate::game::fleet::Fleet>()
+        let mut fleet = world.resource_mut::<crate::game::fleet::Fleet>();
+        if fleet
             .serviced
-            .remove(&line);
+            .get(&line)
+            .is_some_and(|created| *created <= generation)
+        {
+            fleet.serviced.remove(&line);
+        }
         world.despawn(entity);
     }
     if let Some(target) = target {
@@ -255,16 +259,18 @@ pub(crate) fn delete_station(world: &mut World, station: Entity) {
             .displaced
             .extend(passengers);
     }
-    for line in &mut world.resource_mut::<Network>().lines {
-        if line.stops.contains(&station) {
+    let mut network = world.resource_mut::<Network>();
+    for i in 0..network.lines.len() {
+        if network.lines[i].stops.contains(&station) {
+            let mut line = network.lines[i].clone();
             line.stops.retain(|stop| *stop != station);
             if line.stops.len() < 2 {
-                *line = default();
+                line = default();
             } else if line.stops.len() < 3 {
                 line.closed = false;
             }
+            network.install_line(i, line);
         }
     }
-    world.resource_mut::<Network>().set_changed();
     world.despawn(station);
 }

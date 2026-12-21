@@ -1,0 +1,108 @@
+{
+  "city": "London",
+  "mode": "Normal",
+  "rules": 6,
+  "seed": 850001,
+  "frames": "docs/experiments/london-public-mask-cpu-v6/cases.jsonl.gz",
+  "frames_sha256": "02729cd05df72f3f7812b13fe75c76026256fcbeb3a8a91d223dbc3c58d95c2e",
+  "weights": "models/london-attention-1000-v6.pt",
+  "weights_sha256": "3b537a746a90d1fbb262ac6d02057729770c9d7c576d13fddde69ea07293b4d9",
+  "greedy_and_temperature": [
+    0,
+    0.3
+  ],
+  "policy_rng": 362983,
+  "history": "Both evaluators receive the same stored observation, replayed with identical synthetic feedback for the sampled plan (rejected where cumulative decision count is a multiple of seven). These comparisons measure frame and inference parity only.",
+  "exact": {
+    "False": {
+      "frames": 191,
+      "decisions": 382,
+      "outputs": [
+        "features",
+        "public potential",
+        "six operands",
+        "log probability",
+        "critic",
+        "entropy",
+        "decoded public order"
+      ],
+      "sha256_plans": "d209d4ff6dea91b18b8c024e5ccfd724034750f33106a9b918dad46064973008",
+      "sha256_frames": "68abfd93a91143997fff11aec4078d0b0beccd69377821d2e6a748d7724cd484"
+    },
+    "True": {
+      "frames": 191,
+      "decisions": 382,
+      "outputs": [
+        "features",
+        "public potential",
+        "six operands",
+        "log probability",
+        "critic",
+        "entropy",
+        "decoded public order"
+      ],
+      "sha256_plans": "31d12996aad986660fac3b58a6307780bf07bb8cc085138ba1bcb744cb644cef",
+      "sha256_frames": "9017a268224d31cbd0f84c5011a883b8005dc833f54bac4a822f26c46ec43470"
+    }
+  },
+  "preexisting_failure": {
+    "public_route": [
+      "visible station A",
+      "offscreen stop 987654321",
+      "visible station B"
+    ],
+    "before": "KeyError(987654321) while constructing the frame, before selecting a command",
+    "after": "The public route retains three slots. Both endpoint station tokens are visible and the A-B service segment is absent. Extending either visible end retains the offscreen stop ID."
+  },
+  "full_games": {
+    "selection": "First and last of the previously published 32 diagnostic seeds for each frozen actor",
+    "comparison": "Fresh play from a reset, then independent native audit. Entire decoded transcripts (plans, acknowledgements, ticks and scores) equal the published controls.",
+    "identical_decisions": 2236,
+    "games": [
+      {
+        "arm": "base",
+        "seed": 840001,
+        "terminal_score": 1448,
+        "ticks": 59813,
+        "decisions": 599,
+        "boardings": 1673,
+        "checkpoint_sha256": "3b537a746a90d1fbb262ac6d02057729770c9d7c576d13fddde69ea07293b4d9",
+        "reference_transcript": "docs/experiments/london-attention-mask-v6/transcripts/840001-base.json.gz",
+        "reference_sha256": "d5d783afe77bd1cb572f236ae01efef63e5b5e46ea88bf6153cd6350c8fa7790"
+      },
+      {
+        "arm": "base",
+        "seed": 840032,
+        "terminal_score": 1129,
+        "ticks": 53240,
+        "decisions": 533,
+        "boardings": 1329,
+        "checkpoint_sha256": "3b537a746a90d1fbb262ac6d02057729770c9d7c576d13fddde69ea07293b4d9",
+        "reference_transcript": "docs/experiments/london-attention-mask-v6/transcripts/840032-base.json.gz",
+        "reference_sha256": "f5bdfc2ae660236fd3fd25bf6482c2709015b3c9948b26a287217ce75f77c324"
+      },
+      {
+        "arm": "mask",
+        "seed": 840001,
+        "terminal_score": 1358,
+        "ticks": 58144,
+        "decisions": 582,
+        "boardings": 1575,
+        "checkpoint_sha256": "6359f8bf8bfa52a2b553c15f54d9a4231ca35a723daeac68c3a8852e12cda56e",
+        "reference_transcript": "docs/experiments/london-attention-mask-v6/transcripts/840001-mask.json.gz",
+        "reference_sha256": "f6deca2b28b920e395da042299b22a55c65cdb4a0dcea8b47af51e51478bebc0"
+      },
+      {
+        "arm": "mask",
+        "seed": 840032,
+        "terminal_score": 1070,
+        "ticks": 52115,
+        "decisions": 522,
+        "boardings": 1259,
+        "checkpoint_sha256": "6359f8bf8bfa52a2b553c15f54d9a4231ca35a723daeac68c3a8852e12cda56e",
+        "reference_transcript": "docs/experiments/london-attention-mask-v6/transcripts/840032-mask.json.gz",
+        "reference_sha256": "a9eb6ab61132615772e43c98c40a7ab420359e74e07174833568a5d75f441ef1"
+      }
+    ]
+  }
+}

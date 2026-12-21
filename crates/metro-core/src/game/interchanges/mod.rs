@@ -47,6 +47,7 @@ fn install(
     mut trains: Query<(
         &mut crate::game::simulation::Train,
         &crate::game::simulation::RailLeg,
+        &crate::game::motion::TrainMotion,
     )>,
 ) {
     let (state, weekly, stock, result, maps) = context;
@@ -69,8 +70,9 @@ fn install(
             queue.capacity = maps.as_ref().map_or(INTERCHANGE_CAPACITY, |m| {
                 m.active.rules().interchange_capacity
             });
-            for (mut train, leg) in &mut trains {
-                if train.dwell > 0.0
+            for (mut train, leg, motion) in &mut trains {
+                if !motion.placement_departure_pending
+                    && train.dwell > 0.0
                     && ((train.distance < 0.001 && leg.from == request.0)
                         || (train.distance >= leg.path.length() && leg.to == request.0))
                 {

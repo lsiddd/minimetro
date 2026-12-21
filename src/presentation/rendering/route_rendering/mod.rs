@@ -146,6 +146,7 @@ fn segment(
     meshes: &mut Assets<Mesh>,
     path: &TrackPath,
     material: &Handle<ColorMaterial>,
+    z: f32,
 ) {
     cache.draw(
         commands,
@@ -157,7 +158,7 @@ fn segment(
                     RouteVisual,
                     Mesh2d(meshes.add(crate::presentation::rail_mesh::stroke(path, false))),
                     MeshMaterial2d(material.clone()),
-                    Transform::from_xyz(0., 0., 1.),
+                    Transform::from_xyz(0., 0., z),
                 ))
                 .id()
         },
@@ -327,6 +328,7 @@ fn draw_routes(
             &mut meshes,
             &TrackPath::between(terminal.center, terminal.tip),
             &assets.lines[terminal.line],
+            1.,
         );
         terminal_bar(
             &mut commands,
@@ -356,14 +358,19 @@ fn draw_routes(
                     .map(|(_, station)| station.position)
             });
         let changed = current.is_none_or(|path| path.points() != leg.path.points());
-        if !crate::game::tracks::connects(line, leg.from, leg.to) || bending_occupied || changed {
+        if !train.serves_leg(&network, &leg)
+            || !crate::game::tracks::connects(line, leg.from, leg.to)
+            || bending_occupied
+            || changed
+        {
             segment(
                 &mut commands,
                 &mut history.cache,
                 &history.visuals,
                 &mut meshes,
                 &leg.path,
-                &assets.lines[train.line],
+                &assets.retired_lines[train.line],
+                0.9,
             );
         }
     }
@@ -449,6 +456,7 @@ fn draw_routes(
                     &mut meshes,
                     &path,
                     &assets.lines[draft.line],
+                    1.,
                 );
             }
         }

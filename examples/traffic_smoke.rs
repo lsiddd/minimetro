@@ -77,6 +77,7 @@ fn spawn_vehicle(
     world
         .spawn((
             Train {
+                track_revision: 0,
                 line: 0,
                 distance,
                 direction: 1,

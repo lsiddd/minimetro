@@ -1,0 +1,112 @@
+{
+  "method": "CPU time of the child process, public semantic observations plus command outcomes byte-for-byte including game-over. Order alternates by map; six full developmental games collected by the frozen neural actor at interval 65.",
+  "before": 29.087175000000002,
+  "after": 19.788593,
+  "reduction": 0.3196797901480636,
+  "binary_sha256": {
+    "before": "16831f191ba0dfd0f599600547feb1887fcba255daa36c08448a2396403d24fe",
+    "after": "73ef3e4364e02d704006785f0d8a33e966339567a688f482f0b193fe7c07b8dc"
+  },
+  "frames": 4511,
+  "episodes": [
+    {
+      "seed": 850001,
+      "commands_sha256": "843218a4da4390abfe7949eb465a8182a59b90ddcacd5bd3a79b1c4b867f40cd",
+      "before": {
+        "cpu_seconds": 5.592249,
+        "frames": 770,
+        "complete_public_bytes_sha256": "028af736cdb342272ef8fff9508acd83529c461d058144eea50b754e141ac8d2",
+        "score": 969
+      },
+      "after": {
+        "cpu_seconds": 3.305984999999999,
+        "frames": 770,
+        "complete_public_bytes_sha256": "028af736cdb342272ef8fff9508acd83529c461d058144eea50b754e141ac8d2",
+        "score": 969
+      }
+    },
+    {
+      "seed": 850002,
+      "commands_sha256": "ed80929ccfffcc87d56135882c143a01a11df282ad1257d21986a5e8a63c9a2c",
+      "after": {
+        "cpu_seconds": 3.3801950000000005,
+        "frames": 786,
+        "complete_public_bytes_sha256": "e9858417ba6f6acbc020f142549c9e0df8f510aa0aa02f378bc0e1f95a5e32ff",
+        "score": 1039
+      },
+      "before": {
+        "cpu_seconds": 4.7849840000000015,
+        "frames": 786,
+        "complete_public_bytes_sha256": "e9858417ba6f6acbc020f142549c9e0df8f510aa0aa02f378bc0e1f95a5e32ff",
+        "score": 1039
+      }
+    },
+    {
+      "seed": 850003,
+      "commands_sha256": "8379ee0d441b34f8cae7e61841e1b18f045640aca689a1b7c3a71f26201c1ce8",
+      "before": {
+        "cpu_seconds": 4.636527999999998,
+        "frames": 778,
+        "complete_public_bytes_sha256": "72c061603ba487b9302ed3f3c20b541d983933c95109cb22996b2592cbb321a5",
+        "score": 1027
+      },
+      "after": {
+        "cpu_seconds": 3.5355690000000024,
+        "frames": 778,
+        "complete_public_bytes_sha256": "72c061603ba487b9302ed3f3c20b541d983933c95109cb22996b2592cbb321a5",
+        "score": 1027
+      }
+    },
+    {
+      "seed": 850004,
+      "commands_sha256": "1ae2d31dd6ff7158d63ea597a90da769ab55989a62e507bf5f43834616ea2362",
+      "after": {
+        "cpu_seconds": 4.08652,
+        "frames": 818,
+        "complete_public_bytes_sha256": "8cc908ec4d4699432c109fb62486c149d2f0c19324ba76589f379449203e22c8",
+        "score": 1091
+      },
+      "before": {
+        "cpu_seconds": 5.906164999999998,
+        "frames": 818,
+        "complete_public_bytes_sha256": "8cc908ec4d4699432c109fb62486c149d2f0c19324ba76589f379449203e22c8",
+        "score": 1091
+      }
+    },
+    {
+      "seed": 850005,
+      "commands_sha256": "82f3386ceb680987086006b16f6d4b102fc46a7fea734c3febda7f4c2af2b5d9",
+      "before": {
+        "cpu_seconds": 4.433422,
+        "frames": 698,
+        "complete_public_bytes_sha256": "0dee9bd7166d4c3d14962ed4e294c4b8d14d0409202ac9b05c22846998c8889f",
+        "score": 809
+      },
+      "after": {
+        "cpu_seconds": 2.891046000000003,
+        "frames": 698,
+        "complete_public_bytes_sha256": "0dee9bd7166d4c3d14962ed4e294c4b8d14d0409202ac9b05c22846998c8889f",
+        "score": 809
+      }
+    },
+    {
+      "seed": 850006,
+      "commands_sha256": "7f60fdd3880ee0d2f52c99edf51fa2c8a8ba37e0d98801dc3bb608e7f3baca90",
+      "after": {
+        "cpu_seconds": 2.589277999999993,
+        "frames": 661,
+        "complete_public_bytes_sha256": "247c60c47d0e0dc2c2c3f6824c878ce061b993dba03de0459375159faacdad0e",
+        "score": 728
+      },
+      "before": {
+        "cpu_seconds": 3.733827000000005,
+        "frames": 661,
+        "complete_public_bytes_sha256": "247c60c47d0e0dc2c2c3f6824c878ce061b993dba03de0459375159faacdad0e",
+        "score": 728
+      }
+    }
+  ],
+  "action_fixture_sha256": "af1af91af6614d617cb60a36c70ed176a7f1b46b1ed5ac838b44b75c6f1324c8",
+  "public_trace_definition": "stdout bytes from london_public, from reset to natural terminal, including every command outcome",
+  "timing_scope": "One alternating pair per map on macOS arm64. Not an end-to-end training speed measurement."
+}

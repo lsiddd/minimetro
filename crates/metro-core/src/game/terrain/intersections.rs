@@ -51,24 +51,84 @@ impl BankBatch {
     }
 }
 
+/// Four river triangles evaluated with the same directed side tests as river_ribbon::contains.
+struct RibbonTriangles {
+    sides: [BankBatch; 3],
+    area: Vec4,
+}
+
+impl RibbonTriangles {
+    fn new(triangles: &[[Vec2; 3]]) -> Self {
+        let triangles = std::array::from_fn::<_, BANK_LANES, _>(|i| {
+            triangles.get(i).copied().unwrap_or([Vec2::ZERO; 3])
+        });
+        let sides =
+            std::array::from_fn(|i| BankBatch::new(&triangles.map(|t| (t[i], t[(i + 1) % 3]))));
+        let area = Vec4::from_array(triangles.map(|[a, b, c]| (b - a).perp_dot(c - a).abs()));
+        Self { sides, area }
+    }
+
+    fn contains(&self, p: Vec2) -> bool {
+        let x = Vec4::splat(p.x);
+        let y = Vec4::splat(p.y);
+        let [a, b, c] = self
+            .sides
+            .each_ref()
+            .map(|s| s.dx * (y - s.y) - s.dy * (x - s.x));
+        let epsilon = Vec4::splat(0.0001);
+        let positive = a.cmpge(-epsilon) & b.cmpge(-epsilon) & c.cmpge(-epsilon);
+        let negative = a.cmple(epsilon) & b.cmple(epsilon) & c.cmple(epsilon);
+        ((!self.area.cmplt(Vec4::splat(0.00001))) & (positive | negative)).any()
+    }
+}
+
 pub struct TunnelQuery<'a> {
     river: Option<&'a River>,
     banks: Vec<BankBatch>,
+    ribbon: Vec<RibbonTriangles>,
 }
 
 impl<'a> TunnelQuery<'a> {
     pub fn new(terrain: &'a Terrain) -> Self {
         let river = terrain.river.as_ref();
         let banks: Vec<_> = river.into_iter().flat_map(River::banks).collect();
+        let ribbon = if cfg!(any(target_feature = "neon", target_feature = "sse2")) {
+            let triangles: Vec<_> = river
+                .into_iter()
+                .flat_map(|r| r.ribbon.windows(2))
+                .flat_map(|sections| {
+                    let [a, b] = sections[0];
+                    let [c, d] = sections[1];
+                    [[a, c, b], [b, c, d]]
+                })
+                .collect();
+            triangles
+                .chunks(BANK_LANES)
+                .map(RibbonTriangles::new)
+                .collect()
+        } else {
+            Vec::new()
+        };
         Self {
             river,
             banks: banks.chunks(BANK_LANES).map(BankBatch::new).collect(),
+            ribbon,
         }
+    }
+
+    fn in_water(&self, river: &River, p: Vec2) -> bool {
+        if self.ribbon.is_empty() {
+            return river.contains(p);
+        }
+        self.ribbon.iter().any(|triangles| triangles.contains(p))
+            && !river.islands.iter().any(|island| island.contains(p))
     }
 
     pub fn needs_tunnel(&self, path: &TrackPath) -> bool {
         self.river.is_some_and(|river| {
-            path.points().iter().any(|point| river.contains(*point))
+            path.points()
+                .iter()
+                .any(|point| self.in_water(river, *point))
                 || path.points().windows(2).any(|track| {
                     self.banks
                         .iter()
@@ -82,6 +142,105 @@ impl<'a> TunnelQuery<'a> {
 mod tests {
     use super::*;
     use crate::game::{maps::CityMap, terrain::segments_intersect};
+
+    #[test]
+    fn triangle_lanes_match_padded_collinear_reversed_and_boundary_cases() {
+        use crate::game::river_ribbon::contains;
+        // Use doubled final vertices so each two-section ribbon consists of a single
+        // arbitrary triangle plus one degenerate triangle.
+        let zero = Vec2::ZERO;
+        for b in [zero, Vec2::X, -Vec2::X, Vec2::new(1240., -870.)] {
+            for c in [
+                zero,
+                Vec2::X,
+                Vec2::Y,
+                Vec2::new(2., 0.00001_f32.next_down()),
+                Vec2::new(2., 0.00001),
+                Vec2::new(2., 0.00001_f32.next_up()),
+                Vec2::new(2., 0.00012),
+                Vec2::new(-85., 224.),
+                -b,
+            ] {
+                for corners in [[zero, b, c], [b, zero, c], [zero, c, b]] {
+                    let [u, v, w] = corners;
+                    let sections = [[u, w], [v, w]];
+                    for n in 1..=BANK_LANES {
+                        let mut triangles = [[zero; 3]; BANK_LANES];
+                        triangles[n - 1] = corners;
+                        let batch = RibbonTriangles::new(&triangles[..n]);
+                        for origin in [
+                            u,
+                            v,
+                            w,
+                            (u + v) * 0.5,
+                            (u + w) * 0.5,
+                            (v + w) * 0.5,
+                            (u + v + w) / 3.,
+                            Vec2::splat(11000.),
+                        ] {
+                            for d in [
+                                -0.0001_f32.next_up(),
+                                -0.0001,
+                                -0.0001_f32.next_down(),
+                                0.,
+                                0.0001_f32.next_down(),
+                                0.0001,
+                                0.0001_f32.next_up(),
+                            ] {
+                                for q in [
+                                    origin + Vec2::X * d,
+                                    origin + Vec2::Y * d,
+                                    origin + Vec2::splat(d),
+                                ] {
+                                    assert_eq!(
+                                        batch.contains(q),
+                                        contains(&sections, q),
+                                        "triangle {corners:?} at {q:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_ribbons_match_the_scalar_test_at_and_around_each_bank_vertex() {
+        for city in CityMap::ALL {
+            let terrain = city.terrain();
+            let Some(river) = terrain.river.as_ref() else {
+                continue;
+            };
+            let query = TunnelQuery::new(&terrain);
+            for pair in river.ribbon.windows(2) {
+                let [a, b] = pair[0];
+                let [c, d] = pair[1];
+                for p in [
+                    a,
+                    b,
+                    c,
+                    d,
+                    (a + c) * 0.5,
+                    (b + d) * 0.5,
+                    (a + b + c) / 3.0,
+                    (b + c + d) / 3.0,
+                ] {
+                    for x in [p.x.next_down(), p.x, p.x.next_up()] {
+                        for y in [p.y.next_down(), p.y, p.y.next_up()] {
+                            let q = Vec2::new(x, y);
+                            assert_eq!(
+                                query.in_water(river, q),
+                                river.contains(q),
+                                "{city:?} at {q:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn bank_lanes_match_scalar_predicates_at_degenerate_and_near_parallel_boundaries() {

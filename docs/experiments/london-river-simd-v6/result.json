@@ -1,0 +1,281 @@
+{
+  "rules_version": 6,
+  "source": "Every native route query issued by the frozen masked spatial actor in the natural order in two complete games. A new process for each timing starts with cold geometry caches.",
+  "checkpoint": "models/london-attention-ppo120-public-mask-v6.pt",
+  "checkpoint_sha256": "6359f8bf8bfa52a2b553c15f54d9a4231ca35a723daeac68c3a8852e12cda56e",
+  "episodes": [
+    {
+      "seed": 830219,
+      "score": 1246,
+      "tick": 55994,
+      "decisions": 560,
+      "queries": 547,
+      "proposals": 9497
+    },
+    {
+      "seed": 830220,
+      "score": 1224,
+      "tick": 55942,
+      "decisions": 560,
+      "queries": 546,
+      "proposals": 9513
+    }
+  ],
+  "frames": 1093,
+  "proposals": 19010,
+  "admitted": 16350,
+  "allowed_indices_sha256": "75558252a3d6fd5f5cf6ddadb4ee1b93982a88d56acc6e128902f1bec5b8da5f",
+  "input_gzip_sha256": "a7332e5402db49527570681716be6f35dcb85c544d1f4ba748ade337cb3808ca",
+  "python": "3.11.14",
+  "hardware": "Apple M1",
+  "rust": "1.97.1",
+  "timings": "Process CPU seconds on an active Mac, fresh processes, alternate order by pair. One chronological pass over both complete natural games per measurement. Mask-only timings exclude parsing the fixture. Full-game timings include model loading, inference, validation, game time, and computing an identical digest of the commands and outcomes. Compilation and Python interpreter startup excluded.",
+  "unchanged_actions": [
+    {
+      "seed": 830219,
+      "score": 1246,
+      "ticks": 55994,
+      "decisions": 560,
+      "trace": "41bb729406f885742438b40e1dc963b7e5b20af81523183dc792a23bf33dad2b"
+    },
+    {
+      "seed": 830220,
+      "score": 1224,
+      "ticks": 55942,
+      "decisions": 560,
+      "trace": "793e565aedcceef2409ae23b0e05f38bbdec03740fed2c7c540f5bb90dcad65d"
+    }
+  ],
+  "rejected_short_route": {
+    "sequence": {
+      "cpu_seconds_by_pair": [
+        [
+          6.923929,
+          6.843996000000001
+        ],
+        [
+          7.274341,
+          6.987515
+        ],
+        [
+          7.187388,
+          7.302837
+        ],
+        [
+          6.9306659999999995,
+          7.066103
+        ],
+        [
+          7.127158,
+          7.330972
+        ],
+        [
+          7.4748,
+          7.527744
+        ]
+      ],
+      "baseline_median": 7.157273,
+      "candidate_median": 7.18447,
+      "cpu_reduction_fraction": -0.003799910943735154,
+      "faster_pairs": 2,
+      "pairs": 6
+    },
+    "games": {
+      "cpu_seconds_by_pair": [
+        [
+          17.899943,
+          18.334433
+        ],
+        [
+          18.084241000000002,
+          19.275878
+        ],
+        [
+          19.492452,
+          18.265519
+        ],
+        [
+          18.817498,
+          19.351113
+        ]
+      ],
+      "baseline_median": 18.450869500000003,
+      "candidate_median": 18.805155499999998,
+      "cpu_reduction_fraction": -0.01920158830455089,
+      "faster_pairs": 1,
+      "pairs": 4
+    }
+  },
+  "rejected_overlap_cache": {
+    "sequence": {
+      "cpu_seconds_by_pair": [
+        [
+          7.748692999999999,
+          7.595528
+        ],
+        [
+          7.896991999999999,
+          7.626411999999999
+        ],
+        [
+          7.7748610000000005,
+          7.693928
+        ],
+        [
+          7.993047,
+          7.661806
+        ]
+      ],
+      "baseline_median": 7.835926499999999,
+      "candidate_median": 7.644109,
+      "cpu_reduction_fraction": 0.02447923675649575,
+      "faster_pairs": 4,
+      "pairs": 4
+    },
+    "games": {
+      "cpu_seconds_by_pair": [
+        [
+          18.847815,
+          18.445309
+        ],
+        [
+          19.366885,
+          19.002047
+        ],
+        [
+          18.705629,
+          19.755698000000002
+        ],
+        [
+          18.848958000000003,
+          19.697532
+        ]
+      ],
+      "baseline_median": 18.848386500000004,
+      "candidate_median": 19.3497895,
+      "cpu_reduction_fraction": -0.026601905685666845,
+      "faster_pairs": 2,
+      "pairs": 4
+    }
+  },
+  "ribbon": {
+    "sequence": {
+      "cpu_seconds_by_pair": [
+        [
+          6.7404589999999995,
+          3.518795
+        ],
+        [
+          6.5749569999999995,
+          3.6926520000000003
+        ],
+        [
+          6.726323,
+          3.632635
+        ],
+        [
+          6.763215,
+          3.645668
+        ]
+      ],
+      "baseline_median": 6.733390999999999,
+      "candidate_median": 3.6391515,
+      "cpu_reduction_fraction": 0.45953658416687815,
+      "faster_pairs": 4,
+      "pairs": 4
+    },
+    "games": {
+      "cpu_seconds_by_pair": [
+        [
+          13.866057999999999,
+          11.434686
+        ],
+        [
+          15.105039999999999,
+          12.170518
+        ],
+        [
+          15.111671,
+          11.570536
+        ],
+        [
+          15.488432000000001,
+          12.431598
+        ]
+      ],
+      "baseline_median": 15.108355499999998,
+      "candidate_median": 11.870527,
+      "cpu_reduction_fraction": 0.21430714282570326,
+      "faster_pairs": 4,
+      "pairs": 4
+    },
+    "reference_binary_sha256": "1587cea9dc851c290b6e3bdba66b598a2094f5d5a0203da3dfe50a4bc540a4dc",
+    "candidate_binary_sha256": "13a895983f1eed82cb0fe5083e85921d87f40417dad95f8fb1474cee713e8134",
+    "previous_install_games": {
+      "cpu_seconds_by_pair": [
+        [
+          15.91349,
+          12.816319
+        ],
+        [
+          15.011213999999999,
+          12.993659000000001
+        ]
+      ],
+      "baseline_median": 15.462352,
+      "candidate_median": 12.904989,
+      "cpu_reduction_fraction": 0.1653928846012559,
+      "faster_pairs": 2,
+      "pairs": 2
+    },
+    "previous_install_binary_sha256": "5be52bc14b0c21f58c728db0f5e8c32380e880b119b9c0ee95de50a0d4961f3a",
+    "baseline_source_sha256": "fba7017279f4ef7b0bad01609c8653dfa8dde4e8dc81337b0bcc012d77a9668a"
+  },
+  "reference_scalar_tolerance": {
+    "degenerate_area": 1e-05,
+    "positive_side": -0.0001,
+    "negative_side": 0.0001
+  },
+  "disassembly": [
+    {
+      "variant": "before",
+      "name": "river_ribbon8contains",
+      "ops": {
+        "fmul": 16,
+        "fsub": 34,
+        "fmadd": 0,
+        "fmsub": 0,
+        "fmla": 0,
+        "fmls": 0,
+        "fnmadd": 0,
+        "fnmsub": 0
+      }
+    },
+    {
+      "variant": "ribbon-final",
+      "name": "TunnelQuery12needs_tunnel",
+      "ops": {
+        "fmul": 12,
+        "fsub": 16,
+        "fmadd": 0,
+        "fmsub": 0,
+        "fmla": 0,
+        "fmls": 0,
+        "fnmadd": 0,
+        "fnmsub": 0
+      }
+    }
+  ],
+  "source_sha256": "715b2b33f605a675b3a50ceebb3fc662f103a659ccd0acecac29aff008edd97b",
+  "cpu_seconds_by_pair_columns": [
+    "reference",
+    "candidate"
+  ],
+  "validation": {
+    "core_tests": 165,
+    "crossing_public_frames": 635,
+    "occupied_crossing_public_frames": 4511,
+    "status": "Exact saved public observations and command outcomes for all 12 traces."
+  },
+  "notes": "Reference and candidate used identical Rust release configuration. The previous install is additionally measured separately to check deployed behavior. Median CPU time is hardware and workload dependent. Two fixed diagnostic cities do not measure playing strength."
+}

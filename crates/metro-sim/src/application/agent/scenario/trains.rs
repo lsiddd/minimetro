@@ -76,6 +76,7 @@ pub(super) fn restore(
     world.spawn((
         ObjectId(train.id),
         Train {
+            track_revision: 0,
             line: train.line,
             distance,
             direction,
@@ -92,6 +93,7 @@ pub(super) fn restore(
                 random.unit() * kind.definition().max_speed
             },
             stop_at_next: false,
+            placement_departure_pending: false,
             shinkansen: Some(train.shinkansen),
             kind: None,
         },

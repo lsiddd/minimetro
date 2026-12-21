@@ -15,6 +15,7 @@ pub(crate) struct Service {
     pub entity: Entity,
     pub line: usize,
     pub direction: i8,
+    pub active_link: bool,
     pub from: Entity,
     pub to: Entity,
     pub distance: f32,
@@ -28,6 +29,7 @@ pub(crate) struct Service {
 }
 impl Service {
     pub fn new(
+        network: &Network,
         entity: Entity,
         train: &Train,
         leg: &RailLeg,
@@ -38,6 +40,7 @@ impl Service {
             entity,
             line: train.line,
             direction: train.direction,
+            active_link: train.serves_leg(network, leg),
             from: leg.from,
             to: leg.to,
             distance: train.distance,
@@ -249,18 +252,24 @@ impl Journeys {
                 }) {
                     full = false;
                 }
-                forecast.push((
-                    from,
-                    Ride {
-                        train: service.entity,
-                        to,
-                        departure,
-                        travel: service.travel_time(length, 0.),
-                        period: None,
-                        full_initial: full,
-                        no_known_vacancy: false,
-                    },
-                ));
+                // A train still has to travel the occupied link after an edit.
+                // Only an active departure is an available passenger connection.
+                if depth > 0
+                    || (service.active_link && self.lengths.contains_key(&(service.line, from, to)))
+                {
+                    forecast.push((
+                        from,
+                        Ride {
+                            train: service.entity,
+                            to,
+                            departure,
+                            travel: service.travel_time(length, 0.),
+                            period: None,
+                            full_initial: full,
+                            no_known_vacancy: false,
+                        },
+                    ));
+                }
                 // Native Train.EstimatedTimeAtStation is intentionally a coarse
                 // forecast. Actual platform work is timed per passenger and its
                 // remaining time is already carried by service.dwell above.
@@ -343,8 +352,16 @@ impl Journeys {
         }
         f32::INFINITY
     }
+    fn offers_departure(&self, service: Service) -> bool {
+        service.active_link
+            && service.dwell.is_finite()
+            && self
+                .lengths
+                .contains_key(&(service.line, service.from, service.to))
+    }
+
     pub fn board(&mut self, service: Service, destination: Shape) -> bool {
-        if !service.dwell.is_finite() {
+        if !self.offers_departure(service) {
             return false;
         }
         if let Some(decision) = self.decisions.get(&(service.entity, destination)) {
@@ -368,6 +385,9 @@ impl Journeys {
     /// A retained boarding commitment only needs a viable route after edits;
     /// comparing its own growing service delay with alternatives can oscillate.
     pub fn can_reach(&mut self, service: Service, destination: Shape) -> bool {
+        if !self.offers_departure(service) {
+            return false;
+        }
         let arrival = service.dwell + service.travel_time(service.length, service.speed);
         self.earliest(service.to, Some(service.entity), arrival, destination)
             .is_finite()
@@ -375,6 +395,9 @@ impl Journeys {
 
     /// Evaluate a prospective platform visit without polluting present-time caches.
     pub fn would_board(&mut self, service: Service, ready: f32, destination: Shape) -> bool {
+        if !self.offers_departure(service) {
+            return false;
+        }
         let best = self.earliest(service.from, None, ready, destination);
         let arrival = service.dwell + service.travel_time(service.length, 0.);
         let riding = self.earliest(service.to, Some(service.entity), arrival, destination);

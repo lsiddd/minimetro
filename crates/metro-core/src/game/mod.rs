@@ -97,5 +97,5 @@ pub mod snapshot;
 #[cfg(feature = "test-support")]
 pub mod testing;
 
-/// An in-service locomotive cannot be moved onto its current or next directed segment.
-pub const RULES_VERSION: u32 = 4;
+/// Passenger service follows the active route after a track or line is withdrawn.
+pub const RULES_VERSION: u32 = 6;

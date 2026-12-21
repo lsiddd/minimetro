@@ -1,0 +1,283 @@
+{
+  "game": "Mini Metro",
+  "board": "London",
+  "board_id": 325559,
+  "totals_seen": [
+    1226151
+  ],
+  "rank_direction": "decreasing score",
+  "thresholds": [
+    {
+      "score": 1371,
+      "sampled_rank_at_least": 342939,
+      "sampled_score_at_least": 1372,
+      "sampled_rank_below": 344855,
+      "sampled_score_below": 1369,
+      "percent_strictly_below_range": [
+        71.87507900739794,
+        72.0312587927588
+      ]
+    },
+    {
+      "score": 1500,
+      "sampled_rank_at_least": 266305,
+      "sampled_score_at_least": 1501,
+      "sampled_rank_below": 268221,
+      "sampled_score_below": 1497,
+      "percent_strictly_below_range": [
+        78.12504332663758,
+        78.28122311199844
+      ]
+    },
+    {
+      "score": 2000,
+      "sampled_rank_at_least": 99625,
+      "sampled_score_at_least": 2007,
+      "sampled_rank_below": 101541,
+      "sampled_score_below": 1997,
+      "percent_strictly_below_range": [
+        91.71880135480866,
+        91.87498114016952
+      ]
+    }
+  ],
+  "reads": [
+    {
+      "utc": "2026-12-09T15:24:07.789724+00:00",
+      "rank": 400000,
+      "score": 1291,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=400000&end=400000"
+    },
+    {
+      "utc": "2026-12-09T15:24:08.388753+00:00",
+      "rank": 613076,
+      "score": 1041,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=613076&end=613076"
+    },
+    {
+      "utc": "2026-12-09T15:24:08.991453+00:00",
+      "rank": 429153,
+      "score": 1253,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=429153&end=429153"
+    },
+    {
+      "utc": "2026-12-09T15:24:09.587972+00:00",
+      "rank": 367846,
+      "score": 1335,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=367846&end=367846"
+    },
+    {
+      "utc": "2026-12-09T15:24:10.212234+00:00",
+      "rank": 306539,
+      "score": 1430,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=306539&end=306539"
+    },
+    {
+      "utc": "2026-12-09T15:24:10.839662+00:00",
+      "rank": 245231,
+      "score": 1542,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=245231&end=245231"
+    },
+    {
+      "utc": "2026-12-09T15:24:11.467048+00:00",
+      "rank": 122616,
+      "score": 1895,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=122616&end=122616"
+    },
+    {
+      "utc": "2026-12-09T15:24:12.070513+00:00",
+      "rank": 61309,
+      "score": 2261,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=61309&end=61309"
+    },
+    {
+      "utc": "2026-12-09T15:24:12.670294+00:00",
+      "rank": 337192,
+      "score": 1380,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=337192&end=337192"
+    },
+    {
+      "utc": "2026-12-09T15:24:13.304629+00:00",
+      "rank": 352519,
+      "score": 1357,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=352519&end=352519"
+    },
+    {
+      "utc": "2026-12-09T15:24:13.913091+00:00",
+      "rank": 344855,
+      "score": 1369,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=344855&end=344855"
+    },
+    {
+      "utc": "2026-12-09T15:24:14.530092+00:00",
+      "rank": 341023,
+      "score": 1374,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=341023&end=341023"
+    },
+    {
+      "utc": "2026-12-09T15:24:15.152442+00:00",
+      "rank": 342939,
+      "score": 1372,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=342939&end=342939"
+    },
+    {
+      "utc": "2026-12-09T15:24:15.777226+00:00",
+      "rank": 275885,
+      "score": 1483,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=275885&end=275885"
+    },
+    {
+      "utc": "2026-12-09T15:24:16.388540+00:00",
+      "rank": 260558,
+      "score": 1512,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=260558&end=260558"
+    },
+    {
+      "utc": "2026-12-09T15:24:17.007923+00:00",
+      "rank": 268221,
+      "score": 1497,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=268221&end=268221"
+    },
+    {
+      "utc": "2026-12-09T15:24:17.614511+00:00",
+      "rank": 264389,
+      "score": 1504,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=264389&end=264389"
+    },
+    {
+      "utc": "2026-12-09T15:24:18.247380+00:00",
+      "rank": 266305,
+      "score": 1501,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=266305&end=266305"
+    },
+    {
+      "utc": "2026-12-09T15:24:18.863611+00:00",
+      "rank": 91962,
+      "score": 2048,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=91962&end=91962"
+    },
+    {
+      "utc": "2026-12-09T15:24:19.475820+00:00",
+      "rank": 107289,
+      "score": 1968,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=107289&end=107289"
+    },
+    {
+      "utc": "2026-12-09T15:24:20.138946+00:00",
+      "rank": 99625,
+      "score": 2007,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=99625&end=99625"
+    },
+    {
+      "utc": "2026-12-09T15:24:20.754807+00:00",
+      "rank": 103457,
+      "score": 1987,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=103457&end=103457"
+    },
+    {
+      "utc": "2026-12-09T15:24:21.380643+00:00",
+      "rank": 101541,
+      "score": 1997,
+      "total": 1226151,
+      "url": "https://steamcommunity.com/stats/287980/leaderboards/325559/?xml=1&start=101541&end=101541"
+    }
+  ],
+  "agent_checkpoint_sha256": "94e814e1a143490894d5e5d7debdb0552b5db43aaf450b8f2783d21491719028",
+  "comparison_to_november_snapshot": [
+    {
+      "percentile": 25.0,
+      "threshold": 636,
+      "games_strictly_above": {
+        "official": 32,
+        "confirmation": 32
+      },
+      "games_equal": {
+        "official": 0,
+        "confirmation": 0
+      }
+    },
+    {
+      "percentile": 50.0,
+      "threshold": 1041,
+      "games_strictly_above": {
+        "official": 32,
+        "confirmation": 32
+      },
+      "games_equal": {
+        "official": 0,
+        "confirmation": 0
+      }
+    },
+    {
+      "percentile": 75.0,
+      "threshold": 1430,
+      "games_strictly_above": {
+        "official": 11,
+        "confirmation": 7
+      },
+      "games_equal": {
+        "official": 0,
+        "confirmation": 0
+      }
+    },
+    {
+      "percentile": 90.0,
+      "threshold": 1895,
+      "games_strictly_above": {
+        "official": 0,
+        "confirmation": 0
+      },
+      "games_equal": {
+        "official": 0,
+        "confirmation": 0
+      }
+    },
+    {
+      "percentile": 95.0,
+      "threshold": 2261,
+      "games_strictly_above": {
+        "official": 0,
+        "confirmation": 0
+      },
+      "games_equal": {
+        "official": 0,
+        "confirmation": 0
+      }
+    },
+    {
+      "percentile": 99.0,
+      "threshold": 2987,
+      "games_strictly_above": {
+        "official": 0,
+        "confirmation": 0
+      },
+      "games_equal": {
+        "official": 0,
+        "confirmation": 0
+      }
+    }
+  ],
+  "observed_median_official": 1371.0
+}

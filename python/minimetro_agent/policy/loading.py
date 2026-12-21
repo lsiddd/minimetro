@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import math
 from dataclasses import asdict
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from .afterstate import AfterstateConfig, AfterstateModel, AfterstatePolicy
 from .config import ModelConfig as ModelConfig
 from .dispatch import DISPATCH_WIDTHS, DispatchConfig, DispatchModel, DispatchPolicy
 from .linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
+from .london_attention import EntityEncoder
+from .london_session import LondonAttentionConfig, LondonAttentionSession
 from .network import PlanPolicyValue
 from .session import NeuralPolicy
 
@@ -22,12 +25,18 @@ CHECKPOINT_SCHEMA = 2
 def model_payload(model):
     return {
         "rules_version": RULES_VERSION,
-        "model_config": asdict(model.config),
+        "model_config": (
+            {"architecture_version": 15, **model.config}
+            if isinstance(model, EntityEncoder)
+            else asdict(model.config)
+        ),
         "model_state": model.state_dict(),
     }
 
 
 def build_model(config):
+    if isinstance(config, LondonAttentionConfig):
+        return config.model()
     if isinstance(config, DispatchConfig):
         return DispatchModel(config)
     if isinstance(config, AfterstateConfig):
@@ -42,6 +51,8 @@ def build_model(config):
 
 
 def model_config(value):
+    if value.get("architecture_version") == 15:
+        return LondonAttentionConfig(**value)
     if value.get("architecture_version") in DISPATCH_WIDTHS:
         return DispatchConfig(**value)
     if value.get("architecture_version") == 10:
@@ -86,6 +97,8 @@ def training_model_config(config):
 
 
 def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
+    if isinstance(model, EntityEncoder):
+        return LondonAttentionSession(model)
     if isinstance(model, DispatchModel):
         return DispatchPolicy(model)
     if isinstance(model, AfterstateModel):
@@ -104,6 +117,19 @@ def load_policy(checkpoint, *, seed=0):
         payload, _ = store.read(best=best)
     else:
         payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    if payload.get("architecture") == "london_attention_v1" and "schema_version" not in payload:
+        payload = {
+            "schema_version": CHECKPOINT_SCHEMA,
+            "rules_version": payload["rules"],
+            "model_config": {"architecture_version": 15, **payload["config"]},
+            "model_state": payload["model"],
+            "train_config": {"city": "London", "decision_ticks": payload["interval"]},
+            "training_update": payload["iteration"],
+            "evaluation_policy": {
+                "temperature": payload.get("evaluation_temperature", 0.0),
+                "rng": payload.get("evaluation_rng", 362983),
+            },
+        }
     if payload.get("schema_version") != CHECKPOINT_SCHEMA or "model_state" not in payload:
         raise ValueError(f"policy checkpoint requires schema {CHECKPOINT_SCHEMA} and model weights")
     if payload.get("rules_version") != RULES_VERSION:
@@ -111,6 +137,20 @@ def load_policy(checkpoint, *, seed=0):
     model = build_model(model_config(payload["model_config"]))
     model.load_state_dict(payload["model_state"])
     model.eval()
+    if isinstance(model, EntityEncoder):
+        ev = payload.get("evaluation_policy", {})
+        temp = ev.get("temperature", 0.0)
+        prng = ev.get("rng", 362983)
+        if (
+            type(temp) not in (float, int)
+            or not math.isfinite(temp)
+            or temp < 0
+            or type(prng) is not int
+            or not 0 <= prng < 2**64
+        ):
+            raise ValueError("invalid evaluation sampling configuration")
+        model.evaluation_temperature = float(temp)
+        model.evaluation_rng = prng
     policy = policy_for_model(model, seed=seed)
     # A duration in the action catalog counts policy intervals, even when a
     # desktop host polls more frequently. Model-only exports retain 60 ticks.
@@ -137,7 +177,7 @@ def export_policy(source, destination):
         },
         "source_checkpoint_sha256": hashlib.sha256(raw).hexdigest(),
     }
-    for key in ("completed_episodes", "value_calibration"):
+    for key in ("completed_episodes", "value_calibration", "evaluation_policy"):
         if key in payload:
             exported[key] = payload[key]
     buffer = io.BytesIO()

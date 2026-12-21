@@ -1,6 +1,7 @@
 //! River geometry and tunnel allocation use the exact same rendered track paths.
 mod allocation_cache;
 mod intersections;
+mod path_cache;
 use crate::game::{
     geometry::TrackPath,
     modes::GameMode,
@@ -347,28 +348,29 @@ pub fn crossing_paths(
     }
     let mut result = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let query = TunnelQuery::new(terrain);
-    let mut add = |line, from: Entity, to: Entity, path: TrackPath| {
-        if !query.needs_tunnel(&path) {
-            return;
+    path_cache::with_crossings(terrain, |crosses| {
+        let mut add = |line, from: Entity, to: Entity, path: TrackPath| {
+            if !crosses(&path) {
+                return;
+            }
+            let mut geometry = path
+                .points()
+                .iter()
+                .map(|point| (point.x.to_bits(), point.y.to_bits()))
+                .collect::<Vec<_>>();
+            if from.to_bits() > to.to_bits() {
+                geometry.reverse();
+            }
+            let key = TunnelKey::new(line, from, to);
+            if seen.insert((key, geometry)) {
+                result.push((key, path));
+            }
+        };
+        visit_active_tracks(&effective, positions, &mut add);
+        for (line, from, to, path) in occupied {
+            add(*line, *from, *to, path.clone());
         }
-        let mut geometry = path
-            .points()
-            .iter()
-            .map(|point| (point.x.to_bits(), point.y.to_bits()))
-            .collect::<Vec<_>>();
-        if from.to_bits() > to.to_bits() {
-            geometry.reverse();
-        }
-        let key = TunnelKey::new(line, from, to);
-        if seen.insert((key, geometry)) {
-            result.push((key, path));
-        }
-    };
-    visit_active_tracks(&effective, positions, &mut add);
-    for (line, from, to, path) in occupied {
-        add(*line, *from, *to, path.clone());
-    }
+    });
     result
 }
 
@@ -630,6 +632,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Train {
+                    track_revision: 0,
                     line: 0,
                     distance: 20.0,
                     direction: 1,

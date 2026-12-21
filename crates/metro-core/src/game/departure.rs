@@ -199,6 +199,7 @@ mod tests {
     fn vehicle(entity: u64, from: Entity, to: Entity, distance: f32) -> VehiclePosition {
         VehiclePosition {
             entity: Entity::from_bits(entity),
+            track_revision: 0,
             line: 0,
             direction: 1,
             from,

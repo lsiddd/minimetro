@@ -1,0 +1,449 @@
+{
+  "reference_sha256": "94e814e1a143490894d5e5d7debdb0552b5db43aaf450b8f2783d21491719028",
+  "scene": "London Normal v6",
+  "method": "One naturally terminated game per city and policy; compare raw passengers delivered within each experiment.",
+  "calibration": {
+    "holdout": {
+      "setting": "family40_operands22",
+      "scores": [
+        1289,
+        1441,
+        1267,
+        1861,
+        1479,
+        1278,
+        1325,
+        1368,
+        1390,
+        1379
+      ],
+      "baseline": [
+        1329,
+        1440,
+        1057,
+        1352,
+        1388,
+        1301,
+        1307,
+        1394,
+        1318,
+        1412
+      ],
+      "seeds": [
+        850007,
+        850008,
+        850009,
+        850010,
+        850011,
+        850012,
+        850013,
+        850014,
+        850015,
+        850016
+      ],
+      "mean": 1407.7,
+      "parent_mean": 1329.8,
+      "delta": 77.9,
+      "ci95": [
+        -4.3024999999999975,
+        190.20249999999976
+      ],
+      "wins": 6,
+      "ties": 0,
+      "combined_delta": 51.625,
+      "diagnostic_gate_passed": true
+    },
+    "diagnostic": {
+      "setting": "family40_operands22",
+      "scores": [
+        1350,
+        1294,
+        1366,
+        1430,
+        1491,
+        1379,
+        1431,
+        1446,
+        1522,
+        1291,
+        1267,
+        1174,
+        1372,
+        1565,
+        1304,
+        1408,
+        869,
+        1187,
+        1256,
+        1253
+      ],
+      "baseline": [
+        1450,
+        1439,
+        1443,
+        1469,
+        1156,
+        1279,
+        1454,
+        1481,
+        1326,
+        1249,
+        1183,
+        1276,
+        1371,
+        1347,
+        1252,
+        1234,
+        1297,
+        1256,
+        1320,
+        1254
+      ],
+      "seeds": [
+        830001,
+        830002,
+        830003,
+        830004,
+        830005,
+        830006,
+        830007,
+        830008,
+        830009,
+        830010,
+        830011,
+        830012,
+        830013,
+        830014,
+        830015,
+        830016,
+        830017,
+        830018,
+        830019,
+        830020
+      ],
+      "mean": 1332.75,
+      "parent_mean": 1326.8,
+      "delta": 5.95,
+      "ci95": [
+        -64.0,
+        73.7
+      ],
+      "wins": 9,
+      "ties": 0
+    }
+  },
+  "acceptance_bias": {
+    "moves": {
+      "parent": {
+        "proposed": 2699,
+        "accepted": 1380,
+        "acceptance": 0.5113004816598741
+      },
+      "prior": {
+        "proposed": 2688,
+        "accepted": 1639,
+        "acceptance": 0.6097470238095238
+      }
+    },
+    "comparisons": [
+      {
+        "seed": 850001,
+        "parent": 1379,
+        "prior": 1411,
+        "delta": 32
+      },
+      {
+        "seed": 850002,
+        "parent": 1161,
+        "prior": 1138,
+        "delta": -23
+      },
+      {
+        "seed": 850003,
+        "parent": 1239,
+        "prior": 1166,
+        "delta": -73
+      },
+      {
+        "seed": 850004,
+        "parent": 1610,
+        "prior": 1446,
+        "delta": -164
+      },
+      {
+        "seed": 850005,
+        "parent": 1435,
+        "prior": 1473,
+        "delta": 38
+      },
+      {
+        "seed": 850006,
+        "parent": 1283,
+        "prior": 1277,
+        "delta": -6
+      },
+      {
+        "seed": 850007,
+        "parent": 1329,
+        "prior": 1388,
+        "delta": 59
+      },
+      {
+        "seed": 850008,
+        "parent": 1440,
+        "prior": 1419,
+        "delta": -21
+      },
+      {
+        "seed": 850009,
+        "parent": 1057,
+        "prior": 1130,
+        "delta": 73
+      },
+      {
+        "seed": 850010,
+        "parent": 1352,
+        "prior": 1632,
+        "delta": 280
+      },
+      {
+        "seed": 850011,
+        "parent": 1388,
+        "prior": 1359,
+        "delta": -29
+      },
+      {
+        "seed": 850012,
+        "parent": 1301,
+        "prior": 1190,
+        "delta": -111
+      },
+      {
+        "seed": 850013,
+        "parent": 1307,
+        "prior": 1316,
+        "delta": 9
+      },
+      {
+        "seed": 850014,
+        "parent": 1394,
+        "prior": 1315,
+        "delta": -79
+      },
+      {
+        "seed": 850015,
+        "parent": 1318,
+        "prior": 1395,
+        "delta": 77
+      },
+      {
+        "seed": 850016,
+        "parent": 1412,
+        "prior": 1367,
+        "delta": -45
+      }
+    ],
+    "paired_mean": 1.0625,
+    "paired_ci95": [
+      -44.1875,
+      51.8125
+    ]
+  },
+  "fleet_head": {
+    "parent": 1372.6666666666667,
+    "initial": 1363.3333333333333,
+    "after_ppo": 1192.1666666666667,
+    "scores": [
+      [
+        830001,
+        1450,
+        1066
+      ],
+      [
+        830002,
+        1439,
+        1376
+      ],
+      [
+        830003,
+        1443,
+        1303
+      ],
+      [
+        830004,
+        1469,
+        1471
+      ],
+      [
+        830005,
+        1156,
+        803
+      ],
+      [
+        830006,
+        1279,
+        1134
+      ]
+    ],
+    "evaluation": {
+      "decisions": 5059,
+      "proposals": 85,
+      "acceptances": 51,
+      "counts": {
+        "decisions": 5059,
+        "accepted": 4561,
+        "move_proposed": 79,
+        "move_accepted": 45,
+        "stock_proposed": 6,
+        "stock_accepted": 6
+      },
+      "route_lengths": {
+        "4": 11,
+        "3": 38,
+        "7": 1,
+        "5": 1
+      }
+    }
+  },
+  "return_critic": {
+    "n_by_split": {
+      "fit": 443,
+      "validation": 120,
+      "held": 194
+    },
+    "held_non_ties": 159,
+    "held_pair_accuracy": 0.4528301886792453,
+    "public": {
+      "rows": [
+        {
+          "seed": 61215230412961,
+          "parent": 1146,
+          "critic": 1221,
+          "diff": 75,
+          "decisions": 844,
+          "challenged": 829,
+          "overrides": 360
+        },
+        {
+          "seed": 93424508962860,
+          "parent": 1240,
+          "critic": 1202,
+          "diff": -38,
+          "decisions": 861,
+          "challenged": 853,
+          "overrides": 385
+        },
+        {
+          "seed": 56646837301238,
+          "parent": 1383,
+          "critic": 1330,
+          "diff": -53,
+          "decisions": 905,
+          "challenged": 896,
+          "overrides": 360
+        },
+        {
+          "seed": 38458104138877,
+          "parent": 1476,
+          "critic": 1394,
+          "diff": -82,
+          "decisions": 896,
+          "challenged": 886,
+          "overrides": 349
+        }
+      ],
+      "parent_mean": 1311.25,
+      "critic_mean": 1286.75,
+      "paired_delta": -24.5,
+      "wins": 1,
+      "paired_ci95": [
+        -71.0,
+        43.0
+      ],
+      "proposals_compared": 3464,
+      "overrides": 1454
+    }
+  },
+  "attention_weight_directions": [
+    {
+      "generation": 1,
+      "seeds": {
+        "train_seed_generator": 2026120908,
+        "train_cities": [
+          430158084957,
+          309805913848,
+          1095428466507,
+          165003588571
+        ],
+        "development_cities": [
+          831051,
+          831052,
+          831053,
+          831054,
+          831055,
+          831056
+        ]
+      },
+      "training_gain": 111.0,
+      "development_paired_mean": -12.0,
+      "development": {
+        "champion": [
+          922,
+          1419,
+          1096,
+          1391,
+          1255,
+          1434
+        ],
+        "a-": [
+          967,
+          1460,
+          1093,
+          1338,
+          1339,
+          1248
+        ]
+      }
+    },
+    {
+      "generation": 2,
+      "seeds": {
+        "train_seed_generator": 2026120908,
+        "train_cities": [
+          328198029683,
+          614070967370,
+          70354505319,
+          142369366183
+        ],
+        "development_cities": [
+          831071,
+          831072,
+          831073,
+          831074,
+          831075,
+          831076
+        ]
+      },
+      "training_gain": -53.25,
+      "development_paired_mean": 42.833333333333336,
+      "development": {
+        "champion": [
+          1423,
+          1258,
+          1244,
+          1274,
+          1454,
+          1163
+        ],
+        "a-": [
+          1556,
+          1242,
+          1275,
+          1291,
+          1558,
+          1151
+        ]
+      }
+    }
+  ]
+}

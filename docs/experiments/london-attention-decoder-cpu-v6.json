@@ -1,0 +1,146 @@
+{
+  "development": {
+    "method": "CPU process seconds per decoder, alternating measurement order; every action tensor and recorded public plan must agree",
+    "full_cpu_seconds": 7.576872000000015,
+    "action_only_cpu_seconds": 4.442916999999987,
+    "reduction": 0.4136212146648408,
+    "episodes": [
+      {
+        "seed": 850002,
+        "score": 1022,
+        "decisions": 501,
+        "families": {
+          "1": 268,
+          "4": 31,
+          "3": 154,
+          "0": 18,
+          "2": 17,
+          "7": 5,
+          "5": 8
+        },
+        "full_cpu_seconds": 2.1765000000000088,
+        "action_only_cpu_seconds": 1.2995830000000004
+      },
+      {
+        "seed": 850009,
+        "score": 291,
+        "decisions": 266,
+        "families": {
+          "1": 68,
+          "4": 34,
+          "3": 106,
+          "0": 19,
+          "2": 26,
+          "7": 3,
+          "5": 10
+        },
+        "full_cpu_seconds": 1.1357309999999874,
+        "action_only_cpu_seconds": 0.6338729999999924
+      },
+      {
+        "seed": 850014,
+        "score": 1099,
+        "decisions": 521,
+        "families": {
+          "1": 270,
+          "3": 153,
+          "0": 21,
+          "4": 33,
+          "2": 22,
+          "7": 6,
+          "5": 16
+        },
+        "full_cpu_seconds": 2.152339999999949,
+        "action_only_cpu_seconds": 1.2660690000000088
+      },
+      {
+        "seed": 850016,
+        "score": 1021,
+        "decisions": 504,
+        "families": {
+          "1": 268,
+          "3": 139,
+          "0": 28,
+          "4": 29,
+          "2": 25,
+          "7": 5,
+          "5": 10
+        },
+        "full_cpu_seconds": 2.1123010000000697,
+        "action_only_cpu_seconds": 1.2433919999999858
+      }
+    ]
+  },
+  "reproduction_on_published_frozen_policy": {
+    "method": "CPU process seconds per decoder, alternating measurement order; every action tensor and recorded public plan must agree",
+    "full_cpu_seconds": 8.295558999999995,
+    "action_only_cpu_seconds": 4.932537999999978,
+    "reduction": 0.40540016652283706,
+    "episodes": [
+      {
+        "seed": 890001,
+        "score": 1044,
+        "decisions": 510,
+        "families": {
+          "1": 256,
+          "3": 105,
+          "0": 25,
+          "4": 26,
+          "2": 71,
+          "7": 6,
+          "5": 21
+        },
+        "full_cpu_seconds": 2.2124220000000085,
+        "action_only_cpu_seconds": 1.3307359999999948
+      },
+      {
+        "seed": 890002,
+        "score": 899,
+        "decisions": 469,
+        "families": {
+          "1": 173,
+          "3": 192,
+          "0": 32,
+          "2": 32,
+          "4": 26,
+          "7": 5,
+          "5": 9
+        },
+        "full_cpu_seconds": 1.994734999999988,
+        "action_only_cpu_seconds": 1.1793320000000005
+      },
+      {
+        "seed": 890003,
+        "score": 848,
+        "decisions": 455,
+        "families": {
+          "1": 205,
+          "3": 154,
+          "0": 28,
+          "4": 28,
+          "2": 22,
+          "7": 5,
+          "5": 13
+        },
+        "full_cpu_seconds": 1.923031999999992,
+        "action_only_cpu_seconds": 1.1366629999999986
+      },
+      {
+        "seed": 890004,
+        "score": 1037,
+        "decisions": 510,
+        "families": {
+          "1": 246,
+          "3": 188,
+          "0": 37,
+          "4": 22,
+          "2": 7,
+          "7": 6,
+          "5": 4
+        },
+        "full_cpu_seconds": 2.1653700000000065,
+        "action_only_cpu_seconds": 1.2858069999999842
+      }
+    ]
+  }
+}

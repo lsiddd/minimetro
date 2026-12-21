@@ -289,6 +289,7 @@ struct Vehicle {
     id: ObjectId,
     line: usize,
     leg: (Entity, Entity),
+    track_revision: u64,
     direction: i8,
     carriages: usize,
     retiring: bool,
@@ -297,6 +298,7 @@ struct Vehicle {
 
 #[derive(Clone)]
 struct Stage {
+    order_tick: u64,
     network: Network,
     fleet: Fleet,
     weekly: WeeklyProgress,
@@ -399,9 +401,10 @@ impl Stage {
                 id: *id,
                 line: train.line,
                 leg: (leg.from, leg.to),
+                track_revision: train.track_revision,
                 direction: train.direction,
                 carriages: stock.carriages,
-                retiring: retiring.is_some(),
+                retiring: retiring.is_some() || train.route(world.resource::<Network>()).is_none(),
                 pending: pending.copied(),
             });
         }
@@ -429,6 +432,7 @@ impl Stage {
         }
         Ok(Self {
             network: world.resource::<Network>().clone(),
+            order_tick: crate::game::transfers::clock_tick(world),
             fleet: world.resource::<Fleet>().clone(),
             weekly: world.resource::<WeeklyProgress>().clone(),
             tunnels: world.resource::<TunnelBudget>().clone(),
@@ -467,13 +471,14 @@ impl Stage {
     fn load_allows(&self, line: usize, source: Option<&Vehicle>) -> bool {
         let mut load = LineLoad::default();
         for train in &self.vehicles {
-            load.reserve(train.line);
-            if source.is_none_or(|source| source.id != train.id)
-                && let Some(PendingTransfer::Locomotive(Some(target))) = train.pending
-                && target.line != train.line
-            {
-                load.reserve(target.line);
-            }
+            let current = (self.active_line(train.line)
+                && train.track_revision >= self.network.generations[train.line])
+                .then_some(train.line);
+            let incoming = train
+                .pending
+                .filter(|_| source.is_none_or(|s| s.id != train.id))
+                .and_then(|p| p.reserved_line(&self.network));
+            load.count_vehicle(current, incoming);
         }
         load.allows_for_city(line, source.map(|v| v.line), self.mode, self.city)
     }
@@ -584,7 +589,12 @@ impl Stage {
                     &self.occupied,
                 )
                 .map_err(|error| error.to_string())?;
-                self.network.lines[*line] = route;
+                self.network.install_line(*line, route);
+                for train in self.vehicles.iter_mut().filter(|train| train.line == *line) {
+                    if train.track_revision < self.network.generations[*line] {
+                        train.retiring = true;
+                    }
+                }
                 Ok(Prepared::Line)
             }
             GameCommand::DeployTrain { line } | GameCommand::DeployTrainAt { line, .. } => {
@@ -593,7 +603,13 @@ impl Stage {
                 {
                     return Err("No locomotive or line slot available".into());
                 }
-                let count = self.vehicles.iter().filter(|v| v.line == *line).count();
+                let count = self
+                    .vehicles
+                    .iter()
+                    .filter(|v| {
+                        v.line == *line && v.track_revision >= self.network.generations[*line]
+                    })
+                    .count();
                 let at = action.rail_position();
                 let placed = self.placement(*line, count, at)?;
                 let leg = &placed.leg;
@@ -605,12 +621,15 @@ impl Stage {
                     id,
                     line: *line,
                     leg: (leg.from, leg.to),
+                    track_revision: placed.train.track_revision,
                     direction: placed.train.direction,
                     carriages: 0,
                     retiring: false,
                     pending: None,
                 });
-                self.fleet.serviced.insert(*line);
+                self.fleet
+                    .serviced
+                    .insert(*line, self.network.generations[*line]);
                 // Clicking stock announces a station arrival; a pointer drop simply places it.
                 Ok(Prepared::Spawn {
                     id,
@@ -661,10 +680,20 @@ impl Stage {
                 let target = self
                     .placement(*line, 0, action.rail_position())?
                     .placement();
-                if target.follows_train(&self.network, source.line, source.leg, source.direction) {
+                if target.follows_train(
+                    &self.network,
+                    source.line,
+                    source.leg,
+                    source.track_revision,
+                    source.direction,
+                ) {
                     return Err("Train already follows the selected directed segment".into());
                 }
-                let transfer = PendingTransfer::Locomotive(Some(target));
+                let transfer = PendingTransfer::Locomotive(
+                    Some(target),
+                    self.network.revision,
+                    self.order_tick,
+                );
                 self.vehicles
                     .iter_mut()
                     .find(|v| v.id.0 == *train)
@@ -812,11 +841,12 @@ pub fn apply_plan(world: &mut World, plan: &ActionPlan) -> CommandOutcome {
         match operation {
             Prepared::Spawn {
                 id,
-                placed,
+                mut placed,
                 announce_arrival,
             } => {
                 let station = placed.leg.from;
-                let entity = world.spawn((id, placed.into_bundle())).id();
+                let motion = placed.start_motion(world, stage.order_tick, default());
+                let entity = world.spawn((id, placed.into_bundle(), motion)).id();
                 if announce_arrival {
                     world.write_message(TrainArrived {
                         train: entity,
@@ -853,8 +883,12 @@ pub fn apply_plan(world: &mut World, plan: &ActionPlan) -> CommandOutcome {
                     .rules()
                     .interchange_capacity;
                 world.get_mut::<StationQueue>(entity).unwrap().capacity = capacity;
-                for (mut train, leg) in world.query::<(&mut Train, &RailLeg)>().iter_mut(world) {
-                    if train.dwell > 0.
+                for (mut train, leg, motion) in world
+                    .query::<(&mut Train, &RailLeg, &super::motion::TrainMotion)>()
+                    .iter_mut(world)
+                {
+                    if !motion.placement_departure_pending
+                        && train.dwell > 0.
                         && ((train.distance < 0.001 && leg.from == entity)
                             || (train.distance >= leg.path.length() && leg.to == entity))
                     {
@@ -920,7 +954,11 @@ pub fn public_action_mask(world: &mut World) -> ActionMask {
             .filter_map(|line| stage.placement(line, 0, None).ok().map(|p| p.placement()))
             .collect::<Vec<_>>();
         for line in 0..stage.network.unlocked {
-            let count = stage.vehicles.iter().filter(|v| v.line == line).count();
+            let count = stage
+                .vehicles
+                .iter()
+                .filter(|v| v.line == line && v.track_revision >= stage.network.generations[line])
+                .count();
             if free_locomotives
                 && stage.load_allows(line, None)
                 && stage.placement(line, count, None).is_ok()
@@ -958,6 +996,7 @@ pub fn public_action_mask(world: &mut World) -> ActionMask {
                                 &stage.network,
                                 train.line,
                                 train.leg,
+                                train.track_revision,
                                 train.direction,
                             )
                     })

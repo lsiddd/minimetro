@@ -1,0 +1,879 @@
+{
+  "method": "For each seed replay each frozen public decision from a fresh native London Normal city, restore the exact checkpoint after a partial advance to each quarter of the shorter simulated life, then execute the original entire interval. Verify every accepted flag, tick and raw score including termination. Count orders by the complete tuple of commands. An atomically refused plan is counted once, and its failing command is taken only from the reason index. Normalize action rates by elapsed simulated ticks. A wait plan alone cannot distinguish a sampled wait from absence of eligible operands.",
+  "definition": "H=min(Tbase,Tcandidate). Common = C(H)-B(H). Tail = (C(Tc)-C(H)) - (B(Tb)-B(H)). Sum equals the paired full-game gain. Positive or negative components and sampling intervals describe timing, not the cause of survival. Both cadence and masking changed.",
+  "native_binding_sha256": "5be52bc14b0c21f58c728db0f5e8c32380e880b119b9c0ee95de50a0d4961f3a",
+  "native_rules": 6,
+  "games": 40,
+  "source": "docs/experiments/london-attention-cadence65-v6",
+  "bounds_file_sha256": "5468b86fc04ddcd7d048da99c713f516f4514906c0a286f056e6ec22d5056718",
+  "replayed_games_sha256": "c4bf98a2f937bc0cf6b2c3137f2b7a02107c146b5c9e03e592b0b95a07bc5b37",
+  "aggregate": {
+    "common_delta": {
+      "mean": 5.4,
+      "median": 7.5,
+      "lower": -68,
+      "upper": 53,
+      "positive": 14,
+      "zero": 0,
+      "negative": 6
+    },
+    "tail_delta": {
+      "mean": 89,
+      "median": 53.0,
+      "lower": -211,
+      "upper": 756,
+      "positive": 15,
+      "zero": 0,
+      "negative": 5
+    },
+    "total_delta": {
+      "mean": 94.4,
+      "median": 61.5,
+      "lower": -279,
+      "upper": 809,
+      "positive": 15,
+      "zero": 0,
+      "negative": 5
+    },
+    "duration_delta": {
+      "mean": 2363.75,
+      "median": 1465.0,
+      "lower": -5497,
+      "upper": 22190,
+      "positive": 15,
+      "zero": 0,
+      "negative": 5
+    }
+  },
+  "fraction_of_mean_gain_in_tail": 0.9427966101694915,
+  "mean_candidate_tail": 109.45,
+  "mean_base_tail": 20.45,
+  "per_quarter": [
+    {
+      "mean": 2.25,
+      "median": 2.0,
+      "lower": -5,
+      "upper": 10,
+      "positive": 14,
+      "zero": 1,
+      "negative": 5
+    },
+    {
+      "mean": 1.45,
+      "median": 0.5,
+      "lower": -9,
+      "upper": 15,
+      "positive": 10,
+      "zero": 2,
+      "negative": 8
+    },
+    {
+      "mean": 10.25,
+      "median": 8.0,
+      "lower": -1,
+      "upper": 34,
+      "positive": 17,
+      "zero": 2,
+      "negative": 1
+    },
+    {
+      "mean": 5.4,
+      "median": 7.5,
+      "lower": -68,
+      "upper": 53,
+      "positive": 14,
+      "zero": 0,
+      "negative": 6
+    }
+  ],
+  "bootstrap": {
+    "resampling_unit": "paired seed",
+    "resamples": 20000,
+    "rng_seed": 4632612,
+    "95_percent_percentile_interval": {
+      "common_delta": [
+        -5.65,
+        15.25
+      ],
+      "tail_delta": [
+        16.598750000000003,
+        177.85249999999976
+      ],
+      "total_delta": [
+        13.55,
+        191.00124999999989
+      ],
+      "duration_delta": [
+        412.59125,
+        4913.404999999995
+      ]
+    }
+  },
+  "exclude_largest_final_gain": {
+    "excluded_seed": 830010,
+    "aggregate": {
+      "common_delta": {
+        "mean": 2.8947368421052633,
+        "median": 7,
+        "lower": -68,
+        "upper": 32,
+        "positive": 13,
+        "zero": 0,
+        "negative": 6
+      },
+      "tail_delta": {
+        "mean": 53.89473684210526,
+        "median": 48,
+        "lower": -211,
+        "upper": 307,
+        "positive": 14,
+        "zero": 0,
+        "negative": 5
+      },
+      "total_delta": {
+        "mean": 56.78947368421053,
+        "median": 58,
+        "lower": -279,
+        "upper": 311,
+        "positive": 14,
+        "zero": 0,
+        "negative": 5
+      },
+      "duration_delta": {
+        "mean": 1320.2631578947369,
+        "median": 1425,
+        "lower": -5497,
+        "upper": 6973,
+        "positive": 14,
+        "zero": 0,
+        "negative": 5
+      }
+    }
+  },
+  "arms": {
+    "base": {
+      "episodes": 20,
+      "decision_ticks": 100,
+      "mean_lifetime_ticks": 54776.65,
+      "lifetime_ticks": 1095533,
+      "all_decisions": 10965,
+      "refusals": 1556,
+      "refusal_fraction": 0.141906064751482,
+      "refusals_per_1000_ticks": 1.4203132174019404,
+      "accepted_nonwait": 9033,
+      "accepted_nonwait_per_1000_ticks": 8.245301602051239,
+      "by_order": {
+        "set_line+deploy_train_at": {
+          "orders": 6831,
+          "refusals": 196,
+          "accepted": 6635,
+          "rejection_rate": 0.02869272434489826,
+          "orders_per_1000_ticks": 6.235321072026128
+        },
+        "set_line": {
+          "orders": 1744,
+          "refusals": 483,
+          "accepted": 1261,
+          "rejection_rate": 0.2769495412844037,
+          "orders_per_1000_ticks": 1.591919184543049
+        },
+        "set_line+move_train_to": {
+          "orders": 1646,
+          "refusals": 865,
+          "accepted": 781,
+          "rejection_rate": 0.5255164034021871,
+          "orders_per_1000_ticks": 1.5024650101822583
+        },
+        "wait": {
+          "orders": 376,
+          "refusals": 0,
+          "accepted": 376,
+          "rejection_rate": 0.0,
+          "orders_per_1000_ticks": 0.34321193428221697
+        },
+        "attach_carriage": {
+          "orders": 178,
+          "refusals": 2,
+          "accepted": 176,
+          "rejection_rate": 0.011235955056179775,
+          "orders_per_1000_ticks": 0.16247799016551762
+        },
+        "choose_upgrade": {
+          "orders": 121,
+          "refusals": 0,
+          "accepted": 121,
+          "rejection_rate": 0.0,
+          "orders_per_1000_ticks": 0.11044852140464961
+        },
+        "move_train_to": {
+          "orders": 31,
+          "refusals": 10,
+          "accepted": 21,
+          "rejection_rate": 0.3225806451612903,
+          "orders_per_1000_ticks": 0.02829672862433172
+        },
+        "install_interchange": {
+          "orders": 19,
+          "refusals": 0,
+          "accepted": 19,
+          "rejection_rate": 0.0,
+          "orders_per_1000_ticks": 0.017343156253622666
+        },
+        "deploy_train_at": {
+          "orders": 19,
+          "refusals": 0,
+          "accepted": 19,
+          "rejection_rate": 0.0,
+          "orders_per_1000_ticks": 0.017343156253622666
+        }
+      },
+      "common_horizon": {
+        "total_ticks": 1085205,
+        "orders": 10862,
+        "refusals": 1555,
+        "refusals_per_1000_ticks": 1.432908989545754,
+        "accepted_nonwait_per_1000_ticks": 8.229781469860534,
+        "by_order": {
+          "set_line+deploy_train_at": {
+            "orders": 6733,
+            "refusals": 196,
+            "accepted": 6537,
+            "rejection_rate": 0.029110351997623643,
+            "orders_per_1000_ticks": 6.204357702001005
+          },
+          "set_line": {
+            "orders": 1744,
+            "refusals": 483,
+            "accepted": 1261,
+            "rejection_rate": 0.2769495412844037,
+            "orders_per_1000_ticks": 1.6070696320050128
+          },
+          "set_line+move_train_to": {
+            "orders": 1645,
+            "refusals": 865,
+            "accepted": 780,
+            "rejection_rate": 0.5258358662613982,
+            "orders_per_1000_ticks": 1.5158426288120677
+          },
+          "wait": {
+            "orders": 376,
+            "refusals": 0,
+            "accepted": 376,
+            "rejection_rate": 0.0,
+            "orders_per_1000_ticks": 0.3464783151570441
+          },
+          "attach_carriage": {
+            "orders": 178,
+            "refusals": 2,
+            "accepted": 176,
+            "rejection_rate": 0.011235955056179775,
+            "orders_per_1000_ticks": 0.16402430877115384
+          },
+          "choose_upgrade": {
+            "orders": 119,
+            "refusals": 0,
+            "accepted": 119,
+            "rejection_rate": 0.0,
+            "orders_per_1000_ticks": 0.1096567008076815
+          },
+          "move_train_to": {
+            "orders": 30,
+            "refusals": 9,
+            "accepted": 21,
+            "rejection_rate": 0.3,
+            "orders_per_1000_ticks": 0.02764454642210458
+          },
+          "deploy_train_at": {
+            "orders": 19,
+            "refusals": 0,
+            "accepted": 19,
+            "rejection_rate": 0.0,
+            "orders_per_1000_ticks": 0.017508212733999568
+          },
+          "install_interchange": {
+            "orders": 18,
+            "refusals": 0,
+            "accepted": 18,
+            "rejection_rate": 0.0,
+            "orders_per_1000_ticks": 0.016586727853262748
+          }
+        }
+      },
+      "rejection_reasons": {
+        "tunnel_budget": 967,
+        "Train cannot be moved": 487,
+        "Invalid route geometry": 62,
+        "Train already follows the selected directed segment": 38,
+        "No train can accept a carriage": 2
+      },
+      "failed_command_type": {
+        "set_line": 1029,
+        "move_train_to": 525,
+        "attach_carriage": 2
+      }
+    },
+    "candidate": {
+      "episodes": 20,
+      "decision_ticks": 65,
+      "mean_lifetime_ticks": 57140.4,
+      "lifetime_ticks": 1142808,
+      "all_decisions": 17689,
+      "refusals": 1795,
+      "refusal_fraction": 0.10147549324438916,
+      "refusals_per_1000_ticks": 1.5706925397792104,
+      "accepted_nonwait": 14535,
+      "accepted_nonwait_per_1000_ticks": 12.718671902891824,
+      "by_order": {
+        "set_line+deploy_train_at": {
+          "orders": 9015,
+          "refusals": 29,
+          "accepted": 8986,
+          "rejection_rate": 0.003216860787576262,
+          "orders_per_1000_ticks": 7.88846420396077
+        },
+        "set_line": {
+          "orders": 3280,
+          "refusals": 101,
+          "accepted": 3179,
+          "rejection_rate": 0.030792682926829268,
+          "orders_per_1000_ticks": 2.870123415306858
+        },
+        "set_line+move_train_to": {
+          "orders": 3256,
+          "refusals": 1597,
+          "accepted": 1659,
+          "rejection_rate": 0.4904791154791155,
+          "orders_per_1000_ticks": 2.8491225122680275
+        },
+        "wait": {
+          "orders": 1359,
+          "refusals": 0,
+          "accepted": 1359,
+          "rejection_rate": 0.0,
+          "orders_per_1000_ticks": 1.1891761345737866
+        },
+        "attach_carriage": {
+          "orders": 507,
+          "refusals": 27,
+          "accepted": 480,
+          "rejection_rate": 0.05325443786982249,
+          "orders_per_1000_ticks": 0.4436440766952979
+        },
+        "choose_upgrade": {
+          "orders": 126,
+          "refusals": 0,
+          "accepted": 126,
+          "rejection_rate": 0.0,
+          "orders_per_1000_ticks": 0.11025474095386102
+        },
+        "move_train_to": {
+          "orders": 90,
+          "refusals": 41,
+          "accepted": 49,
+          "rejection_rate": 0.45555555555555555,
+          "orders_per_1000_ticks": 0.07875338639561501
+        },
+        "deploy_train_at": {
+          "orders": 34,
+          "refusals": 0,
+          "accepted": 34,
+          "rejection_rate": 0.0,
+          "orders_per_1000_ticks": 0.029751279305010116
+        },
+        "install_interchange": {
+          "orders": 22,
+          "refusals": 0,
+          "accepted": 22,
+          "rejection_rate": 0.0,
+          "orders_per_1000_ticks": 0.019250827785594782
+        }
+      },
+      "common_horizon": {
+        "total_ticks": 1085205,
+        "orders": 16798,
+        "refusals": 1752,
+        "refusals_per_1000_ticks": 1.6144415110509074,
+        "accepted_nonwait_per_1000_ticks": 12.626185835855898,
+        "by_order": {
+          "set_line+deploy_train_at": {
+            "orders": 8264,
+            "refusals": 29,
+            "accepted": 8235,
+            "rejection_rate": 0.0035091965150048404,
+            "orders_per_1000_ticks": 7.615151054409075
+          },
+          "set_line": {
+            "orders": 3249,
+            "refusals": 101,
+            "accepted": 3148,
+            "rejection_rate": 0.031086488150200063,
+            "orders_per_1000_ticks": 2.993904377513926
+          },
+          "set_line+move_train_to": {
+            "orders": 3183,
+            "refusals": 1555,
+            "accepted": 1628,
+            "rejection_rate": 0.48853283066289666,
+            "orders_per_1000_ticks": 2.933086375385296
+          },
+          "wait": {
+            "orders": 1344,
+            "refusals": 0,
+            "accepted": 1344,
+            "rejection_rate": 0.0,
+            "orders_per_1000_ticks": 1.2384756797102852
+          },
+          "attach_carriage": {
+            "orders": 496,
+            "refusals": 27,
+            "accepted": 469,
+            "rejection_rate": 0.05443548387096774,
+            "orders_per_1000_ticks": 0.4570565008454624
+          },
+          "choose_upgrade": {
+            "orders": 119,
+            "refusals": 0,
+            "accepted": 119,
+            "rejection_rate": 0.0,
+            "orders_per_1000_ticks": 0.1096567008076815
+          },
+          "move_train_to": {
+            "orders": 88,
+            "refusals": 40,
+            "accepted": 48,
+            "rejection_rate": 0.45454545454545453,
+            "orders_per_1000_ticks": 0.0810906695048401
+          },
+          "deploy_train_at": {
+            "orders": 33,
+            "refusals": 0,
+            "accepted": 33,
+            "rejection_rate": 0.0,
+            "orders_per_1000_ticks": 0.030409001064315037
+          },
+          "install_interchange": {
+            "orders": 22,
+            "refusals": 0,
+            "accepted": 22,
+            "rejection_rate": 0.0,
+            "orders_per_1000_ticks": 0.020272667376210026
+          }
+        }
+      },
+      "rejection_reasons": {
+        "Train cannot be moved": 1461,
+        "tunnel_budget": 210,
+        "Train already follows the selected directed segment": 88,
+        "No train can accept a carriage": 27,
+        "Invalid route geometry": 9
+      },
+      "failed_command_type": {
+        "move_train_to": 1549,
+        "set_line": 219,
+        "attach_carriage": 27
+      }
+    }
+  },
+  "paired": [
+    {
+      "seed": 830001,
+      "base_score": 1253,
+      "candidate_score": 1450,
+      "base_terminal_tick": 56191,
+      "candidate_terminal_tick": 59942,
+      "duration_delta": 3751,
+      "common_horizon": 56191,
+      "common_delta": 22,
+      "quarter_deltas": [
+        1,
+        -6,
+        13,
+        22
+      ],
+      "base_tail": 0,
+      "candidate_tail": 175,
+      "tail_delta": 175,
+      "total_delta": 197
+    },
+    {
+      "seed": 830002,
+      "base_score": 1257,
+      "candidate_score": 1439,
+      "base_terminal_tick": 55418,
+      "candidate_terminal_tick": 59100,
+      "duration_delta": 3682,
+      "common_horizon": 55418,
+      "common_delta": 17,
+      "quarter_deltas": [
+        10,
+        9,
+        13,
+        17
+      ],
+      "base_tail": 0,
+      "candidate_tail": 165,
+      "tail_delta": 165,
+      "total_delta": 182
+    },
+    {
+      "seed": 830003,
+      "base_score": 1378,
+      "candidate_score": 1443,
+      "base_terminal_tick": 58394,
+      "candidate_terminal_tick": 59918,
+      "duration_delta": 1524,
+      "common_horizon": 58394,
+      "common_delta": 3,
+      "quarter_deltas": [
+        -2,
+        4,
+        8,
+        3
+      ],
+      "base_tail": 0,
+      "candidate_tail": 62,
+      "tail_delta": 62,
+      "total_delta": 65
+    },
+    {
+      "seed": 830004,
+      "base_score": 1384,
+      "candidate_score": 1469,
+      "base_terminal_tick": 59815,
+      "candidate_terminal_tick": 61320,
+      "duration_delta": 1505,
+      "common_horizon": 59815,
+      "common_delta": 27,
+      "quarter_deltas": [
+        1,
+        3,
+        22,
+        27
+      ],
+      "base_tail": 0,
+      "candidate_tail": 58,
+      "tail_delta": 58,
+      "total_delta": 85
+    },
+    {
+      "seed": 830005,
+      "base_score": 1435,
+      "candidate_score": 1156,
+      "base_terminal_tick": 59591,
+      "candidate_terminal_tick": 54094,
+      "duration_delta": -5497,
+      "common_horizon": 54094,
+      "common_delta": -68,
+      "quarter_deltas": [
+        7,
+        3,
+        6,
+        -68
+      ],
+      "base_tail": 211,
+      "candidate_tail": 0,
+      "tail_delta": -211,
+      "total_delta": -279
+    },
+    {
+      "seed": 830006,
+      "base_score": 1142,
+      "candidate_score": 1279,
+      "base_terminal_tick": 53415,
+      "candidate_terminal_tick": 56738,
+      "duration_delta": 3323,
+      "common_horizon": 53415,
+      "common_delta": 10,
+      "quarter_deltas": [
+        3,
+        -9,
+        6,
+        10
+      ],
+      "base_tail": 0,
+      "candidate_tail": 127,
+      "tail_delta": 127,
+      "total_delta": 137
+    },
+    {
+      "seed": 830007,
+      "base_score": 1442,
+      "candidate_score": 1454,
+      "base_terminal_tick": 60117,
+      "candidate_terminal_tick": 60886,
+      "duration_delta": 769,
+      "common_horizon": 60117,
+      "common_delta": -17,
+      "quarter_deltas": [
+        -1,
+        0,
+        -1,
+        -17
+      ],
+      "base_tail": 0,
+      "candidate_tail": 29,
+      "tail_delta": 29,
+      "total_delta": 12
+    },
+    {
+      "seed": 830008,
+      "base_score": 1170,
+      "candidate_score": 1481,
+      "base_terminal_tick": 52390,
+      "candidate_terminal_tick": 59363,
+      "duration_delta": 6973,
+      "common_horizon": 52390,
+      "common_delta": 4,
+      "quarter_deltas": [
+        4,
+        -6,
+        0,
+        4
+      ],
+      "base_tail": 0,
+      "candidate_tail": 307,
+      "tail_delta": 307,
+      "total_delta": 311
+    },
+    {
+      "seed": 830009,
+      "base_score": 1377,
+      "candidate_score": 1326,
+      "base_terminal_tick": 58493,
+      "candidate_terminal_tick": 57191,
+      "duration_delta": -1302,
+      "common_horizon": 57191,
+      "common_delta": -2,
+      "quarter_deltas": [
+        1,
+        -4,
+        13,
+        -2
+      ],
+      "base_tail": 49,
+      "candidate_tail": 0,
+      "tail_delta": -49,
+      "total_delta": -51
+    },
+    {
+      "seed": 830010,
+      "base_score": 440,
+      "candidate_score": 1249,
+      "base_terminal_tick": 32420,
+      "candidate_terminal_tick": 54610,
+      "duration_delta": 22190,
+      "common_horizon": 32420,
+      "common_delta": 53,
+      "quarter_deltas": [
+        7,
+        -7,
+        0,
+        53
+      ],
+      "base_tail": 0,
+      "candidate_tail": 756,
+      "tail_delta": 756,
+      "total_delta": 809
+    },
+    {
+      "seed": 830011,
+      "base_score": 1125,
+      "candidate_score": 1183,
+      "base_terminal_tick": 52067,
+      "candidate_terminal_tick": 53492,
+      "duration_delta": 1425,
+      "common_horizon": 52067,
+      "common_delta": 10,
+      "quarter_deltas": [
+        3,
+        15,
+        5,
+        10
+      ],
+      "base_tail": 0,
+      "candidate_tail": 48,
+      "tail_delta": 48,
+      "total_delta": 58
+    },
+    {
+      "seed": 830012,
+      "base_score": 1267,
+      "candidate_score": 1276,
+      "base_terminal_tick": 56520,
+      "candidate_terminal_tick": 57042,
+      "duration_delta": 522,
+      "common_horizon": 56520,
+      "common_delta": -18,
+      "quarter_deltas": [
+        4,
+        -2,
+        8,
+        -18
+      ],
+      "base_tail": 0,
+      "candidate_tail": 27,
+      "tail_delta": 27,
+      "total_delta": 9
+    },
+    {
+      "seed": 830013,
+      "base_score": 1115,
+      "candidate_score": 1371,
+      "base_terminal_tick": 52693,
+      "candidate_terminal_tick": 58692,
+      "duration_delta": 5999,
+      "common_horizon": 52693,
+      "common_delta": 32,
+      "quarter_deltas": [
+        4,
+        11,
+        9,
+        32
+      ],
+      "base_tail": 0,
+      "candidate_tail": 224,
+      "tail_delta": 224,
+      "total_delta": 256
+    },
+    {
+      "seed": 830014,
+      "base_score": 1410,
+      "candidate_score": 1347,
+      "base_terminal_tick": 59869,
+      "candidate_terminal_tick": 58744,
+      "duration_delta": -1125,
+      "common_horizon": 58744,
+      "common_delta": -14,
+      "quarter_deltas": [
+        4,
+        6,
+        34,
+        -14
+      ],
+      "base_tail": 49,
+      "candidate_tail": 0,
+      "tail_delta": -49,
+      "total_delta": -63
+    },
+    {
+      "seed": 830015,
+      "base_score": 1311,
+      "candidate_score": 1252,
+      "base_terminal_tick": 56280,
+      "candidate_terminal_tick": 54593,
+      "duration_delta": -1687,
+      "common_horizon": 54593,
+      "common_delta": 8,
+      "quarter_deltas": [
+        -1,
+        -6,
+        8,
+        8
+      ],
+      "base_tail": 67,
+      "candidate_tail": 0,
+      "tail_delta": -67,
+      "total_delta": -59
+    },
+    {
+      "seed": 830016,
+      "base_score": 1159,
+      "candidate_score": 1234,
+      "base_terminal_tick": 53117,
+      "candidate_terminal_tick": 55168,
+      "duration_delta": 2051,
+      "common_horizon": 53117,
+      "common_delta": 7,
+      "quarter_deltas": [
+        -5,
+        6,
+        12,
+        7
+      ],
+      "base_tail": 0,
+      "candidate_tail": 68,
+      "tail_delta": 68,
+      "total_delta": 75
+    },
+    {
+      "seed": 830017,
+      "base_score": 1280,
+      "candidate_score": 1297,
+      "base_terminal_tick": 55642,
+      "candidate_terminal_tick": 56520,
+      "duration_delta": 878,
+      "common_horizon": 55642,
+      "common_delta": -7,
+      "quarter_deltas": [
+        6,
+        -1,
+        6,
+        -7
+      ],
+      "base_tail": 0,
+      "candidate_tail": 24,
+      "tail_delta": 24,
+      "total_delta": 17
+    },
+    {
+      "seed": 830018,
+      "base_score": 1283,
+      "candidate_score": 1256,
+      "base_terminal_tick": 54767,
+      "candidate_terminal_tick": 54050,
+      "duration_delta": -717,
+      "common_horizon": 54050,
+      "common_delta": 6,
+      "quarter_deltas": [
+        -2,
+        12,
+        3,
+        6
+      ],
+      "base_tail": 33,
+      "candidate_tail": 0,
+      "tail_delta": -33,
+      "total_delta": -27
+    },
+    {
+      "seed": 830019,
+      "base_score": 1220,
+      "candidate_score": 1320,
+      "base_terminal_tick": 54318,
+      "candidate_terminal_tick": 56204,
+      "duration_delta": 1886,
+      "common_horizon": 54318,
+      "common_delta": 27,
+      "quarter_deltas": [
+        0,
+        0,
+        20,
+        27
+      ],
+      "base_tail": 0,
+      "candidate_tail": 73,
+      "tail_delta": 73,
+      "total_delta": 100
+    },
+    {
+      "seed": 830020,
+      "base_score": 1200,
+      "candidate_score": 1254,
+      "base_terminal_tick": 54016,
+      "candidate_terminal_tick": 55141,
+      "duration_delta": 1125,
+      "common_horizon": 54016,
+      "common_delta": 8,
+      "quarter_deltas": [
+        1,
+        1,
+        20,
+        8
+      ],
+      "base_tail": 0,
+      "candidate_tail": 46,
+      "tail_delta": 46,
+      "total_delta": 54
+    }
+  ]
+}
