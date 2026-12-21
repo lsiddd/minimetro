@@ -1,12 +1,14 @@
 """Individual London v6 player inputs, represented by six learned operands."""
 
 from enum import IntEnum
+from functools import lru_cache
 
 import numpy as np
 
 from minimetro_agent.engine.native import native_module
 
 from .london_attention import OFFERS, plan_key
+from .london_visible_routes import VisibleRoute
 
 
 class Control(IntEnum):
@@ -46,25 +48,24 @@ def control_ticks(action):
     return ADVANCE_TICKS[int(action[5])] if action[0] == Control.ADVANCE else 0
 
 
-def _line_edit(o, op, line, src, dst, *_):
-    stations = o["stations"]
-    r = o["lines"][line]
-    stops, closed = list(r["stops"]), r["closed"]
+def _line_edit(ids, stops, closed, op, src, dst):
     if op == Control.OPEN:
-        stops, closed = [stations[src]["id"], stations[dst]["id"]], False
-    elif op == Control.EXTEND:
-        at = 0 if stations[src]["id"] == stops[0] else len(stops)
-        stops.insert(at, stations[dst]["id"])
+        return (ids[src], ids[dst]), False
+    if op == Control.EXTEND:
+        at = 0 if ids[src] == stops[0] else len(stops)
+        stops = stops[:at] + (ids[dst],) + stops[at:]
     elif op == Control.INSERT:
-        stops.insert(stops.index(stations[src]["id"]) + 1, stations[dst]["id"])
+        at = stops.index(ids[src]) + 1
+        stops = stops[:at] + (ids[dst],) + stops[at:]
     elif op == Control.REMOVE:
-        stops.remove(stations[src]["id"])
+        at = stops.index(ids[src])
+        stops = stops[:at] + stops[at + 1 :]
         closed = closed and len(stops) >= 3
     elif op == Control.LOOP:
         closed = not closed
     else:
-        stops, closed = [], False
-    return line, stops, closed
+        return (), False
+    return stops, closed
 
 
 def control_plan(o, action):
@@ -73,8 +74,10 @@ def control_plan(o, action):
     op = Control(op)
     stations, trains = o["stations"], o["trains"]
     if op in ROUTE:
-        _, stops, closed = _line_edit(o, op, line, src, dst)
-        cmd = dict(type="set_line", line=line, stops=stops, closed=closed)
+        route = o["lines"][line]
+        ids = tuple(s["id"] for s in stations)
+        stops, closed = _line_edit(ids, tuple(route["stops"]), route["closed"], op, src, dst)
+        cmd = dict(type="set_line", line=line, stops=list(stops), closed=closed)
     elif op == Control.ALLOCATE:
         kind = "deploy_train_at" if train == 0 else "move_train_to"
         cmd = {
@@ -104,93 +107,144 @@ def control_plan(o, action):
     return {"actions": [cmd]}
 
 
-def _actions(f):
-    C = Control
+def _route_proposals(ids, line, stops, closed):
+    rows, edits = [], []
 
-    # local indices refer only to objects visible in the current observation.
-    def a(op, line=0, src=0, dst=0, train=0, aux=0):
-        return (op, line, src, dst, train, aux)
+    def add(op, src=0, dst=0):
+        rows.append((op, line, src, dst, 0, 0))
+        edits.append((line, *_line_edit(ids, stops, closed, op, src, dst)))
 
-    if f.public["terminal"]:
-        yield a(C.ADVANCE)
-        return
-    if f.offers:
-        for offer in f.offers:
-            yield a(C.UPGRADE, aux=offer)
-        return
-    for i in range(len(ADVANCE_TICKS)):
-        yield a(C.ADVANCE, aux=i)
-    if f.edits_left == 0:
-        return
-    if f.interchanges:
-        for i in range(f.ns):
-            if not f.upgraded[i]:
-                yield a(C.INTERCHANGE, src=i)
-    services = [t.get("service", {}) for t in f.public["trains"]]
-    eligible = [i for i, s in enumerate(services) if s.get("transferable", True)]
-    ids = [s["id"] for s in f.public["stations"]]
-    for line, route in enumerate(f.routes):
-        stops = route.positions
-        if not stops:
-            # Drawing is legal even when all locomotives are busy. The engine owns assignment.
-            for src in range(f.ns):
-                for dst in range(f.ns):
-                    if src != dst:
-                        yield a(C.OPEN, line, src, dst)
-            continue
-        if len(stops) < 2:
-            continue
-        closed = f.public["lines"][line]["closed"]
-        outside = sorted(set(range(f.ns)).difference(stops))
+    if not stops:
+        for src in range(len(ids)):
+            for dst in range(len(ids)):
+                if src != dst:
+                    add(Control.OPEN, src, dst)
+    elif len(stops) >= 2:
+        route = VisibleRoute.from_ids(stops, {s: i for i, s in enumerate(ids)})
+        outside = sorted(set(range(len(ids))).difference(route.positions))
         if not closed:
             for src in route.ends:
                 for dst in outside:
-                    yield a(C.EXTEND, line, src, dst)
+                    add(Control.EXTEND, src, dst)
         for _, src, _ in route.segments(closed):
             for dst in outside:
-                yield a(C.INSERT, line, src, dst)
+                add(Control.INSERT, src, dst)
         if len(stops) >= 3:
-            yield a(C.LOOP, line)
+            add(Control.LOOP)
             for src in route.visible:
-                yield a(C.REMOVE, line, src)
+                add(Control.REMOVE, src)
         else:
-            yield a(C.CLOSE, line)
+            add(Control.CLOSE)
+    table = np.asarray(rows, dtype=np.int32).reshape(-1, 6)
+    table.flags.writeable = False
+    return table, tuple(edits)
+
+
+_cached_routes = lru_cache(maxsize=96)(_route_proposals)
+
+
+def _blocked_edits(orders):
+    blocked: dict[int, set] = {}
+    other = False
+    for order in orders:
+        if len(order) != 1:
+            continue
+        cmd = dict(order[0])
+        fields = {"line", "closed", "stops", "type"}
+        if cmd.keys() == fields and cmd["type"] == "set_line":
+            edit = (cmd["line"], cmd["stops"], cmd["closed"])
+            blocked.setdefault(cmd["line"], set()).add(edit)
+        else:
+            other = True
+    return blocked, other
+
+
+def _actions(f):
+    C = Control
+    actions = []
+    routes: list[tuple[int, np.ndarray, tuple, set | None]] = []
+    blocked, check_fleet = _blocked_edits(f.blocked)
+
+    def add(op, line=0, src=0, dst=0, train=0, aux=0):
+        row = (op, line, src, dst, train, aux)
+        if check_fleet and op not in (C.ADVANCE, C.UPGRADE):
+            if plan_key(control_plan(f.public, row)) in f.blocked:
+                return
+        actions.append(row)
+
+    if f.public["terminal"]:
+        add(C.ADVANCE)
+        return actions, routes
+    if f.offers:
+        for offer in f.offers:
+            add(C.UPGRADE, aux=offer)
+        return actions, routes
+    for i in range(len(ADVANCE_TICKS)):
+        add(C.ADVANCE, aux=i)
+    if f.edits_left == 0:
+        return actions, routes
+    if f.interchanges:
+        for i in range(f.ns):
+            if not f.upgraded[i]:
+                add(C.INTERCHANGE, src=i)
+    services = [t.get("service", {}) for t in f.public["trains"]]
+    eligible = [i for i, s in enumerate(services) if s.get("transferable", True)]
+    ids = tuple(s["id"] for s in f.public["stations"])
+    for line, route in enumerate(f.routes):
+        r = f.public["lines"][line]
+        stops, closed = tuple(r["stops"]), r["closed"]
+        propose = _cached_routes if max(len(ids), len(stops)) <= 40 else _route_proposals
+        rows, edits = propose(ids, line, stops, closed)
+        if edits:
+            routes.append((len(actions), rows, edits, blocked.get(line)))
+        if len(stops) < 2:
+            continue
         resident = [t for t in eligible if f.sources[t] == line]
         if resident:
-            yield a(C.RECALL, line)
+            add(C.RECALL, line)
             if f.carriages:
                 for t in resident:
-                    yield a(C.ATTACH, line, train=t)
-        room = f.public["lines"][line].get("room", f.sources.count(line) < 4)
+                    add(C.ATTACH, line, train=t)
+        room = r.get("room", f.sources.count(line) < 4)
         for _, src, dst in route.segments(closed):
             for x, y in ((src, dst), (dst, src)):
                 if f.locomotives and room:
-                    yield a(C.ALLOCATE, line, x, y)
+                    add(C.ALLOCATE, line, x, y)
                 for t in eligible:
                     if f.sources[t] == line:
                         if [ids[y], ids[x]] in services[t].get("excluded", ()):
                             continue
                     elif not room:
                         continue
-                    yield a(C.ALLOCATE, line, x, y, t + 1)
+                    add(C.ALLOCATE, line, x, y, t + 1)
     for src in eligible:
         donor = f.public["trains"][src]
         for index in range(1, donor["carriages"] + 1):
             for dst in eligible:
                 if dst != src:
-                    yield a(C.CARRIAGE, src=src, dst=dst, aux=index)
+                    add(C.CARRIAGE, src=src, dst=dst, aux=index)
+    return actions, routes
 
 
-def _store_catalog(f, key, actions):
-    if f.blocked and not f.offers:
-        actions = [
-            a
-            for a in actions
-            if a[0] == Control.ADVANCE or plan_key(control_plan(f.public, a)) not in f.blocked
-        ]
-    result = np.asarray(actions, dtype=np.int32)
-    result.flags.writeable = False
-    f.legal[key] = result
+def _store_catalog(f, key, actions, routes, allowed=None):
+    live = np.asarray(actions, dtype=np.int32)
+    if routes:
+        masks = None if allowed is None else np.asarray(allowed, bool)
+        chunks = []
+        start = offset = 0
+        for end, rows, edits, denied in routes:
+            chunks.append(live[start:end])
+            mask = None if masks is None else masks[offset : offset + len(edits)]
+            if denied:
+                keep = np.array([edit not in denied for edit in edits])
+                mask = keep if mask is None else mask & keep
+            chunks.append(rows if mask is None else rows[mask])
+            offset += len(edits)
+            start = end
+        chunks.append(live[start:])
+        live = np.concatenate(chunks)
+    live.flags.writeable = False
+    f.legal[key] = live
 
 
 def control_catalogs(frames, geometry=False):
@@ -198,18 +252,16 @@ def control_catalogs(frames, geometry=False):
     missing = {id(f): f for f in frames if key not in f.legal}
     pending, requests = [], []
     for f in missing.values():
-        actions = list(_actions(f))
-        edits = [i for i, row in enumerate(actions) if row[0] in ROUTE] if geometry else []
-        if edits:
-            requests.append((f.public, [_line_edit(f.public, *actions[i]) for i in edits]))
-            pending.append((f, actions, edits))
+        actions, routes = _actions(f)
+        if routes and geometry:
+            requests.append((f.public, [edit for _, _, edits, _ in routes for edit in edits]))
+            pending.append((f, actions, routes))
         else:
-            _store_catalog(f, key, actions)
+            _store_catalog(f, key, actions, routes)
     if requests:
         masks = native_module().public_line_choices(requests)
-        for (f, actions, edits), allowed in zip(pending, masks, strict=True):
-            rejected = {i for i, ok in zip(edits, allowed, strict=True) if not ok}
-            _store_catalog(f, key, [a for i, a in enumerate(actions) if i not in rejected])
+        for (f, actions, routes), allowed in zip(pending, masks, strict=True):
+            _store_catalog(f, key, actions, routes, allowed)
     return [f.legal[key] for f in frames]
 
 
