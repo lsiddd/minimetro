@@ -4,7 +4,7 @@ import math
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import torch
@@ -252,6 +252,10 @@ def prepare_search(model, root, history, rng, *, temperature, compact):
     actions, logp, scores = model.gumbel_candidates(
         root, CANDIDATES, rng, temperature=temperature, compact=compact
     )
+    # The first simulated command commits the encoded root. Its hidden state
+    # already summarizes the replay window, which stays with the PPO episode.
+    if history.memory and history.pending is not None and history.pending.hidden is not None:
+        history = replace(history, memory=())
     return SearchRoot(
         public_observation(root.public, copy=False),
         history,

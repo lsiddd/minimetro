@@ -168,3 +168,35 @@ def test_search_step_returns_shaping_for_all_slots_including_inactive_partitions
             assert result["indices"] == active
             assert result["potentials"] == batch.training_potentials()
         assert "potentials" not in batch.step_active([1], [plan()], [0])
+
+
+@torch.inference_mode()
+def test_search_keeps_the_encoded_root_and_leaves_the_full_window_for_ppo():
+    from copy import deepcopy
+    from dataclasses import replace
+
+    from minimetro_agent.policy.london_search import evaluate_search, prepare_search
+
+    torch.manual_seed(702)
+    actor = LondonControlAttention(16, 4, 1, True)
+    history = actor.new_history()
+    with closing(native_module().SimBatch([43])) as batch:
+        for _ in range(8):
+            obs = batch.observe_objects(controls=True)[0]
+            actor.remember_prefix(frame(obs, history))
+            history.observe(obs["tick"], plan(), True)
+            batch.step_active([0], [plan()], [25])
+        current = frame(batch.observe_objects(controls=True)[0], history)
+    root = prepare_search(
+        actor, current, history, np.random.default_rng(88), temperature=1.0, compact=True
+    )
+    assert len(history.memory) == 8 and len(current.memory) == 9
+    assert not root.history.memory and root.history.pending is history.pending
+    assert history.pending.hidden is not None
+    config = SearchConfig(workers=1)
+    expected = evaluate_search(actor, replace(deepcopy(root), history=history), config)
+    actual = evaluate_search(actor, root, config)
+    np.testing.assert_array_equal(actual.tree.q, expected.tree.q)
+    np.testing.assert_array_equal(actual.tree.policy, expected.tree.policy)
+    assert actual.simulated_ticks == expected.simulated_ticks
+    assert len(history.memory) == 8
