@@ -113,6 +113,49 @@ def test_public_kinematics_transfers_route_order_and_gaps():
     assert empty[0, 2, 6] and empty[0, 1, 7]
 
 
+def test_packed_track_batches_match_single_city_buffers_and_legs_in_order():
+    native = native_module()
+    points = [(100, 0), (40, 0), (75, 60), (300, 10)]
+    requests = [
+        (points, [([0, 1, 2], True, True), ([3, None, 2], False, True)]),
+        ([], []),
+        (points[:2], [([0, 1], False, False)]),
+    ]
+    results = native.public_london_tracks_batch(requests)
+    for request, (packed, legs) in zip(requests, results, strict=True):
+        matrix, expected = native.public_london_tracks(*request)
+        assert packed == np.asarray(matrix, np.float32).tobytes()
+        assert legs == expected
+    with pytest.raises(ValueError, match="station index"):
+        native.public_london_tracks_batch([*requests, (points, [([0, 4], False, True)])])
+
+
+def test_rail_prewarm_batches_distinct_layouts_and_reuses_them_in_any_order(monkeypatch):
+    from minimetro_agent.policy import london_relations
+    from minimetro_agent.policy.london_graph import graph_batch
+
+    native = native_module()
+    batch = native.public_london_tracks_batch
+    calls = []
+
+    def tracked(requests):
+        calls.append(len(requests))
+        return batch(requests)
+
+    monkeypatch.setattr(native, "public_london_tracks_batch", tracked)
+    monkeypatch.setattr(london_relations, "_topologies", london_relations.OrderedDict())
+    base, alt = maps()
+    f, g, duplicate = (frame(o, History()) for o in (base, alt, base))
+    london_relations.prepare_rail_features([g, f, duplicate])
+    fg = graph_batch([f, g])[2]
+    assert torch.equal(fg[0], graph_batch([duplicate])[2][0])
+    assert torch.equal(fg[1], graph_batch([g])[2][0])
+    assert calls == [2]
+    alt["stations"][0]["x"] += 0.01
+    graph_batch([frame(alt, History())])
+    assert calls == [2, 1]
+
+
 def test_every_control_block_uses_edge_keys_values_and_bias_and_ignores_padding():
     from minimetro_agent.policy.london_graph import RailBlock
     from minimetro_agent.policy.london_relations import RELATION_DIM

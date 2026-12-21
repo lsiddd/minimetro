@@ -7,7 +7,7 @@ mod route_context;
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
-    types::{PyByteArray, PyDict},
+    types::{PyByteArray, PyBytes, PyDict},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -229,7 +229,7 @@ pub fn plan_catalog(
     Ok(crate::objects::convert(py, result)?.unbind())
 }
 
-use metro_sim::application::agent::plan_cost::rail_graph::{RailGraph, Route, london_tracks};
+use metro_sim::application::agent::plan_cost::rail_graph::{Leg, RailGraph, Route, london_tracks};
 
 #[pyfunction]
 pub fn public_london_tracks(
@@ -239,6 +239,48 @@ pub fn public_london_tracks(
 ) -> PyResult<RailGraph> {
     py.detach(move || london_tracks(points, routes))
         .map_err(PyValueError::new_err)
+}
+
+type RailRequest = (Vec<[f32; 2]>, Vec<Route>);
+type PackedTracks = (Py<PyBytes>, Vec<Leg>);
+
+/// Each matrix is a contiguous (stations, stations, 4) buffer of native-endian f32.
+#[pyfunction]
+pub fn public_london_tracks_batch(
+    py: Python<'_>,
+    requests: Vec<RailRequest>,
+) -> PyResult<Vec<PackedTracks>> {
+    use rayon::prelude::*;
+
+    let graphs = py
+        .detach(move || {
+            let compute = |(points, routes)| london_tracks(points, routes);
+            if requests.len() < 2 {
+                requests
+                    .into_iter()
+                    .map(compute)
+                    .collect::<Result<Vec<_>, _>>()
+            } else {
+                requests.into_par_iter().map(compute).collect()
+            }
+        })
+        .map_err(PyValueError::new_err)?;
+    graphs
+        .into_iter()
+        .map(|(matrix, legs)| {
+            let bytes = matrix.len() * matrix.len() * size_of::<[f32; 4]>();
+            let rows = PyBytes::new_with(py, bytes, |out| {
+                for (dst, value) in out
+                    .chunks_exact_mut(4)
+                    .zip(matrix.iter().flatten().flatten())
+                {
+                    dst.copy_from_slice(&value.to_ne_bytes());
+                }
+                Ok(())
+            })?;
+            Ok((rows.unbind(), legs))
+        })
+        .collect()
 }
 
 mod line_choices;

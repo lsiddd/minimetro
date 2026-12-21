@@ -1,7 +1,8 @@
 """Relation-aware attention using rail topology and the visible passenger destinations."""
 
 import zlib
-from functools import lru_cache
+from collections import OrderedDict
+from threading import Lock
 
 import numpy as np
 import torch
@@ -84,13 +85,16 @@ class LondonRelationAttention(LondonAttention):
         return z + self.relation_gate.tanh() * extra, raw
 
 
-@lru_cache(maxsize=192)
-def _rail_features(points, shapes, routes):
-    matrix, legs = native_module().public_london_tracks(points, routes)
+def _rail_features(points, shapes, routes, *, tracks=None):
+    if tracks is None:
+        tracks = native_module().public_london_tracks_batch([(points, routes)])[0]
+    matrix, legs = tracks
     n = len(points)
     data = np.zeros((n + len(routes), n + len(routes), 27), np.float32)
     if n:
-        direct, tunnel, travel, changes = np.asarray(matrix, np.float32).transpose(2, 0, 1)
+        direct, tunnel, travel, changes = (
+            np.frombuffer(matrix, np.float32).reshape(n, n, 4).transpose(2, 0, 1)
+        )
         data[:n, :n, 0] = direct / 10
         data[:n, :n, 1] = tunnel
         data[:n, :n, 2] = np.maximum(0, travel) / 60
@@ -156,9 +160,53 @@ def _arrivals(f, data, times):
 
 
 RELATION_DIM = 8 + 29 + 2
+_topologies: OrderedDict[tuple, tuple] = OrderedDict()
+_cache_lock = Lock()
+
+
+def _topology(f):
+    points = tuple((s["x"], s["y"]) for s in f.public["stations"])
+    shapes = tuple(IDX[s["shape"].lower()] for s in f.public["stations"])
+    active = {
+        t["line"]
+        for t in f.public["trains"]
+        if t.get("service", {}).get("active", True)
+        and not t.get("service", {}).get("retired_track", False)
+    }
+    routes = tuple(
+        (tuple(route.positions), f.public["lines"][j]["closed"], j in active)
+        for j, route in enumerate(f.routes)
+    )
+    return points, shapes, routes
+
+
+def prepare_rail_features(frames):
+    """Evaluate each distinct missing public topology once across the active cities."""
+    keys = {id(f): _topology(f) for f in frames if f.rail_features is None}
+    if not keys:
+        return {}
+    with _cache_lock:
+        graphs = {key: _topologies[key] for key in keys.values() if key in _topologies}
+        for key in graphs:
+            _topologies.move_to_end(key)
+    missing = [key for key in dict.fromkeys(keys.values()) if key not in graphs]
+    if missing:
+        requests = [(points, routes) for points, _, routes in missing]
+        tracks = native_module().public_london_tracks_batch(requests)
+        fresh = {
+            key: _rail_features(*key, tracks=result)
+            for key, result in zip(missing, tracks, strict=True)
+        }
+        graphs.update(fresh)
+        with _cache_lock:
+            _topologies.update(fresh)
+            while len(_topologies) > 192:
+                _topologies.popitem(last=False)
+    return {i: graphs[key] for i, key in keys.items()}
 
 
 def rail_relations(frames, raw, *, retain=False):
+    graphs = prepare_rail_features(frames)
     extra = np.zeros((*raw.shape[:2], raw.size(1), 29), np.float32)
     for i, f in enumerate(frames):
         size = len(f.x)
@@ -168,24 +216,12 @@ def rail_relations(frames, raw, *, retain=False):
                 data.shape
             )
             continue
-        points = tuple((s["x"], s["y"]) for s in f.public["stations"])
-        shapes = tuple(IDX[s["shape"].lower()] for s in f.public["stations"])
-        active = {
-            t["line"]
-            for t in f.public["trains"]
-            if t.get("service", {}).get("active", True)
-            and not t.get("service", {}).get("retired_track", False)
-        }
-        routes = tuple(
-            (tuple(route.positions), f.public["lines"][j]["closed"], j in active)
-            for j, route in enumerate(f.routes)
-        )
-        graph, times = _rail_features(points, shapes, routes)
+        graph, times = graphs[id(f)]
         data[: len(graph), : len(graph), :27] = graph
         _arrivals(f, data, times)
         if retain:
             # PPO revisits this exact snapshot with different padding after every shuffle.
-            f.rail_features = zlib.compress(np.ascontiguousarray(data), level=1)
+            f.rail_features = zlib.compress(np.ascontiguousarray(data).data, level=1)
     base = public_relations(frames, raw)
     weighted = base[..., 3] * (raw[..., 27] * raw[..., 1])[:, :, None]
     return torch.cat(
