@@ -96,7 +96,8 @@ class RailAttention(nn.Module):
                 values = d == 8 and basis.size(-1) % 4 == 0
                 queries = d == 48 and (n > 32 or (n <= 10 and n * batch > 32))
                 if values or queries:
-                    return torch.einsum("bhid,hdr->bhir", x, basis)
+                    rows = x.transpose(0, 1).flatten(1, 2)
+                    return rows.bmm(basis).unflatten(1, (batch, n)).transpose(0, 1)
         return x @ basis
 
     def forward(self, x, padding, relations):
