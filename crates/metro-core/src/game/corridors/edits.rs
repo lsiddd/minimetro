@@ -5,7 +5,11 @@ use crate::game::{
     tracks::paths_cross,
 };
 use bevy::{platform::collections::HashMap, prelude::*};
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
+
+thread_local! {
+    static INTERSECTIONS: RefCell<HashMap<[u64; 2], bool>> = RefCell::default();
+}
 
 #[derive(Clone, Copy)]
 struct Leg {
@@ -19,11 +23,24 @@ struct Lane {
     peers: Vec<usize>,
     shape: Vec<(usize, u32)>,
     path: Option<Arc<Directions>>,
-    generation: usize,
     water: [Option<bool>; 2],
 }
 
 impl Lane {
+    fn crosses(&self, reverse: bool, other: &Self, other_reverse: bool) -> bool {
+        // A resolved curve is immutable. Preserve direction and operand order:
+        // reversing either can change the endpoint rounding of the intersection.
+        let id = |lane: &Self, rev: bool| lane.path.as_ref().unwrap().id | u64::from(rev);
+        let pair = [id(self, reverse), id(other, other_reverse)];
+        INTERSECTIONS.with_borrow_mut(|cache| {
+            if cache.len() >= 32768 {
+                cache.clear();
+            }
+            *cache
+                .entry(pair)
+                .or_insert_with(|| paths_cross(self.curve(reverse), other.curve(other_reverse)))
+        })
+    }
     fn curve(&self, reverse: bool) -> &TrackPath {
         let path = self.path.as_ref().unwrap();
         if reverse {
@@ -43,8 +60,6 @@ pub struct RouteEdits<'a, F> {
     lanes: Vec<Lane>,
     base: Vec<Leg>,
     active: Vec<Leg>,
-    intersections: HashMap<[(usize, bool); 2], bool>,
-    generation: usize,
 }
 
 impl<'a, F: FnMut(&TrackPath) -> bool> RouteEdits<'a, F> {
@@ -61,8 +76,6 @@ impl<'a, F: FnMut(&TrackPath) -> bool> RouteEdits<'a, F> {
             lanes: Vec::new(),
             base: Vec::new(),
             active: Vec::new(),
-            intersections: HashMap::default(),
-            generation: 0,
         };
         for (index, line) in network.lines.iter().enumerate() {
             for (a, b) in line.connections() {
@@ -128,16 +141,11 @@ impl<'a, F: FnMut(&TrackPath) -> bool> RouteEdits<'a, F> {
         lane.shape.clear();
         lane.shape.extend(shape);
         lane.path = Some(resolve_lane(i, &self.edges, &lane.peers));
-        self.generation += 1;
-        lane.generation = self.generation;
         lane.water = [None; 2];
     }
 
     /// The caller validates the replacement topology (including unique stops).
     pub fn tunnel_count(&mut self, index: usize, replacement: &Line) -> Option<usize> {
-        if self.intersections.len() >= 16384 {
-            self.intersections.clear();
-        }
         self.active.clear();
         let start = self
             .base
@@ -190,12 +198,7 @@ impl<'a, F: FnMut(&TrackPath) -> bool> RouteEdits<'a, F> {
                     continue;
                 }
                 let r = &self.lanes[right.index];
-                let pair = [(r.generation, right.reverse), (l.generation, left.reverse)];
-                if *self
-                    .intersections
-                    .entry(pair)
-                    .or_insert_with(|| paths_cross(r.curve(right.reverse), l.curve(left.reverse)))
-                {
+                if r.crosses(right.reverse, l, left.reverse) {
                     return None;
                 }
             }

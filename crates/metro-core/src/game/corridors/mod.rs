@@ -72,6 +72,7 @@ struct CachedPath {
 }
 
 struct Directions {
+    id: u64,
     forward: TrackPath,
     reverse: OnceLock<TrackPath>,
     reverse_length: f32,
@@ -86,7 +87,10 @@ impl Directions {
             .windows(2)
             .rev()
             .fold(0., |length, pair| length + pair[1].distance(pair[0]));
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Arc::new(Self {
+            id: NEXT_ID.fetch_add(2, Ordering::Relaxed),
             forward,
             reverse: OnceLock::new(),
             reverse_length,

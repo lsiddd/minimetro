@@ -40,7 +40,7 @@ pub(super) fn unshared(edge: &Edge) -> Arc<Directions> {
         if let Some(path) = cache.get(&key) {
             return Arc::clone(path);
         }
-        if cache.len() >= 1024 {
+        if cache.len() >= 4096 {
             cache.clear();
         }
         let path = Directions::new(TrackPath::between(edge.control[0], edge.control[2]));
@@ -57,7 +57,7 @@ pub(super) fn overlaps(a: &Edge, b: &Edge) -> Vec<(f32, f32)> {
         }
         let ranges = overlap_ranges(a.base(), b.base());
         if ranges.len() <= 32 {
-            if cache.len() >= 2048 {
+            if cache.len() >= 8192 {
                 cache.clear();
             }
             cache.insert(key, ranges.clone());
@@ -100,7 +100,7 @@ impl Lane {
     pub fn store(self, path: &Arc<Directions>) {
         if !self.key.is_empty() && path.forward.points().len() <= 256 {
             PATHS.with_borrow_mut(|cache| {
-                if cache.len() >= 512 {
+                if cache.len() >= 4096 {
                     cache.clear();
                 }
                 cache.insert(self.key, path.clone());
