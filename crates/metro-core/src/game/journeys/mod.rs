@@ -397,10 +397,10 @@ impl Journeys {
         if let Some(decision) = self.decisions.get(&(service.entity, destination)) {
             return *decision;
         }
-        let best = self.cost(service.from, None, 0., destination);
         let arrival = service.dwell + service.travel_time(service.length, service.speed);
         let riding = self.cost(service.to, Some(service.entity), arrival, destination);
-        let decision = riding.is_finite() && riding <= best + 0.02;
+        let decision =
+            riding.is_finite() && riding <= self.cost(service.from, None, 0., destination) + 0.02;
         self.decisions
             .insert((service.entity, destination), decision);
         decision
@@ -422,10 +422,9 @@ impl Journeys {
         if !self.offers_departure(service) {
             return false;
         }
-        let best = self.earliest(service.from, None, ready, destination);
         let arrival = service.dwell + service.travel_time(service.length, 0.);
         let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
-        riding.is_finite() && riding <= best + 0.02
+        riding.is_finite() && riding <= self.earliest(service.from, None, ready, destination) + 0.02
     }
 }
 
