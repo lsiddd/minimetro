@@ -116,8 +116,14 @@ pub(super) fn restore(
     let service = train.service.as_ref();
     let network = world.resource::<Network>();
     let generation = network.generations[train.line];
+    // An inactive train on a removed rail may still occupy a current slot
+    // until unloading. The public full-line indicator distinguishes that case.
+    let full = observation
+        .lines
+        .iter()
+        .any(|line| line.index == train.line && line.room == Some(false));
     let track_revision = match service {
-        Some(s) if s.retired_track && !s.active => generation - 1,
+        Some(s) if s.retired_track && !s.active && !full => generation - 1,
         Some(s) if s.retired_track => generation,
         _ => network
             .link_revision(train.line, leg.from, leg.to)

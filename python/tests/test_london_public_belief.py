@@ -118,6 +118,8 @@ def test_trains_on_a_closed_route_do_not_fill_the_reused_line():
     root["trains"] = [dict(train, id=10 + i) for i in range(4)]
     assert root["lines"][0]["room"]
     assert_public_rail(root)
+    root["lines"][0]["room"] = False
+    assert_public_rail(root)
 
 
 def test_unseen_transfer_destinations_are_sampled_without_discarding_the_train():
