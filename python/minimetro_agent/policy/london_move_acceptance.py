@@ -199,6 +199,12 @@ class MoveHistory(History):
 
 class LondonMoveAcceptanceAttention(LondonAttention):
     new_history = MoveHistory
+    move_mean: torch.Tensor
+    move_std: torch.Tensor
+    move_weight: torch.Tensor
+    move_bias: torch.Tensor
+    move_scale: torch.Tensor
+    move_offset: torch.Tensor
 
     def __init__(self, width=64, heads=4, depth=2, legality=True):
         super().__init__(width, heads, depth, legality)
