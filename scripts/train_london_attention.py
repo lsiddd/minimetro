@@ -27,6 +27,7 @@ from minimetro_agent.learning.london_branches import (
     branch_roots,
 )
 from minimetro_agent.learning.london_collection import london_collection, use_async_collection
+from minimetro_agent.learning.london_crises import CrisisGroup
 from minimetro_agent.learning.london_curriculum import PrefixArchive
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
 from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
@@ -269,8 +270,6 @@ def update(
             targets.append(ret)
     alpha = short_weight(iteration, c.iterations) if controls else None
     if graph:
-        if extras:
-            raise ValueError("fixed-interval branch samples lack conditional control values")
         active_heads = torch.from_numpy(np.stack([item[2].active for item in flat]))
         aa = mix_control_advantages(aa, active_heads, alpha)
     else:
@@ -289,16 +288,37 @@ def update(
             "raw_group_advantages": grouped_advantages.tolist(),
             "terminal_mixing_weight": c.terminal_weight,
         }
-    if extras:
+    if graph and extras:
+        comparisons = []
+        for group in extras:
+            if not isinstance(group, CrisisGroup):
+                raise ValueError("expected a crisis group with conditional control values")
+            adv, ret = group.targets()
+            flat.extend(group.roots)
+            comparisons.extend(adv)
+            targets.extend(ret)
+        enabled = torch.from_numpy(np.stack([p.active for _, _, p in flat[main_samples:]]))
+        aa = torch.cat((aa, mix_control_advantages(comparisons, enabled, alpha)))
+        active_heads = torch.cat((active_heads, enabled))
+        group_report.update(
+            branch_root_minimum_score=min(g.score for g in extras),
+            crisis_roots=len(extras),
+            crisis_weeks=dict(Counter(g.week for g in extras)),
+            branch_decisions=sum(g.decisions for g in extras),
+            branch_return_std=np.mean([g.returns.std(0) for g in extras], axis=0).tolist(),
+        )
+    elif extras:
         branch_aa = torch.tensor([v[3] for v in extras], dtype=torch.float)
         # Each set of leave-one-out advantages has zero mean by construction.
         aa = torch.cat((aa, branch_aa / branch_aa.std(unbiased=False).clamp_min(0.10)))
         for f, a, p, _, target in extras:
             flat.append((f, a, p))
             targets.append(target)
+        group_report["branch_root_minimum_score"] = min(t[0].public["score"] for t in extras)
+    branch_count = len(flat) - main_samples
     targets = torch.as_tensor(np.asarray(targets), dtype=torch.float)
     pg_weights = branch_policy_weights(
-        main_samples, len(extras), getattr(c, "branch_policy_share", 0.0)
+        main_samples, branch_count, getattr(c, "branch_policy_share", 0.0)
     )
     order = np.arange(len(flat))
     W = net.blocks[0].attention.in_proj_weight
@@ -351,6 +371,8 @@ def update(
                 enabled = active_heads[ix]
                 if not torch.equal(prediction[4], enabled):
                     raise RuntimeError("PPO replay changed the control masks")
+                if pg_weights is not None:
+                    clipped = clipped * pg_weights[ix, None]
                 objective = -active_mean(clipped, enabled)
                 ent = active_mean(ent, enabled)
             else:
@@ -448,12 +470,11 @@ def update(
             else {}
         ),
         main_samples=main_samples,
-        branch_samples=len(extras),
+        branch_samples=branch_count,
         **(
             {
-                "branch_root_minimum_score": min(t[0].public["score"] for t in extras),
                 "branch_pg_share": getattr(c, "branch_policy_share", 0.0)
-                or len(extras) / len(flat),
+                or branch_count / len(flat),
             }
             if extras
             else {}
