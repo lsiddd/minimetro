@@ -234,8 +234,11 @@ def grouped_root_batches(net, config, rng, *, resume=None):
             completed = 0
         else:
             seeds, completed = resume["seeds"], resume["completed"]
-            if (len(seeds) != config.games // group_size or not 0 < completed < reuses
-                    or completed % group_size):
+            if (
+                len(seeds) != config.games // group_size
+                or not 0 < completed < reuses
+                or completed % group_size
+            ):
                 raise ValueError("invalid saved London root reuse position")
             resume = None
         # Every continuation restores the same city, public history and opening RNG.
@@ -259,8 +262,12 @@ def grouped_root_batches(net, config, rng, *, resume=None):
                         fresh_training_cities=len(seeds) if offset == 0 else 0,
                         completions_per_city=group_size,
                         completions_per_city_so_far=offset + group_size,
-                        opening_decisions_simulated=roots.opening_decisions if offset == completed else 0,
-                        opening_cpu_seconds=roots.opening_cpu_seconds if offset == completed else 0.0,
+                        opening_decisions_simulated=roots.opening_decisions
+                        if offset == completed
+                        else 0,
+                        opening_cpu_seconds=roots.opening_cpu_seconds
+                        if offset == completed
+                        else 0.0,
                         continuation_cpu_seconds=roots.continuation_cpu_seconds - start,
                     ),
                 )
