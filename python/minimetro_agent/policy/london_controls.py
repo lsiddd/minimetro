@@ -15,7 +15,7 @@ from .london_control_actions import (
     WITH_LINE,
     WITH_SOURCE,
     Control,
-    control_catalog,
+    control_catalogs,
     control_plan,
 )
 from .london_control_state import ControlHistory
@@ -102,7 +102,7 @@ class LondonControlAttention(LondonLinkAttention):
             raise ValueError("expected six control operands")
         z, raw = self.encode(fs)
         rows = torch.arange(len(fs))
-        catalogs = [control_catalog(f, self.legality) for f in fs]
+        catalogs = control_catalogs(fs, self.legality)
         current = catalogs[0] if len(fs) == 1 else np.concatenate(catalogs)
         owners = None if len(fs) == 1 else np.repeat(np.arange(len(fs)), list(map(len, catalogs)))
         # Keep the stored six-column layout independent of the sampling order.

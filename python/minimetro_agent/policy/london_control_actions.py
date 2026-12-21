@@ -181,19 +181,7 @@ def _actions(f):
                     yield a(C.CARRIAGE, src=src, dst=dst, aux=index)
 
 
-def control_catalog(f, geometry=False):
-    """Structural support from public data, cached across PPO passes of the same frame."""
-    key = ("london-controls", geometry)
-    if key in f.legal:
-        return f.legal[key]
-    actions = list(_actions(f))
-    if geometry:
-        edits = [i for i, row in enumerate(actions) if row[0] in ROUTE]
-        if edits:
-            changes = [_line_edit(f.public, *actions[i]) for i in edits]
-            allowed = native_module().public_line_choices(f.public, changes)
-            rejected = {i for i, ok in zip(edits, allowed, strict=True) if not ok}
-            actions = [a for i, a in enumerate(actions) if i not in rejected]
+def _store_catalog(f, key, actions):
     if f.blocked and not f.offers:
         actions = [
             a
@@ -203,4 +191,27 @@ def control_catalog(f, geometry=False):
     result = np.asarray(actions, dtype=np.int32)
     result.flags.writeable = False
     f.legal[key] = result
-    return result
+
+
+def control_catalogs(frames, geometry=False):
+    key = ("london-controls", geometry)
+    missing = {id(f): f for f in frames if key not in f.legal}
+    pending, requests = [], []
+    for f in missing.values():
+        actions = list(_actions(f))
+        edits = [i for i, row in enumerate(actions) if row[0] in ROUTE] if geometry else []
+        if edits:
+            requests.append((f.public, [_line_edit(f.public, *actions[i]) for i in edits]))
+            pending.append((f, actions, edits))
+        else:
+            _store_catalog(f, key, actions)
+    if requests:
+        masks = native_module().public_line_choices(requests)
+        for (f, actions, edits), allowed in zip(pending, masks, strict=True):
+            rejected = {i for i, ok in zip(edits, allowed, strict=True) if not ok}
+            _store_catalog(f, key, [a for i, a in enumerate(actions) if i not in rejected])
+    return [f.legal[key] for f in frames]
+
+
+def control_catalog(f, geometry=False):
+    return control_catalogs([f], geometry)[0]

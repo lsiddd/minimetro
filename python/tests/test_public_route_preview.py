@@ -46,8 +46,9 @@ def test_compact_line_preview_matches_complete_commands_in_original_order():
         plans = [plan([dict(type="set_line", line=i, stops=s, closed=c)]) for i, s, c in changes]
         native = native_module()
         expected = native.public_route_choices(o, plans, fast=False, occupied=True)
-        for batch in (changes, changes[:3], []):
-            mask = native.public_line_choices(o, batch)
+        batches = [changes, changes[:3], []]
+        masks = native.public_line_choices([(o, batch) for batch in batches])
+        for batch, mask in zip(batches, masks, strict=True):
             assert len(mask) == len(batch)
             assert [i for i, allowed in enumerate(mask) if allowed] == [
                 i for i in expected if i < len(batch)
@@ -66,7 +67,10 @@ def test_cached_mask_tracks_tunnel_occupancy_budget_and_proposal_order():
     o["lines"][0]["stops"] = [1, 2]
     o["trains"] = [dict(id=20, line=0, x=-200, y=0, angle=0, carriages=0, passengers=[[]])]
     changes = [(0, [2, 3], False), (0, [2, 1], False)]
-    validate = native_module().public_line_choices
+
+    def validate(city, proposals):
+        return native_module().public_line_choices([(city, proposals)])[0]
+
     assert validate(o, changes) == [False, True]
     assert validate(o, changes[::-1]) == [True, False]
     o["stock"]["tunnels"] = 1
