@@ -28,8 +28,7 @@ from .london_graph import EntityInputs, RailBlock, graph_batch
 from .london_links import LondonLinkAttention
 from .london_memory import EntityMemory
 from .london_relations import prepare_rail_features
-
-VALUE_BINS = 101
+from .london_values import VALUE_BINS
 
 
 class LondonControlAttention(LondonLinkAttention):
