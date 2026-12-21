@@ -108,9 +108,13 @@ impl ScenarioFactory {
         }
         let generations = network.generations;
         world.insert_resource(network);
+        let mut pending = Vec::new();
         for train in &observation.trains {
-            trains::restore(world, train, observation, &ids, &mut random)?;
+            if let Some(id) = trains::restore(world, train, observation, &ids, &mut random)? {
+                pending.push(id);
+            }
         }
+        trains::restore_transfers(world, pending, observation, &mut random);
         let used_trains = observation.trains.len();
         let carriages = observation
             .trains

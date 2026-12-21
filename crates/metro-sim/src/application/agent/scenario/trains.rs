@@ -1,6 +1,7 @@
 //! Infer a train's hidden rail and motion from its public pose and visible seats.
 use super::super::{PublicObservation, PublicTrain};
 use crate::game::{
+    allocation::LineLoad,
     commands::ObjectId,
     fleet::{RollingStock, TrainTrail},
     motion::{TrainMotion, VehicleKind},
@@ -109,7 +110,7 @@ pub(super) fn restore(
     observation: &PublicObservation,
     ids: &HashMap<u64, Entity>,
     random: &mut Random,
-) -> Result<(), String> {
+) -> Result<Option<Entity>, String> {
     let point = Vec2::new(train.x, train.y);
     let (leg, distance, direction) = public_leg(world, train, ids, point)?;
     let service = train.service.as_ref();
@@ -192,13 +193,89 @@ pub(super) fn restore(
             vehicle.insert(RetiringTrain { redeploy: false });
         } else if !service.transferable && observation.mode != crate::game::modes::GameMode::Extreme
         {
-            // The public sensor exposes a pending order but censors its target.
-            vehicle.insert(PendingTransfer::Locomotive(
-                None,
-                track_revision,
-                observation.tick,
-            ));
+            return Ok(Some(vehicle.id()));
         }
     }
-    Ok(())
+    Ok(None)
+}
+
+/// Infer pending drops from the displayed line capacities. Destinations are not
+/// visible, so sample legal links without consulting the source simulation.
+pub(super) fn restore_transfers(
+    world: &mut World,
+    pending: Vec<Entity>,
+    observation: &PublicObservation,
+    random: &mut Random,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let mut trains = world.query::<(Entity, &Train)>();
+    let mut load = LineLoad::collect(
+        world.resource::<Network>(),
+        trains.iter(world).map(|(id, train)| (id, train, None)),
+        None,
+    );
+    for id in pending {
+        let source = world.get::<Train>(id).unwrap();
+        let leg = world.get::<RailLeg>(id).unwrap();
+        let network = world.resource::<Network>();
+        let mut reservations = Vec::new();
+        let mut alternatives = Vec::new();
+        for line in &observation.lines {
+            let incoming = line.index != source.line;
+            let count = load.0[line.index] + usize::from(incoming);
+            let capacity = observation.map.rules().trains_per_line();
+            if incoming && (count > capacity || count == capacity && line.room == Some(true)) {
+                continue;
+            }
+            let choices = if incoming && line.room == Some(false) {
+                &mut reservations
+            } else {
+                &mut alternatives
+            };
+            for (a, b) in network.lines[line.index].connections() {
+                for (from, to) in [(a, b), (b, a)] {
+                    let target = RailPlacement {
+                        line: line.index,
+                        from,
+                        to,
+                        distance: 0.,
+                    };
+                    if !target.follows_train(
+                        network,
+                        source.line,
+                        (leg.from, leg.to),
+                        source.track_revision,
+                        source.direction,
+                    ) {
+                        choices.push(target);
+                    }
+                }
+            }
+        }
+        let choices = if reservations.is_empty() {
+            alternatives
+        } else {
+            reservations
+        };
+        let Some(&target) = choices.get(random.index(choices.len())) else {
+            // A previous edit can have invalidated the destination.
+            world
+                .entity_mut(id)
+                .insert(PendingTransfer::Locomotive(None, 0, observation.tick));
+            continue;
+        };
+        if target.line != source.line {
+            load.reserve(target.line);
+        }
+        let revision = network
+            .link_revision(target.line, target.from, target.to)
+            .unwrap();
+        world.entity_mut(id).insert(PendingTransfer::Locomotive(
+            Some(target),
+            revision,
+            observation.tick,
+        ));
+    }
 }

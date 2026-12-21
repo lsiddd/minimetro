@@ -118,3 +118,17 @@ def test_trains_on_a_closed_route_do_not_fill_the_reused_line():
     root["trains"] = [dict(train, id=10 + i) for i in range(4)]
     assert root["lines"][0]["room"]
     assert_public_rail(root)
+
+
+def test_unseen_transfer_destinations_are_sampled_without_discarding_the_train():
+    with closing(native_module().SimBatch([6501241], 1, "London")) as batch:
+        step(batch, dict(type="set_line", line=0, closed=False, stops=[1, 2, 3]), 90)
+        move = {"type": "move_train_to", "train": 4, "line": 0, "to": 2, "from": 3, "fraction": 0.5}
+        root = step(batch, move, 0)
+    assert not root["trains"][0]["service"]["transferable"]
+    assert_public_rail(root)
+    with closing(native_module().fork_public_belief(root, list(range(8)), 2)) as worlds:
+        result = worlds.step_active(list(range(8)), [plan()] * 8, [450] * 8, controls=True)
+        for obs in result["observations"]:
+            assert [t["id"] for t in obs["trains"]] == [4]
+            assert obs["trains"][0]["service"]["transferable"]
