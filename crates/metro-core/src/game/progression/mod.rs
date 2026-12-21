@@ -205,7 +205,6 @@ fn weekly_reward(
         fleet.locomotives += 1;
     }
     weekly.locomotive_pending = city != crate::game::maps::CityMap::Osaka;
-    let mut choices = vec![Upgrade::Carriage, Upgrade::Tunnels];
     // FromStream and NumLeft confirm London's week and chosen-count fields.
     // GetAssets tests definition.Week <= Clock.Week + 1 (the upcoming week).
     let reward_week = if mode.active == crate::game::modes::GameMode::Endless {
@@ -213,16 +212,63 @@ fn weekly_reward(
     } else {
         weekly.week
     };
+    let line_available = network.unlocked
+        < maps
+            .as_ref()
+            .map_or(MAX_LINES, |m| m.active.rules().maximum_lines);
+    weekly.offers = Some(draw_upgrades(
+        &mut weekly,
+        city,
+        reward_week,
+        line_available,
+    ));
+    if city == crate::game::maps::CityMap::Osaka {
+        if mode.active == crate::game::modes::GameMode::Endless {
+            if weekly.random.index(2) == 0 {
+                fleet.locomotives += 2;
+            } else {
+                fleet.locomotives += 1;
+                fleet.shinkansens += 1;
+            }
+        } else {
+            weekly.pending_upgrades = weekly.offers;
+            weekly.offers = Some([Upgrade::Locomotives, Upgrade::Shinkansen]);
+        }
+    }
+    next.set(GameState::Upgrade);
+}
+
+impl WeeklyProgress {
+    pub(super) fn reseed_training(
+        &mut self,
+        seed: u64,
+        city: crate::game::maps::CityMap,
+        unlocked: usize,
+    ) {
+        self.random = Random::seeded(seed);
+        if self.pending_upgrades.is_some() {
+            self.pending_upgrades = Some(draw_upgrades(
+                self,
+                city,
+                self.week,
+                unlocked < city.rules().maximum_lines,
+            ));
+        }
+    }
+}
+fn draw_upgrades(
+    weekly: &mut WeeklyProgress,
+    city: crate::game::maps::CityMap,
+    reward_week: u32,
+    line_available: bool,
+) -> [Upgrade; 2] {
+    let mut choices = vec![Upgrade::Carriage, Upgrade::Tunnels];
     if city != crate::game::maps::CityMap::London
         || (reward_week >= 3 && weekly.chosen[Upgrade::Interchange.index()] < 2)
     {
         choices.push(Upgrade::Interchange);
     }
-    if network.unlocked
-        < maps
-            .as_ref()
-            .map_or(MAX_LINES, |maps| maps.active.rules().maximum_lines)
-    {
+    if line_available {
         choices.push(Upgrade::Line);
     }
     let draw = |random: &mut Random, choices: &[Upgrade]| {
@@ -272,21 +318,7 @@ fn weekly_reward(
     let index = draw(&mut weekly.random, &choices);
     let first = choices.remove(index);
     let second = choices[draw(&mut weekly.random, &choices)];
-    weekly.offers = Some([first, second]);
-    if city == crate::game::maps::CityMap::Osaka {
-        if mode.active == crate::game::modes::GameMode::Endless {
-            if weekly.random.index(2) == 0 {
-                fleet.locomotives += 2;
-            } else {
-                fleet.locomotives += 1;
-                fleet.shinkansens += 1;
-            }
-        } else {
-            weekly.pending_upgrades = weekly.offers;
-            weekly.offers = Some([Upgrade::Locomotives, Upgrade::Shinkansen]);
-        }
-    }
-    next.set(GameState::Upgrade);
+    [first, second]
 }
 
 #[cfg(test)]

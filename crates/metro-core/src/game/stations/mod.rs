@@ -70,6 +70,20 @@ pub struct CityGenerator {
 }
 
 impl CityGenerator {
+    pub(super) fn reseed_training(
+        &mut self,
+        placement_seed: u64,
+        growth_seed: u64,
+        profile: crate::game::maps::GrowthProfile,
+    ) {
+        let elapsed = self.growth.elapsed();
+        self.random = Random::seeded(placement_seed);
+        // Rebuild only the schedule. Earlier stations, replacements and square counts
+        // belong to the root, while the old queue contains pre-drawn future events.
+        self.growth = GrowthScheduler::seeded(growth_seed);
+        self.growth.tick_for_city(elapsed, profile);
+    }
+
     pub(crate) fn save_valid(&self) -> bool {
         self.growth.save_valid()
     }
@@ -343,6 +357,26 @@ fn grow_city(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn training_fork_rebuilds_the_pending_station_calendar_at_the_original_time() {
+        let profile = crate::game::maps::GrowthProfile::London;
+        let elapsed = 46.33 * crate::game::state::DAY_SECONDS;
+        let mut first = CityGenerator::seeded(42);
+        first.growth.tick_for_city(elapsed, profile);
+        first.square_spawns = 4;
+        let mut second = CityGenerator::seeded(812);
+        second.growth.tick_for_city(elapsed, profile);
+        first.reseed_training(991, 913, profile);
+        second.reseed_training(991, 913, profile);
+        assert_eq!(first.square_spawns, 4);
+        assert_eq!(first.growth.elapsed(), elapsed);
+        assert_eq!(
+            serde_json::to_value(&first.growth).unwrap(),
+            serde_json::to_value(&second.growth).unwrap()
+        );
+    }
+
     #[test]
     fn seeded_generation_is_reproducible_and_keeps_stations_apart() {
         let mut a = CityGenerator::seeded(42);

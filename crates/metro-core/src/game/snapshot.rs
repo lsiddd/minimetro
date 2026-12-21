@@ -85,6 +85,35 @@ pub struct Snapshot {
     speed: f32,
 }
 impl Snapshot {
+    /// Resample hidden futures on a private training copy, keeping all live entities and timers.
+    pub fn reseed_training(&mut self, mut seed: u64) {
+        // SplitMix64 separates the four streams even for consecutive branch seeds.
+        let mut next_seed = || {
+            seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = seed;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let city = self.maps.active;
+        let rules = city.rules();
+        self.demand
+            .reseed_training(next_seed(), self.modes.active, |id| {
+                let weight = self
+                    .stations
+                    .iter()
+                    .find(|s| s.id == id)
+                    .and_then(|s| s.demand)
+                    .unwrap_or_default()
+                    .weight();
+                weight as f32 * rules.passenger_scale
+            });
+        self.generator
+            .reseed_training(next_seed(), next_seed(), rules.growth);
+        self.weekly
+            .reseed_training(next_seed(), city, self.network.unlocked);
+    }
+
     pub fn capture(world: &mut World) -> Self {
         crate::game::commands::sync_object_ids(world);
         let mut stations = world

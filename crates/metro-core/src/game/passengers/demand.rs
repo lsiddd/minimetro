@@ -319,6 +319,30 @@ impl StationAgenda {
     }
 }
 impl PassengerDemand {
+    pub(crate) fn reseed_training(
+        &mut self,
+        seed: u64,
+        mode: GameMode,
+        scale: impl Fn(Entity) -> f32,
+    ) {
+        self.random = crate::game::random::Random::seeded(seed);
+        for agenda in &mut self.calendar.agendas {
+            // Keep service and elapsed time. A fractional draw made earlier today can
+            // still have a future birth on the two-hour lattice.
+            agenda.pending.clear();
+            agenda.schedule(
+                agenda.day,
+                f64::from(agenda.day) * crate::game::state::DAY_SECONDS,
+                scale(agenda.station),
+                mode,
+                &mut self.random,
+            );
+            agenda
+                .pending
+                .retain(|birth| birth.at > self.elapsed + 1e-9);
+        }
+    }
+
     pub(crate) fn remap_calendar_entities(
         &mut self,
         mut map: impl FnMut(Entity) -> Option<Entity>,
@@ -352,6 +376,39 @@ impl PassengerDemand {
 mod tests {
     use super::*;
     use crate::game::{random::Random, state::DAY_SECONDS};
+
+    #[test]
+    fn training_fork_discards_future_births_and_keeps_station_service_and_time() {
+        let mut demand = PassengerDemand::seeded(123);
+        demand.elapsed = 7.5 * DAY_SECONDS;
+        demand.calendar.agendas.push(StationAgenda {
+            station: Entity::from_bits(1),
+            origin: Shape::Circle,
+            service: 1.4,
+            day: 7,
+            pending: vec![ScheduledBirth {
+                at: demand.elapsed + 1.,
+                destination: Shape::Circle,
+            }],
+        });
+        demand.reseed_training(38, GameMode::Normal, |_| 1.);
+        let agenda = &demand.calendar.agendas[0];
+        assert_eq!(demand.elapsed, 7.5 * DAY_SECONDS);
+        assert_eq!(agenda.service, 1.4);
+        assert_eq!(agenda.day, 7);
+        assert!(
+            agenda
+                .pending
+                .iter()
+                .any(|birth| birth.destination == Shape::Triangle)
+        );
+        assert!(
+            agenda
+                .pending
+                .iter()
+                .all(|birth| birth.at > demand.elapsed && birth.destination != Shape::Circle)
+        );
+    }
 
     #[test]
     fn station_service_changes_the_london_calendar_only_in_endless_and_creative() {

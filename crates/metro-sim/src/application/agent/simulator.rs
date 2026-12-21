@@ -211,16 +211,21 @@ impl Simulator {
         }
     }
     pub fn restore(&mut self, checkpoint: &ExactCheckpoint) {
+        *self = Self::from_checkpoint(checkpoint, checkpoint.snapshot.clone());
+    }
+    pub fn fork_training(checkpoint: &ExactCheckpoint, seed: u64) -> Self {
+        let mut snapshot = checkpoint.snapshot.clone();
+        snapshot.reseed_training(seed);
+        Self::from_checkpoint(checkpoint, snapshot)
+    }
+    fn from_checkpoint(checkpoint: &ExactCheckpoint, snapshot: Snapshot) -> Self {
         // Recreate schedules/cursors so no stale deferred command or message from
         // the abandoned branch can be consumed after restoration.
         let start = checkpoint.start;
         let mut restored = Self::with_map_mode(start.seed, start.map, start.mode);
         let world = restored.app.world_mut();
         checkpoint.entities.replay(world);
-        checkpoint
-            .snapshot
-            .clone()
-            .restore_to_existing_entities(world);
+        snapshot.restore_to_existing_entities(world);
         world.insert_resource(State::new(checkpoint.state));
         world.insert_resource(NextState::<GameState>::Unchanged);
         let station = checkpoint
@@ -241,7 +246,7 @@ impl Simulator {
             entities: checkpoint.entities.clone(),
         };
         world.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
-        *self = restored;
+        restored
     }
 }
 
