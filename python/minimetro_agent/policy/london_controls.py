@@ -361,7 +361,7 @@ class LondonControlAttention(LondonLinkAttention):
 
         kinds = draw(self.family(g), 0, FIRST_CONTROL)
         selected = [Control(k) for k in out[0].tolist()]
-        partial = any(selected[i] in ROUTE for i in pending)
+        partial = any(selected[i] in ROUTE or selected[i] == Control.ALLOCATE for i in pending)
         if partial:
             current, owners = combine(list(expand_selected(catalogs, pending, selected)))
         if actions_only and all(c in (Control.ADVANCE, Control.UPGRADE) for c in selected):

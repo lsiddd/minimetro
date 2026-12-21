@@ -184,3 +184,31 @@ def test_sampled_route_families_expand_to_exact_ordered_support():
                 table, again = expand_selected(catalogs, pending, selected, [int(source), 0])
                 np.testing.assert_array_equal(table, expected[expected[:, 2] == source])
                 np.testing.assert_array_equal(advance, again)
+
+
+@torch.inference_mode()
+def test_sampled_allocation_decodes_beyond_first_available_leg():
+    from minimetro_agent.policy.london_control_actions import sampled_catalogs
+
+    batch = native_module().SimBatch([42], 1, "London")
+    try:
+        city = batch.observe_objects(controls=True)[0]
+    finally:
+        batch.close()
+    ids = [s["id"] for s in city["stations"]]
+    city["lines"][0]["stops"] = ids[:2]
+    city["lines"][1]["stops"] = ids[1:]
+    actor = LondonControlAttention(16, 4, 1, legality=True).eval()
+    for parameter in actor.parameters():
+        parameter.zero_()
+    actor.family.bias.fill_(-40)
+    actor.family.bias[C.ALLOCATE - C.ADVANCE] = 40
+    full, sampled = (frame(city, actor.new_history()) for _ in range(2))
+    control_catalogs([full], True)
+    catalogs, _ = sampled_catalogs([sampled])
+    assert np.count_nonzero(catalogs[0][:, 0] == C.ALLOCATE) == 1
+    uniforms = np.full((1, 6), 0.999999)
+    (expected,) = actor.decide([full], uniforms=uniforms, actions_only=True)
+    (actual,) = actor.decide([sampled], uniforms=uniforms, actions_only=True)
+    assert expected[0, :3].tolist() == [C.ALLOCATE, 1, 2]
+    assert torch.equal(actual, expected)

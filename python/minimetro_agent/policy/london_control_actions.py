@@ -2,7 +2,8 @@
 
 from collections import OrderedDict
 from enum import IntEnum
-from functools import lru_cache
+from functools import cached_property, lru_cache
+from itertools import chain
 from threading import local
 
 import numpy as np
@@ -172,7 +173,40 @@ def _blocked_edits(orders):
     return blocked, other
 
 
-def _actions(f):
+def _allocations(f, line, route, closed, ids, services, eligible):
+    room = f.public["lines"][line].get("room", f.sources.count(line) < 4)
+    for _, src, dst in route.segments(closed):
+        for x, y in ((src, dst), (dst, src)):
+            if f.locomotives and room:
+                yield (Control.ALLOCATE, line, x, y, 0, 0)
+            for t in eligible:
+                if f.sources[t] == line:
+                    if [ids[y], ids[x]] in services[t].get("excluded", ()):
+                        continue
+                elif not room:
+                    continue
+                yield (Control.ALLOCATE, line, x, y, t + 1, 0)
+
+
+class _DeferredAllocations:
+    def __init__(self):
+        self.groups = []
+
+    def add(self, choices, actions):
+        if not self.groups:
+            first = next(choices, None)
+            if first is None:
+                return
+            actions.append(first)
+            self.groups.append((first,))
+        self.groups.append(choices)
+
+    @cached_property
+    def table(self):
+        return np.asarray(list(chain.from_iterable(self.groups)), dtype=np.int32)
+
+
+def _actions(f, deferred=None):
     C = Control
     actions = []
     routes: list[tuple[int, np.ndarray, _LineEdits, set | None]] = []
@@ -218,18 +252,14 @@ def _actions(f):
             if f.carriages:
                 for t in resident:
                     add(C.ATTACH, line, train=t)
-        room = r.get("room", f.sources.count(line) < 4)
-        for _, src, dst in route.segments(closed):
-            for x, y in ((src, dst), (dst, src)):
-                if f.locomotives and room:
-                    add(C.ALLOCATE, line, x, y)
-                for t in eligible:
-                    if f.sources[t] == line:
-                        if [ids[y], ids[x]] in services[t].get("excluded", ()):
-                            continue
-                    elif not room:
-                        continue
-                    add(C.ALLOCATE, line, x, y, t + 1)
+        choices = _allocations(f, line, route, closed, ids, services, eligible)
+        if check_fleet:
+            for choice in choices:
+                add(*choice)
+        elif deferred is None:
+            actions.extend(choices)
+        else:
+            deferred.add(choices, actions)
     for src in eligible:
         donor = f.public["trains"][src]
         for index in range(1, donor["carriages"] + 1):
@@ -335,7 +365,8 @@ def sampled_catalogs(frames):
         if key in f.legal:
             catalogs.append(f.legal[key])
             continue
-        actions, routes = _actions(f)
+        deferred = _DeferredAllocations()
+        actions, routes = _actions(f, deferred)
         if not routes:
             _store_catalog(f, key, actions, routes)
             catalogs.append(f.legal[key])
@@ -355,7 +386,7 @@ def sampled_catalogs(frames):
             cache[shape] = rows, support, first
             if len(cache) > 128:
                 cache.popitem(last=False)
-        pending[i] = rows, support
+        pending[i] = rows, support, deferred
         catalogs.append(np.concatenate([np.asarray(actions, dtype=np.int32), first]))
     return catalogs, pending
 
@@ -364,10 +395,14 @@ def expand_selected(catalogs, pending, selected, sources=None):
     for i, kind in enumerate(selected):
         source = None if sources is None else sources[i]
         if i in pending and kind in ROUTE:
-            rows, support = pending[i]
+            rows, support, _ = pending[i]
             yield rows[support.matching(kind, source)]
         else:
             table = catalogs[i]
+            if kind == Control.ALLOCATE and i in pending:
+                deferred = pending[i][2]
+                if deferred.groups:
+                    table = deferred.table
             keep = table[:, 0] == kind
             if source is not None:
                 keep &= table[:, 2] == source
