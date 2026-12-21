@@ -118,6 +118,7 @@ def play(
     compact=False,
     crisis_iteration=None,
     search_iteration=0,
+    search_pool=None,
     live=None,
 ):
     controls = isinstance(net, LondonControlAttention)
@@ -139,7 +140,7 @@ def play(
             graph=graph,
             search=search is not None,
         ) as pool,
-        search_workers(net, search, len(seeds)) as planners,
+        search_workers(net, search, len(seeds), reuse=search_pool) as planners,
     ):
         obs = pool.observe(H, starts, c.interval, net.remember_prefix if controls else None)
         first = [(o["tick"], o["score"]) for o in obs]
@@ -1242,9 +1243,9 @@ def main():
     save("initial.pt", start)
     archive = PrefixArchive(d / "natural-prefixes") if c.prefix_fraction else None
 
-    def test(k):
+    def test(k, search_pool=None):
         nonlocal best
-        _, v = play(net, dev, c, False)
+        _, v = play(net, dev, c, False, search_pool=search_pool)
         avg = float(np.mean([r["score"] for r in v]))
         atomic_json(d / f"dev-{k:04}.json", dict(mean=avg, episodes=v, **control_summary(v)))
         if avg > best:
@@ -1282,7 +1283,12 @@ def main():
         from minimetro_agent.learning.london_endgame_roots import grouped_root_batches
 
         root_context = closing(grouped_root_batches(net, c, rng, resume=root_cursor))
-    with root_context as root_batches, LondonLive(d) if c.live else nullcontext() as live:
+    parallel_search = search_settings(c) if c.search and not c.rollout_encoder else None
+    with (
+        root_context as root_batches,
+        LondonLive(d) if c.live else nullcontext() as live,
+        search_workers(net, parallel_search, c.games) as search_pool,
+    ):
         for k in count(start + 1):
             completed, target = (
                 (main_decisions, c.decisions) if c.decisions else (k - 1, c.iterations)
@@ -1318,6 +1324,7 @@ def main():
                         compact=archive is None,
                         crisis_iteration=k if crisis_active else None,
                         search_iteration=k,
+                        search_pool=search_pool,
                         live=live,
                     )
                 if archive:
@@ -1376,7 +1383,7 @@ def main():
             if k in (1, 3) or k % c.dev_every == 0:
                 if live:
                     live.phase("validation")
-                doc["dev_mean"] = test(k)
+                doc["dev_mean"] = test(k, search_pool)
             if live:
                 live.phase("saving")
             save("last.pt", k)

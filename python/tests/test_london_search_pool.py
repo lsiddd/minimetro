@@ -47,3 +47,29 @@ def test_parallel_search_keeps_parent_memory_and_replays_in_submission_order():
         assert owner.pending is not None and owner.pending.hidden is not None
         np.testing.assert_array_equal(owner.pending.hidden, history.pending.hidden)
     assert torch.equal(torch.get_rng_state(), rng)
+
+
+@torch.inference_mode()
+def test_reused_workers_read_updated_critic_weights_before_the_next_collection():
+    torch.manual_seed(79)
+    actor = LondonControlAttention(16, 4, 1, True)
+    config = SearchConfig(workers=4, simulations=16)
+    with closing(native_module().SimBatch([37, 53])) as batch:
+        cities = batch.observe_objects(controls=True)
+
+    def collect(pool):
+        requests = []
+        for city in cities:
+            history = actor.new_history()
+            requests.append((frame(city, history), history, public_search_rng(740, 0)))
+        return list(search_batch(actor, requests, config, pool, temperature=1, compact=True))
+
+    with search_workers(actor, config, 2) as workers:
+        first = collect(workers)
+        actor.value[2].bias[0] += 2
+        with search_workers(actor, config, 2, reuse=workers) as current:
+            assert current is workers
+            updated = collect(current)
+    for old, result, expected in zip(first, updated, collect(None), strict=True):
+        assert not np.array_equal(old.tree.q, result.tree.q)
+        np.testing.assert_array_equal(expected.tree.q, result.tree.q)
