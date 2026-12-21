@@ -12,6 +12,7 @@ use crate::{
         simulation::RailLeg,
         state::{GameResult, GameState},
         stations::Station,
+        terrain::TunnelUsage,
     },
 };
 use bevy::{
@@ -114,7 +115,12 @@ impl Simulator {
     }
     pub fn observe(&mut self) -> PublicObservation {
         let tick = self.tick();
-        observe_world_cached(self.app.world_mut(), tick, &mut self.observation_cache)
+        observe_world_cached(
+            self.app.world_mut(),
+            tick,
+            &mut self.observation_cache,
+            None,
+        )
     }
     /// Commands execute synchronously at the boundary before the next fixed tick.
     pub fn apply_plan(&mut self, plan: &ActionPlan) -> CommandOutcome {
@@ -245,13 +251,17 @@ impl Simulator {
             .resource::<PassengerStats>()
             .delivered
             .saturating_sub(before) as f64;
-        let observation = self.observe();
+        let tick = world.resource::<HeadlessState>().tick;
+        // A zero-tick edit may have changed tracks without running PostUpdate.
+        let used_tunnels = (tick != started).then(|| world.resource::<TunnelUsage>().used);
+        let observation =
+            observe_world_cached(world, tick, &mut self.observation_cache, used_tunnels);
         StepResult {
             terminal: observation.terminal,
             observation,
             reward,
-            truncated: self.tick() == u64::MAX && count > remaining_ticks,
-            executed_ticks: self.tick() - started,
+            truncated: tick == u64::MAX && count > remaining_ticks,
+            executed_ticks: tick - started,
         }
     }
     pub fn exact_checkpoint(&mut self) -> ExactCheckpoint {

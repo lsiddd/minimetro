@@ -252,7 +252,7 @@ fn in_view(point: Vec2, scale: f32, viewport: PublicViewport) -> bool {
 /// No random phase, pending event, passenger age or train control flag is read.
 pub fn observe_world(world: &mut World, tick: u64) -> PublicObservation {
     let mut cache = ObservationCache::new(world);
-    observe_world_cached(world, tick, &mut cache)
+    observe_world_cached(world, tick, &mut cache, None)
 }
 
 /// Keep the memo outside the World so observing cannot consume an ECS entity ID.
@@ -260,6 +260,7 @@ pub(super) fn observe_world_cached(
     world: &mut World,
     tick: u64,
     cache: &mut ObservationCache,
+    published_tunnels: Option<usize>,
 ) -> PublicObservation {
     sync_object_ids(world);
     let map = world.resource::<MapSelection>().active;
@@ -404,7 +405,7 @@ pub(super) fn observe_world_cached(
         .map(|s| s.carriages)
         .sum::<usize>();
     let installed = cache.interchanges.iter(world).count();
-    let used_tunnels = cache.used_tunnels(world);
+    let used_tunnels = published_tunnels.unwrap_or_else(|| cache.used_tunnels(world));
     let used_shinkansens = cache
         .motion
         .iter(world)
