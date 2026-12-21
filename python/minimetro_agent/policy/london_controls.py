@@ -102,17 +102,18 @@ class LondonControlAttention(LondonLinkAttention):
             raise ValueError("expected six control operands")
         z, raw = self.encode(fs)
         rows = torch.arange(len(fs))
-        current = [control_catalog(f, self.legality) for f in fs]
+        catalogs = [control_catalog(f, self.legality) for f in fs]
+        current = catalogs[0] if len(fs) == 1 else np.concatenate(catalogs)
+        owners = None if len(fs) == 1 else np.repeat(np.arange(len(fs)), list(map(len, catalogs)))
         # Keep the stored six-column layout independent of the sampling order.
         out = [rows] * 6
         logp = z.new_zeros(len(fs))
         entropy = z.new_zeros(len(fs))
 
         def draw(logits, col, offset=0):
-            nonlocal current, logp, entropy
+            nonlocal current, owners, logp, entropy
             available = np.zeros(logits.shape, bool)
-            for i, table in enumerate(current):
-                available[i, table[:, col] - offset] = True
+            available[0 if owners is None else owners, current[:, col] - offset] = True
             mask = torch.from_numpy(available)
             if fixed is not None:
                 a = fixed[:, col] - offset
@@ -128,9 +129,11 @@ class LondonControlAttention(LondonLinkAttention):
                     logp = logp + dist.log_prob(a)
                     entropy = entropy + dist.entropy()
             values = a + offset
-            current = [
-                t[t[:, col] == v] if len(t) > 1 else t for t, v in zip(current, values.tolist())
-            ]
+            if col != 5 and len(current) > len(fs):
+                keep = current[:, col] == values.numpy()[0 if owners is None else owners]
+                current = current[keep]
+                if owners is not None:
+                    owners = owners[keep]
             out[col] = values
             return a
 
@@ -215,7 +218,7 @@ class LondonControlAttention(LondonLinkAttention):
         )
         offers = torch.where(uses({Control.ADVANCE}), durations, self.offer(g))
         if is_carriage.any():
-            n_aux = max(len(OFFERS), 1 + max(int(t[:, 5].max()) for t in current))
+            n_aux = max(len(OFFERS), 1 + int(current[:, 5].max()))
             car = np.zeros((len(fs), n_aux, 12), np.float32)
             for i in is_carriage[:, 0].nonzero().flatten().tolist():
                 donor = fs[i].public["trains"][int(src[i])]
