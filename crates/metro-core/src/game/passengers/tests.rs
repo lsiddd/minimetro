@@ -83,6 +83,78 @@ fn assert_conserved(app: &mut App) {
             .all(|q| q.passengers.len() <= q.capacity)
     );
 }
+
+#[test]
+fn direct_boarding_and_unloading_timers_match_every_fixed_tick() {
+    use crate::game::{
+        maps::{CityMap, GrowthProfile, MapSelection},
+        progression::WeeklyProgress,
+        simulation::Transit,
+        stations::CityGenerator,
+    };
+    let make = || {
+        let (mut app, ids) = fixture();
+        app.init_resource::<WeeklyProgress>()
+            .insert_resource(MapSelection {
+                selected: CityMap::London,
+                active: CityMap::London,
+            })
+            .init_resource::<CityGenerator>();
+        app.world_mut()
+            .resource_mut::<CityGenerator>()
+            .growth
+            .tick_for_city(1., GrowthProfile::London);
+        app.world_mut().resource_mut::<PassengerDemand>().enabled = true;
+        app.world_mut().resource_mut::<Network>().lines[0].stops = ids[..2].to_vec();
+        enqueue(&mut app, ids[0], &[Shape::Triangle; 3]);
+        run(&mut app, 2);
+        let world = app.world_mut();
+        let train = world
+            .query_filtered::<Entity, With<Train>>()
+            .single(world)
+            .unwrap();
+        (app, train, ids[0])
+    };
+    let (mut fast, id, origin) = make();
+    let (mut reference, ..) = make();
+    let mut transit = Transit::new(fast.world_mut());
+    for phase in [ServicePhase::Boarding, ServicePhase::Unloading] {
+        for _ in 0..600 {
+            if fast.world().get::<PassengerStop>(id).unwrap().phase == phase {
+                break;
+            }
+            fast.world_mut().run_schedule(FixedUpdate);
+            reference.world_mut().run_schedule(FixedUpdate);
+        }
+        assert_eq!(fast.world().get::<PassengerStop>(id).unwrap().phase, phase);
+        let elapsed = transit.run(fast.world_mut(), 100, None);
+        assert!(elapsed > 1);
+        for _ in 0..elapsed {
+            reference.world_mut().run_schedule(FixedUpdate);
+        }
+        for _ in 0..2 {
+            assert_eq!(
+                fast.world().get::<PassengerStop>(id),
+                reference.world().get::<PassengerStop>(id)
+            );
+            assert_eq!(
+                fast.world().get::<Train>(id).unwrap().dwell.to_bits(),
+                reference.world().get::<Train>(id).unwrap().dwell.to_bits()
+            );
+            assert_eq!(
+                fast.world().get::<StationQueue>(origin),
+                reference.world().get::<StationQueue>(origin)
+            );
+            assert_eq!(
+                fast.world().get::<Onboard>(id).unwrap().passengers,
+                reference.world().get::<Onboard>(id).unwrap().passengers
+            );
+            fast.world_mut().run_schedule(FixedUpdate);
+            reference.world_mut().run_schedule(FixedUpdate);
+        }
+    }
+}
+
 #[test]
 fn reshaped_platform_delivers_waiting_destinations_once_when_serviced() {
     let (mut app, ids) = fixture();

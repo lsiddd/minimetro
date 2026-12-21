@@ -7,7 +7,7 @@ use crate::game::{
     passengers::{PassengerDemand, PassengerStats, PassengerStop, ServicePhase, StationQueue},
     progression::{WEEK_SECONDS, WeeklyProgress},
     state::{DAY_SECONDS, GameClock, GameState, OVERCROWDING_DEFEAT_SECONDS, Overcrowding},
-    stations::CityGenerator,
+    stations::{CityGenerator, Shape},
     transfers::PendingTransfer,
 };
 use bevy::ecs::system::BoxedSystem;
@@ -31,8 +31,73 @@ impl Transit {
 
 #[derive(Default)]
 struct Scratch {
-    stops: Vec<StopPlan>,
-    pending: Vec<(bool, Option<LegAdvance>)>,
+    stops: Vec<(StopPlan, usize)>,
+    pending: Vec<(bool, Option<LegAdvance>, usize)>,
+}
+
+/// Only count work that cannot change with the other trains' ETAs. The
+/// pulse itself (including another train consuming a reservation) runs in
+/// the full schedule.
+fn fixed_work(
+    stop: &PassengerStop,
+    onboard: &Onboard,
+    queue: &StationQueue,
+    shape: Shape,
+    next: impl FnOnce() -> Option<Shape>,
+) -> Option<usize> {
+    let riders = &onboard.passengers;
+    if stop.phase == ServicePhase::Unloading && queue.passengers.is_empty() {
+        let op = stop.pending?;
+        let mut deliveries = riders
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.destination == shape);
+        if op.phase != ServicePhase::Unloading
+            || op.platform_delivery
+            || op.destination != shape
+            || op.index != deliveries.next()?.0
+        {
+            return None;
+        }
+        let work = 1 + deliveries.count();
+        return (stop.first_pickup_recorded || work == riders.len()).then_some(work);
+    }
+    if (!riders.is_empty() && !stop.first_pickup_recorded)
+        || riders
+            .iter()
+            .chain(&queue.passengers)
+            .any(|p| p.destination == shape)
+    {
+        return None;
+    }
+    let seats = onboard.capacity.saturating_sub(riders.len());
+    if stop.phase == ServicePhase::Departing
+        && stop.pending.is_none()
+        && (seats == 0 || queue.passengers.is_empty())
+    {
+        return Some(0);
+    }
+    // A reservation to the very next stop needs no onward connection.
+    // Other destinations cannot affect dwell once the direct riders fill it.
+    let op = stop.pending?;
+    if seats == 0
+        || stop.phase != ServicePhase::Boarding
+        || op.phase != stop.phase
+        || stop.boarding[op.destination as usize] == 0
+        || next()? != op.destination
+    {
+        return None;
+    }
+    let mut direct = queue
+        .passengers
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.destination == op.destination);
+    if direct.next()?.0 != op.index {
+        return None;
+    }
+    let work = 1 + direct.take(seats - 1).count();
+    (work == seats || work == queue.passengers.len()).then_some(work)
 }
 
 type Context<'w> = (
@@ -79,11 +144,13 @@ fn advance(
     let Scratch { stops, pending } = &mut *scratch;
     stops.clear();
     traffic.0.clear();
+    let mut boarding = false;
     for (entity, train, leg, _, _, stock, riders, motion, stop) in &trains {
         if motion.shinkansen.is_none() {
             return 0;
         }
         let withdrawing = withdrawals.contains(entity) || train.route(&network).is_none();
+        let mut work = 0;
         if stop.station.is_some() && withdrawing {
             // A whole locomotive unloads one rider per pulse, irrespective
             // of any future journey or waiting passengers at this station.
@@ -105,29 +172,32 @@ fn advance(
             {
                 return 0;
             }
+            work = riders.passengers.len();
         } else if stop.station.is_some() {
             let Ok((station, queue, _)) = stations.get(leg.from) else {
                 return 0;
             };
-            // Only the fixed release timer can change when boarding, delivery
-            // and transfer are all impossible until the next birth or arrival.
             if stop.station != Some(leg.from)
-                || stop.phase != ServicePhase::Departing
                 || motion.placement_departure_pending
                 || train.distance != 0.
                 || motion.speed != 0.
-                || stop.pending.is_some()
                 || stop.withdrawal.is_some()
-                || (!riders.passengers.is_empty() && !stop.first_pickup_recorded)
-                || (!queue.passengers.is_empty() && riders.passengers.len() < riders.capacity)
-                || riders
-                    .passengers
-                    .iter()
-                    .chain(&queue.passengers)
-                    .any(|p| p.destination == station.shape)
             {
                 return 0;
             }
+            let Some(count) = fixed_work(stop, riders, queue, station.shape, || {
+                if !train.serves_leg(&network, leg)
+                    || !train.dwell.is_finite()
+                    || !leg.path.length().is_finite()
+                {
+                    return None;
+                }
+                stations.get(leg.to).ok().map(|(s, _, _)| s.shape)
+            }) else {
+                return 0;
+            };
+            work = count;
+            boarding |= stop.phase == ServicePhase::Boarding;
         } else if !motion.placement_departure_pending
             && (train.dwell != 0. || train.distance <= 0.001 || train.distance >= leg.path.length())
         {
@@ -136,19 +206,17 @@ fn advance(
         traffic
             .0
             .push(VehiclePosition::new(entity, train, leg, stock));
-        stops.push(StopPlan::for_leg(
-            &network,
-            train,
-            leg,
-            riders,
-            withdrawing,
-            || {
-                stations
-                    .get(leg.to)
-                    .ok()
-                    .map(|(s, queue, _)| (s.shape, !queue.passengers.is_empty()))
-            },
-        ));
+        let plan = StopPlan::for_leg(&network, train, leg, riders, withdrawing, || {
+            stations
+                .get(leg.to)
+                .ok()
+                .map(|(s, queue, _)| (s.shape, !queue.passengers.is_empty()))
+        });
+        stops.push((plan, work));
+    }
+    let shared_lane = traffic.shares_lane();
+    if boarding && shared_lane {
+        return 0;
     }
     // A train retirement can free stock for automatic deployment next tick.
     if stops.len() < fleet.locomotives
@@ -201,31 +269,35 @@ fn advance(
             break;
         }
         pending.clear();
-        for (((_, train, leg, _, _, _, _, motion, service), plan), follower) in
+        for (((_, train, leg, _, _, _, _, motion, service), &(plan, work)), follower) in
             trains.iter().zip(stops.iter()).zip(&traffic.0)
         {
             let Some(stop) = plan.local(motion, leg.path.length() - train.distance, dt) else {
                 break 'ticks;
             };
-            let allowance = traffic.allowance(
-                follower,
-                &network,
-                lengths,
-                |id| stations.get(id).ok().map(|(s, _, _)| s.position),
-                motion.definition().braking_distance(motion.speed) + motion.max_speed() * dt,
-            );
+            let allowance = if shared_lane {
+                traffic.allowance(
+                    follower,
+                    &network,
+                    lengths,
+                    |id| stations.get(id).ok().map(|(s, _, _)| s.position),
+                    motion.definition().braking_distance(motion.speed) + motion.max_speed() * dt,
+                )
+            } else {
+                f32::INFINITY
+            };
             if motion.placement_departure_pending {
                 if train.dwell + 1e-6 < dt {
                     break 'ticks;
                 }
-                pending.push((stop, None));
+                pending.push((stop, None, work));
                 continue;
             }
             if service.station.is_some() {
                 if service.remaining - dt <= 0.00001 {
                     break 'ticks;
                 }
-                pending.push((stop, None));
+                pending.push((stop, None, work));
                 continue;
             }
             let advance = advance_leg(
@@ -245,14 +317,14 @@ fn advance(
             {
                 break 'ticks;
             }
-            pending.push((stop, Some(advance)));
+            pending.push((stop, Some(advance), work));
         }
         if !city.growth.advance_before_event(seconds) {
             break;
         }
         // No birth, junction, station service, transfer or topology change can
         // occur. Preserve the same per-tick floating point operations and order.
-        for ((vehicle, (stop, step)), follower) in
+        for ((vehicle, (stop, step, work)), follower) in
             trains.iter_mut().zip(pending.drain(..)).zip(&mut traffic.0)
         {
             let (
@@ -273,8 +345,11 @@ fn advance(
                 } else {
                     service.remaining -= dt;
                     train.dwell = service.remaining;
-                    if service.withdrawal.is_some() {
-                        train.dwell += (riders.passengers.len() - 1) as f32 * service.interval;
+                    if work != 0 {
+                        train.dwell += (work - 1) as f32 * service.interval;
+                        if service.withdrawal.is_none() {
+                            train.dwell += STATION_DWELL;
+                        }
                     }
                 }
                 continue;

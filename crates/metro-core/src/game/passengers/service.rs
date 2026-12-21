@@ -510,7 +510,9 @@ pub(super) fn service_trains(
                         trains.get(id).ok()?;
                     let leaves_line = match transfer {
                         Some(PendingTransfer::Locomotive(None, _, _)) => true,
-                        Some(PendingTransfer::Locomotive(Some(target), _, _)) => target.line != t.line,
+                        Some(PendingTransfer::Locomotive(Some(target), _, _)) => {
+                            target.line != t.line
+                        }
                         _ => false,
                     };
                     if retiring.is_none() && !leaves_line && t.route(&network).is_some() {
