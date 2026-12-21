@@ -3,7 +3,7 @@
 import multiprocessing as mp
 import os
 import sys
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -89,23 +89,23 @@ def search_workers(model, config, games, *, reuse=None):
         yield _Workers(executor, processes, actor)
 
 
-def search_batch(model, requests, config, pool, *, temperature, compact):
-    def prepare(request):
-        frame, history, rng = request
-        return prepare_search(model, frame, history, rng, temperature=temperature, compact=compact)
-
-    if pool is None or len(requests) < 2:
-        for request in requests:
-            yield evaluate_search(model, prepare(request), config)
-        return
-
-    active = min(pool.processes, len(requests))
+def submit_search(model, request, config, pool, remaining, *, temperature, compact):
+    root = prepare_search(model, *request, temperature=temperature, compact=compact)
+    if pool is None or remaining == 1:
+        choice: Future = Future()
+        choice.set_result(evaluate_search(model, root, config))
+        return choice
+    active = min(pool.processes, remaining)
     local = replace(config, workers=config.workers // active)
-    # Submit each city as soon as its replay data is ready, then collect in
-    # episode order. Each request owns a fresh, per-decision random stream.
-    futures = [
-        pool.executor.submit(_evaluate, prepare(request), local, pool.generation)
+    return pool.executor.submit(_evaluate, root, local, pool.generation)
+
+
+def search_batch(model, requests, config, pool, *, temperature, compact):
+    futures = (
+        submit_search(
+            model, request, config, pool, len(requests), temperature=temperature, compact=compact
+        )
         for request in requests
-    ]
-    for future in futures:
+    )
+    for future in list(futures) if pool is not None else futures:
         yield future.result()

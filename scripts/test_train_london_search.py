@@ -93,3 +93,73 @@ def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monk
     opt = torch.optim.AdamW(actor.parameters(), lr=1e-4)
     stats = update(actor, opt, eps, config, np.random.default_rng(8))
     assert stats["main_samples"] == 2 and stats["search_simulations"] == 32
+
+
+def test_out_of_order_search_preserves_trajectories_and_crisis_order(monkeypatch):
+    from concurrent.futures import Future
+    from contextlib import nullcontext
+    from queue import LifoQueue
+    from types import SimpleNamespace
+
+    import train_london_attention as train
+    from minimetro_agent.learning import london_collection
+    from minimetro_agent.policy.london_search import evaluate_search
+
+    torch.manual_seed(931)
+    actor = LondonControlAttention(16, 4, 1, True)
+    c = settings()
+    c.search, c.search_simulations, c.search_seconds = True, 16, 20
+    c.policy_rng, c.interval, c.branch_min_score = 452, 25, 0
+    c.branches, c.branch_depth = 2, 2
+    seeds = [41112, 57910, 41866]
+    original = london_collection._Collection._step
+    order = []
+
+    def step(pool, group, active, plans, ticks):
+        result, keep, phi, physics = original(pool, group, active, plans, ticks)
+        order.extend(active)
+        for i, obs in zip(active, result["observations"], strict=True):
+            if order.count(i) == [2, 3, 1][i]:
+                obs["terminal"] = True
+                keep.remove(i)
+        return result, keep, phi, physics
+
+    monkeypatch.setattr(london_collection._Collection, "_step", step)
+    monkeypatch.setattr(
+        train, "crisis_week", lambda f, last, score: 6 if last is None else last + 1
+    )
+
+    def play():
+        groups = []
+        episodes, rows = train.play(
+            actor, seeds, c, True, groups, compact=True, search_iteration=9, crisis_iteration=9
+        )
+        return episodes, rows, groups
+
+    rng = torch.get_rng_state()
+    expected, records, extras = play()
+    order.clear()
+
+    def submit(fn, root, config, generation):
+        future = Future()
+        future.set_result(evaluate_search(actor, root, config))
+        return future
+
+    # Deliver each round in reverse order, including newly submitted decisions.
+    monkeypatch.setattr(london_collection, "SimpleQueue", LifoQueue)
+    pool = SimpleNamespace(processes=2, executor=SimpleNamespace(submit=submit), generation=1)
+    monkeypatch.setattr(train, "search_workers", lambda *a, **kw: nullcontext(pool))
+    actual, rows, groups = play()
+    assert order == [2, 1, 1, 1, 0, 0]
+    assert rows == records
+    assert torch.equal(torch.get_rng_state(), rng)
+    for left, right in zip(actual, expected, strict=True):
+        for (f, a, p), (g, b, q) in zip(left, right, strict=True):
+            assert a == b and f.public == g.public
+            np.testing.assert_array_equal(f.memory[-1].hidden, g.memory[-1].hidden)
+            np.testing.assert_array_equal(p.tree.policy, q.tree.policy)
+            np.testing.assert_array_equal(p.tree.q, q.tree.q)
+    assert len(groups) == 6
+    for group, extra in zip(groups, extras, strict=True):
+        np.testing.assert_array_equal(group.returns, extra.returns)
+        np.testing.assert_array_equal(group.values, extra.values)

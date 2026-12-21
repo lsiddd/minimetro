@@ -58,7 +58,7 @@ from minimetro_agent.learning.london_returns import (
     short_weight,
     value_estimates,
 )
-from minimetro_agent.learning.london_search_pool import search_batch, search_workers
+from minimetro_agent.learning.london_search_pool import search_batch, search_workers, submit_search
 from minimetro_agent.policy.london_attention import (
     History,
     LondonAttention,
@@ -161,35 +161,60 @@ def play(
         )
         decision = 0
         crisis_weeks = [None] * len(obs)
+        crises = {}
         search_stats = [Counter() for _ in obs]
         report_at = time.monotonic() + 60
 
-        def decide(active, physics, group):
+        def check_crisis(i, group):
+            if not (training and graph and c.branches and crisis_iteration is not None):
+                return
+            f = cached[i]
+            week = crisis_week(f, crisis_weeks[i], c.branch_min_score)
+            if week is None:
+                return
+            branch_seeds = crisis_seeds(seeds[i], crisis_iteration, i, f.public["tick"], c.branches)
+            crises[counts[i].total(), i] = crisis_rollouts(
+                net,
+                group.batch,
+                i - group.offset,
+                f,
+                H[i],
+                c,
+                week,
+                branch_seeds,
+                compact=compact,
+            )
+            crisis_weeks[i] = week
+
+        def request(i, group):
+            check_crisis(i, group)
+            step = counts[i].total()
+            stream = (
+                np.random.default_rng([c.policy_rng, 0x53454C46, search_iteration, i, step])
+                if training
+                else public_search_rng(c.policy_rng, step)
+            )
+            return cached[i], H[i], stream
+
+        def submit(i, group, remaining):
+            return submit_search(
+                net,
+                request(i, group),
+                search,
+                planners,
+                remaining,
+                temperature=c.train_temperature if training else temp or 1.0,
+                compact=training and compact,
+            )
+
+        def decide(active, physics, group, choices=None):
             nonlocal decision, report_at
             batch = group.batch
             prob = val = active_heads = None
             fs = [cached[i] for i in active]
-            if training and graph and c.branches and crisis_iteration is not None:
-                for i, f in zip(active, fs, strict=True):
-                    week = crisis_week(f, crisis_weeks[i], c.branch_min_score)
-                    if week is None:
-                        continue
-                    branch_seeds = crisis_seeds(
-                        seeds[i], crisis_iteration, i, f.public["tick"], c.branches
-                    )
-                    comparison = crisis_rollouts(
-                        net,
-                        batch,
-                        i - group.offset,
-                        f,
-                        H[i],
-                        c,
-                        week,
-                        branch_seeds,
-                        compact=compact,
-                    )
-                    extras.append(comparison)
-                    crisis_weeks[i] = week
+            if training and graph and not search and crisis_iteration is not None:
+                for i in active:
+                    check_crisis(i, group)
             elif training and not graph and c.branches and decision % c.branch_every == 0:
                 roots = branch_roots(active, fs, getattr(c, "branch_min_score", 0))
                 if roots:
@@ -208,23 +233,15 @@ def play(
             decision += 1
             u = np.asarray([streams[i].random(6) for i in active]) if streams else None
             if search:
-                requests = []
-                for i, f in zip(active, fs, strict=True):
-                    step = counts[i].total()
-                    stream = (
-                        np.random.default_rng([c.policy_rng, 0x53454C46, search_iteration, i, step])
-                        if training
-                        else public_search_rng(c.policy_rng, step)
+                if choices is None:
+                    choices = search_batch(
+                        net,
+                        [request(i, group) for i in active],
+                        search,
+                        planners,
+                        temperature=c.train_temperature if training else temp or 1.0,
+                        compact=training and compact,
                     )
-                    requests.append((f, H[i], stream))
-                choices = search_batch(
-                    net,
-                    requests,
-                    search,
-                    planners,
-                    temperature=c.train_temperature if training else temp or 1.0,
-                    compact=training and compact,
-                )
                 prob = []
                 for i, choice in zip(active, choices, strict=True):
                     prob.append(choice)
@@ -270,7 +287,8 @@ def play(
         if restore_training:
             net.eval()
         try:
-            for active, payload, res, phi, next_phi in pool.steps(decide):
+            steps = pool.search_steps(submit, decide) if planners else pool.steps(decide)
+            for active, payload, res, phi, next_phi in steps:
                 fs, acts, plans, ticks, prob, val, physics, active_heads = payload
                 for j, (i, f, a, p) in enumerate(zip(active, fs, acts, plans)):
                     n = res["observations"][j]
@@ -369,6 +387,9 @@ def play(
         finally:
             if restore_training:
                 net.train()
+        if crises:
+            # Keep the PPO sample order independent of search completion times.
+            extras.extend(crises[key] for key in sorted(crises))
     return seq, result
 
 

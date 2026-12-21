@@ -4,6 +4,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from queue import SimpleQueue
 from typing import Any
 
 import numpy as np
@@ -102,6 +103,34 @@ class _Collection:
                 if not pending:
                     executor = None
                 launch(group, keep, next_phi, physics)
+
+    def search_steps(self, submit, decide):
+        """Keep one search per city in flight. Only the owner updates the episodes."""
+        ready: SimpleQueue = SimpleQueue()
+        pending = {}
+
+        def launch(group, slot, remaining):
+            future = submit(slot, group, remaining)
+            pending[future] = group, slot
+            future.add_done_callback(ready.put)
+
+        try:
+            total = sum(group.size for group in self.groups)
+            for group in self.groups:
+                for slot in range(group.offset, group.offset + group.size):
+                    launch(group, slot, total)
+            while pending:
+                future = ready.get()
+                group, slot = pending.pop(future)
+                active = [slot]
+                plans, ticks, payload = decide(active, None, group, [future.result()])
+                result, keep, _, _ = self._step(group, active, plans, ticks)
+                yield active, payload, result, None, None
+                if keep:
+                    launch(group, slot, len(pending) + 1)
+        finally:
+            for future in pending:
+                future.cancel()
 
 
 @contextmanager
