@@ -73,3 +73,23 @@ def test_reused_workers_read_updated_critic_weights_before_the_next_collection()
     for old, result, expected in zip(first, updated, collect(None), strict=True):
         assert not np.array_equal(old.tree.q, result.tree.q)
         np.testing.assert_array_equal(expected.tree.q, result.tree.q)
+
+
+def test_active_cities_share_workers_without_changing_the_current_search_budget(monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
+    from minimetro_agent.learning import london_search_pool
+
+    def submit(fn, root, config):
+        result = Future()
+        result.set_result(config)
+        return result
+
+    pool = SimpleNamespace(processes=3, executor=SimpleNamespace(submit=submit))
+    config = SearchConfig(workers=6, simulations=19, seconds=30, scale=2.5)
+    monkeypatch.setattr(london_search_pool, "prepare_search", lambda *a, **kw: None)
+    for games, workers in ((8, 2), (2, 3)):
+        batch = [(None, None, None)] * games
+        choices = search_batch(None, batch, config, pool, temperature=1, compact=False)
+        assert list(choices) == [replace(config, workers=workers)] * games

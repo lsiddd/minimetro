@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 import torch
 
-from minimetro_agent.policy.london_search import SearchConfig, evaluate_search, prepare_search
+from minimetro_agent.policy.london_search import evaluate_search, prepare_search
 
 _actor = None
 
@@ -30,7 +30,7 @@ def _evaluate(root, config):
 @dataclass
 class _Workers:
     executor: ProcessPoolExecutor
-    config: SearchConfig
+    processes: int
     snapshot: torch.nn.Module
 
 
@@ -47,21 +47,20 @@ def search_workers(model, config, games, *, reuse=None):
     ):
         yield None
         return
-    if reuse is not None:
+    if reuse is not None and reuse.processes <= config.workers:
         # Every search from the preceding collection has joined. Copy the new
         # weights into the same storage mapped by the workers before submitting.
         reuse.snapshot.load_state_dict(model.state_dict())
         yield reuse
         return
-    local = replace(config, workers=config.workers // processes)
     actor = deepcopy(model).eval().requires_grad_(False).share_memory()
     with ProcessPoolExecutor(
         processes,
         mp_context=mp.get_context("spawn"),
         initializer=_initialize,
-        initargs=(actor, local.workers),
+        initargs=(actor, config.workers // processes),
     ) as executor:
-        yield _Workers(executor, local, actor)
+        yield _Workers(executor, processes, actor)
 
 
 def search_batch(model, requests, config, pool, *, temperature, compact):
@@ -69,15 +68,15 @@ def search_batch(model, requests, config, pool, *, temperature, compact):
         frame, history, rng = request
         return prepare_search(model, frame, history, rng, temperature=temperature, compact=compact)
 
-    if pool is None or len(requests) == 1:
+    if pool is None or len(requests) < 2:
         for request in requests:
             yield evaluate_search(model, prepare(request), config)
         return
 
+    active = min(pool.processes, len(requests))
+    local = replace(config, workers=config.workers // active)
     # Submit each city as soon as its replay data is ready, then collect in
     # episode order. Each request owns a fresh, per-decision random stream.
-    futures = [
-        pool.executor.submit(_evaluate, prepare(request), pool.config) for request in requests
-    ]
+    futures = [pool.executor.submit(_evaluate, prepare(request), local) for request in requests]
     for future in futures:
         yield future.result()
