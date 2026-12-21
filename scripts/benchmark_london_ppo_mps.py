@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 from minimetro_agent.learning.london_mps_encoder import MpsPpoEncoder
-from minimetro_agent.policy.london_attention import LondonAttention
+from minimetro_agent.policy.loading import model_config
 from train_london_attention import play, update
 
 
@@ -25,7 +25,8 @@ def benchmark(checkpoint, repeats):
         shaping=1.0,
         scale=5.0,
         branches=0,
-        interval=100,
+        interval=saved["interval"],
+        iterations=1,
         train_temperature=1.0,
         mini=128,
         epochs=4,
@@ -35,7 +36,7 @@ def benchmark(checkpoint, repeats):
     )
 
     def model():
-        actor = LondonAttention(**saved["config"])
+        actor = model_config({"architecture_version": 15, **saved["config"]}).model()
         actor.load_state_dict(saved["model"])
         return actor.train()
 

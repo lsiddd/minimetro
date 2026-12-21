@@ -12,6 +12,7 @@ import torch
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.policy.loading import load_policy
 from minimetro_agent.policy.london_attention import History, frame, frozen_decisions, to_plan
+from minimetro_agent.policy.london_control_actions import control_ticks
 
 
 def compare(weights, transcripts):
@@ -24,12 +25,13 @@ def compare(weights, transcripts):
         batch = native_module().SimBatch([t["seed"]], 1, "London")
         if t["interval"] != policy.decision_ticks:
             raise ValueError("command interval differs from checkpoint")
-        history = History()
+        history = getattr(model, "new_history", History)()
+        controls = policy.event_clock
         stream = np.random.default_rng(model.evaluation_rng)
         totals = [0.0, 0.0]
         kinds = Counter()
         try:
-            o = batch.observe_objects()[0]
+            o = batch.observe_objects(controls=controls)[0]
             for k, step in enumerate(t["steps"]):
                 f = frame(o, history)
                 u = stream.random((1, 6)) if temperature else None
@@ -44,7 +46,10 @@ def compare(weights, transcripts):
                 plan = to_plan(o, act)
                 if plan != step["plan"]:
                     raise ValueError(f"recording differs on {t['seed']} at {o['tick']}")
-                r = batch.step_active([0], [plan], [t["interval"]])
+                ticks = control_ticks(act) if controls else t["interval"]
+                if controls and ticks != step["advance"]:
+                    raise ValueError("recorded advance differs from the policy clock")
+                r = batch.step_active([0], [plan], [ticks], controls=controls, events=controls)
                 n = r["observations"][0]
                 ok = r["outcomes"][0]["accepted"]
                 if (ok, n["tick"], n["score"]) != (step["accepted"], step["tick"], step["score"]):
