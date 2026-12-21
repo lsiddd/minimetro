@@ -39,8 +39,12 @@ fn persistent_forecasts_match_fresh_planners_after_live_and_topology_changes() {
         service.dwell = step as f32 * 0.3;
         service.full = step % 2 == 0;
         service.unload_destinations[1] = true;
-        let mut fresh = Journeys::build(&network, &map, &interchanges, &[service]);
-        let cached = cache.refresh(&network, &map, &interchanges, &[service]);
+        let queues = [(b, 2), (a, 5)];
+        let mut fresh = JourneyCache::default();
+        let fresh = fresh.refresh_with_queues(&network, &map, &interchanges, &[service], &queues);
+        let cached = cache.refresh_with_queues(&network, &map, &interchanges, &[service], &queues);
+        assert_eq!(cached.platforms, fresh.platforms);
+        assert_eq!(cached.rides.get(&b), fresh.rides.get(&b));
         for destination in Shape::ALL {
             assert_eq!(
                 cached.board(service, destination),

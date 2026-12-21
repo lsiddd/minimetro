@@ -202,20 +202,11 @@ pub(crate) struct Journeys {
 #[derive(Default)]
 pub(crate) struct JourneyCache {
     stations: Vec<(Entity, Shape, Vec2)>,
+    queues: Vec<(Entity, usize)>,
     unlocked: usize,
     journeys: Option<Journeys>,
 }
 impl JourneyCache {
-    #[cfg(test)]
-    pub fn refresh(
-        &mut self,
-        network: &Network,
-        stations: &[(Entity, Shape, Vec2)],
-        interchanges: &HashSet<Entity>,
-        services: &[Service],
-    ) -> &mut Journeys {
-        self.refresh_with_queues(network, stations, interchanges, services, &[])
-    }
     pub fn refresh_with_queues(
         &mut self,
         network: &Network,
@@ -236,8 +227,12 @@ impl JourneyCache {
             self.journeys = Some(Journeys::build(network, stations, interchanges, &[]));
         }
         let journeys = self.journeys.as_mut().unwrap();
-        journeys.platforms.clear();
-        journeys.platforms.extend(queues.iter().copied());
+        if rebuild || self.queues != queues {
+            self.queues.clear();
+            self.queues.extend_from_slice(queues);
+            journeys.platforms.clear();
+            journeys.platforms.extend(queues.iter().copied());
+        }
         journeys.refresh_services(services);
         journeys
     }
