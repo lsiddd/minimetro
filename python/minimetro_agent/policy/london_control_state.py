@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 
 from .london_attention import IDX, Frame, History
+from .london_control_actions import MAX_EDITS
 
 
 @dataclass
@@ -13,9 +14,24 @@ class ControlHistory(History):
     previous: dict = field(default_factory=dict)
     current: dict = field(default_factory=dict)
 
+    edit_tick: int = -1
+    edits: int = 0
+
+    def observe(self, tick, plan, ok):
+        super().observe(tick, plan, ok)
+        if self.edit_tick != tick:
+            self.edit_tick, self.edits = tick, 0
+        if not ok:
+            # A refusal forces a clock decision, preventing retries indefinitely at t=0.
+            self.edits = MAX_EDITS
+        elif plan["actions"][0]["type"] not in ("wait", "choose_upgrade"):
+            self.edits += 1
+
     def enrich(self, f: Frame):
         o = f.public
         tick = o["tick"]
+        f.edits_left = max(0, MAX_EDITS - self.edits) if self.edit_tick == tick else MAX_EDITS
+        f.x[0, 42] = f.edits_left / MAX_EDITS
         if tick != self.current_tick:
             self.previous_tick, self.current_tick = self.current_tick, tick
             self.previous, self.current = self.current, {}

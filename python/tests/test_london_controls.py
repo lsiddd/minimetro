@@ -74,7 +74,7 @@ def test_independent_controls_are_accepted_and_fleet_actions_keep_the_route():
         for _ in range(12):
             if o["trains"][0]["carriages"]:
                 break
-            step(action(C.WAIT))
+            step(action(C.ADVANCE))
         assert [t["carriages"] for t in o["trains"]] == [1, 0]
         step(action(C.ALLOCATE, src=1, dst=2))
         assert o["stock"]["locomotives"] == 0
@@ -124,11 +124,11 @@ def test_action_probabilities_replay_exactly_for_small_city_and_weekly_offers():
     o = initial()
     f = frame(o, History())
     assert torch.equal(model.input[0].weight, base.input[0].weight)
-    assert torch.equal(model.family.weight[int(C.OPEN) - int(C.WAIT)], base.family.weight[1])
+    assert torch.equal(model.family.weight[int(C.OPEN) - int(C.ADVANCE)], base.family.weight[1])
     assert model.edge_gate.count_nonzero() == 0
     options = control_catalog(f)
     # With no trains, the outcomes consist only of waiting and opening a directed line.
-    assert len(options) == 19
+    assert len(options) == 21
     decisions, p, v, ent = model.decide([f] * len(options), np.array(options))
     assert decisions.tolist() == options.tolist()
     torch.testing.assert_close(p.exp().sum(), torch.tensor(1.0))
@@ -190,7 +190,7 @@ def test_donor_receiver_and_carriage_index_are_distinct_trainable_operands():
     assert model.carriage_query.weight.grad.norm() > 0
     with torch.no_grad():
         model.family.bias.fill_(-30.0)
-        model.family.bias[int(C.CARRIAGE) - int(C.WAIT)] = 30.0
+        model.family.bias[int(C.CARRIAGE) - int(C.ADVANCE)] = 30.0
     u = np.random.default_rng(91).random((1, 6))
     full = frozen_decisions(model, [f], u, 0.5)[0]
     fast = frozen_decisions(model, [f], u, 0.5, actions_only=True)[0]
@@ -263,5 +263,48 @@ def test_operational_tokens_preserve_slopes_while_paused_and_encode_the_leg():
         changed = frame(o, h)
         assert changed.x[1, 31] == 0.5 and changed.x[1, 43] != changed.x[1, 44]
         np.testing.assert_equal(frame(o, h).x, changed.x)
+    finally:
+        b.close()
+
+
+def test_clock_allows_four_edits_then_only_learned_advances_and_rearms():
+    from minimetro_agent.policy.london_control_actions import control_ticks
+
+    b = native_module().SimBatch([6501241], 1, "London")
+    try:
+        o = b.observe_objects(controls=True)[0]
+        h = LondonControlAttention.new_history()
+        for k, a in enumerate(
+            (
+                action(C.OPEN, dst=1),
+                action(C.EXTEND, src=1, dst=2),
+                action(C.LOOP),
+                action(C.ALLOCATE, src=0, dst=1),
+            )
+        ):
+            f = frame(o, h)
+            assert f.edits_left == 4 - k and contains(control_catalog(f), a)
+            cmd = control_plan(o, a)
+            r = b.step_active([0], [cmd], [control_ticks(a)], controls=True, events=True)
+            assert r["executed_ticks"] == [0] and r["outcomes"][0]["accepted"]
+            h.observe(o["tick"], cmd, True)
+            o = r["observations"][0]
+        assert o["tick"] == 0 and o["trains"][-1]["service"]["placement_pending"]
+        f = frame(o, h)
+        allowed = control_catalog(f)
+        assert list(map(control_ticks, allowed)) == [25, 75, 200]
+        net = LondonControlAttention(16, 4, 1)
+        _, lp, _, _ = net.decide([f] * 3, allowed.copy())
+        torch.testing.assert_close(lp.exp().sum(), torch.tensor(1.0))
+        (-lp[0]).backward()
+        assert net.advance_head.weight.grad.norm() > 0
+        cmd = control_plan(o, allowed[0])
+        r = b.step_active([0], [cmd], [25], controls=True, events=True)
+        after = r["observations"][0]
+        assert after["tick"] == 25 and frame(after, h).edits_left == 4
+        h.observe(after["tick"], control_plan(o, action(C.LOOP)), False)
+        assert frame(after, h).edits_left == 0
+        weekly = dict(after, upgrade_offers=["Carriage", "Line"])
+        assert all(control_catalog(frame(weekly, h))[:, 0] == C.UPGRADE)
     finally:
         b.close()

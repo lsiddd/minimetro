@@ -37,6 +37,7 @@ from minimetro_agent.policy.london_attention import (
     potential,
     to_plan,
 )
+from minimetro_agent.policy.london_control_actions import control_ticks
 from minimetro_agent.policy.london_controls import LondonControlAttention
 from minimetro_agent.policy.london_editor import LondonEditorAttention
 from minimetro_agent.policy.london_endgame import LondonEndgameAttention
@@ -109,12 +110,12 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                     act = frozen_decisions(net, fs, u, temp, actions_only=True)[0]
             acts = act.tolist()
             plans = [to_plan(obs[i], a) for i, a in zip(active, acts)]
-            res = batch.step_active(
-                active,
-                plans,
-                [c.interval] * len(active),
-                **({"controls": True} if controls else {}),
-            )
+            if controls:
+                ticks = [control_ticks(a) for a in acts]
+                res = batch.step_active(active, plans, ticks, controls=True, events=True)
+            else:
+                ticks = [c.interval] * len(active)
+                res = batch.step_active(active, plans, ticks)
             assert res["indices"] == active
             keep = []
             for j, (i, f, a, p) in enumerate(zip(active, fs, acts, plans)):
@@ -123,7 +124,7 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                 elapsed = res["executed_ticks"][j]
                 assert (
                     n["tick"] < 1_000_000
-                    and (elapsed or n["upgrade_offers"] or n["terminal"])
+                    and (elapsed or ticks[j] == 0 or n["upgrade_offers"] or n["terminal"])
                     and not res["truncated"][j]
                 )
                 assert n["score"] - obs[i]["score"] == res["rewards"][j]

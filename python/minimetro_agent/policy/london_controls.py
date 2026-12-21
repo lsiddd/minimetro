@@ -9,6 +9,7 @@ from torch.distributions import Categorical
 
 from .london_attention import IDX, OFFERS, select_operand
 from .london_control_actions import (
+    ADVANCE_TICKS,
     FIRST_CONTROL,
     WITH_DESTINATION,
     WITH_LINE,
@@ -32,6 +33,7 @@ class LondonControlAttention(LondonLinkAttention):
         self.config["controls"] = True
         self.family = nn.Linear(width, len(Control))
         self.kinds = nn.Embedding(len(Control), width)
+        self.advance_head = nn.Linear(width, len(ADVANCE_TICKS))
         self.stock_query = nn.Linear(width, 1)
         self.carriage_features = nn.Linear(12, width)
         self.carriage_query = nn.Linear(width, width, bias=False)
@@ -61,7 +63,9 @@ class LondonControlAttention(LondonLinkAttention):
                     w = w - w.new_tensor([math.log(source.count(s)) for s in source])
             elif k in weights:
                 w = weights[k]
-            elif k.startswith(("carriage_", "stock_")) or (k.startswith("edge_") and not has_edges):
+            elif k.startswith(("carriage_", "stock_", "advance_")) or (
+                k.startswith("edge_") and not has_edges
+            ):
                 w = torch.zeros_like(v) if k == "edge_gate" else v
             else:
                 raise ValueError(f"missing parent weight {k}")
@@ -200,7 +204,10 @@ class LondonControlAttention(LondonLinkAttention):
             ),
             4,
         )
-        offers = self.offer(g)
+        durations = torch.nn.functional.pad(
+            self.advance_head(g), (0, len(OFFERS) - len(ADVANCE_TICKS))
+        )
+        offers = torch.where(uses({Control.ADVANCE}), durations, self.offer(g))
         if is_carriage.any():
             n_aux = max(len(OFFERS), 1 + max(int(t[:, 5].max()) for t in current))
             car = np.zeros((len(fs), n_aux, 12), np.float32)

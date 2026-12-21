@@ -104,6 +104,7 @@ class Frame:
     orders: tuple = ()
     legal: dict = field(default_factory=dict)
     move_context: tuple | None = None
+    edits_left: int | None = None
 
 
 def frame(o, h):

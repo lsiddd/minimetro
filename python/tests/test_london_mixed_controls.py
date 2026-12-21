@@ -103,7 +103,7 @@ def test_ppo_ratio_is_one_on_replay_and_tracks_the_exact_gate_probability_after_
     uniform = np.random.default_rng(54).random((len(fs), 6))
     uniform[:, 0] = [0.03, 0.99, 0.06, 0.83]
     sample, old_lp, v0, _ = mixed.decide(fs, uniforms=uniform, behavior_temperature=behavior)
-    which = sample[:, 0] >= int(Control.WAIT)
+    which = sample[:, 0] >= int(Control.ADVANCE)
     assert which.tolist() == [False, True, False, True]
     torch_state = torch.random.get_rng_state().clone()
     again, lp, v1, ent = mixed.decide(fs, sample, behavior_temperature=behavior)
@@ -147,7 +147,7 @@ def test_gradient_reaches_gate_and_both_actors_and_critic_depends_only_on_state(
     spatial, mixed = models()
     f = cities()[0]
     # Both wait codes decode to the same command, yet they are different sampled latent actions.
-    a = [[WAIT, 0, 0, 0, 0, 0], [Control.WAIT, 0, 0, 0, 0, 0]]
+    a = [[WAIT, 0, 0, 0, 0, 0], [Control.ADVANCE, 0, 0, 0, 0, 0]]
     assert to_plan(f.public, a[0]) == mixed.to_plan(f.public, a[1])
     _, lp, val, entropy = mixed.decide([f, f], a)
     torch.testing.assert_close(val[0], val[1])
@@ -176,7 +176,7 @@ def test_gate_preserves_the_joint_probability_mass_of_both_complete_interfaces()
     old = [[WAIT, 0, 0, 0, 0, 0]] + [
         [STOCK, line, a, b, 0, 0] for line in range(3) for a in range(3) for b in range(3) if a != b
     ]
-    independent = [[Control.WAIT, 0, 0, 0, 0, 0]] + [
+    independent = [[Control.ADVANCE, 0, 0, 0, 0, k] for k in range(3)] + [
         [Control.OPEN, line, a, b, 0, 0]
         for line in range(3)
         for a in range(3)
@@ -226,6 +226,6 @@ def test_checkpoint_can_include_pretrained_independent_weights_and_reload_both_b
     u = np.array([[0.25, 0.51, 0.32, 0.43, 0.67, 0.89], [0.75, 0.21, 0.61, 0.63, 0.77, 0.91]])
     expected = frozen_decisions(mixed, fs, u, 0.3)
     restored = frozen_decisions(session.model, fs, u, 0.3)
-    assert expected[0][0, 0] < 8 and expected[0][1, 0] >= int(Control.WAIT)
+    assert expected[0][0, 0] < 8 and expected[0][1, 0] >= int(Control.ADVANCE)
     for a, b in zip(expected, restored):
         torch.testing.assert_close(a, b, rtol=0, atol=0)

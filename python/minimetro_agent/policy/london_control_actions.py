@@ -10,7 +10,7 @@ from .london_attention import OFFERS, plan_key
 
 
 class Control(IntEnum):
-    WAIT = 13
+    ADVANCE = 13
     OPEN = 14
     ALLOCATE = 15
     EXTEND = 16
@@ -25,7 +25,9 @@ class Control(IntEnum):
     CLOSE = 25
 
 
-FIRST_CONTROL = int(Control.WAIT)
+ADVANCE_TICKS = (25, 75, 200)
+MAX_EDITS = 4
+FIRST_CONTROL = int(Control.ADVANCE)
 ROUTE = {Control.OPEN, Control.EXTEND, Control.INSERT, Control.REMOVE, Control.LOOP, Control.CLOSE}
 WITH_LINE = ROUTE | {Control.ALLOCATE, Control.ATTACH, Control.RECALL}
 WITH_SOURCE = {
@@ -38,6 +40,10 @@ WITH_SOURCE = {
     Control.INTERCHANGE,
 }
 WITH_DESTINATION = WITH_SOURCE - {Control.REMOVE, Control.INTERCHANGE}
+
+
+def control_ticks(action):
+    return ADVANCE_TICKS[int(action[5])] if action[0] == Control.ADVANCE else 0
 
 
 def control_plan(o, action):
@@ -100,13 +106,16 @@ def _actions(f):
         return (op, line, src, dst, train, aux)
 
     if f.public["terminal"]:
-        yield a(C.WAIT)
+        yield a(C.ADVANCE)
         return
     if f.offers:
         for offer in f.offers:
             yield a(C.UPGRADE, aux=offer)
         return
-    yield a(C.WAIT)
+    for i in range(len(ADVANCE_TICKS)):
+        yield a(C.ADVANCE, aux=i)
+    if f.edits_left == 0:
+        return
     if f.interchanges:
         for i in range(f.ns):
             if not f.upgraded[i]:
@@ -185,7 +194,7 @@ def control_catalog(f, geometry=False):
         actions = [
             a
             for a in actions
-            if a[0] == Control.WAIT or plan_key(control_plan(f.public, a)) not in f.blocked
+            if a[0] == Control.ADVANCE or plan_key(control_plan(f.public, a)) not in f.blocked
         ]
     result = np.asarray(actions, dtype=np.int32)
     result.flags.writeable = False
