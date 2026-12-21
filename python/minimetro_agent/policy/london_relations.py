@@ -236,7 +236,8 @@ def prepare_rail_features(frames):
 
 def rail_relations(frames, raw, *, retain=False):
     graphs = prepare_rail_features(frames)
-    extra = np.zeros((*raw.shape[:2], raw.size(1), 29), np.float32)
+    output = np.zeros((*raw.shape[:2], raw.size(1), RELATION_DIM), np.float32)
+    extra = output[..., 8:-2]
     for i, f in enumerate(frames):
         size = f.ns + f.nl
         data = extra[i, 1 : len(f.x), 1 : len(f.x)]
@@ -266,12 +267,8 @@ def rail_relations(frames, raw, *, retain=False):
             data[: f.ns, size:, 27:] = arrivals.transpose(1, 0, 2)
     base = public_relations(frames, raw, topologies=graphs)
     weighted = base[..., 3] * (raw[..., 27] * raw[..., 1])[:, :, None]
-    return torch.cat(
-        (
-            base,
-            torch.from_numpy(extra),
-            weighted.unsqueeze(-1),
-            weighted.transpose(1, 2).unsqueeze(-1),
-        ),
-        dim=-1,
-    )
+    result = torch.from_numpy(output)
+    result[..., :8] = base
+    result[..., -2] = weighted
+    result[..., -1] = weighted.transpose(1, 2)
+    return result
