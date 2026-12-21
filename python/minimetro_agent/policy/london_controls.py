@@ -193,6 +193,7 @@ class LondonControlAttention(LondonLinkAttention):
         encoded_rows=None,
         logp_only=False,
         _beam=None,
+        _catalog_pool=None,
     ):
         if not fs or return_forecast or not behavior_temperature > 0 or not temperature > 0:
             raise ValueError("expected public frames, positive temperatures and no forecast")
@@ -221,6 +222,9 @@ class LondonControlAttention(LondonLinkAttention):
             or encoded_rows.max() >= len(encoded[0])
         ):
             raise ValueError("expected a valid root index per search candidate")
+        catalog_job = None
+        if _catalog_pool is not None and actions_only and self.legality and replay is None:
+            catalog_job = _catalog_pool.submit(sampled_catalogs, fs)
         if encoded is None:
             z, raw = self.encode(fs)
         else:
@@ -244,7 +248,9 @@ class LondonControlAttention(LondonLinkAttention):
         pending = {}
         if replay is None:
             if actions_only and self.legality:
-                catalogs, pending = sampled_catalogs(fs)
+                catalogs, pending = (
+                    sampled_catalogs(fs) if catalog_job is None else catalog_job.result()
+                )
             else:
                 catalogs = control_catalogs(fs, self.legality)
             current, owners = combine(catalogs)

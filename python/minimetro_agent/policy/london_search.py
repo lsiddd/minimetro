@@ -2,7 +2,8 @@
 
 import math
 from collections import defaultdict
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -117,7 +118,8 @@ class SearchRoot:
 
 
 class _Search:
-    def __init__(self, model, root, config):
+    def __init__(self, model, root, config, catalog_pool=None):
+        self.catalog_pool = catalog_pool
         self.model = model
         self.observation = root.observation
         self.history = root.history
@@ -170,6 +172,7 @@ class _Search:
                         uniforms=self.rng.random((len(fs), 6)),
                         temperature=self.temperature,
                         actions_only=True,
+                        _catalog_pool=self.catalog_pool,
                     )
                     values = None
                     for j, (i, node, proposal) in enumerate(
@@ -262,8 +265,12 @@ def prepare_search(model, root, history, rng, *, temperature, compact):
 
 @torch.inference_mode()
 def evaluate_search(model, root, config):
-    search = _Search(model, root, config)
-    tree = sequential_halving(root.logp, root.scores, config.simulations, search.evaluate)
+    # The simulator owners are idle while the network chooses the next control.
+    # Use one free core for legal masks alongside attention, within the search budget.
+    parallel = config.workers > 1 and model.legality
+    with ThreadPoolExecutor(1) if parallel else nullcontext() as catalog_pool:
+        search = _Search(model, root, config, catalog_pool)
+        tree = sequential_halving(root.logp, root.scores, config.simulations, search.evaluate)
     return SearchResult(root.actions, tree, search.simulated_ticks, search.decisions)
 
 
