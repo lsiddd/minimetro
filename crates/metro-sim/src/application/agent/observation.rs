@@ -369,22 +369,24 @@ pub(super) fn observe_world_cached(
                 carriages: stock.carriages,
                 passengers: (0..=stock.carriages)
                     .map(|unit| {
+                        let mut riders = onboard.unit_passengers(unit).take(6).peekable();
+                        if riders.peek().is_none() {
+                            return Vec::new();
+                        }
                         let (position, rotation) = trail.pose(
                             unit as f32 * crate::game::fleet::CARRIAGE_SPACING,
                             pose.translation.truncate(),
                             angle,
                         );
-                        onboard
-                            .unit_passengers(unit)
-                            .take(6)
+                        let heading = Vec2::from_angle(rotation);
+                        riders
                             .enumerate()
                             .filter_map(|(slot, p)| {
                                 let local = Vec2::new(
                                     -7. + (slot % 3) as f32 * 7.,
                                     if slot < 3 { 3.2 } else { -3.2 },
                                 );
-                                let glyph_position =
-                                    position + local.rotate(Vec2::from_angle(rotation));
+                                let glyph_position = position + local.rotate(heading);
                                 (in_view(glyph_position, scale, viewport)
                                     && !train_occluders.iter().any(|(center, radius)| {
                                         glyph_position.distance(*center) <= radius + 2.
