@@ -426,11 +426,10 @@ fn retire_trains(
     mut fleet: ResMut<Fleet>,
     trains: RetiringVehicles,
 ) {
-    let mut ids = trains.iter().map(|(id, ..)| id).collect::<Vec<_>>();
-    ids.sort_by_key(|id| id.to_bits());
-    for entity in ids {
-        let (_, train, onboard, stop, retiring, pending) = trains.get(entity).unwrap();
-        if (train.route(&network).is_some() && retiring.is_none())
+    let mut retirements = Vec::new();
+    for (entity, train, onboard, stop, retiring, pending) in &trains {
+        let active = train.route(&network).is_some();
+        if (active && retiring.is_none())
             // An order issued before closure can have a destination on a
             // surviving line. Resolve that handoff after the final unload.
             || pending.is_some()
@@ -439,8 +438,13 @@ fn retire_trains(
         {
             continue;
         }
-        if train.route(&network).is_some() && retiring.is_some_and(|r| r.redeploy) {
-            fleet.serviced.remove(&train.line);
+        let redeploy = active && retiring.is_some_and(|r| r.redeploy);
+        retirements.push((entity, redeploy.then_some(train.line)));
+    }
+    retirements.sort_by_key(|(id, _)| id.to_bits());
+    for (entity, line) in retirements {
+        if let Some(line) = line {
+            fleet.serviced.remove(&line);
         }
         commands.entity(entity).despawn();
     }
