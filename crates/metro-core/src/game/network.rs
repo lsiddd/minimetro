@@ -56,6 +56,17 @@ impl Default for Network {
 }
 
 impl Network {
+    /// Reserve separate ages for trains from a closed route, trains on a discarded
+    /// link of the current route, and trains on subsequently imported live links.
+    pub fn for_reconstruction(unlocked: usize) -> Self {
+        Self {
+            unlocked,
+            revision: 1,
+            generations: [1; MAX_LINES],
+            ..default()
+        }
+    }
+
     pub(crate) fn validate_line_edit(
         &self,
         index: usize,

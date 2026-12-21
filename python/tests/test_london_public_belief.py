@@ -105,3 +105,16 @@ def test_pending_deployment_keeps_its_public_departure_pulse():
             for ticks, pending in [(6, True), (1, False)]:
                 observed = step(hypothesis, dict(type="wait"), ticks)
                 assert observed["trains"][-1]["service"]["placement_pending"] is pending
+
+
+def test_trains_on_a_closed_route_do_not_fill_the_reused_line():
+    with closing(native_module().SimBatch([6501241], 1, "London")) as batch:
+        line = dict(type="set_line", line=0, closed=False)
+        step(batch, dict(line, stops=[1, 2, 3]), 90)
+        step(batch, dict(line, stops=[]), 0)
+        root = step(batch, dict(line, stops=[1, 2, 3]), 0)
+    train = root["trains"][0]
+    assert not train["service"]["active"] and train["service"]["retired_track"]
+    root["trains"] = [dict(train, id=10 + i) for i in range(4)]
+    assert root["lines"][0]["room"]
+    assert_public_rail(root)

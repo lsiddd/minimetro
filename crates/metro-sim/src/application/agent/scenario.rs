@@ -96,18 +96,17 @@ impl ScenarioFactory {
             ids.insert(station.id, entity.id());
         }
         add_offscreen_stops(world, observation, &mut ids, &mut random)?;
-        let mut network = Network::default();
-        network.unlocked = observation.stock.unlocked_lines;
+        let mut network = Network::for_reconstruction(observation.stock.unlocked_lines);
         for line in &observation.lines {
             let route = Line {
                 stops: line.stops.iter().map(|id| ids[id]).collect(),
                 closed: line.closed,
             };
-            // New links start above revision zero, reserved for visibly retired rails.
             if !network.replace_line(line.index, route, observation.mode) {
                 return Err("invalid public line".into());
             }
         }
+        let generations = network.generations;
         world.insert_resource(network);
         for train in &observation.trains {
             trains::restore(world, train, observation, &ids, &mut random)?;
@@ -141,7 +140,7 @@ impl ScenarioFactory {
                 .lines
                 .iter()
                 .filter(|line| line.stops.len() >= 2)
-                .map(|line| (line.index, 0))
+                .map(|line| (line.index, generations[line.index]))
                 .collect(),
         });
         let positions = world

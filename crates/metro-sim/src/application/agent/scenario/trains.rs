@@ -114,12 +114,13 @@ pub(super) fn restore(
     let (leg, distance, direction) = public_leg(world, train, ids, point)?;
     let service = train.service.as_ref();
     let network = world.resource::<Network>();
-    let track_revision = if service.is_some_and(|s| s.retired_track) {
-        0
-    } else {
-        network
+    let generation = network.generations[train.line];
+    let track_revision = match service {
+        Some(s) if s.retired_track && !s.active => generation - 1,
+        Some(s) if s.retired_track => generation,
+        _ => network
             .link_revision(train.line, leg.from, leg.to)
-            .unwrap_or_default()
+            .unwrap_or(generation),
     };
     let at_station = distance < 1. || leg.path.length() - distance < 1.;
     let mut trail = TrainTrail::default();
