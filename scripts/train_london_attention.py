@@ -77,7 +77,9 @@ def atomic_json(p, v):
 
 
 @torch.inference_mode()
-def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=None, *, compact=False):
+def play(
+    net, seeds, c, training, extras=None, starts=None, forecast_targets=None, *, compact=False
+):
     batch = native_module().SimBatch([int(s) for s in seeds], c.workers, "London")
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
@@ -359,8 +361,22 @@ def update(
                     else -clipped.mean()
                 )
             if pg_att is None:
-                q, k, values = torch.autograd.grad(objective, W, retain_graph=True)[0].chunk(3)
-                pg_att = [float(y.norm().detach()) for y in (q, k, values)]
+                probes = [W]
+                if adapter:
+                    probes.extend(
+                        (
+                            getattr(net, adapter + "_gate"),
+                            getattr(net, adapter + "_attention").in_proj_weight,
+                        )
+                    )
+                attention, *other = torch.autograd.grad(objective, probes, retain_graph=True)
+                pg_att = [float(y.norm()) for y in attention.chunk(3)]
+                if adapter:
+                    gate, projections = other
+                    memory_grad = {
+                        "gate": float(gate.norm()),
+                        "qkv": [float(m.norm()) for m in projections.chunk(3)],
+                    }
             if hasattr(net, "waypoint_keys") and waypoint_grad is None:
                 grads = torch.autograd.grad(
                     objective,
@@ -374,19 +390,6 @@ def update(
                 )
                 if all(x is not None for x in grads):
                     waypoint_grad = [float(x.norm()) for x in grads]
-            if adapter and memory_grad is None:
-                gate, projections = torch.autograd.grad(
-                    objective,
-                    (
-                        getattr(net, adapter + "_gate"),
-                        getattr(net, adapter + "_attention").in_proj_weight,
-                    ),
-                    retain_graph=True,
-                )
-                memory_grad = {
-                    "gate": float(gate.norm()),
-                    "qkv": [float(m.norm()) for m in projections.chunk(3)],
-                }
             if graph:
                 value_mask = enabled.clone()
                 value_mask[:, 0] = True
