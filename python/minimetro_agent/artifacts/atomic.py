@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 
 @contextmanager
@@ -24,12 +25,18 @@ def atomic_json(path: str | os.PathLike[str], value: object, *, replace: bool = 
 
 
 def atomic_bytes(path: str | os.PathLike[str], data: bytes, *, replace: bool) -> None:
+    with atomic_writer(path, replace=replace) as file:
+        file.write(data)
+
+
+@contextmanager
+def atomic_writer(path: str | os.PathLike[str], *, replace: bool) -> Iterator[BinaryIO]:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
     try:
         with temporary.open("xb") as file:
-            file.write(data)
+            yield file
             file.flush()
             os.fsync(file.fileno())
         if replace:

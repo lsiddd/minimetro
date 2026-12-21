@@ -4,12 +4,23 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
+from minimetro_agent.artifacts.atomic import atomic_writer
 from minimetro_agent.artifacts.london_resume import (
     check_resume_settings,
     read_training_state,
     restore_training_state,
     write_training_state,
 )
+
+
+def test_interrupted_checkpoint_keeps_last_complete_state(tmp_path):
+    path = tmp_path / "training.pt"
+    path.write_bytes(b"last complete state")
+    with pytest.raises(OSError, match="interrupted"), atomic_writer(path, replace=True) as stream:
+        stream.write(b"partial")
+        raise OSError("interrupted")
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == b"last complete state"
 
 
 def test_atomic_state_restores_optimizer_streams_and_guarded_training_settings(tmp_path):

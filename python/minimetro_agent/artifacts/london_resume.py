@@ -1,14 +1,13 @@
 """Portable PPO recovery state, separate from public inference checkpoints."""
 
 import hashlib
-import io
 import random
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from minimetro_agent.artifacts.atomic import atomic_bytes
+from minimetro_agent.artifacts.atomic import atomic_bytes, atomic_writer
 
 FORMAT = "london_ppo_training_v1"
 RUN_ARGUMENTS = {"output", "resume", "save_training_state", "load", "eval"}
@@ -56,9 +55,8 @@ def write_training_state(directory, config, policy, optimizer, rng, best, root_c
         root_cursor=root_cursor,
         runtime=runtime,
     )
-    data = io.BytesIO()
-    torch.save(state, data)
-    atomic_bytes(directory / "training.pt", data.getvalue(), replace=True)
+    with atomic_writer(directory / "training.pt", replace=True) as stream:
+        torch.save(state, stream)
 
 
 def restore_training_state(directory, state, optimizer, rng):
