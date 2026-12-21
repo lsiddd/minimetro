@@ -151,9 +151,6 @@ fn advance(
     let next_birth = demand.next_london_event();
     let mut peak = stations
         .iter()
-        // An interruptible advance also observes relief below the threshold.
-        // Keep that rearming step in the normal schedule.
-        .filter(|(_, q, _)| critical.is_some() || q.overcrowded())
         .map(|(_, _, p)| p.seconds)
         .fold(0., f32::max);
     let day = (clock.elapsed / DAY_SECONDS).floor();
@@ -164,7 +161,8 @@ fn advance(
         if ((now + seconds) / DAY_SECONDS).floor() != day
             || now >= f64::from(weekly.week) * WEEK_SECONDS
             || demand.elapsed + seconds + 1e-9 >= next_birth
-            || peak + dt >= OVERCROWDING_DEFEAT_SECONDS
+            // Defeat skips the efficiency system, so its preceding tick must run.
+            || (peak + dt) + dt >= OVERCROWDING_DEFEAT_SECONDS
             || critical.is_some_and(|threshold| {
                 Overcrowding { seconds: peak + dt }.fraction() >= threshold
             })

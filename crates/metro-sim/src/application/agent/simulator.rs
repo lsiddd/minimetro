@@ -519,6 +519,34 @@ mod tests {
     }
 
     #[test]
+    fn transit_preserves_the_last_efficiency_sample_at_defeat() {
+        use crate::game::{modes::Efficiency, passengers::Passenger, stations::Shape};
+        let mut fast = Simulator::new(42);
+        let mut reference = Simulator::new(42);
+        for sim in [&mut fast, &mut reference] {
+            let world = sim.app.world_mut();
+            let mut platforms = world.query::<(&mut StationQueue, &mut Overcrowding)>();
+            let (mut queue, mut pressure) = platforms.iter_mut(world).next().unwrap();
+            queue.passengers.extend([Passenger::new(Shape::Square); 12]);
+            pressure.seconds = 46.5;
+        }
+        let result = fast.advance_ticks(120);
+        assert!(result.observation.terminal);
+        for _ in 0..result.executed_ticks {
+            reference.advance_ticks(1);
+        }
+        assert_eq!(result.observation, reference.observe());
+        assert_eq!(
+            fast.app.world().resource::<Efficiency>().now,
+            reference.app.world().resource::<Efficiency>().now
+        );
+        assert_eq!(
+            serde_json::to_value(fast.exact_checkpoint().snapshot).unwrap(),
+            serde_json::to_value(reference.exact_checkpoint().snapshot).unwrap()
+        );
+    }
+
+    #[test]
     fn transit_windows_match_single_ticks_through_traffic_and_day_changes() {
         let mut fast = Simulator::new(6501241);
         let mut reference = Simulator::new(6501241);
