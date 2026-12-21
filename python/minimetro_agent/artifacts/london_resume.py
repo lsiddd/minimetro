@@ -55,6 +55,7 @@ def write_training_state(
     main_decisions=0,
     branch_decisions=0,
 ):
+    device = getattr(config, "encoder_device", None) or ("mps" if config.ppo_mps_encoder else "cpu")
     state = dict(
         format=FORMAT,
         settings=training_settings(config),
@@ -63,7 +64,8 @@ def write_training_state(
         numpy_rng=rng.bit_generator.state,
         python_rng=random.getstate(),
         torch_rng=torch.get_rng_state(),
-        mps_rng=torch.mps.get_rng_state() if config.ppo_mps_encoder else None,
+        mps_rng=torch.mps.get_rng_state() if device == "mps" else None,
+        cuda_rng=torch.cuda.get_rng_state() if device == "cuda" else None,
         best_mean=best,
         best_policy=(directory / "best.pt").read_bytes(),
         root_cursor=root_cursor,
@@ -82,6 +84,8 @@ def restore_training_state(directory, state, optimizer, rng):
     torch.set_rng_state(state["torch_rng"])
     if state.get("mps_rng") is not None:
         torch.mps.set_rng_state(state["mps_rng"])
+    if state.get("cuda_rng") is not None:
+        torch.cuda.set_rng_state(state["cuda_rng"])
     atomic_bytes(Path(directory) / "best.pt", state["best_policy"], replace=False)
 
 

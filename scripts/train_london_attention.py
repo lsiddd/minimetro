@@ -604,7 +604,27 @@ def main():
     ap.add_argument(
         "--ppo-mps-encoder",
         action="store_true",
-        help="use Metal for attention and recurrent replay in full PPO minibatches. Collection, AdamW and evaluation stay on CPU",
+        help="alias for --encoder-device mps",
+    )
+    ap.add_argument(
+        "--encoder-device",
+        choices=("cpu", "mps", "cuda"),
+        help="run the encoder on this device in full PPO minibatches (default cpu)",
+    )
+    ap.add_argument(
+        "--rollout-encoder",
+        action="store_true",
+        help="also use the selected encoder during batched training collection",
+    )
+    ap.add_argument(
+        "--encoder-bf16",
+        action="store_true",
+        help="autocast the Transformer blocks to bfloat16",
+    )
+    ap.add_argument(
+        "--compile-encoder",
+        action="store_true",
+        help="apply torch.compile with dynamic shapes to the encoder",
     )
     extra = ap.add_mutually_exclusive_group()
     extra.add_argument("--temporal", action="store_true")
@@ -702,6 +722,9 @@ def main():
         c = ap.parse_args()
     if default_controls:
         c.controls = True
+    if c.ppo_mps_encoder and c.encoder_device not in (None, "mps"):
+        ap.error("--ppo-mps-encoder conflicts with --encoder-device")
+    c.encoder_device = c.encoder_device or ("mps" if c.ppo_mps_encoder else "cpu")
     if c.decisions is not None:
         if c.iterations is not None or c.decisions < 1 or not c.controls or c.eval:
             ap.error("--decisions requires a positive control training target without --iterations")
@@ -947,6 +970,22 @@ def main():
             )
         protocol["weights"] = resume_digest
         protocol["resumed_at_update"] = resume["policy"]["iteration"]
+    accelerator = None
+    if not c.eval and (
+        c.encoder_device != "cpu" or c.encoder_bf16 or c.compile_encoder or c.rollout_encoder
+    ):
+        from minimetro_agent.learning.london_mps_encoder import PpoEncoder
+
+        try:
+            accelerator = PpoEncoder(
+                net,
+                device=c.encoder_device,
+                batch_size=c.mini,
+                bf16=c.encoder_bf16,
+                compile=c.compile_encoder,
+            )
+        except ValueError as exc:
+            ap.error(str(exc))
     d.mkdir(parents=True, exist_ok=False)
     atomic_json(d / "protocol.json", protocol)
     if c.eval:
@@ -1011,11 +1050,6 @@ def main():
     branch_decisions = resume["branch_decisions"] if resume else 0
     st = time.monotonic()
     save("initial.pt", start)
-    accelerator = None
-    if c.ppo_mps_encoder:
-        from minimetro_agent.learning.london_mps_encoder import MpsPpoEncoder
-
-        accelerator = MpsPpoEncoder(net, batch_size=c.mini)
     archive = PrefixArchive(d / "natural-prefixes") if c.prefix_fraction else None
 
     def test(k):
@@ -1077,17 +1111,18 @@ def main():
                     chosen = archive.sample(int(c.games * c.prefix_fraction), rng)
                     starts = chosen + [None] * (c.games - len(chosen))
                     seeds = [r.seed for r in chosen] + seeds[len(chosen) :]
-                eps, rows = play(
-                    net,
-                    seeds,
-                    c,
-                    True,
-                    extras,
-                    starts=starts,
-                    forecast_targets=ft,
-                    compact=archive is None,
-                    crisis_iteration=k if crisis_active else None,
-                )
+                with accelerator.rollout() if c.rollout_encoder else nullcontext():
+                    eps, rows = play(
+                        net,
+                        seeds,
+                        c,
+                        True,
+                        extras,
+                        starts=starts,
+                        forecast_targets=ft,
+                        compact=archive is None,
+                        crisis_iteration=k if crisis_active else None,
+                    )
                 if archive:
                     for i, seed in enumerate(seeds):
                         if starts[i] is None:
