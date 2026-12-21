@@ -174,7 +174,7 @@ class LondonAttentionSession(PlanSession):
         return self.act_batch([self], [observation], deterministic=deterministic)[0]
 
     @staticmethod
-    @torch.no_grad()
+    @torch.inference_mode()
     def act_batch(policies, observations, *, deterministic=True):
         if len(policies) != len(observations):
             raise ValueError("one observation per policy required")
