@@ -27,7 +27,7 @@ fn public_tunnel_query(city: CityMap) -> &'static TunnelQuery<'static> {
 
 /// The public terrains above are immutable. Cache only their exact intersection
 /// with a directed polyline. Nearby parallel lanes may share both end stations.
-type PathCrossings = HashMap<Vec<[u32; 2]>, bool>;
+type PathCrossings = bevy::platform::collections::HashMap<Vec<[u32; 2]>, bool>;
 
 #[derive(Default)]
 struct PublicPathCrossings {

@@ -1,5 +1,6 @@
 use super::{Directions, Edge, TrackPath, overlap_ranges};
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use bevy::platform::collections::HashMap;
+use std::{cell::RefCell, sync::Arc};
 
 #[derive(Hash, PartialEq, Eq)]
 struct Curve {

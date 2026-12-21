@@ -63,7 +63,7 @@ impl std::fmt::Debug for LayoutMemo {
 }
 #[derive(Default)]
 struct Layout {
-    paths: HashMap<EdgeKey, CachedPath>,
+    paths: bevy::platform::collections::HashMap<EdgeKey, CachedPath>,
 }
 struct CachedPath {
     origin: Entity,
@@ -413,7 +413,9 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
             }
         }
     }
-    let mut layout = Layout::default();
+    let mut layout = Layout {
+        paths: bevy::platform::collections::HashMap::with_capacity(edges.len()),
+    };
     for (index, (edge, mut lane)) in edges.iter().zip(lanes).enumerate() {
         let path = if let Some(path) = lane.path.take() {
             path
