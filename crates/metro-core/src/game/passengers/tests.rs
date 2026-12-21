@@ -128,6 +128,37 @@ fn overcrowded_boarding_keeps_the_pressure_clock_frozen() {
 }
 
 #[test]
+fn unreachable_queue_keeps_the_same_departure_and_boarding_timers() {
+    use crate::game::simulation::Transit;
+    for destinations in [&[Shape::Square][..], &[Shape::Square, Shape::Triangle]] {
+        let (mut fast, id, origin) = direct_service_fixture(destinations);
+        let (mut reference, ..) = direct_service_fixture(destinations);
+        let mut transit = Transit::new(fast.world_mut());
+        let elapsed = transit.run(fast.world_mut(), 100, None);
+        assert!(elapsed > 1);
+        for _ in 0..elapsed {
+            reference.world_mut().run_schedule(FixedUpdate);
+        }
+        for _ in 0..2 {
+            fast.world_mut().run_schedule(FixedUpdate);
+            reference.world_mut().run_schedule(FixedUpdate);
+            assert_eq!(
+                fast.world().get::<PassengerStop>(id),
+                reference.world().get::<PassengerStop>(id)
+            );
+            assert_eq!(
+                fast.world().get::<StationQueue>(origin),
+                reference.world().get::<StationQueue>(origin)
+            );
+            assert_eq!(
+                fast.world().get::<Train>(id).unwrap().dwell,
+                reference.world().get::<Train>(id).unwrap().dwell
+            );
+        }
+    }
+}
+
+#[test]
 fn direct_boarding_and_unloading_timers_match_every_fixed_tick() {
     use crate::game::simulation::Transit;
 

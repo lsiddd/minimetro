@@ -44,9 +44,15 @@ fn fixed_work(
     queue: &StationQueue,
     shape: Shape,
     next: impl FnOnce() -> Option<Shape>,
+    mut served: impl FnMut(Shape) -> bool,
 ) -> Option<usize> {
     let riders = &onboard.passengers;
-    if stop.phase == ServicePhase::Unloading && queue.passengers.is_empty() {
+    if stop.phase == ServicePhase::Unloading
+        && queue
+            .passengers
+            .iter()
+            .all(|p| p.destination != shape && !served(p.destination))
+    {
         let op = stop.pending?;
         let mut deliveries = riders
             .iter()
@@ -73,7 +79,7 @@ fn fixed_work(
     let seats = onboard.capacity.saturating_sub(riders.len());
     if stop.phase == ServicePhase::Departing
         && stop.pending.is_none()
-        && (seats == 0 || queue.passengers.is_empty())
+        && (seats == 0 || queue.passengers.iter().all(|p| !served(p.destination)))
     {
         return Some(0);
     }
@@ -99,7 +105,12 @@ fn fixed_work(
         return None;
     }
     let work = 1 + direct.take(seats - 1).count();
-    (work == seats || work == queue.passengers.len()).then_some(work)
+    (work == seats
+        || queue
+            .passengers
+            .iter()
+            .all(|p| p.destination == op.destination || !served(p.destination)))
+    .then_some(work)
 }
 
 type Context<'w> = (
@@ -147,6 +158,7 @@ fn advance(
     stops.clear();
     traffic.0.clear();
     let mut boarding = false;
+    let mut served_shapes = None;
     for (entity, train, leg, _, _, stock, riders, motion, stop) in &trains {
         if motion.shinkansen.is_none() {
             return 0;
@@ -187,16 +199,38 @@ fn advance(
             {
                 return 0;
             }
-            let Some(count) = fixed_work(stop, riders, queue, station.shape, || {
-                if !train.serves_leg(&network, leg)
-                    || !train.dwell.is_finite()
-                    || !leg.path.length().is_finite()
-                    || leg.path.length() <= 0.
-                {
-                    return None;
-                }
-                stations.get(leg.to).ok().map(|(s, _, _)| s.shape)
-            }) else {
+            let Some(count) = fixed_work(
+                stop,
+                riders,
+                queue,
+                station.shape,
+                || {
+                    if !train.serves_leg(&network, leg)
+                        || !train.dwell.is_finite()
+                        || !leg.path.length().is_finite()
+                        || leg.path.length() <= 0.
+                    {
+                        return None;
+                    }
+                    stations.get(leg.to).ok().map(|(s, _, _)| s.shape)
+                },
+                |shape| {
+                    // No timetable can deliver to a shape outside every line. New
+                    // stations and changes to the network run on a full tick.
+                    let served = served_shapes.get_or_insert_with(|| {
+                        let mut shapes = [false; 10];
+                        for line in &network.lines {
+                            for &id in &line.stops {
+                                if let Ok((station, _, _)) = stations.get(id) {
+                                    shapes[station.shape as usize] = true;
+                                }
+                            }
+                        }
+                        shapes
+                    });
+                    served[shape as usize]
+                },
+            ) else {
                 return 0;
             };
             work = count;
