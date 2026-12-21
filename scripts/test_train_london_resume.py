@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
-from minimetro_agent.learning.london_resume import (
+from minimetro_agent.artifacts.london_resume import (
     check_resume_settings,
     read_training_state,
     restore_training_state,
