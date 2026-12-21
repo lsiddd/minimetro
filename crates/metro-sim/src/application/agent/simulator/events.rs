@@ -40,35 +40,45 @@ pub struct Window {
 
 impl Window {
     pub fn new(world: &mut World) -> Self {
-        let mut stations = world.query::<(Entity, &Overcrowding)>();
-        let critical = stations
-            .iter(world)
-            .filter_map(|(e, p)| (p.fraction() >= CRITICAL).then_some(e))
-            .collect();
-        let mut trains = world.query_filtered::<Entity, With<Train>>();
-        Self {
-            service: world
-                .resource::<Messages<PassengerServiceEvent>>()
-                .get_cursor_current(),
-            count: stations.iter(world).count(),
-            fleet: trains.iter(world).count(),
-            critical,
-            stations,
-            trains,
+        let mut window = Self {
+            service: MessageCursor::default(),
+            stations: world.query(),
+            critical: Vec::new(),
+            count: 0,
+            trains: world.query_filtered(),
+            fleet: 0,
+        };
+        window.restart(world);
+        window
+    }
+
+    pub(super) fn restart(&mut self, world: &World) {
+        self.service = world
+            .resource::<Messages<PassengerServiceEvent>>()
+            .get_cursor_current();
+        self.fleet = self.trains.iter(world).count();
+        self.critical.clear();
+        self.count = 0;
+        for (entity, pressure) in self.stations.iter(world) {
+            self.count += 1;
+            if pressure.fraction() >= CRITICAL {
+                self.critical.push(entity);
+            }
         }
     }
 
     pub fn interrupted(&mut self, world: &World) -> bool {
         // A station remaining above the threshold must not cause a one-tick polling loop.
+        self.critical.retain(|&entity| {
+            world
+                .get::<Overcrowding>(entity)
+                .is_some_and(|pressure| pressure.fraction() >= CRITICAL)
+        });
         let mut count = 0;
         for (entity, pressure) in self.stations.iter(world) {
             count += 1;
-            if pressure.fraction() >= CRITICAL {
-                if !self.critical.contains(&entity) {
-                    return true;
-                }
-            } else if !self.critical.is_empty() {
-                self.critical.retain(|&e| e != entity);
+            if pressure.fraction() >= CRITICAL && !self.critical.contains(&entity) {
+                return true;
             }
         }
         if count > self.count || self.trains.iter(world).count() < self.fleet {
@@ -102,7 +112,7 @@ mod tests {
             world.get_mut::<Overcrowding>(station).unwrap().seconds = seconds;
             assert_eq!(events.interrupted(world), expected);
             if expected {
-                events = Window::new(world);
+                events.restart(world);
             }
         }
     }

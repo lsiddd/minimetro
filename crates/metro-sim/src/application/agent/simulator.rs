@@ -72,6 +72,7 @@ pub struct Simulator {
     start: SessionStart,
     pub(crate) app: App,
     pub(super) observation_cache: ObservationCache,
+    decision_window: Option<events::Window>,
 }
 impl Simulator {
     pub fn new(seed: u64) -> Self {
@@ -101,6 +102,7 @@ impl Simulator {
         Self {
             start: SessionStart { seed, map, mode },
             observation_cache: ObservationCache::new(app.world_mut()),
+            decision_window: None,
             app,
         }
     }
@@ -144,7 +146,7 @@ impl Simulator {
         fixed_update: &mut Schedule,
         post_update: &mut Schedule,
         count: u64,
-        mut events: Option<events::Window>,
+        mut events: Option<&mut events::Window>,
     ) {
         let audit = world.contains_resource::<super::audit::ServiceAudit>();
         let mut geometry = world.query_filtered::<(), Or<(Changed<RailLeg>, Changed<Station>)>>();
@@ -218,7 +220,13 @@ impl Simulator {
         let world = self.app.world_mut();
         let before = world.resource::<PassengerStats>().delivered;
         if limit > 0 && !Self::stopped(world) {
-            let events = interruptible.then(|| events::Window::new(world));
+            let events = interruptible.then(|| {
+                if let Some(window) = &mut self.decision_window {
+                    window.restart(world);
+                }
+                self.decision_window
+                    .get_or_insert_with(|| events::Window::new(world))
+            });
             world.resource_mut::<Time<Virtual>>().set_relative_speed(1.);
             debug_assert_eq!(world.resource::<Time<Fixed>>().timestep(), TICK_DURATION);
             // First consumes the initial Bevy clock and message signals. Every
