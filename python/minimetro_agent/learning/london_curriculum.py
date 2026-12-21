@@ -6,7 +6,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from minimetro_agent.policy.london_attention import to_plan
+from minimetro_agent.policy.london_attention import frame, to_plan
 from minimetro_agent.policy.london_control_actions import control_ticks
 
 
@@ -79,7 +79,7 @@ class PrefixArchive:
         return chosen
 
 
-def replay_prefixes(batch, obs, histories, starts, interval):
+def replay_prefixes(batch, obs, histories, starts, interval, remember=None):
     if not starts:
         return obs
     # Recreate the complete engine, including its natural RNG, by using ordinary
@@ -108,6 +108,8 @@ def replay_prefixes(batch, obs, histories, starts, interval):
                 expected["score"],
             ):
                 raise ValueError(f"archived game diverged at slot {i} step {k}")
+            if remember is not None:
+                remember(frame(obs[i], histories[i]))
             histories[i].observe(obs[i]["tick"], expected["plan"], ok)
             obs[i] = n
     return obs

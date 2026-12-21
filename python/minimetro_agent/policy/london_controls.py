@@ -23,6 +23,7 @@ from .london_control_actions import (
 from .london_control_state import ControlHistory
 from .london_graph import EntityInputs, RailBlock, graph_batch
 from .london_links import LondonLinkAttention
+from .london_memory import EntityMemory
 
 VALUE_BINS = 101
 
@@ -44,6 +45,7 @@ class LondonControlAttention(LondonLinkAttention):
             self.config["control_version"] = 2
             del self.pairs
             self.input = EntityInputs(width)
+            self.memory = EntityMemory(width)
             self.blocks = nn.ModuleList(RailBlock(width, heads) for _ in range(depth))
             self.norm = nn.RMSNorm(width)
             self.edge_shape = nn.Sequential(
@@ -93,7 +95,7 @@ class LondonControlAttention(LondonLinkAttention):
                         w = w[:, fields]
                 else:
                     w = v
-            elif k.startswith("blocks.") and k not in weights:
+            elif k.startswith(("blocks.", "memory.")) and k not in weights:
                 w = v
             elif k.startswith("edge_shape.0.") and "edge_shape.weight" in weights:
                 w = weights["edge_shape.weight"]
@@ -116,7 +118,12 @@ class LondonControlAttention(LondonLinkAttention):
 
     def graph_inputs(self, fs):
         raw, mask, relations = graph_batch(fs)
-        return self.input(raw), mask, relations, raw
+        return self.memory(fs, raw, self.input), mask, relations, raw
+
+    @torch.no_grad()
+    def remember_prefix(self, f):
+        if self.config.get("control_version"):
+            self.memory([f], torch.from_numpy(f.x).unsqueeze(0), self.input)
 
     def encode_cpu(self, fs):
         if not self.config.get("control_version"):

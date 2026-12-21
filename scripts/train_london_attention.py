@@ -79,7 +79,9 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
     H = [getattr(net, "new_history", History)() for _ in obs]
     if starts and not training:
         raise ValueError("frozen evaluation must start from fresh cities")
-    obs = replay_prefixes(batch, obs, H, starts, c.interval)
+    obs = replay_prefixes(
+        batch, obs, H, starts, c.interval, net.remember_prefix if controls else None
+    )
     phi = batch.training_potentials() if training and controls else None
     first = [(o["tick"], o["score"]) for o in obs]
     seq = [[] for _ in obs]

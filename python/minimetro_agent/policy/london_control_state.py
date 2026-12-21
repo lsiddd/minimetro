@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from .london_attention import IDX, Frame, History
 from .london_control_actions import MAX_EDITS
+from .london_memory import WINDOW, EntityStep, entity_step
 
 
 @dataclass
@@ -15,11 +16,24 @@ class ControlHistory(History):
     current: dict = field(default_factory=dict)
 
     graph: bool = True
+    generations: dict = field(default_factory=dict)
+    previous_action: tuple | None = None
+    memory: tuple[EntityStep, ...] = ()
+    pending: EntityStep | None = None
     edit_tick: int = -1
     edits: int = 0
 
     def observe(self, tick, plan, ok):
         super().observe(tick, plan, ok)
+        if self.graph:
+            if self.pending is not None:
+                self.memory = (*self.memory, self.pending)[-WINDOW:]
+                self.pending = None
+            action = plan["actions"][0]
+            self.previous_action = (tick, action, ok)
+            if ok and action["type"] == "set_line" and not action["stops"]:
+                line = action["line"]
+                self.generations[line] = self.generations.get(line, 0) + 1
         if self.edit_tick != tick:
             self.edit_tick, self.edits = tick, 0
         if not ok:
@@ -85,3 +99,6 @@ class ControlHistory(History):
             if target is not None and service["active"] and not service["retired_track"]:
                 if not target[49] or v[47] < target[33]:
                     target[33], target[49] = v[47], 1
+        if self.graph:
+            self.pending = entity_step(f, self.generations, self.previous_action)
+            f.memory = (*self.memory, self.pending)

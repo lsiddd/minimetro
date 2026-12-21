@@ -106,6 +106,7 @@ class Frame:
     move_context: tuple | None = None
     edits_left: int | None = None
     link_features: tuple[bool, np.ndarray, np.ndarray] | None = None
+    memory: tuple = ()
 
 
 def frame(o, h):

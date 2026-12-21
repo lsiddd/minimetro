@@ -399,3 +399,36 @@ def test_typed_control_inputs_preserve_padding_and_restore_original_checkpoint_f
     assert embeddings[0, 4].count_nonzero() == 0
     embeddings[0, :4, 0].sum().backward()
     assert all(m[0].bias.grad.norm() > 0 for m in actor.input.encoders)
+
+
+def test_entity_memory_replays_shuffled_ppo_frames_and_resets_reused_lines():
+    torch.manual_seed(724)
+    actor = LondonControlAttention(16, 4, 1)
+    history = actor.new_history()
+    o = initial()
+    rows, expected = [], []
+    for i in range(12):
+        if i == 3:
+            o["stations"].reverse()
+        f = frame(o, history)
+        with torch.no_grad():
+            expected.append(actor.encode([f])[0][0])
+        rows.append(f)
+        history.observe(o["tick"], {"actions": [{"type": "wait"}]}, i != 2)
+        o = copy.deepcopy(o)
+        if i % 2:
+            o["tick"] += 25
+    assert rows[3].memory[-1].feedback[0, -4] == 1
+    assert len(rows[-1].memory) == 9
+    assert not torch.equal(expected[0], expected[1])
+    order = (11, 3, 0, 9)
+    observed = actor.encode([rows[i] for i in order])[0]
+    torch.testing.assert_close(
+        observed, torch.stack([expected[i] for i in order]), atol=2e-6, rtol=2e-5
+    )
+    observed[:, 0, 0].sum().backward()
+    assert actor.memory.cell.weight_hh.grad.norm() > 0
+    history.observe(o["tick"], {"actions": [{"type": "set_line", "line": 0, "stops": []}]}, True)
+    reset = frame(o, history)
+    assert (2, 0, 1) in reset.memory[-1].rows and (2, 0, 1) not in reset.memory[-2].rows
+    assert len(frame(o, actor.new_history()).memory) == 1
