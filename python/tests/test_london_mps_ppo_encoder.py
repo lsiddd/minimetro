@@ -311,3 +311,17 @@ def test_device_search_shares_weights_and_preserves_each_city_stream(device):
         np.testing.assert_array_equal(first.tree.visits, second.tree.visits)
         np.testing.assert_array_equal(first.tree.policy, second.tree.policy)
         assert first.simulated_ticks == second.simulated_ticks
+
+
+def test_interrupted_rollout_restores_encoder_and_preserves_master_parameters():
+    actor = LondonControlAttention(16, 4, 1, True)
+    encoder = PpoEncoder(actor, device="cpu", batch_size=2)
+    previous = tuple(encoder.prototype.parameters())
+    master = tuple(actor.parameters())
+    with pytest.raises(RuntimeError, match="cancel"):
+        with encoder.rollout():
+            assert all(p.device.type == "cpu" for p in encoder.prototype.parameters())
+            raise RuntimeError("cancel")
+    assert actor.update_encoder is None
+    assert all(a is b for a, b in zip(master, actor.parameters(), strict=True))
+    assert all(a is b for a, b in zip(previous, encoder.prototype.parameters(), strict=True))

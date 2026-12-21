@@ -84,17 +84,17 @@ class PpoEncoder:
         if compile:
             self.prototype.compile(dynamic=True)
 
-    def encode(self, fs, *, rollout_weights=None):
+    def encode(self, fs, *, rollout=False):
         # Keep a partial final minibatch on CPU to avoid compiling a one-off graph.
         if not self.actor.training:
             return self.actor.encode_cpu(fs)
-        if rollout_weights is not None:
+        if rollout:
             if len(fs) < 2 or torch.is_grad_enabled():
                 return self.actor.encode_cpu(fs)
             if self.actor.config.get("control_version"):
                 # Commit the CPU GRU state exactly once before offloading attention.
                 tokens, mask, edges, raw = self.actor.graph_inputs(fs)
-                return self._encode(rollout_weights, tokens, mask, edges), raw
+                return self._encode(None, tokens, mask, edges), raw
         elif len(fs) != self.batch_size or not torch.is_grad_enabled():
             return self.actor.encode_cpu(fs)
 
@@ -111,7 +111,7 @@ class PpoEncoder:
             data[i, : len(f.x)] = f.x
             padding[i, : len(f.x)] = 0
         raw = torch.from_numpy(data)
-        weights = self._parameters() if rollout_weights is None else rollout_weights
+        weights = None if rollout else self._parameters()
         return self._encode(weights, raw, torch.from_numpy(padding)), raw
 
     def _parameters(self):
@@ -128,6 +128,8 @@ class PpoEncoder:
 
     def _encode(self, weights, *features):
         device_inputs = tuple(x.to(self.device, non_blocking=True) for x in features)
+        if weights is None:
+            return self.prototype(*device_inputs)
         return functional_call(self.prototype, weights, device_inputs, strict=True)
 
     def _backward_context(self):
@@ -156,26 +158,30 @@ class PpoEncoder:
     @contextmanager
     def rollout(self):
         """Share one device copy while sampling batched cities from a fixed policy."""
-        with torch.no_grad():
-            weights = self._parameters()
-        with self._install(RolloutEncoder(self, weights)):
-            yield
+        previous = self.prototype.state_dict(keep_vars=True)
+        try:
+            with torch.no_grad():
+                weights = {k: v.detach() for k, v in self._parameters().items()}
+                self.prototype.load_state_dict(weights, assign=True)
+            with self._install(RolloutEncoder(self)):
+                yield
+        finally:
+            self.prototype.load_state_dict(previous, assign=True)
 
 
 class RolloutEncoder:
     """Share one attention stack between independent searches with local CPU histories."""
 
-    def __init__(self, encoder, weights):
+    def __init__(self, encoder):
         self.encoder = encoder
-        self.weights = weights
         self._lock = Lock()
         self._pending: dict[int, list] = {}
         self._executor: ThreadPoolExecutor | None = None
 
     @contextmanager
     def parallel(self):
-        # functional_call temporarily binds the weights. Only one thread may
-        # enter the prototype, including during the copy back to the CPU.
+        # Each search prepares its own inputs. One queue owns the device
+        # forward passes and hands back CPU results in the original row order.
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="london-encoder") as executor:
             self._executor = executor
             try:
@@ -187,7 +193,7 @@ class RolloutEncoder:
         actor = self.encoder.actor
         executor = self._executor
         if executor is None or len(frames) < 2 or not actor.training or torch.is_grad_enabled():
-            return self.encoder.encode(frames, rollout_weights=self.weights)
+            return self.encoder.encode(frames, rollout=True)
         tokens, mask, edges, raw = actor.graph_inputs(frames)
         result: Future = Future()
         # Keep the original padding dimension. Coalesce only requests already
@@ -209,7 +215,7 @@ class RolloutEncoder:
                 inputs = batch[0][1:]
             else:
                 inputs = tuple(torch.cat(parts) for parts in zip(*(r[1:] for r in batch)))
-            output = self.encoder._encode(self.weights, *inputs).cpu()
+            output = self.encoder._encode(None, *inputs).cpu()
             chunks = output.split([len(r[1]) for r in batch])
         except BaseException as exc:
             for result, *_ in batch:
