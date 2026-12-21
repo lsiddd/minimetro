@@ -332,8 +332,8 @@ fn remaining_work(
                 (stop.boarding[index] > 0 && journeys.can_reach(service, p.destination))
                     || journeys.board(service, p.destination)
             })
+            .take(seats)
             .count()
-            .min(seats)
     };
     if !parallel {
         return deliveries + platform_deliveries + transfers + boarding;
