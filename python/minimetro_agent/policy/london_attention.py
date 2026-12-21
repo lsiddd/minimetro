@@ -105,6 +105,7 @@ class Frame:
     legal: dict = field(default_factory=dict)
     move_context: tuple | None = None
     edits_left: int | None = None
+    link_features: tuple[bool, np.ndarray, np.ndarray] | None = None
 
 
 def frame(o, h):
