@@ -75,22 +75,23 @@ class ControlHistory(History):
         if tick != self.current_tick:
             self.previous_tick, self.current_tick = self.current_tick, tick
             self.previous, self.current = self.current, {}
+        seconds = (tick - self.previous_tick) / 60
 
         def slope(key, value):
             self.current[key] = value
-            seconds = (tick - self.previous_tick) / 60
             return (value - self.previous.get(key, value)) / seconds if seconds > 0 else 0
 
-        stations = {s["id"]: f.x[1 + i] for i, s in enumerate(o["stations"])}
-        for station in o["stations"]:
-            v = stations[station["id"]]
+        stations = {}
+        for i, station in enumerate(o["stations"], 1):
+            v = f.x[i]
+            stations[station["id"]] = v
             v[31] = slope(station["id"], station["pressure"])
             for j, shape in enumerate(station["queue"][:6]):
                 v[43 + j] = (1 + IDX[shape.lower()]) / 10
 
         for j, line in enumerate(o["lines"]):
             v = f.x[1 + f.ns + j]
-            v[32] = line.get("room", f.sources.count(j) < 4)
+            v[32] = line["room"] if "room" in line else f.sources.count(j) < 4
             if line["closed"]:
                 for i in f.routes[j].visible:
                     f.x[1 + i, 32] = 1

@@ -168,12 +168,13 @@ def frame(o, h):
         v[26:31] = (count / 12, fleet[j] / 4, age(h.line, j), lines[j]["closed"], count == 0)
         if r.visible:
             ids = np.asarray(r.visible) + 1
-            v[24:26] = a[ids, 24:26].mean(axis=0)
-            v[4:14] = a[ids, 4:14].sum(axis=0) / count
-            v[14:24] = a[ids, 14:24].sum(axis=0) / 3
-            v[31] = a[ids, 27].max()
-            for i in r.visible:
-                a[1 + i, 34 + j] = 1.0
+            members = a[ids]
+            v[4:26] = members[:, 4:26].sum(axis=0)
+            v[4:14] /= count
+            v[14:24] /= 3
+            v[24:26] /= len(ids)
+            v[31] = members[:, 27].max()
+            a[ids, 34 + j] = 1.0
             for i in r.ends:
                 a[1 + i, 42] = 1.0
     for i, tr in enumerate(trains):
