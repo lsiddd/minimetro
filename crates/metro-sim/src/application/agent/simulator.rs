@@ -13,7 +13,11 @@ use crate::{
         state::{GameResult, GameState},
     },
 };
-use bevy::{prelude::*, time::TimeUpdateStrategy};
+use bevy::{
+    ecs::message::{MessageRegistry, ShouldUpdateMessages},
+    prelude::*,
+    time::TimeUpdateStrategy,
+};
 use serde::Serialize;
 use std::time::Duration;
 
@@ -125,22 +129,54 @@ impl Simulator {
         }
     }
 
-    /// ManualDuration and the fixed timestep are identical after startup.
-    /// First advances the real and virtual clocks and rotates message buffers.
-    fn fixed_tick(world: &mut World) {
-        world.run_schedule(First);
-        let mut fixed = world.resource_mut::<Time<Fixed>>();
-        debug_assert_eq!(fixed.timestep(), TICK_DURATION);
-        fixed.advance_by(TICK_DURATION);
-        *world.resource_mut::<Time>() = fixed.as_generic();
-        world.run_schedule(FixedUpdate);
-        world.run_schedule(FixedPostUpdate);
-        *world.resource_mut::<Time>() = world.resource::<Time<Virtual>>().as_generic();
-        world.run_schedule(Update);
-        world.run_schedule(PostUpdate);
-        world.run_schedule(Last);
-        world.clear_trackers();
-        Self::commit_state(world);
+    fn stopped(world: &World) -> bool {
+        *world.resource::<State<GameState>>().get() == GameState::GameOver
+            || world.resource::<GameResult>().station.is_some()
+            || world.resource::<WeeklyProgress>().offers.is_some()
+    }
+
+    fn run_ticks(
+        world: &mut World,
+        first: &mut Schedule,
+        fixed_update: &mut Schedule,
+        post_update: &mut Schedule,
+        count: u64,
+        mut events: Option<events::Window>,
+    ) {
+        let audit = world.contains_resource::<super::audit::ServiceAudit>();
+        world.resource_mut::<Time<Virtual>>().set_relative_speed(1.);
+        debug_assert_eq!(world.resource::<Time<Fixed>>().timestep(), TICK_DURATION);
+        for _ in 0..count {
+            // First advances both host clocks and rotates the message buffers.
+            first.run(world);
+            let mut fixed = world.resource_mut::<Time<Fixed>>();
+            fixed.advance_by(TICK_DURATION);
+            *world.resource_mut::<Time>() = fixed.as_generic();
+            fixed_update.run(world);
+            world.resource_mut::<MessageRegistry>().should_update = ShouldUpdateMessages::Ready;
+            *world.resource_mut::<Time>() = world.resource::<Time<Virtual>>().as_generic();
+            // Plans commit synchronously. Transfers and statistics already run in
+            // FixedUpdate. PostUpdate keeps records and stock usage up to date.
+            post_update.run(world);
+            if audit {
+                world.run_schedule(Last);
+            }
+            world.clear_trackers();
+            Self::commit_state(world);
+            commands::sync_object_ids(world);
+            if Self::stopped(world) {
+                if *world.resource::<State<GameState>>().get() == GameState::Upgrade {
+                    crate::application::session::acknowledge_locomotive(world);
+                }
+                break;
+            }
+            if events
+                .as_mut()
+                .is_some_and(|window| window.interrupted(world))
+            {
+                break;
+            }
+        }
     }
 
     pub fn advance_ticks(&mut self, count: u64) -> StepResult {
@@ -151,43 +187,23 @@ impl Simulator {
         self.advance(count, true)
     }
     fn advance(&mut self, count: u64, interruptible: bool) -> StepResult {
-        let mut events =
-            (interruptible && count > 0).then(|| events::Window::new(self.app.world_mut()));
-        let before = self.app.world().resource::<PassengerStats>().delivered;
         let started = self.tick();
         let remaining_ticks = u64::MAX - started;
-        for _ in 0..count.min(remaining_ticks) {
-            if *self.app.world().resource::<State<GameState>>().get() == GameState::GameOver
-                || self.app.world().resource::<GameResult>().station.is_some()
-                || self
-                    .app
-                    .world()
-                    .resource::<WeeklyProgress>()
-                    .offers
-                    .is_some()
-            {
-                break;
-            }
-            // A simulation tick is independent of desktop playback speed.
-            self.app
-                .world_mut()
-                .resource_mut::<Time<Virtual>>()
-                .set_relative_speed(1.);
-            Self::fixed_tick(self.app.world_mut());
-            if *self.app.world().resource::<State<GameState>>().get() == GameState::Upgrade {
-                crate::application::session::acknowledge_locomotive(self.app.world_mut());
-            }
-            commands::sync_object_ids(self.app.world_mut());
-            if events
-                .as_mut()
-                .is_some_and(|window| window.interrupted(self.app.world()))
-            {
-                break;
-            }
+        let limit = count.min(remaining_ticks);
+        let world = self.app.world_mut();
+        let before = world.resource::<PassengerStats>().delivered;
+        if limit > 0 && !Self::stopped(world) {
+            let events = interruptible.then(|| events::Window::new(world));
+            // Acquire each schedule once for the entire interval.
+            world.schedule_scope(First, |world, first| {
+                world.schedule_scope(FixedUpdate, |world, fixed| {
+                    world.schedule_scope(PostUpdate, |world, post| {
+                        Self::run_ticks(world, first, fixed, post, limit, events);
+                    });
+                });
+            });
         }
-        let reward = self
-            .app
-            .world()
+        let reward = world
             .resource::<PassengerStats>()
             .delivered
             .saturating_sub(before) as f64;
