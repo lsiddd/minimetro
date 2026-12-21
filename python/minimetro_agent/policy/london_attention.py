@@ -108,6 +108,7 @@ class Frame:
     link_features: tuple[bool, np.ndarray, np.ndarray] | None = None
     memory: tuple = ()
     rail_features: tuple[bytes, bytes] | None = None
+    retain_for_replay: bool = True
 
 
 def frame(o, h):

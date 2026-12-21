@@ -167,6 +167,8 @@ class _Search:
                         (frame if tail else node.read)(observations[i], histories[i])
                         for i, node in zip(work, nodes, strict=True)
                     ]
+                    for f in fs:
+                        f.retain_for_replay = False
                     (proposals,) = self.model.decide(
                         fs,
                         uniforms=self.rng.random((len(fs), 6)),

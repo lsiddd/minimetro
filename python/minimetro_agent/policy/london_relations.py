@@ -289,7 +289,7 @@ def rail_relations(frames, raw, *, retain=False):
             data[:size, :size, :27] = graph.data
             if f.nt:
                 _arrivals(f, data, graph)
-            if retain:
+            if retain and f.retain_for_replay:
                 f.rail_features = graph.packed, zlib.compress(arrivals.tobytes(), level=1)
         if f.nt:
             data[: f.ns, size:, 27:] = arrivals.transpose(1, 0, 2)

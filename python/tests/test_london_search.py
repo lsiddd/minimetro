@@ -193,6 +193,7 @@ def test_search_keeps_the_encoded_root_and_leaves_the_full_window_for_ppo():
     assert len(history.memory) == 8 and len(current.memory) == 9
     assert not root.history.memory and root.history.pending is history.pending
     assert history.pending.hidden is not None
+    assert current.rail_features is not None
     config = SearchConfig(workers=1)
     expected = evaluate_search(actor, replace(deepcopy(root), history=history), config)
     actual = evaluate_search(actor, root, config)
