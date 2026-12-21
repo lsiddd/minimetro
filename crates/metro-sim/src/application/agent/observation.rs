@@ -45,6 +45,7 @@ pub(super) struct ObservationCache {
     interchanges: QueryState<(), With<Interchange>>,
     motion: QueryState<&'static crate::game::motion::TrainMotion>,
     tunnels: TunnelAllocationCache,
+    revision_bytes: Vec<u8>,
 }
 impl ObservationCache {
     pub(super) fn new(world: &mut World) -> Self {
@@ -59,6 +60,7 @@ impl ObservationCache {
             interchanges: world.query_filtered(),
             motion: world.query(),
             tunnels: TunnelAllocationCache::default(),
+            revision_bytes: Vec::new(),
         }
     }
 
@@ -456,11 +458,11 @@ pub(super) fn observe_world_cached(
         mode,
         revision: 0,
     };
-    observation.revision = layout_revision(&observation);
+    observation.revision = layout_revision(&observation, &mut cache.revision_bytes);
     observation
 }
 
-fn layout_revision(observation: &PublicObservation) -> u64 {
+fn layout_revision(observation: &PublicObservation, bytes: &mut Vec<u8>) -> u64 {
     // Keep the sorted key order and f32 -> f64 promotion of the original
     // serde_json::Value representation. The revision is part of saved replays.
     #[derive(Serialize)]
@@ -521,12 +523,11 @@ fn layout_revision(observation: &PublicObservation) -> u64 {
             .map(|t| (t.id, t.line, t.carriages))
             .collect(),
     };
-    serde_json::to_vec(&layout)
-        .expect("finite public projection")
-        .into_iter()
-        .fold(0xcbf29ce484222325, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-        })
+    bytes.clear();
+    serde_json::to_writer(&mut *bytes, &layout).expect("finite public projection");
+    bytes.iter().fold(0xcbf29ce484222325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    })
 }
 
 #[cfg(test)]
@@ -563,6 +564,6 @@ mod tests {
             .fold(0xcbf29ce484222325u64, |h, b| {
                 (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
             });
-        assert_eq!(layout_revision(&observation), expected);
+        assert_eq!(layout_revision(&observation, &mut Vec::new()), expected);
     }
 }
