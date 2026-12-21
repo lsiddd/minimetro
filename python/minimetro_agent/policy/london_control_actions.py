@@ -340,7 +340,10 @@ def sampled_catalogs(frames):
             rows = np.concatenate([table for _, table, _, _ in routes])
             edits = [edit for _, _, changes, _ in routes for edit in changes]
             support = native_module().LineSupport(
-                f.public, edits, rows[:, 0].astype(np.uint8).tobytes()
+                f.public,
+                edits,
+                rows[:, 0].astype(np.uint8).tobytes(),
+                rows[:, 2].astype(np.uint8).tobytes(),
             )
             first = rows[support.representatives]
             cache[shape] = rows, support, first
@@ -351,14 +354,18 @@ def sampled_catalogs(frames):
     return catalogs, pending
 
 
-def expand_selected(catalogs, pending, selected):
+def expand_selected(catalogs, pending, selected, sources=None):
     for i, kind in enumerate(selected):
+        source = None if sources is None else sources[i]
         if i in pending and kind in ROUTE:
             rows, support = pending[i]
-            yield rows[support.matching(kind)]
+            yield rows[support.matching(kind, source)]
         else:
             table = catalogs[i]
-            yield table[table[:, 0] == kind]
+            keep = table[:, 0] == kind
+            if source is not None:
+                keep &= table[:, 2] == source
+            yield table[keep]
 
 
 def control_catalog(f, geometry=False):

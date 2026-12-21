@@ -177,7 +177,10 @@ def test_sampled_route_families_expand_to_exact_ordered_support():
         assert set(catalogs[0][:, 0]) == kinds
         for kind in kinds:
             selected = [C(kind), C.ADVANCE]
-            for table, expected, op in zip(
-                expand_selected(catalogs, pending, selected), full, selected, strict=True
-            ):
-                np.testing.assert_array_equal(table, expected[expected[:, 0] == op])
+            choices, advance = expand_selected(catalogs, pending, selected)
+            expected = full[0][full[0][:, 0] == kind]
+            assert set(choices[:, 2]) == set(expected[:, 2])
+            for source in set(choices[:, 2]):
+                table, again = expand_selected(catalogs, pending, selected, [int(source), 0])
+                np.testing.assert_array_equal(table, expected[expected[:, 2] == source])
+                np.testing.assert_array_equal(advance, again)

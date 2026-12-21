@@ -90,6 +90,7 @@ pub struct LineSupport {
     preview: PublicRoutePreview,
     edits: Vec<LineEdit>,
     families: Vec<u8>,
+    sources: Vec<u8>,
     checked: Vec<Option<bool>>,
     #[pyo3(get)]
     representatives: Vec<usize>,
@@ -103,9 +104,12 @@ impl LineSupport {
         observation: &Bound<'_, PyAny>,
         edits: Vec<LineEdit>,
         families: &[u8],
+        sources: &[u8],
     ) -> PyResult<Self> {
-        if families.len() != edits.len() {
-            return Err(PyValueError::new_err("expected one family per line edit"));
+        if families.len() != edits.len() || sources.len() != edits.len() {
+            return Err(PyValueError::new_err(
+                "expected a family and a source per line edit",
+            ));
         }
         let source = crate::objects::extract(observation)?;
         let view =
@@ -133,26 +137,32 @@ impl LineSupport {
             preview,
             edits,
             families: families.to_vec(),
+            sources: sources.to_vec(),
             checked,
             representatives,
         })
     }
 
-    fn matching(&mut self, py: Python<'_>, family: u8) -> Vec<usize> {
+    fn matching(&mut self, py: Python<'_>, family: u8, source: Option<u8>) -> Vec<usize> {
         py.detach(|| {
-            let mut check = self.preview.line_validator();
-            self.edits
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (line, stops, closed))| {
-                    if self.families[i] != family {
-                        return None;
-                    }
-                    self.checked[i]
-                        .get_or_insert_with(|| check(*line, stops, *closed))
-                        .then_some(i)
-                })
-                .collect()
+            let mut check = None;
+            let mut seen = [false; 256];
+            let mut rows = Vec::new();
+            for (i, (line, stops, closed)) in self.edits.iter().enumerate() {
+                let src = self.sources[i];
+                if self.families[i] != family || source.map_or(seen[src as usize], |s| s != src) {
+                    continue;
+                }
+                let ok = self.checked[i].get_or_insert_with(|| {
+                    let validate = check.get_or_insert_with(|| self.preview.line_validator());
+                    validate(*line, stops, *closed)
+                });
+                if *ok {
+                    seen[src as usize] = true;
+                    rows.push(i);
+                }
+            }
+            rows
         })
     }
 }

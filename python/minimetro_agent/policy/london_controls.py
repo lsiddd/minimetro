@@ -345,7 +345,8 @@ class LondonControlAttention(LondonLinkAttention):
 
         kinds = draw(self.family(g), 0, FIRST_CONTROL)
         selected = [Control(k) for k in out[0].tolist()]
-        if pending and any(selected[i] in ROUTE for i in pending):
+        partial = any(selected[i] in ROUTE for i in pending)
+        if partial:
             current, owners = combine(list(expand_selected(catalogs, pending, selected)))
         if actions_only and all(c in (Control.ADVANCE, Control.UPGRADE) for c in selected):
             if all(c == Control.ADVANCE for c in selected):
@@ -356,7 +357,7 @@ class LondonControlAttention(LondonLinkAttention):
                 draw(torch.where(uses({Control.ADVANCE}), durations(), self.offer(g)), 5)
             return (torch.stack(out, dim=1),)
         # The filtered catalog remains in batch order with at least one row per city.
-        if actions_only and len(current) == len(fs):
+        if actions_only and not partial and len(current) == len(fs):
             return (torch.tensor(current, dtype=torch.long),)
         count_s = torch.tensor([f.ns for f in fs])
         count_l = torch.tensor([f.nl for f in fs])
@@ -370,6 +371,10 @@ class LondonControlAttention(LondonLinkAttention):
         offset = torch.where(is_carriage[:, 0], train_offset, torch.ones_like(count_s))
         operands, features = entities(offset, n)
         src = draw(pointer(1, operands, ctx), 2)
+        if partial:
+            current, owners = combine(
+                list(expand_selected(catalogs, pending, selected, src.tolist()))
+            )
         if actions_only and len(current) == len(fs):
             return (torch.tensor(current, dtype=torch.long),)
         if _beam is not None:
