@@ -946,9 +946,9 @@ def main():
                     compact=archive is None,
                 )
                 if archive:
-                    for i, ep in enumerate(eps):
+                    for i, seed in enumerate(seeds):
                         if starts[i] is None:
-                            archive.add(seeds[i], ep)
+                            archive.add(seed, eps[i])
             if c.adapter_warmup:
                 opt.param_groups[0]["lr"] = 0.0 if k <= c.adapter_warmup else c.lr
             grouped = leave_one_out_returns(rows, c.group_size) if c.group_size > 1 else None
