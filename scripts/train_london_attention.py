@@ -75,6 +75,7 @@ def atomic_json(p, v):
     os.replace(tmp, p)
 
 
+@torch.inference_mode()
 def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=None):
     batch = native_module().SimBatch([int(s) for s in seeds], c.workers, "London")
     controls = isinstance(net, LondonControlAttention)
@@ -105,6 +106,9 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
         else None
     )
     decision = 0
+    restore_training = not training and net.training
+    if restore_training:
+        net.eval()
     try:
         while active:
             fs = [cached[i] for i in active]
@@ -128,23 +132,22 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
             if training and graph:
                 states = batch.training_entities()
                 physics = [np.asarray(states[i], np.float32) for i in active]
-            with torch.no_grad():
-                u = np.asarray([streams[i].random(6) for i in active]) if streams else None
-                if training and late_from:
-                    act, prob, val = net.training_decisions(fs, u, temp, c.train_temperature)
-                elif training and graph:
-                    act, prob, val, _, active_heads = net.decide(
-                        fs,
-                        behavior_temperature=c.train_temperature,
-                        critic_state=physics,
-                        return_tokens=True,
-                    )
-                elif training:
-                    act, prob, val, _ = net.decide(fs, behavior_temperature=c.train_temperature)
-                else:
-                    if controls and net.legality and len(fs) > 1:
-                        control_catalogs(fs, geometry=True)
-                    act = frozen_decisions(net, fs, u, temp, actions_only=True)[0]
+            u = np.asarray([streams[i].random(6) for i in active]) if streams else None
+            if training and late_from:
+                act, prob, val = net.training_decisions(fs, u, temp, c.train_temperature)
+            elif training and graph:
+                act, prob, val, _, active_heads = net.decide(
+                    fs,
+                    behavior_temperature=c.train_temperature,
+                    critic_state=physics,
+                    return_tokens=True,
+                )
+            elif training:
+                act, prob, val, _ = net.decide(fs, behavior_temperature=c.train_temperature)
+            else:
+                if controls and net.legality and len(fs) > 1:
+                    control_catalogs(fs, geometry=True)
+                act = frozen_decisions(net, fs, u, temp, actions_only=True)[0]
             if training and controls:
                 val = value_estimates(val)
             acts = act.tolist()
@@ -240,6 +243,8 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
             phi = next_phi
             active = keep
     finally:
+        if restore_training:
+            net.train()
         batch.close()
     return seq, result
 
