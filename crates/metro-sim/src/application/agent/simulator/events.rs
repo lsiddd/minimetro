@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn transit_stops_on_the_same_pressure_tick_as_single_frames() {
+    fn transit_stops_on_new_pressure_while_previous_alarms_persist_or_clear() {
         use crate::game::{
             passengers::{Passenger, StationQueue},
             stations::Shape,
@@ -128,9 +128,15 @@ mod tests {
         for sim in [&mut fast, &mut reference] {
             let world = sim.app.world_mut();
             let mut platforms = world.query::<(&mut StationQueue, &mut Overcrowding)>();
-            let (mut queue, mut pressure) = platforms.iter_mut(world).next().unwrap();
-            queue.passengers.extend([Passenger::new(Shape::Square); 12]);
-            pressure.seconds = 33.;
+            for ((mut queue, mut pressure), (seconds, crowded)) in platforms
+                .iter_mut(world)
+                .zip([(33., true), (38., true), (34., false)])
+            {
+                if crowded {
+                    queue.passengers.extend([Passenger::new(Shape::Square); 12]);
+                }
+                pressure.seconds = seconds;
+            }
         }
         let mut events = Window::new(reference.app.world_mut());
         let actual = fast.advance_until_event(200);
@@ -139,6 +145,7 @@ mod tests {
             if events.interrupted(reference.app.world()) {
                 assert_eq!(actual.executed_ticks, step);
                 assert_eq!(actual.observation, expected.observation);
+                assert_eq!(fast.decision_window.as_ref().unwrap().critical.len(), 1);
                 return;
             }
         }

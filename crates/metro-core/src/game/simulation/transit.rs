@@ -149,10 +149,23 @@ fn advance(
     let dt = time.delta_secs();
     let seconds = time.delta_secs_f64();
     let next_birth = demand.next_london_event();
-    let mut peak = stations
-        .iter()
-        .map(|(_, _, p)| p.seconds)
-        .fold(0., f32::max);
+    let mut peak = 0.0_f32;
+    let mut rising = f32::NEG_INFINITY;
+    let mut falling = f32::INFINITY;
+    // The queue cannot change in transit. An existing alarm only needs
+    // another full tick when it clears, so the event window can re-arm it.
+    for (_, queue, pressure) in &stations {
+        peak = peak.max(pressure.seconds);
+        if let Some(threshold) = critical {
+            if pressure.fraction() < threshold {
+                if queue.overcrowded() {
+                    rising = rising.max(pressure.seconds);
+                }
+            } else if !queue.overcrowded() {
+                falling = falling.min(pressure.seconds);
+            }
+        }
+    }
     let day = (clock.elapsed / DAY_SECONDS).floor();
     let mut elapsed = 0;
     'ticks: while elapsed < limit {
@@ -164,7 +177,8 @@ fn advance(
             // Defeat skips the efficiency system, so its preceding tick must run.
             || (peak + dt) + dt >= OVERCROWDING_DEFEAT_SECONDS
             || critical.is_some_and(|threshold| {
-                Overcrowding { seconds: peak + dt }.fraction() >= threshold
+                Overcrowding { seconds: rising + dt }.fraction() >= threshold
+                    || Overcrowding { seconds: falling - dt }.fraction() < threshold
             })
         {
             break;
@@ -246,6 +260,8 @@ fn advance(
         weekly.grace_remaining = (weekly.grace_remaining - dt).max(0.);
         demand.elapsed += seconds;
         peak += dt;
+        rising += dt;
+        falling -= dt;
         elapsed += 1;
     }
     if elapsed != 0 {
