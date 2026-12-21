@@ -165,6 +165,29 @@ fn preview_clones_and_station_position_changes_cannot_reuse_stale_cache_entries(
 }
 
 #[test]
+fn single_use_edit_layout_preserves_live_cache_and_partial_lanes() {
+    let [a, b, c, d, _] = ids();
+    let positions = HashMap::from([
+        (a, Vec2::new(-300., 0.)),
+        (b, Vec2::ZERO),
+        (c, Vec2::new(300., 0.)),
+        (d, Vec2::new(0., 180.)),
+    ]);
+    let mut network = Network::default();
+    network.lines[0].stops = vec![a, c];
+    network.lines[1].stops = vec![c, b, d];
+    let preview = preview_layout(&network, &positions);
+    assert!(network.track_cache.lock().unwrap().entries.is_empty());
+    let cached = TrackLayout::new(&network, |id| positions.get(&id).copied());
+    for (line, i, j) in [(0, a, c), (1, b, c), (1, b, d), (1, d, b)] {
+        assert_eq!(
+            preview.path_for(line, i, j).unwrap().points(),
+            cached.path_for(line, i, j).unwrap().points(),
+        );
+    }
+}
+
+#[test]
 fn a_layout_snapshot_survives_preview_eviction_and_preserves_directional_lengths() {
     let [a, b, c, _, _] = ids();
     let positions = HashMap::from([

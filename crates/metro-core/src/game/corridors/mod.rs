@@ -51,7 +51,7 @@ pub(crate) struct LayoutMemo {
 }
 struct MemoEntry {
     signature: Signature,
-    layout: Layout,
+    layout: Arc<Layout>,
 }
 impl std::fmt::Debug for LayoutMemo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -92,9 +92,22 @@ pub(crate) fn path_for(
 /// An immutable layout resolved once for a batch of geometry queries. The position
 /// source must describe the same snapshot for the lifetime of this handle.
 pub(crate) struct TrackLayout<P> {
-    cached: Arc<MemoEntry>,
+    layout: Arc<Layout>,
     position: P,
 }
+
+/// A proposed edit is consumed once and must not evict the displayed layout from
+/// the shared network cache while the other edits are being validated.
+pub(crate) fn preview_layout(
+    network: &Network,
+    positions: &HashMap<Entity, Vec2>,
+) -> TrackLayout<impl Fn(Entity) -> Option<Vec2>> {
+    TrackLayout {
+        layout: Arc::new(build(network, positions)),
+        position: move |id| positions.get(&id).copied(),
+    }
+}
+
 impl<P: Fn(Entity) -> Option<Vec2>> TrackLayout<P> {
     pub fn new(network: &Network, position: P) -> Self {
         // Copy at most eight shared handles onto the stack. Coordinate lookups
@@ -116,7 +129,10 @@ impl<P: Fn(Entity) -> Option<Vec2>> TrackLayout<P> {
             .flatten()
             .find(|entry| entry.signature.matches(network, &position))
             .unwrap_or_else(|| resolve_layout(network, &position));
-        Self { cached, position }
+        Self {
+            layout: Arc::clone(&cached.layout),
+            position,
+        }
     }
 
     fn endpoints(&self, from: Entity, to: Entity) -> Option<(Vec2, Vec2)> {
@@ -130,7 +146,7 @@ impl<P: Fn(Entity) -> Option<Vec2>> TrackLayout<P> {
 
     pub fn curve(&self, line: usize, from: Entity, to: Entity) -> Option<Cow<'_, TrackPath>> {
         let (start, end) = self.endpoints(from, to)?;
-        Some(match self.cached.layout.paths.get(&key(line, from, to)) {
+        Some(match self.layout.paths.get(&key(line, from, to)) {
             Some(cached) if cached.origin == from => Cow::Borrowed(&cached.path),
             Some(cached) => Cow::Owned(cached.path.reversed()),
             None => Cow::Owned(TrackPath::between(start, end)),
@@ -140,7 +156,7 @@ impl<P: Fn(Entity) -> Option<Vec2>> TrackLayout<P> {
     /// Cost-only consumers do not need to allocate or copy a sampled curve.
     pub fn length_for(&self, line: usize, from: Entity, to: Entity) -> Option<f32> {
         let (start, end) = self.endpoints(from, to)?;
-        Some(match self.cached.layout.paths.get(&key(line, from, to)) {
+        Some(match self.layout.paths.get(&key(line, from, to)) {
             Some(cached) if cached.origin == from => cached.path.length(),
             Some(cached) => cached.reverse_length,
             None => TrackPath::between(start, end).length(),
@@ -182,7 +198,7 @@ fn resolve_layout(network: &Network, position: &impl Fn(Entity) -> Option<Vec2>)
     // the memo's lock. Cloned preview networks share this bounded cache.
     let cached = Arc::new(MemoEntry {
         signature,
-        layout: build(network, &positions),
+        layout: Arc::new(build(network, &positions)),
     });
     let mut cache = network
         .track_cache
@@ -280,6 +296,9 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
             let (Some(a), Some(b)) = (positions.get(&a_id), positions.get(&b_id)) else {
                 continue;
             };
+            if !a.is_finite() || !b.is_finite() {
+                continue;
+            }
             let reverse =
                 a.x.total_cmp(&b.x)
                     .then(a.y.total_cmp(&b.y))

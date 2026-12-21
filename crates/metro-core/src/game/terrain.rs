@@ -337,7 +337,7 @@ pub fn valid_route_tunnel_count(
     needs_tunnel: impl FnMut(&TrackPath) -> bool,
 ) -> Option<usize> {
     let line = proposed.lines.get(index)?;
-    let layout = TrackLayout::new(proposed, |id| positions.get(&id).copied());
+    let layout = crate::game::corridors::preview_layout(proposed, positions);
     valid_line_geometry(&layout, index, line)
         .then(|| count_tunnels(proposed, &layout, needs_tunnel))
 }
