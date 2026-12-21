@@ -292,6 +292,10 @@ class EntityEncoder(nn.Module):
         self.norm = nn.LayerNorm(d)
 
     def encode(self, fs):
+        z, raw = self._spatial_tokens(fs)
+        return z.cpu(), raw
+
+    def _spatial_tokens(self, fs):
         if self.update_encoder is not None:
             return self.update_encoder(fs)
         return self.encode_cpu(fs)

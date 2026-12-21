@@ -11,6 +11,7 @@ from minimetro_agent.policy.london_attention import (
     frame,
     frozen_decisions,
 )
+from minimetro_agent.policy.london_controls import LondonControlAttention
 
 pytestmark = pytest.mark.skipif(
     not torch.backends.mps.is_available(), reason="requires Apple Metal"
@@ -114,3 +115,24 @@ def test_partial_updates_and_frozen_or_stochastic_rollouts_always_use_the_cpu(mo
         raise RuntimeError("cleanup")
     assert "encode" not in vars(n)
     assert n.update_encoder is None
+
+
+def test_control_actor_combines_metal_tokens_with_cpu_rail_features_and_gradients():
+    torch.manual_seed(726)
+    cpu = LondonControlAttention(16, 4, 1)
+    with torch.no_grad():
+        cpu.edge_gate.fill_(0.2)
+    metal = copy.deepcopy(cpu)
+    fs = cities()
+
+    def step(actor):
+        z, raw = actor.encode(fs)
+        assert z.device.type == raw.device.type == "cpu"
+        loss = (z[:, 0] * torch.arange(z.size(2))).mean()
+        return z, *torch.autograd.grad(loss, (actor.input[0].weight, actor.edge_ends.weight))
+
+    expected = step(cpu)
+    with MpsPpoEncoder(metal, batch_size=2).updates():
+        actual = step(metal)
+    for left, right in zip(expected, actual):
+        torch.testing.assert_close(left, right, rtol=2e-4, atol=2e-5)

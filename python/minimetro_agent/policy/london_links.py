@@ -42,7 +42,7 @@ class LondonLinkAttention(LondonAttention):
             raise ValueError("incomplete spatial policy or unexpected edge weights")
 
     def encode(self, frames):
-        z, raw = super().encode(frames)
+        z, raw = self._spatial_tokens(frames)
         ordered = self.config.get("controls", False)
         segments = [_segments(f, ordered) for f in frames]
         B, E = len(frames), 1 + max(len(ids) for ids, _ in segments)
@@ -56,6 +56,7 @@ class LondonLinkAttention(LondonAttention):
             pad[i, :end] = False
         ix = torch.from_numpy(ids)
         rows = torch.arange(B)[:, None]
+        z = z.cpu()
         a, b, ln = (z[rows, ix[:, :, k]] for k in range(3))
         pair = torch.cat(((a + b) / 2, a - b if ordered else (a - b).abs()), dim=-1)
         links = self.edge_norm(

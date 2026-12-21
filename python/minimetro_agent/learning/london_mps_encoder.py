@@ -72,7 +72,7 @@ class MpsPpoEncoder:
             for (name, p), part in zip(self.weights, packed.split(self.sizes))
         }
         z = functional_call(self.prototype, inputs, (x, mask), strict=True)
-        return z.to("cpu"), raw
+        return z, raw
 
     @contextmanager
     def updates(self):
