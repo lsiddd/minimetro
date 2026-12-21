@@ -2,7 +2,7 @@
 
 import zlib
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from threading import Lock
 
@@ -141,37 +141,53 @@ def _rail_features(points, shapes, routes, *, tracks=None):
     return data, times
 
 
-def _arrivals(f, data, times):
+def _itinerary(f, times, line, a, b):
+    """Keep travel time on return legs without overwriting a station's first arrival."""
+    stops = f.routes[line].positions
+    closed = f.public["lines"][line]["closed"]
+    count = len(stops)
+    k = stops.index(b)
+    direction = 1 if stops[(k - 1) % count] == a else -1
+    visited = set()
+    result = []
+    duration = (0.0, 0.0)
+    for _ in range(count if closed else 2 * count):
+        result.append((duration, b if b not in visited else None))
+        visited.add(b)
+        if len(visited) == count:
+            break
+        if not closed and not 0 <= k + direction < count:
+            direction = -direction
+        k = (k + direction) % count
+        c = stops[k]
+        duration = times.get((line, b, c))
+        if duration is None:
+            break
+        b = c
+    return tuple(result)
+
+
+def _arrivals(f, data, graph):
     index = {s["id"]: i for i, s in enumerate(f.public["stations"])}
     for j, train in enumerate(f.public["trains"]):
         state = train.get("service")
         if not state or not state["active"] or state["retired_track"]:
             continue
-        a, b = index.get(state["from"]), index.get(state["to"])
-        line = train["line"]
-        if (line, a, b) not in times:
-            continue
+        key = train["line"], index.get(state["from"]), index.get(state["to"])
+        path = graph.itineraries.get(key)
+        if path is None:
+            if key not in graph.times:
+                continue
+            path = _itinerary(f, graph.times, *key)
+            graph.itineraries[key] = path
         row = f.ns + f.nl + j
-        stops = f.routes[line].positions
-        closed = f.public["lines"][line]["closed"]
-        count = len(stops)
-        k = stops.index(b)
-        direction = 1 if stops[(k - 1) % count] == a else -1
         eta = state["eta"]
         speed_class = int(train.get("shinkansen", False))
-        for _ in range(count if closed else 2 * count):
-            if not data[row, b, 28]:
-                data[row, b, 27] = eta / 60
-                data[row, b, 28] = 1
-            if not closed and not 0 <= k + direction < count:
-                direction = -direction
-            k = (k + direction) % count
-            c = stops[k]
-            leg = times.get((line, b, c))
-            if leg is None:
-                break
-            eta += leg[speed_class]
-            b = c
+        for duration, stop in path:
+            eta += duration[speed_class]
+            if stop is not None:
+                data[row, stop, 27] = eta / 60
+                data[row, stop, 28] = 1
 
 
 RELATION_DIM = 8 + 29 + 2
@@ -181,6 +197,7 @@ RELATION_DIM = 8 + 29 + 2
 class _RailTopology:
     data: np.ndarray
     times: dict
+    itineraries: dict = field(default_factory=dict)
     links: tuple[bool, np.ndarray, np.ndarray] | None = None
     rails: np.ndarray | None = None
 
@@ -260,7 +277,7 @@ def rail_relations(frames, raw, *, retain=False):
             f.link_features = graph.links
             data[:size, :size, :27] = graph.data
             if f.nt:
-                _arrivals(f, data, graph.times)
+                _arrivals(f, data, graph)
             if retain:
                 f.rail_features = graph.packed, zlib.compress(arrivals.tobytes(), level=1)
         if f.nt:

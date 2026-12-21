@@ -227,3 +227,11 @@ def test_replay_shares_topology_without_sharing_train_arrivals():
     assert f.rail_features[0] is g.rail_features[0]
     assert f.rail_features[1] != g.rail_features[1]
     assert torch.equal(expected.flip(0), graph_batch([g, f])[2])
+    express, reverse = copy.deepcopy(base), copy.deepcopy(base)
+    express["trains"][0]["shinkansen"] = True
+    reverse["trains"][0]["service"].update({"from": b, "to": a})
+    other = graph_batch([frame(o, History()) for o in (express, reverse)])[2]
+    fast, opposite = other[:, -1, 1 : f.ns + 1, 35]
+    regular = arrivals[0, :, 0]
+    assert opposite[0] == fast[1] == regular[1]
+    assert fast[2] < regular[2] < regular[-1] < regular[0]
