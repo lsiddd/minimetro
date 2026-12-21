@@ -5,6 +5,7 @@ use crate::game::{
     network::{Line, Network},
     passengers::Onboard,
     stations::Station,
+    traffic::{RouteLengths, TrafficFrame, VehiclePosition},
 };
 use bevy::prelude::*;
 
@@ -251,20 +252,19 @@ fn move_trains(
     mut trains: MovingVehicles,
     mut arrivals: MessageWriter<TrainArrived>,
     facilities: Query<(), With<crate::game::interchanges::Interchange>>,
-    mut lengths: Local<crate::game::traffic::RouteLengths>,
+    mut traffic: Local<(RouteLengths, TrafficFrame)>,
 ) {
     let (time, network, mut stats) = context;
+    let (lengths, traffic) = &mut *traffic;
     if network.is_changed() || stations.iter().any(|station| station.is_changed()) {
         lengths.clear();
     }
-    let traffic = crate::game::traffic::TrafficFrame(
-        trains
-            .iter()
-            .map(|(entity, train, leg, _, _, stock, _, _, _)| {
-                crate::game::traffic::VehiclePosition::new(entity, train, leg, stock)
-            })
-            .collect(),
-    );
+    traffic.0.clear();
+    traffic
+        .0
+        .extend(trains.iter().map(|(entity, train, leg, _, _, stock, ..)| {
+            VehiclePosition::new(entity, train, leg, stock)
+        }));
     for (
         entity,
         mut train,
@@ -277,11 +277,11 @@ fn move_trains(
         stop,
     ) in &mut trains
     {
-        let follower = crate::game::traffic::VehiclePosition::new(entity, &train, &leg, stock);
+        let follower = VehiclePosition::new(entity, &train, &leg, stock);
         let allowance = traffic.allowance(
             &follower,
             &network,
-            &mut lengths,
+            lengths,
             |entity| stations.get(entity).ok().map(|station| station.position),
             motion.definition().braking_distance(motion.speed)
                 + motion.max_speed() * time.delta_secs(),
