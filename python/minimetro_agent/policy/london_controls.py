@@ -121,13 +121,14 @@ class LondonControlAttention(LondonLinkAttention):
                     raise ValueError(f"unsupported stored operand {col}")
             if mask.sum(-1).max() == 1:
                 a = mask.long().argmax(-1)
-            else:
-                dist = Categorical(logits=(logits / behavior_temperature).masked_fill(~mask, -1e9))
-                if fixed is None:
-                    a = select_operand(dist, greedy, uniforms, col, temperature)
-                if not actions_only:
-                    logp = logp + dist.log_prob(a)
-                    entropy = entropy + dist.entropy()
+                out[col] = a + offset
+                return a
+            dist = Categorical(logits=(logits / behavior_temperature).masked_fill(~mask, -1e9))
+            if fixed is None:
+                a = select_operand(dist, greedy, uniforms, col, temperature)
+            if not actions_only:
+                logp = logp + dist.log_prob(a)
+                entropy = entropy + dist.entropy()
             values = a + offset
             if col != 5 and len(current) > len(fs):
                 keep = current[:, col] == values.numpy()[0 if owners is None else owners]
@@ -143,10 +144,6 @@ class LondonControlAttention(LondonLinkAttention):
         def uses(kinds):
             return torch.tensor([c in kinds for c in selected])[:, None]
 
-        count_s = torch.tensor([f.ns for f in fs])
-        count_l = torch.tensor([f.nl for f in fs])
-        n = max(1, max(max(f.nt, f.ns) for f in fs))
-
         def entities(offset, width):
             ix = (offset[:, None] + torch.arange(width)[None]).clamp_max(z.shape[1] - 1)
             return z[rows[:, None], ix], raw[rows[:, None], ix]
@@ -155,9 +152,22 @@ class LondonControlAttention(LondonLinkAttention):
             token = nodes[rows, chosen] * enabled
             return self.ctx[i](torch.cat((ctx, token), -1))
 
+        def durations():
+            return torch.nn.functional.pad(
+                self.advance_head(g), (0, len(OFFERS) - len(ADVANCE_TICKS))
+            )
+
         g = z[:, 0]
         kinds = draw(self.family(g), 0, FIRST_CONTROL)
         selected = [Control(k) for k in out[0].tolist()]
+        if actions_only and selected[0] in (Control.ADVANCE, Control.UPGRADE):
+            draw(durations() if selected[0] == Control.ADVANCE else self.offer(g), 5)
+            return (torch.stack(out, dim=1),)
+        if actions_only and len(current) == 1:
+            return (torch.tensor(current, dtype=torch.long),)
+        count_s = torch.tensor([f.ns for f in fs])
+        count_l = torch.tensor([f.nl for f in fs])
+        n = max(1, max(max(f.nt, f.ns) for f in fs))
         ctx = self.ctx[0](torch.cat((g, self.kinds(kinds)), -1))
         # Moving a carriage uses train tokens on both ends. Other pairs use station tokens.
         is_carriage = uses({Control.CARRIAGE})
@@ -165,6 +175,8 @@ class LondonControlAttention(LondonLinkAttention):
         offset = torch.where(is_carriage[:, 0], train_offset, torch.ones_like(count_s))
         operands, features = entities(offset, n)
         src = draw(pointer(1, operands, ctx), 2)
+        if actions_only and len(current) == 1:
+            return (torch.tensor(current, dtype=torch.long),)
         ctx = advance(1, ctx, operands, src, uses(WITH_SOURCE))
         origin = features[rows, src][:, None]
         delta = features[:, :, 24:26] - origin[:, :, 24:26]
@@ -187,9 +199,13 @@ class LondonControlAttention(LondonLinkAttention):
         # Waiting-passenger/shape features describe stations, not the receiving train of a carriage.
         scores = pointer(2, operands, ctx) + self.pairs(relation).squeeze(-1) * (~is_carriage)
         dst = draw(scores, 3)
+        if actions_only and len(current) == 1:
+            return (torch.tensor(current, dtype=torch.long),)
         ctx = advance(2, ctx, operands, dst, uses(WITH_DESTINATION))
         lines, _ = entities(1 + count_s, int(count_l.max()))
         line = draw(pointer(0, lines, ctx), 1)
+        if actions_only and len(current) == 1:
+            return (torch.tensor(current, dtype=torch.long),)
         ctx = advance(3, ctx, lines, line, uses(WITH_LINE))
         trains, tr = entities(train_offset, max(1, max(f.nt for f in fs)))
         same = tr.gather(2, (34 + line)[:, None, None].expand(-1, tr.size(1), 1)).squeeze(-1)
@@ -213,10 +229,9 @@ class LondonControlAttention(LondonLinkAttention):
             ),
             4,
         )
-        durations = torch.nn.functional.pad(
-            self.advance_head(g), (0, len(OFFERS) - len(ADVANCE_TICKS))
-        )
-        offers = torch.where(uses({Control.ADVANCE}), durations, self.offer(g))
+        if actions_only and not is_carriage.any():
+            return (torch.stack(out, dim=1),)
+        offers = torch.where(uses({Control.ADVANCE}), durations(), self.offer(g))
         if is_carriage.any():
             n_aux = max(len(OFFERS), 1 + int(current[:, 5].max()))
             car = np.zeros((len(fs), n_aux, 12), np.float32)
