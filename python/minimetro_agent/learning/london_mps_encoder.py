@@ -57,24 +57,21 @@ class MpsPpoEncoder:
             return self.actor.encode_cpu(fs)
         n = max(len(f.x) for f in fs)
         data = np.zeros((len(fs), n, D), np.float32)
-        padding = np.ones((len(fs), n), np.bool_)
+        padding = np.full((len(fs), n), -np.inf, np.float32)
         for i, f in enumerate(fs):
             data[i, : len(f.x)] = f.x
-            padding[i, : len(f.x)] = False
+            padding[i, : len(f.x)] = 0
         raw = torch.from_numpy(data)
+        x = raw.to("mps", non_blocking=True)
+        mask = torch.from_numpy(padding).to("mps", non_blocking=True)
         # One differentiable CPU → MPS copy of all current weights. Backward splits a single
         # return gradient among the original CPU Parameters, including in torch.autograd.grad.
-        packed = torch.cat([p.reshape(-1) for _, p in self.weights]).to("mps")
+        packed = torch.cat([p.reshape(-1) for _, p in self.weights]).to("mps", non_blocking=True)
         inputs = {
             name: part.view(p.shape)
             for (name, p), part in zip(self.weights, packed.split(self.sizes))
         }
-        z = functional_call(
-            self.prototype,
-            inputs,
-            (raw.to("mps"), torch.from_numpy(padding).to("mps")),
-            strict=True,
-        )
+        z = functional_call(self.prototype, inputs, (x, mask), strict=True)
         return z.to("cpu"), raw
 
     @contextmanager
