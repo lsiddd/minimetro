@@ -9,7 +9,9 @@ use crate::{
         modes::{GameMode, ModeSelection},
         passengers::PassengerStats,
         progression::WeeklyProgress,
+        simulation::RailLeg,
         state::{GameResult, GameState},
+        stations::Station,
     },
 };
 use bevy::{
@@ -118,11 +120,14 @@ impl Simulator {
         Self::commit_state(self.app.world_mut());
         outcome
     }
-    fn commit_state(world: &mut World) {
-        if !matches!(
+    fn pending_state(world: &World) -> bool {
+        !matches!(
             *world.resource::<NextState<GameState>>(),
             NextState::Unchanged
-        ) {
+        )
+    }
+    fn commit_state(world: &mut World) {
+        if Self::pending_state(world) {
             world.run_schedule(StateTransition);
         }
     }
@@ -142,6 +147,8 @@ impl Simulator {
         mut events: Option<events::Window>,
     ) {
         let audit = world.contains_resource::<super::audit::ServiceAudit>();
+        let mut geometry = world.query_filtered::<(), Or<(Changed<RailLeg>, Changed<Station>)>>();
+        let mut delivered = world.resource::<PassengerStats>().delivered;
         let mut last_update = world.change_tick();
         for i in 0..count {
             if i != 0 {
@@ -159,25 +166,39 @@ impl Simulator {
             *world.resource_mut::<Time>() = fixed.as_generic();
             fixed_update.run(world);
             *world.resource_mut::<Time>() = world.resource::<Time<Virtual>>().as_generic();
-            // Plans commit synchronously. Transfers and statistics already run in
-            // FixedUpdate. PostUpdate keeps records and stock usage up to date.
-            post_update.run(world);
+            let transition = Self::pending_state(world);
+            let interrupted = events
+                .as_mut()
+                .is_some_and(|window| window.interrupted(world));
+            let boundary = i == 0 || i + 1 == count || transition || interrupted;
+            let score = world.resource::<PassengerStats>().delivered;
+            // Stock and records are read at decision boundaries. Preserve changes
+            // to scores and occupied crossings inside a decision for achievements.
+            if boundary
+                || audit
+                || delivered != score
+                || geometry.iter(world).next().is_some()
+                || world.removed::<RailLeg>().next().is_some()
+                || world.removed::<Station>().next().is_some()
+            {
+                post_update.run(world);
+                delivered = score;
+            }
             if audit {
                 world.run_schedule(Last);
             }
             world.clear_trackers();
-            Self::commit_state(world);
+            if transition {
+                world.run_schedule(StateTransition);
+            }
             commands::sync_object_ids(world);
-            if Self::stopped(world) {
+            if transition && Self::stopped(world) {
                 if *world.resource::<State<GameState>>().get() == GameState::Upgrade {
                     crate::application::session::acknowledge_locomotive(world);
                 }
                 break;
             }
-            if events
-                .as_mut()
-                .is_some_and(|window| window.interrupted(world))
-            {
+            if interrupted {
                 break;
             }
         }
@@ -385,6 +406,24 @@ mod tests {
     #[test]
     fn fixed_advances_match_bevy_frames_including_hidden_checkpoint_state() {
         fn compare(a: &mut Simulator, b: &mut Simulator) {
+            use crate::game::{
+                fleet::FleetUsage, interchanges::InterchangeUsage, records::Records,
+                terrain::TunnelUsage,
+            };
+            let (left, right) = (a.app.world(), b.app.world());
+            assert_eq!(
+                left.resource::<TunnelUsage>(),
+                right.resource::<TunnelUsage>()
+            );
+            assert_eq!(
+                left.resource::<FleetUsage>(),
+                right.resource::<FleetUsage>()
+            );
+            assert_eq!(
+                left.resource::<InterchangeUsage>(),
+                right.resource::<InterchangeUsage>()
+            );
+            assert_eq!(left.resource::<Records>(), right.resource::<Records>());
             let x = a.exact_checkpoint();
             let y = b.exact_checkpoint();
             assert_eq!(x.tick, y.tick);
