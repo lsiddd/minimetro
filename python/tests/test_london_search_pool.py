@@ -114,6 +114,13 @@ def test_even_batches_can_fill_four_processes_within_the_worker_budget():
         assert pool.processes == 3
 
 
+def test_streaming_search_bounds_processes_by_workers_cities_and_policy_copies():
+    actor = LondonControlAttention(16, 4, 1, True)
+    for workers, games, expected in [(6, 8, 6), (6, 3, 3), (4, 8, 4), (32, 64, 6)]:
+        with search_workers(actor, SearchConfig(workers=workers), games, streaming=True) as pool:
+            assert pool.processes == expected
+
+
 def test_active_cities_share_workers_without_changing_the_current_search_budget(monkeypatch):
     from concurrent.futures import Future
     from types import SimpleNamespace

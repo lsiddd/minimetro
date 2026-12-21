@@ -57,11 +57,15 @@ def _can_spawn():
 
 
 @contextmanager
-def search_workers(model, config, games, *, reuse=None):
+def search_workers(model, config, games, *, reuse=None, streaming=False):
     processes = min(4, games, config.workers // 2) if config else 0
-    # Eight cities can finish in two full waves even with only six workers.
-    if config and config.workers >= 4 and games >= 4 and games % 4 == 0:
-        processes = 4
+    if config and config.workers >= 4:
+        if streaming:
+            # Each free process can start another city immediately. Bound the
+            # number of resident PyTorch actors independently of simulator threads.
+            processes = min(6, games, config.workers)
+        elif games >= 4 and games % 4 == 0:
+            processes = 4
     # Device rollout and diagnostic hooks (including attention ablations)
     # have process-local state that can't be sent to spawned workers.
     if (

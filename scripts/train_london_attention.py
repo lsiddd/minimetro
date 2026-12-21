@@ -140,7 +140,7 @@ def play(
             graph=graph,
             search=search is not None,
         ) as pool,
-        search_workers(net, search, len(seeds), reuse=search_pool) as planners,
+        search_workers(net, search, len(seeds), reuse=search_pool, streaming=True) as planners,
     ):
         obs = pool.observe(H, starts, c.interval, net.remember_prefix if controls else None)
         first = [(o["tick"], o["score"]) for o in obs]
@@ -1312,7 +1312,7 @@ def main():
     with (
         root_context as root_batches,
         LondonLive(d) if c.live else nullcontext() as live,
-        search_workers(net, parallel_search, c.games) as search_pool,
+        search_workers(net, parallel_search, c.games, streaming=True) as search_pool,
     ):
         for k in count(start + 1):
             completed, target = (
