@@ -1,9 +1,11 @@
 import numpy as np
 import pytest
+import torch
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.policy.london_attention import History, frame
 from minimetro_agent.policy.london_control_actions import Control as C
 from minimetro_agent.policy.london_control_actions import control_catalogs, control_plan
+from minimetro_agent.policy.london_controls import LondonControlAttention
 
 
 @pytest.mark.parametrize("geometry", [False, True])
@@ -42,3 +44,49 @@ def test_route_table_keeps_command_order_and_filters_refusals_per_city(geometry)
     assert first is again and not table.flags.writeable
     np.testing.assert_array_equal(table, expected)
     np.testing.assert_array_equal(first, [a for a in expected if a not in refused])
+
+
+def test_compact_replay_preserves_masks_and_gradients_across_rollout_batches():
+    torch.manual_seed(2319)
+    actor = LondonControlAttention(16, 4, 1, legality=True)
+    batch = native_module().SimBatch([6501241, 6501242, 6501243], 1, "London")
+    try:
+        city, fleet, weekly = batch.observe_objects(controls=True)
+    finally:
+        batch.close()
+    weekly["upgrade_offers"] = ["Line", "Carriage"]
+    fleet["trains"] = [
+        dict(id=100 + j, line=0, x=2, y=3, angle=0, carriages=n, passengers=[[]] * (n + 1))
+        for j, n in enumerate((7, 0))
+    ]
+    city["stations"].extend(dict(city["stations"][0], id=i, x=i * 5, y=120) for i in range(15, 30))
+    full, compact, actions = [], [], []
+    with torch.inference_mode():
+        for obs, kind in [(fleet, C.CARRIAGE), (city, C.OPEN), (weekly, C.UPGRADE)]:
+            actor.family.bias.fill_(-20)
+            actor.family.bias[kind - C.ADVANCE] = 20
+            full.append(frame(obs, actor.new_history()))
+            saved = frame(obs, actor.new_history())
+            choice, *_ = actor.decide([saved], greedy=True, return_tokens=True, compact=True)
+            assert choice[0, 0] == kind
+            assert ("london-controls", True) not in saved.legal
+            saved.public = {"lines": obs["lines"]}
+            if kind == C.CARRIAGE:
+                saved.public["trains"] = obs["trains"]
+            compact.append(saved)
+            actions.append(choice[0].tolist())
+        actor.family.bias.zero_()
+
+    expected = actor.decide(full, actions, return_tokens=True)
+    actual = actor.decide(compact, actions, return_tokens=True)
+    for left, right in zip(expected, actual, strict=True):
+        assert torch.equal(left, right)
+
+    def gradient(outputs):
+        _, lp, _, entropy, _ = outputs
+        return torch.autograd.grad(lp.sum() - entropy.mean(), actor.family.weight)[0]
+
+    assert torch.equal(gradient(expected), gradient(actual))
+    actions[1][0] = C.ADVANCE
+    with pytest.raises(ValueError, match="sampled actions"):
+        actor.decide(compact, actions, return_tokens=True)

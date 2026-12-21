@@ -267,3 +267,30 @@ def control_catalogs(frames, geometry=False):
 
 def control_catalog(f, geometry=False):
     return control_catalogs([f], geometry)[0]
+
+
+def retain_control_masks(frames, geometry, actions, masks):
+    """Keep only the conditional supports visited by the sampled action."""
+    width = max(mask.shape[1] for mask in masks.values())
+    packed = np.zeros((len(frames), 6, width), bool)
+    for column, mask in masks.items():
+        packed[:, column, : mask.shape[1]] = mask
+    packed.flags.writeable = False
+    for frame, action, support in zip(frames, actions.tolist(), packed, strict=True):
+        frame.legal["london-replay", geometry] = action, support
+        frame.legal.pop(("london-controls", geometry))
+
+
+def replay_control_masks(frames, geometry, fixed):
+    records = [f.legal.get(("london-replay", geometry)) for f in frames]
+    if not any(records):
+        return None
+    if fixed is None or not all(records):
+        raise ValueError("compact controls require replay of their sampled actions")
+    actions, supports = zip(*records)
+    if fixed.tolist() != list(actions):
+        raise ValueError("compact controls require replay of their sampled actions")
+    masks = np.zeros((len(frames), 6, max(s.shape[1] for s in supports)), bool)
+    for i, support in enumerate(supports):
+        masks[i, :, : support.shape[1]] = support
+    return masks

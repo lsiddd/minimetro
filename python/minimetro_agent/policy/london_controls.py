@@ -19,6 +19,8 @@ from .london_control_actions import (
     Control,
     control_catalogs,
     control_plan,
+    replay_control_masks,
+    retain_control_masks,
 )
 from .london_control_state import ControlHistory
 from .london_critic import ControlCritic
@@ -173,6 +175,7 @@ class LondonControlAttention(LondonLinkAttention):
         return_forecast=False,
         critic_state=None,
         return_tokens=False,
+        compact=False,
     ):
         if not fs or return_forecast or not behavior_temperature > 0 or not temperature > 0:
             raise ValueError("expected public frames, positive temperatures and no forecast")
@@ -182,14 +185,23 @@ class LondonControlAttention(LondonLinkAttention):
             raise ValueError("fast decisions require one city and a fixed decoder")
         if return_tokens and (actions_only or not self.config.get("control_version")):
             raise ValueError("token statistics require a full control decision")
+        if compact and (
+            not return_tokens or actions is not None or len({id(f) for f in fs}) != len(fs)
+        ):
+            raise ValueError("compact storage requires a sampled token decision")
         fixed = None if actions is None else torch.as_tensor(actions, dtype=torch.long)
         if fixed is not None and fixed.shape != (len(fs), 6):
             raise ValueError("expected six control operands")
+        replay = replay_control_masks(fs, self.legality, fixed)
         z, raw = self.encode(fs)
         rows = torch.arange(len(fs))
-        catalogs = control_catalogs(fs, self.legality)
-        current = catalogs[0] if len(fs) == 1 else np.concatenate(catalogs)
-        owners = None if len(fs) == 1 else np.repeat(np.arange(len(fs)), list(map(len, catalogs)))
+        recorded = {}
+        if replay is None:
+            catalogs = control_catalogs(fs, self.legality)
+            current = catalogs[0] if len(fs) == 1 else np.concatenate(catalogs)
+            owners = (
+                None if len(fs) == 1 else np.repeat(np.arange(len(fs)), list(map(len, catalogs)))
+            )
         # Keep the stored six-column layout independent of the sampling order.
         out = [rows] * 6
         token_logp, token_entropy, token_active = [], [], []
@@ -198,8 +210,13 @@ class LondonControlAttention(LondonLinkAttention):
 
         def draw(logits, col, offset=0):
             nonlocal current, owners, logp, entropy
-            available = np.zeros(logits.shape, bool)
-            available[0 if owners is None else owners, current[:, col] - offset] = True
+            if replay is None:
+                available = np.zeros(logits.shape, bool)
+                available[0 if owners is None else owners, current[:, col] - offset] = True
+                if compact:
+                    recorded[col] = available
+            else:
+                available = replay[:, col, : logits.shape[1]]
             mask = torch.from_numpy(available)
             if fixed is not None:
                 a = fixed[:, col] - offset
@@ -238,7 +255,7 @@ class LondonControlAttention(LondonLinkAttention):
                     logp = logp + lp
                     entropy = entropy + ent
             values = a + offset
-            if col != 5 and len(current) > len(fs):
+            if replay is None and col != 5 and len(current) > len(fs):
                 keep = current[:, col] == values.numpy()[0 if owners is None else owners]
                 current = current[keep]
                 if owners is not None:
@@ -343,7 +360,8 @@ class LondonControlAttention(LondonLinkAttention):
             return (torch.stack(out, dim=1),)
         offers = torch.where(uses({Control.ADVANCE}), durations(), self.offer(g))
         if is_carriage.any():
-            n_aux = max(len(OFFERS), 1 + int(current[:, 5].max()))
+            aux = current[:, 5] if replay is None else replay[:, 5].nonzero()[1]
+            n_aux = max(len(OFFERS), 1 + int(aux.max()))
             car = np.zeros((len(fs), n_aux, 12), np.float32)
             for i in is_carriage[:, 0].nonzero().flatten().tolist():
                 donor = fs[i].public["trains"][int(src[i])]
@@ -358,6 +376,8 @@ class LondonControlAttention(LondonLinkAttention):
             offers = torch.where(is_carriage, choices / math.sqrt(z.size(-1)), offers)
         draw(offers, 5)
         result = torch.stack(out, dim=1)
+        if compact:
+            retain_control_masks(fs, self.legality, result, recorded)
         if actions_only:
             return (result,)
         if return_tokens:
