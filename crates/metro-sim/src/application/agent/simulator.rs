@@ -546,6 +546,18 @@ mod tests {
         );
     }
 
+    fn compare_transit(fast: &mut Simulator, reference: &mut Simulator, amount: u64) {
+        let actual = fast.advance_ticks(amount);
+        for _ in 0..amount {
+            assert_eq!(reference.advance_ticks(1).executed_ticks, 1);
+        }
+        assert_eq!(actual.observation, reference.observe());
+        assert_eq!(
+            serde_json::to_value(fast.exact_checkpoint().snapshot).unwrap(),
+            serde_json::to_value(reference.exact_checkpoint().snapshot).unwrap()
+        );
+    }
+
     #[test]
     fn transit_windows_match_single_ticks_through_traffic_and_day_changes() {
         let mut fast = Simulator::new(6501241);
@@ -566,15 +578,7 @@ mod tests {
             }
         }
         for amount in [47, 111, 301, 921, 1200, 1200, 1200] {
-            let actual = fast.advance_ticks(amount);
-            for _ in 0..amount {
-                assert_eq!(reference.advance_ticks(1).executed_ticks, 1);
-            }
-            assert_eq!(actual.observation, reference.observe());
-            assert_eq!(
-                serde_json::to_value(fast.exact_checkpoint().snapshot).unwrap(),
-                serde_json::to_value(reference.exact_checkpoint().snapshot).unwrap()
-            );
+            compare_transit(&mut fast, &mut reference, amount);
         }
     }
 
@@ -595,30 +599,50 @@ mod tests {
             });
             assert!(outcome.accepted, "{:?}", outcome.reason);
         }
-        for amount in [16, 59, 80, 600] {
-            if amount == 80 {
-                for sim in [&mut fast, &mut reference] {
-                    let outcome = sim.apply_plan(&ActionPlan {
-                        actions: vec![GameCommand::SetLine {
-                            line: 0,
-                            stops: vec![],
-                            closed: false,
-                        }],
-                    });
-                    assert!(outcome.accepted);
-                }
-            }
-            let actual = fast.advance_ticks(amount);
-            for _ in 0..amount {
-                reference.advance_ticks(1);
-            }
-            assert_eq!(actual.observation, reference.observe());
-            assert_eq!(
-                serde_json::to_value(fast.exact_checkpoint().snapshot).unwrap(),
-                serde_json::to_value(reference.exact_checkpoint().snapshot).unwrap()
-            );
+        compare_transit(&mut fast, &mut reference, 16);
+        compare_transit(&mut fast, &mut reference, 59);
+        for sim in [&mut fast, &mut reference] {
+            close_line(sim);
         }
+        compare_transit(&mut fast, &mut reference, 80);
+        compare_transit(&mut fast, &mut reference, 600);
         assert!(fast.observe().trains.is_empty());
+    }
+
+    fn close_line(sim: &mut Simulator) {
+        let outcome = sim.apply_plan(&ActionPlan {
+            actions: vec![GameCommand::SetLine {
+                line: 0,
+                stops: vec![],
+                closed: false,
+            }],
+        });
+        assert!(outcome.accepted);
+    }
+
+    #[test]
+    fn transit_preserves_each_unload_pulse_before_returning_stock() {
+        use crate::game::{passengers::Onboard, stations::Station};
+        let mut fast = Simulator::new(42);
+        let mut reference = Simulator::new(42);
+        for sim in [&mut fast, &mut reference] {
+            connect(sim);
+            sim.advance_ticks(1);
+            let world = sim.app.world_mut();
+            let leg = world.query::<&RailLeg>().single(world).unwrap();
+            let destination = world.get::<Station>(leg.from).unwrap().shape;
+            let mut train = world.query::<&mut Onboard>();
+            train.single_mut(world).unwrap().passengers =
+                vec![Passenger::new(destination), Passenger::new(Shape::Star)];
+            world.resource_mut::<PassengerStats>().generated += 2;
+            close_line(sim);
+        }
+        for amount in [17, 19, 21] {
+            compare_transit(&mut fast, &mut reference, amount);
+        }
+        let end = fast.observe();
+        assert!(end.trains.is_empty());
+        assert_eq!(end.score, 1);
     }
 
     #[test]

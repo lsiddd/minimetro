@@ -83,8 +83,29 @@ fn advance(
         if motion.shinkansen.is_none() {
             return 0;
         }
-        let withdrawing = withdrawals.contains(entity);
-        if stop.station.is_some() {
+        let withdrawing = withdrawals.contains(entity) || train.route(&network).is_none();
+        if stop.station.is_some() && withdrawing {
+            // A whole locomotive unloads one rider per pulse, irrespective
+            // of any future journey or waiting passengers at this station.
+            if motion.speed != 0.
+                || motion.placement_departure_pending
+                || train.dwell < stop.remaining
+                || !((stop.station == Some(leg.from) && train.distance == 0.)
+                    || (stop.station == Some(leg.to) && train.distance == leg.path.length()))
+                || !matches!(
+                    stop.phase,
+                    ServicePhase::Unloading | ServicePhase::Transferring
+                )
+                || stop.pending.is_none()
+                || riders.passengers.is_empty()
+                || !stop
+                    .withdrawal
+                    .as_ref()
+                    .is_some_and(|w| w.carriage.is_none() && w.passengers == riders.passengers)
+            {
+                return 0;
+            }
+        } else if stop.station.is_some() {
             let Ok((station, queue, _)) = stations.get(leg.from) else {
                 return 0;
             };
@@ -92,9 +113,7 @@ fn advance(
             // and transfer are all impossible until the next birth or arrival.
             if stop.station != Some(leg.from)
                 || stop.phase != ServicePhase::Departing
-                || train.route(&network).is_none()
                 || motion.placement_departure_pending
-                || withdrawing
                 || train.distance != 0.
                 || motion.speed != 0.
                 || stop.pending.is_some()
@@ -254,6 +273,9 @@ fn advance(
                 } else {
                     service.remaining -= dt;
                     train.dwell = service.remaining;
+                    if service.withdrawal.is_some() {
+                        train.dwell += (riders.passengers.len() - 1) as f32 * service.interval;
+                    }
                 }
                 continue;
             };
