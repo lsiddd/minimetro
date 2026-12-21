@@ -479,6 +479,11 @@ def update(
     adapter = next(
         (name for name in ("order", "edge", "relation") if hasattr(net, name + "_gate")), None
     )
+    probes = [W]
+    if adapter:
+        probes.extend(
+            (getattr(net, adapter + "_gate"), getattr(net, adapter + "_attention").in_proj_weight)
+        )
     clip_groups = [list(net.parameters())]
     if graph:
         critic = list(net.critic.parameters()) + list(net.value.parameters())
@@ -556,23 +561,9 @@ def update(
                         tree_loss,
                         policy_ce.new_zeros(()),
                     )
-            if pg_att is None:
-                probes = [W]
-                if adapter:
-                    probes.extend(
-                        (
-                            getattr(net, adapter + "_gate"),
-                            getattr(net, adapter + "_attention").in_proj_weight,
-                        )
-                    )
-                attention, *other = torch.autograd.grad(objective, probes, retain_graph=True)
-                pg_att = [float(y.norm()) for y in attention.chunk(3)]
-                if adapter:
-                    gate, projections = other
-                    memory_grad = {
-                        "gate": float(gate.norm()),
-                        "qkv": [float(m.norm()) for m in projections.chunk(3)],
-                    }
+            policy_grads = None
+            if pg_att is None and len(ix):
+                policy_grads = torch.autograd.grad(objective, probes, retain_graph=True)
             if hasattr(net, "waypoint_keys") and waypoint_grad is None:
                 grads = torch.autograd.grad(
                     objective,
@@ -609,6 +600,19 @@ def update(
                 raise RuntimeError("non-finite PPO loss")
             opt.zero_grad(set_to_none=True)
             loss.backward()
+            if pg_att is None:
+                # Pure search batches have no entropy term and the public critic
+                # takes detached features. The policy owns the full encoder gradient.
+                attention, *other = (
+                    policy_grads if policy_grads is not None else [p.grad for p in probes]
+                )
+                pg_att = [float(y.norm()) for y in attention.chunk(3)]
+                if adapter:
+                    gate, projections = other
+                    memory_grad = {
+                        "gate": float(gate.norm()),
+                        "qkv": [float(m.norm()) for m in projections.chunk(3)],
+                    }
             for params in clip_groups:
                 torch.nn.utils.clip_grad_norm_(params, 0.65, error_if_nonfinite=True)
             opt.step()
