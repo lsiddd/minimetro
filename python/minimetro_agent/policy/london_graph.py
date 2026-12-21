@@ -1,4 +1,6 @@
 import math
+import platform
+import sys
 
 import numpy as np
 import torch
@@ -7,6 +9,25 @@ from torch.nn import functional as F
 
 from .london_attention import D
 from .london_relations import RELATION_DIM, rail_relations
+
+_APPLE_SILICON = sys.platform == "darwin" and platform.machine() == "arm64"
+
+
+class _HeadProduct(torch.autograd.Function):
+    """Equal batch axes only. NumPy loops over small CPU matrices without per-slice ATen calls."""
+
+    @staticmethod
+    def forward(ctx, left, right):
+        ctx.save_for_backward(left, right)
+        return torch.from_numpy(np.matmul(left.detach().numpy(), right.detach().numpy()))
+
+    @staticmethod
+    def backward(ctx, gradient):
+        left, right = ctx.saved_tensors
+        return (
+            _HeadProduct.apply(gradient, right.mT) if ctx.needs_input_grad[0] else None,
+            _HeadProduct.apply(left.mT, gradient) if ctx.needs_input_grad[1] else None,
+        )
 
 
 class EntityInputs(nn.Module):
@@ -73,16 +94,21 @@ class RailAttention(nn.Module):
         )
         q, k, v = qkv.permute(2, 0, 3, 1, 4).unbind(0)
         edge_k, edge_v, bias = self.edges(relations).split((self.rank, self.rank, self.heads), -1)
-        score = q @ k.transpose(-1, -2)
-        score = score + torch.einsum(
-            "bhir,bijr->bhij", self._project_heads(q, self.key_basis), edge_k
-        )
+        product = torch.matmul
+        if (
+            _APPLE_SILICON
+            and q.device.type == "cpu"
+            and q.dtype == torch.float32
+            and (n >= 16 or (batch >= 16 and torch.is_grad_enabled()))
+        ):
+            product = _HeadProduct.apply
+        query = self._project_heads(q, self.key_basis).transpose(1, 2)
+        score = product(q, k.mT) + product(query, edge_k.mT).transpose(1, 2)
         score = (score + bias.permute(0, 3, 1, 2)) / math.sqrt(self.head_dim)
         weights = (score + padding[:, None, None, :]).softmax(-1)
-        message = self._project_heads(
-            torch.einsum("bhij,bijr->bhir", weights, edge_v), self.value_basis
-        )
-        out = (weights @ v + message).transpose(1, 2).reshape(batch, n, width)
+        edges = product(weights.transpose(1, 2), edge_v).transpose(1, 2)
+        message = self._project_heads(edges, self.value_basis)
+        out = (product(weights, v) + message).transpose(1, 2).reshape(batch, n, width)
         return self.out_proj(out)
 
 

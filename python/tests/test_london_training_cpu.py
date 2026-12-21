@@ -172,3 +172,27 @@ def test_minibatch_rail_projection_preserves_per_head_outputs_and_gradients():
             rtol=1e-4,
             atol=1e-4,
         )
+
+
+def test_rail_head_products_match_torch_for_padded_edges_and_backward(monkeypatch):
+    from minimetro_agent.policy import london_graph as graph
+
+    torch.manual_seed(826)
+    layer = graph.RailAttention(32, 4)
+    x = torch.randn(5, 19, 32, requires_grad=True)
+    padding = torch.zeros(5, 19)
+    padding[2:, -3:] = -torch.inf
+    links = torch.randn(5, 19, 19, graph.RELATION_DIM, requires_grad=True)
+    monkeypatch.setattr(graph, "_APPLE_SILICON", False)
+    expected = layer(x, padding, links)
+    monkeypatch.setattr(graph, "_APPLE_SILICON", True)
+    actual = layer(x, padding, links)
+    torch.testing.assert_close(actual, expected)
+    inputs = (x, links, *layer.parameters())
+    grad = torch.randn_like(actual)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, inputs, grad),
+        torch.autograd.grad(expected, inputs, grad),
+        rtol=1e-4,
+        atol=1e-5,
+    )
