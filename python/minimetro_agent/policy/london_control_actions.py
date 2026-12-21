@@ -85,8 +85,10 @@ def control_plan(o, action):
         cmd = dict(type="choose_upgrade", index=index)
     elif op == Control.INTERCHANGE:
         cmd = dict(type="install_interchange", station=stations[src]["id"])
-    elif op in (Control.ATTACH, Control.RECALL):
-        cmd = dict(type="attach_carriage" if op == Control.ATTACH else "recall_train", line=line)
+    elif op == Control.ATTACH:
+        cmd = dict(type="attach_carriage_to", train=trains[train]["id"])
+    elif op == Control.RECALL:
+        cmd = dict(type="recall_train", line=line)
     else:
         cmd = dict(type="wait")
     return {"actions": [cmd]}
@@ -140,7 +142,9 @@ def _actions(f):
         if resident:
             yield a(C.RECALL, line)
             if f.carriages:
-                yield a(C.ATTACH, line)
+                for t, source in enumerate(f.sources):
+                    if source == line:
+                        yield a(C.ATTACH, line, train=t)
         for _, src, dst in route.segments(closed):
             for x, y in ((src, dst), (dst, src)):
                 if f.locomotives:

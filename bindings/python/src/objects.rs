@@ -142,6 +142,12 @@ pub fn plans(values: &Bound<'_, PyAny>) -> PyResult<Vec<ActionPlan>> {
                     },
                     2,
                 ),
+                "attach_carriage_to" => (
+                    GameCommand::AttachCarriageTo {
+                        train: get("train")?.extract()?,
+                    },
+                    2,
+                ),
                 "move_train" => (
                     GameCommand::MoveTrain {
                         train: get("train")?.extract()?,

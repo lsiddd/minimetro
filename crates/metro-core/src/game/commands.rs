@@ -184,6 +184,9 @@ pub enum GameCommand {
     AttachCarriage {
         line: usize,
     },
+    AttachCarriageTo {
+        train: u64,
+    },
     MoveTrain {
         train: u64,
         line: usize,
@@ -647,7 +650,7 @@ impl Stage {
                 train.retiring = true;
                 Ok(Prepared::Recall(train.id))
             }
-            GameCommand::AttachCarriage { line } => {
+            GameCommand::AttachCarriage { .. } | GameCommand::AttachCarriageTo { .. } => {
                 if self.vehicles.iter().map(|v| v.carriages).sum::<usize>() + self.held.carriages
                     >= self.fleet.carriages
                 {
@@ -656,7 +659,12 @@ impl Stage {
                 let target = self
                     .vehicles
                     .iter()
-                    .filter(|v| v.line == *line && self.can_attach(v))
+                    .filter(|v| self.can_attach(v))
+                    .filter(|v| match action {
+                        GameCommand::AttachCarriage { line } => v.line == *line,
+                        GameCommand::AttachCarriageTo { train } => v.id.0 == *train,
+                        _ => unreachable!(),
+                    })
                     .min_by_key(|v| (v.carriages, v.id.0))
                     .map(|v| v.id)
                     .ok_or("No train can accept a carriage")?;

@@ -58,15 +58,24 @@ def test_independent_controls_are_accepted_and_fleet_actions_keep_the_route():
         assert route["stops"] == ids
         assert step(action(C.DEPLOY, src=0, dst=1))["type"] == "deploy_train_at"
         assert o["lines"][0] == route and len(o["trains"]) == 2
-        step(action(C.ATTACH))
-        donor, recipient = o["trains"]
-        assert step(action(C.CARRIAGE, src=0, dst=1, aux=1)) == {
+        recipient, donor = o["trains"]
+        assert step(action(C.ATTACH, train=1)) == {
+            "type": "attach_carriage_to",
+            "train": donor["id"],
+        }
+        assert [t["carriages"] for t in o["trains"]] == [0, 1]
+        assert step(action(C.CARRIAGE, src=1, dst=0, aux=1)) == {
             "type": "move_carriage",
             "train": donor["id"],
             "target": recipient["id"],
             "index": 1,
         }
-        assert [t["carriages"] for t in o["trains"]] == [0, 1]
+        # The donor must finish its current service before releasing the carriage.
+        for _ in range(12):
+            if o["trains"][0]["carriages"]:
+                break
+            step(action(C.WAIT))
+        assert [t["carriages"] for t in o["trains"]] == [1, 0]
         step(action(C.DEPLOY, src=1, dst=2))
         assert o["stock"]["locomotives"] == 0
         assert step(action(C.OPEN, line=1, src=0, dst=1))["type"] == "set_line"

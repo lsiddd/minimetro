@@ -63,6 +63,7 @@ class History:
                 "move_train_to": 1,
                 "set_line": 2,
                 "attach_carriage": 3,
+                "attach_carriage_to": 3,
                 "install_interchange": 4,
                 "choose_upgrade": 5,
             }.get(slot["type"], 6)
