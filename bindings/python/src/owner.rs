@@ -24,7 +24,7 @@ pub enum BatchData {
     Observations(Vec<PublicObservation>),
     Potentials(Vec<f64>),
     Critic(Vec<Vec<CriticRow>>),
-    Steps(Vec<(usize, StepResult, CommandOutcome)>),
+    Steps(Vec<(usize, StepResult, CommandOutcome)>, Vec<f64>),
     Tokens(Vec<u64>),
     TrainingRoot(Arc<ExactCheckpoint>),
     InvalidScenario(String),
@@ -36,11 +36,18 @@ pub enum Operation {
     Observe(bool),
     TrainingPotentials,
     TrainingEntities,
-    Step(Vec<(usize, ActionPlan, u64)>, bool, bool),
+    Step {
+        entries: Vec<(usize, ActionPlan, u64)>,
+        controls: bool,
+        events: bool,
+        potentials: bool,
+    },
     TrainingRoot(Option<usize>),
     ForkTraining(Arc<ExactCheckpoint>, Vec<u64>),
     StageScenario(Vec<PublicObservation>, Vec<u64>),
-    FinishScenario { commit: bool },
+    FinishScenario {
+        commit: bool,
+    },
     Checkpoint,
     Restore(Vec<u64>),
     Release(Vec<u64>),
@@ -77,6 +84,13 @@ impl Partition {
         BatchData::Observations(self.slots.iter_mut().map(Slot::observe).collect())
     }
 
+    fn potentials(&mut self) -> Vec<f64> {
+        self.slots
+            .iter_mut()
+            .map(|slot| slot.simulator.training_potential())
+            .collect()
+    }
+
     fn execute(&mut self, operation: Operation) -> Reply {
         match operation {
             Operation::Reset(seeds, city) => {
@@ -94,12 +108,7 @@ impl Partition {
                     .map(|slot| slot.simulator.training_entities())
                     .collect(),
             )),
-            Operation::TrainingPotentials => Ok(BatchData::Potentials(
-                self.slots
-                    .iter_mut()
-                    .map(|slot| slot.simulator.training_potential())
-                    .collect(),
-            )),
+            Operation::TrainingPotentials => Ok(BatchData::Potentials(self.potentials())),
             Operation::TrainingRoot(None) => Ok(BatchData::Empty),
             Operation::TrainingRoot(Some(index)) => Ok(BatchData::TrainingRoot(Arc::new(
                 self.slots[index].simulator.exact_checkpoint(),
@@ -122,7 +131,12 @@ impl Partition {
                     })
                     .collect(),
             )),
-            Operation::Step(entries, controls, events) => {
+            Operation::Step {
+                entries,
+                controls,
+                events,
+                potentials,
+            } => {
                 let mut results = Vec::with_capacity(entries.len());
                 for (index, plan, ticks) in entries {
                     let slot = &mut self.slots[index];
@@ -140,7 +154,12 @@ impl Partition {
                     }
                     results.push((index, result, outcome));
                 }
-                Ok(BatchData::Steps(results))
+                let feedback = if potentials {
+                    self.potentials()
+                } else {
+                    Vec::new()
+                };
+                Ok(BatchData::Steps(results, feedback))
             }
             Operation::StageScenario(observations, seeds) => {
                 let slots = seeds

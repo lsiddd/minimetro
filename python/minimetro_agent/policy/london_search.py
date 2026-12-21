@@ -190,10 +190,12 @@ class _Search:
                 else:
                     commands.append(plan())
                     ticks.append(left)
-            result = batch.step_active(active, commands, ticks, controls=True, events=not tail)
+            result = batch.step_active(
+                active, commands, ticks, controls=True, events=not tail, potentials=True
+            )
             if result["indices"] != active or any(result["truncated"]):
                 raise RuntimeError("incomplete public search transition")
-            next_phi = batch.training_potentials()
+            next_phi = result["potentials"]
             self.decisions += len(actions)
             keep = []
             for j, i in enumerate(active):

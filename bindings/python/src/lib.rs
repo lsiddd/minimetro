@@ -127,7 +127,11 @@ impl SimBatch {
             .iter()
             .zip(operations)
             .map(|(owner, op)| match &op {
-                Operation::Step(entries, ..) if entries.is_empty() => None,
+                Operation::Step {
+                    entries,
+                    potentials: false,
+                    ..
+                } if entries.is_empty() => None,
                 Operation::TrainingRoot(None) => None,
                 _ => Some(owner.enqueue(op)),
             })
@@ -364,16 +368,18 @@ impl SimBatch {
             .map_err(PyRuntimeError::new_err)?;
         objects::observations(py, &rows)
     }
-    #[pyo3(signature=(indices,plans,ticks,*,controls=false,events=false))]
+    /// Optional reward potentials cover every slot in batch order, including idle slots.
+    #[pyo3(signature=(indices,plans,ticks,*,controls=false,events=false,potentials=false))]
     fn step_active(
         &self,
-        py: Python<'_>,
         indices: Vec<usize>,
         plans: &Bound<'_, PyAny>,
         ticks: Vec<u64>,
         controls: bool,
         events: bool,
+        potentials: bool,
     ) -> PyResult<Py<PyAny>> {
+        let py = plans.py();
         let plans = objects::plans(plans)?;
         let mut seen = [false; MAX_SLOTS];
         if indices.len() != plans.len()
@@ -398,21 +404,32 @@ impl SimBatch {
                 self.dispatch(
                     chunks
                         .into_iter()
-                        .map(|rows| Operation::Step(rows, controls, events))
+                        .map(|entries| Operation::Step {
+                            entries,
+                            controls,
+                            events,
+                            potentials,
+                        })
                         .collect(),
                 )
             })
             .map_err(PyRuntimeError::new_err)?;
         let mut rows = Vec::new();
+        let mut feedback = Vec::new();
         for (partition, result) in results.into_iter().enumerate() {
-            if let BatchData::Steps(entries) = result {
+            if let BatchData::Steps(entries, values) = result {
+                feedback.extend(values);
                 rows.extend(entries.into_iter().map(|(index, result, outcome)| {
                     (index + self.ranges[partition].start, result, outcome)
                 }));
             }
         }
         rows.sort_by_key(|entry| entry.0);
-        objects::steps(py, &rows)
+        let output = objects::steps(py, &rows)?;
+        if potentials {
+            output.bind(py).set_item("potentials", feedback)?;
+        }
+        Ok(output)
     }
     #[staticmethod]
     #[pyo3(signature=(observations,seeds,workers=1))]
@@ -557,7 +574,7 @@ fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(public_plan_costs, module)?)?;
     module.add_function(wrap_pyfunction!(public_structure_compatible, module)?)?;
-    module.add("API_VERSION", 8)?;
+    module.add("API_VERSION", 9)?;
     module.add("RULES_VERSION", metro_sim::game::RULES_VERSION)?;
     Ok(())
 }

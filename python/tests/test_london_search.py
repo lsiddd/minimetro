@@ -3,6 +3,7 @@ from contextlib import closing
 import numpy as np
 import pytest
 import torch
+from minimetro_agent.contracts import plan
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.policy.london_attention import frame
 from minimetro_agent.policy.london_control_actions import control_catalog
@@ -155,3 +156,15 @@ def test_interior_priors_are_needed_only_when_proposals_compete(monkeypatch, com
     actor.critic.register_forward_hook(lambda _, args, output: sizes.append(len(output)))
     evaluate_search(actor, root, SearchConfig(simulations=16, workers=1))
     assert sizes == ([16, 16] if competing else [16])
+
+
+def test_search_step_returns_shaping_for_all_slots_including_inactive_partitions():
+    with closing(native_module().SimBatch([7, 19, 31, 53], 3)) as batch:
+        for active in ([0, 1, 2, 3], [3], [0, 2], []):
+            waits = [plan() for _ in active]
+            result = batch.step_active(
+                active, waits, [90] * len(active), controls=True, events=True, potentials=True
+            )
+            assert result["indices"] == active
+            assert result["potentials"] == batch.training_potentials()
+        assert "potentials" not in batch.step_active([1], [plan()], [0])

@@ -18,7 +18,7 @@ from minimetro_agent.contracts import (
     public_observation,
 )
 
-API_VERSION = 8
+API_VERSION = 9
 
 
 def native_module():
