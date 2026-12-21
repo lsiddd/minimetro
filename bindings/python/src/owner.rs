@@ -30,8 +30,8 @@ pub enum BatchData {
 pub type Reply = Result<BatchData, String>;
 pub enum Operation {
     Reset(Vec<u64>, CityMap),
-    Observe,
-    Step(Vec<(usize, ActionPlan, u64)>),
+    Observe(bool),
+    Step(Vec<(usize, ActionPlan, u64)>, bool),
     StageScenario(Vec<PublicObservation>, Vec<u64>),
     FinishScenario { commit: bool },
     Checkpoint,
@@ -86,14 +86,27 @@ impl Partition {
                 self.checkpoints.clear();
                 Ok(self.observations())
             }
-            Operation::Observe => Ok(self.observations()),
-            Operation::Step(entries) => {
+            Operation::Observe(false) => Ok(self.observations()),
+            Operation::Observe(true) => Ok(BatchData::Observations(
+                self.slots
+                    .iter_mut()
+                    .map(|slot| {
+                        let mut row = slot.observe();
+                        slot.simulator.add_controls(&mut row);
+                        row
+                    })
+                    .collect(),
+            )),
+            Operation::Step(entries, controls) => {
                 let mut results = Vec::with_capacity(entries.len());
                 for (index, plan, ticks) in entries {
                     let slot = &mut self.slots[index];
                     let outcome = slot.simulator.apply_plan(&plan);
-                    let result = slot.simulator.advance_ticks(ticks);
+                    let mut result = slot.simulator.advance_ticks(ticks);
                     slot.observation = Some(result.observation.clone());
+                    if controls {
+                        slot.simulator.add_controls(&mut result.observation);
+                    }
                     results.push((index, result, outcome));
                 }
                 Ok(BatchData::Steps(results))

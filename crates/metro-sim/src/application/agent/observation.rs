@@ -56,6 +56,8 @@ pub struct PublicLine {
     pub index: usize,
     pub stops: Vec<u64>,
     pub closed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<bool>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PublicTrain {
@@ -70,6 +72,8 @@ pub struct PublicTrain {
     pub carriages: usize,
     /// Visible destination glyphs, six per locomotive/carriage, as in the renderer.
     pub passengers: Vec<Vec<Shape>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<super::operations::TrainService>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PublicStock {
@@ -284,6 +288,7 @@ pub(super) fn observe_world_cached(
         .take(network.unlocked)
         .map(|(index, line)| PublicLine {
             index,
+            room: None,
             stops: line
                 .stops
                 .iter()
@@ -325,6 +330,7 @@ pub(super) fn observe_world_cached(
         .map(|(id, train, pose, stock, onboard, trail, motion)| {
             let angle = pose.rotation.to_euler(EulerRot::XYZ).2;
             PublicTrain {
+                service: None,
                 shinkansen: motion.shinkansen == Some(true),
                 id: id.0,
                 line: train.line,

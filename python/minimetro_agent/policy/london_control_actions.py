@@ -113,6 +113,9 @@ def _actions(f):
         for i in range(f.ns):
             if not f.upgraded[i]:
                 yield a(C.INTERCHANGE, src=i)
+    services = [t.get("service", {}) for t in f.public["trains"]]
+    eligible = [i for i, s in enumerate(services) if s.get("transferable", True)]
+    ids = [s["id"] for s in f.public["stations"]]
     for line, route in enumerate(f.routes):
         stops = route.positions
         if not stops:
@@ -138,22 +141,28 @@ def _actions(f):
             for src in route.visible:
                 yield a(C.REMOVE, line, src)
         yield a(C.CLOSE, line)
-        resident = f.sources.count(line)
+        resident = [t for t in eligible if f.sources[t] == line]
         if resident:
             yield a(C.RECALL, line)
             if f.carriages:
-                for t, source in enumerate(f.sources):
-                    if source == line:
-                        yield a(C.ATTACH, line, train=t)
+                for t in resident:
+                    yield a(C.ATTACH, line, train=t)
+        room = f.public["lines"][line].get("room", f.sources.count(line) < 4)
         for _, src, dst in route.segments(closed):
             for x, y in ((src, dst), (dst, src)):
-                if f.locomotives:
+                if f.locomotives and room:
                     yield a(C.DEPLOY, line, x, y)
-                for t in range(f.nt):
+                for t in eligible:
+                    if f.sources[t] == line:
+                        if [ids[y], ids[x]] in services[t].get("excluded", ()):
+                            continue
+                    elif not room:
+                        continue
                     yield a(C.MOVE, line, x, y, t)
-    for src, donor in enumerate(f.public["trains"]):
+    for src in eligible:
+        donor = f.public["trains"][src]
         for index in range(1, donor["carriages"] + 1):
-            for dst in range(f.nt):
+            for dst in eligible:
                 if dst != src:
                     yield a(C.CARRIAGE, src=src, dst=dst, aux=index)
 

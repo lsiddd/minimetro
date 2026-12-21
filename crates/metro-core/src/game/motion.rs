@@ -70,6 +70,11 @@ impl TrainMotion {
     pub fn max_speed(&self) -> f32 {
         self.definition().max_speed
     }
+
+    /// Travel time to a platform under free running, without dwell or traffic.
+    pub fn approach_seconds(&self, remaining: f32) -> f32 {
+        Profile::with_vehicle(remaining, self.speed, true, self.definition()).duration()
+    }
 }
 
 pub fn braking_distance(speed: f32) -> f32 {

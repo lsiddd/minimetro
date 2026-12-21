@@ -196,3 +196,27 @@ def test_donor_receiver_and_carriage_index_are_distinct_trainable_operands():
     assert torch.equal(fast, full)
     cmd = control_plan(o, fast[0])["actions"][0]
     assert cmd["type"] == "move_carriage" and cmd["train"] != cmd["target"] and cmd["index"] >= 1
+
+
+def test_mask_matches_engine_for_every_directed_move_and_pending_transfer():
+    edges = [(0, 1), (1, 0), (1, 2), (2, 1)]
+    b = native_module().SimBatch([6501241] * len(edges), 1, "London")
+    try:
+        indices = list(range(len(edges)))
+        plan = {"actions": [dict(type="set_line", line=0, stops=[1, 2, 3], closed=False)]}
+        b.step_active(indices, [plan] * 4, [100] * 4)
+        assert "service" not in b.observe_objects()[0]["trains"][0]
+        o = b.observe_objects(controls=True)[0]
+        t = o["trains"][0]["service"]
+        assert t["transferable"] and t["speed"] > 0 and 0 < t["progress"] < 1
+        table = control_catalog(frame(o, History()))
+        moves = [action(C.MOVE, src=x, dst=y) for x, y in edges]
+        result = b.step_active(indices, [control_plan(o, a) for a in moves], [0] * 4, controls=True)
+        legal = [contains(table, a) for a in moves]
+        assert any(legal) and not all(legal)
+        assert legal == [out["accepted"] for out in result["outcomes"]]
+        pending = result["observations"][legal.index(True)]
+        assert not pending["trains"][0]["service"]["transferable"]
+        assert not any(control_catalog(frame(pending, History()))[:, 0] == C.MOVE)
+    finally:
+        b.close()

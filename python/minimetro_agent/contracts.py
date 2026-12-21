@@ -124,7 +124,7 @@ def public_observation(value: Observation, *, copy=True) -> Observation:
             "pressure",
             "interchange",
         },
-        "lines": {"index", "stops", "closed"},
+        "lines": {"index", "stops", "closed", "room"},
         "trains": {"id", "line", "x", "y", "angle", "carriages", "passengers", "shinkansen"},
     }
     for name, allowed in nested.items():
@@ -132,6 +132,22 @@ def public_observation(value: Observation, *, copy=True) -> Observation:
             {key: item for key, item in row.items() if key in allowed}
             for row in result.get(name, [])
         ]
+    service_fields = {
+        "speed",
+        "placement_pending",
+        "retired_track",
+        "holds_tunnel",
+        "active",
+        "transferable",
+        "from",
+        "to",
+        "progress",
+        "eta",
+        "excluded",
+    }
+    for raw, train in zip(value.get("trains", []), result["trains"], strict=True):
+        if isinstance(raw.get("service"), dict):
+            train["service"] = {k: v for k, v in raw["service"].items() if k in service_fields}
     if "stock" in result:
         allowed = {
             "locomotives",

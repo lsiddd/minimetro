@@ -235,9 +235,17 @@ impl SimBatch {
         py.detach(|| Self::create(seeds, workers, city, None))
             .map_err(PyRuntimeError::new_err)
     }
-    fn observe_objects(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    #[pyo3(signature=(controls=false))]
+    fn observe_objects(&self, py: Python<'_>, controls: bool) -> PyResult<Py<PyAny>> {
         let rows = py
-            .detach(|| self.observations(self.owners.iter().map(|_| Operation::Observe).collect()))
+            .detach(|| {
+                self.observations(
+                    self.owners
+                        .iter()
+                        .map(|_| Operation::Observe(controls))
+                        .collect(),
+                )
+            })
             .map_err(PyRuntimeError::new_err)?;
         objects::observations(py, &rows)
     }
@@ -250,12 +258,14 @@ impl SimBatch {
             .map_err(PyRuntimeError::new_err)?;
         objects::observations(py, &rows)
     }
+    #[pyo3(signature=(indices,plans,ticks,*,controls=false))]
     fn step_active(
         &self,
         py: Python<'_>,
         indices: Vec<usize>,
         plans: &Bound<'_, PyAny>,
         ticks: Vec<u64>,
+        controls: bool,
     ) -> PyResult<Py<PyAny>> {
         let plans = objects::plans(plans)?;
         if indices.len() != plans.len()
@@ -282,7 +292,14 @@ impl SimBatch {
             chunks[partition].push((index - self.ranges[partition].start, plan, ticks));
         }
         let results = py
-            .detach(|| self.dispatch(chunks.into_iter().map(Operation::Step).collect()))
+            .detach(|| {
+                self.dispatch(
+                    chunks
+                        .into_iter()
+                        .map(|rows| Operation::Step(rows, controls))
+                        .collect(),
+                )
+            })
             .map_err(PyRuntimeError::new_err)?;
         let mut rows = Vec::new();
         for (partition, result) in results.into_iter().enumerate() {

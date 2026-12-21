@@ -243,6 +243,9 @@ pub fn observation<'py>(py: Python<'py>, row: &PublicObservation) -> PyResult<Bo
     for line in &row.lines {
         let d = PyDict::new(py);
         fields!(d, line, index, stops, closed);
+        if let Some(room) = line.room {
+            d.set_item("room", room)?;
+        }
         lines.append(d)?;
     }
     dict.set_item("lines", lines)?;
@@ -250,6 +253,32 @@ pub fn observation<'py>(py: Python<'py>, row: &PublicObservation) -> PyResult<Bo
     for train in &row.trains {
         let d = PyDict::new(py);
         fields!(d, train, id, line, x, y, angle, carriages, shinkansen);
+        if let Some(service) = &train.service {
+            let info = PyDict::new(py);
+            fields!(
+                info,
+                service,
+                speed,
+                placement_pending,
+                retired_track,
+                holds_tunnel,
+                active,
+                transferable,
+                from,
+                to,
+                progress,
+                eta
+            );
+            info.set_item(
+                "excluded",
+                service
+                    .excluded
+                    .iter()
+                    .map(|&(a, b)| [a, b])
+                    .collect::<Vec<_>>(),
+            )?;
+            d.set_item("service", info)?;
+        }
         d.set_item(
             "passengers",
             train
