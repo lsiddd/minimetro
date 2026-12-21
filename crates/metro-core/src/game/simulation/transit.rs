@@ -12,7 +12,7 @@ use crate::game::{
 };
 use bevy::ecs::system::BoxedSystem;
 
-pub struct Transit(BoxedSystem<In<u32>, u32>);
+pub struct Transit(BoxedSystem<In<(u32, Option<f32>)>, u32>);
 
 impl Transit {
     pub fn new(world: &mut World) -> Self {
@@ -22,9 +22,9 @@ impl Transit {
     }
 
     /// Only used between complete headless ticks with no per-tick observers.
-    pub fn run(&mut self, world: &mut World, limit: u32) -> u32 {
+    pub fn run(&mut self, world: &mut World, limit: u32, critical: Option<f32>) -> u32 {
         self.0
-            .run(limit, world)
+            .run((limit, critical), world)
             .expect("initialized transit system")
     }
 }
@@ -54,7 +54,7 @@ type Clocks<'w> = (
 type Withdrawals<'w, 's> = Query<'w, 's, (), Or<(With<PendingTransfer>, With<RetiringTrain>)>>;
 
 fn advance(
-    In(limit): In<u32>,
+    In((limit, critical)): In<(u32, Option<f32>)>,
     (time, state, mode, maps, network, fleet, mut traffic): Context,
     (mut clock, mut weekly, mut city, mut demand, mut stats): Clocks,
     mut trains: MovingVehicles<'_, '_, &'static mut PassengerStop>,
@@ -151,7 +151,9 @@ fn advance(
     let next_birth = demand.next_london_event();
     let mut peak = stations
         .iter()
-        .filter(|(_, q, _)| q.overcrowded())
+        // An interruptible advance also observes relief below the threshold.
+        // Keep that rearming step in the normal schedule.
+        .filter(|(_, q, _)| critical.is_some() || q.overcrowded())
         .map(|(_, _, p)| p.seconds)
         .fold(0., f32::max);
     let day = (clock.elapsed / DAY_SECONDS).floor();
@@ -163,6 +165,9 @@ fn advance(
             || now >= f64::from(weekly.week) * WEEK_SECONDS
             || demand.elapsed + seconds + 1e-9 >= next_birth
             || peak + dt >= OVERCROWDING_DEFEAT_SECONDS
+            || critical.is_some_and(|threshold| {
+                Overcrowding { seconds: peak + dt }.fraction() >= threshold
+            })
         {
             break;
         }

@@ -215,11 +215,13 @@ impl Simulator {
                 break;
             }
             i += 1;
-            if !audit && events.is_none() && i >= next_attempt && count - i >= 8 {
+            if !audit && i >= next_attempt && count - i >= 8 {
                 let available = (count - i - 1).min(256) as u32;
-                let steps = transit
-                    .get_or_insert_with(|| Transit::new(world))
-                    .run(world, available);
+                let steps = transit.get_or_insert_with(|| Transit::new(world)).run(
+                    world,
+                    available,
+                    events.is_some().then_some(events::CRITICAL),
+                );
                 if steps == 0 {
                     next_attempt = i + 8;
                 } else {
@@ -517,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn transit_windows_match_event_ticks_through_traffic_and_day_changes() {
+    fn transit_windows_match_single_ticks_through_traffic_and_day_changes() {
         let mut fast = Simulator::new(6501241);
         let mut reference = Simulator::new(6501241);
         for sim in [&mut fast, &mut reference] {
@@ -537,11 +539,8 @@ mod tests {
         }
         for amount in [47, 111, 301, 921, 1200, 1200, 1200] {
             let actual = fast.advance_ticks(amount);
-            let mut left = amount;
-            while left > 0 {
-                let step = reference.advance_until_event(left);
-                assert_ne!(step.executed_ticks, 0);
-                left -= step.executed_ticks;
+            for _ in 0..amount {
+                assert_eq!(reference.advance_ticks(1).executed_ticks, 1);
             }
             assert_eq!(actual.observation, reference.observe());
             assert_eq!(

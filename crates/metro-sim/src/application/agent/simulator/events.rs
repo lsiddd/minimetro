@@ -7,7 +7,7 @@ use crate::game::{
 };
 use bevy::{ecs::message::MessageCursor, prelude::*};
 
-const CRITICAL: f32 = 0.75;
+pub(super) const CRITICAL: f32 = 0.75;
 
 /// Shared clock grammar for live commands and independent transcript verification.
 #[derive(Default, Clone, Copy)]
@@ -115,6 +115,34 @@ mod tests {
                 events.restart(world);
             }
         }
+    }
+
+    #[test]
+    fn transit_stops_on_the_same_pressure_tick_as_single_frames() {
+        use crate::game::{
+            passengers::{Passenger, StationQueue},
+            stations::Shape,
+        };
+        let mut fast = Simulator::new(42);
+        let mut reference = Simulator::new(42);
+        for sim in [&mut fast, &mut reference] {
+            let world = sim.app.world_mut();
+            let mut platforms = world.query::<(&mut StationQueue, &mut Overcrowding)>();
+            let (mut queue, mut pressure) = platforms.iter_mut(world).next().unwrap();
+            queue.passengers.extend([Passenger::new(Shape::Square); 12]);
+            pressure.seconds = 33.;
+        }
+        let mut events = Window::new(reference.app.world_mut());
+        let actual = fast.advance_until_event(200);
+        for step in 1..=200 {
+            let expected = reference.advance_ticks(1);
+            if events.interrupted(reference.app.world()) {
+                assert_eq!(actual.executed_ticks, step);
+                assert_eq!(actual.observation, expected.observation);
+                return;
+            }
+        }
+        panic!("expected pressure crossing");
     }
 
     #[test]
