@@ -54,7 +54,6 @@ from minimetro_agent.policy.london_attention import (
 from minimetro_agent.policy.london_control_actions import (
     ADVANCE_TICKS,
     MAX_EDITS,
-    control_catalogs,
     control_ticks,
 )
 from minimetro_agent.policy.london_controls import VALUE_BINS, LondonControlAttention
@@ -145,8 +144,6 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
             elif training:
                 act, prob, val, _ = net.decide(fs, behavior_temperature=c.train_temperature)
             else:
-                if controls and net.legality and len(fs) > 1:
-                    control_catalogs(fs, geometry=True)
                 act = frozen_decisions(net, fs, u, temp, actions_only=True)[0]
             if training and controls:
                 val = value_estimates(val)

@@ -233,6 +233,8 @@ def frozen_decisions(model, frames, uniforms=None, temperature=0.0, *, actions_o
     if was_training:
         model.eval()
     try:
+        if len(frames) > 1 and hasattr(model, "prepare_frozen"):
+            model.prepare_frozen(frames)
         results = [
             model.decide(
                 [f],

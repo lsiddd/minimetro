@@ -25,6 +25,7 @@ from .london_critic import ControlCritic
 from .london_graph import EntityInputs, RailBlock, graph_batch
 from .london_links import LondonLinkAttention
 from .london_memory import EntityMemory
+from .london_relations import prepare_rail_features
 
 VALUE_BINS = 101
 
@@ -136,6 +137,12 @@ class LondonControlAttention(LondonLinkAttention):
                 w = self._widen(k, w, v.clone(), weights["input.0.bias"].numel())
             converted[k] = w
         self.load_state_dict(converted)
+
+    def prepare_frozen(self, fs):
+        if self.legality:
+            control_catalogs(fs, geometry=True)
+        if self.config.get("control_version"):
+            prepare_rail_features(fs)
 
     def graph_inputs(self, fs):
         raw, mask, relations = graph_batch(fs, retain=self.training and not torch.is_grad_enabled())
