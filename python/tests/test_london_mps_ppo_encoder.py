@@ -276,3 +276,38 @@ def test_rollout_reuses_attention_weights_and_preserves_exact_cpu_memory(device)
         with torch.no_grad():
             actor.blocks[0].expand.weight.add_(0.1)
             cpu.load_state_dict(actor.state_dict())
+
+
+@pytest.mark.parametrize("device", devices)
+@torch.inference_mode()
+def test_device_search_shares_weights_and_preserves_each_city_stream(device):
+    from contextlib import closing
+
+    from minimetro_agent.learning.london_search_pool import search_batch, search_workers
+    from minimetro_agent.policy.london_search import SearchConfig, public_search_rng
+
+    torch.manual_seed(96)
+    actor = LondonControlAttention(16, 4, 1, True)
+    with closing(native_module().SimBatch([2, 5, 7, 11])) as batch:
+        layouts = batch.observe_objects(controls=True)
+    config = SearchConfig(simulations=16, workers=4)
+
+    def collect(pool):
+        requests = []
+        for i, city in enumerate(layouts):
+            history = actor.new_history()
+            requests.append((frame(city, history), history, public_search_rng(522, i)))
+        return list(search_batch(actor, requests, config, pool, temperature=1, compact=True))
+
+    with PpoEncoder(actor, device=device).rollout():
+        serial = collect(None)
+        with search_workers(actor, config, len(layouts), streaming=True) as pool:
+            assert pool is not None
+            concurrent = collect(pool)
+    assert actor.update_encoder is None
+    for first, second in zip(serial, concurrent, strict=True):
+        np.testing.assert_array_equal(first.actions, second.actions)
+        np.testing.assert_array_equal(first.tree.q, second.tree.q)
+        np.testing.assert_array_equal(first.tree.visits, second.tree.visits)
+        np.testing.assert_array_equal(first.tree.policy, second.tree.policy)
+        assert first.simulated_ticks == second.simulated_ticks

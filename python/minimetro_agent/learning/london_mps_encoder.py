@@ -1,8 +1,9 @@
 """London rollout and PPO encoder offload with CPU policy heads and optimizer."""
 
 import copy
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
-from functools import partial
+from threading import Lock
 
 import numpy as np
 import torch
@@ -157,8 +158,65 @@ class PpoEncoder:
         """Share one device copy while sampling batched cities from a fixed policy."""
         with torch.no_grad():
             weights = self._parameters()
-        with self._install(partial(self.encode, rollout_weights=weights)):
+        with self._install(RolloutEncoder(self, weights)):
             yield
+
+
+class RolloutEncoder:
+    """Share one attention stack between independent searches with local CPU histories."""
+
+    def __init__(self, encoder, weights):
+        self.encoder = encoder
+        self.weights = weights
+        self._lock = Lock()
+        self._pending: dict[int, list] = {}
+        self._executor: ThreadPoolExecutor | None = None
+
+    @contextmanager
+    def parallel(self):
+        # functional_call temporarily binds the weights. Only one thread may
+        # enter the prototype, including during the copy back to the CPU.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="london-encoder") as executor:
+            self._executor = executor
+            try:
+                yield
+            finally:
+                self._executor = None
+
+    def __call__(self, frames):
+        actor = self.encoder.actor
+        executor = self._executor
+        if executor is None or len(frames) < 2 or not actor.training or torch.is_grad_enabled():
+            return self.encoder.encode(frames, rollout_weights=self.weights)
+        tokens, mask, edges, raw = actor.graph_inputs(frames)
+        result: Future = Future()
+        # Keep the original padding dimension. Coalesce only requests already
+        # waiting for the same device, without delaying a lone city.
+        width = mask.size(1)
+        with self._lock:
+            waiting = self._pending.setdefault(width, [])
+            waiting.append((result, tokens, mask, edges))
+            if len(waiting) == 1:
+                executor.submit(self._run, width)
+        return result.result(), raw
+
+    @torch.inference_mode()
+    def _run(self, width):
+        with self._lock:
+            batch = self._pending.pop(width)
+        try:
+            if len(batch) == 1:
+                inputs = batch[0][1:]
+            else:
+                inputs = tuple(torch.cat(parts) for parts in zip(*(r[1:] for r in batch)))
+            output = self.encoder._encode(self.weights, *inputs).cpu()
+            chunks = output.split([len(r[1]) for r in batch])
+        except BaseException as exc:
+            for result, *_ in batch:
+                result.set_exception(exc)
+        else:
+            for (result, *_), chunk in zip(batch, chunks, strict=True):
+                result.set_result(chunk)
 
 
 MpsPpoEncoder = PpoEncoder

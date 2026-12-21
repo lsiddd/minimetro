@@ -3,7 +3,7 @@
 import multiprocessing as mp
 import os
 import sys
-from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -11,6 +11,8 @@ from dataclasses import dataclass, replace
 import torch
 
 from minimetro_agent.policy.london_search import evaluate_search, prepare_search
+
+from .london_mps_encoder import RolloutEncoder
 
 _actor = None
 _snapshot = None
@@ -41,7 +43,7 @@ def _evaluate(root, config, generation):
 
 @dataclass
 class _Workers:
-    executor: ProcessPoolExecutor
+    executor: ProcessPoolExecutor | ThreadPoolExecutor
     processes: int
     snapshot: torch.nn.Module
     generation: int = 0
@@ -66,14 +68,23 @@ def search_workers(model, config, games, *, reuse=None, streaming=False):
             processes = min(6, games, config.workers)
         elif games >= 4 and games % 4 == 0:
             processes = 4
-    # Device rollout and diagnostic hooks (including attention ablations)
-    # have process-local state that can't be sent to spawned workers.
-    if (
-        processes < 2
-        or model.update_encoder is not None
-        or not _can_spawn()
-        or any(m._forward_hooks or m._forward_pre_hooks for m in model.modules())
-    ):
+    if processes < 2 or any(m._forward_hooks or m._forward_pre_hooks for m in model.modules()):
+        yield None
+        return
+    encoder = model.update_encoder
+    if encoder is not None:
+        if not isinstance(encoder, RolloutEncoder) or not model.config.get("control_version"):
+            yield None
+            return
+        # Search threads share the single device copy owned by this rollout.
+        processes = min(4, processes)
+        with (
+            encoder.parallel(),
+            ThreadPoolExecutor(processes, thread_name_prefix="london-search") as threads,
+        ):
+            yield _Workers(threads, processes, model)
+        return
+    if not _can_spawn():
         yield None
         return
     if reuse is not None and reuse.processes <= config.workers:
@@ -101,6 +112,8 @@ def submit_search(model, request, config, pool, remaining, *, temperature, compa
         return choice
     active = min(pool.processes, remaining)
     local = replace(config, workers=config.workers // active)
+    if isinstance(pool.executor, ThreadPoolExecutor):
+        return pool.executor.submit(evaluate_search, model, root, local)
     return pool.executor.submit(_evaluate, root, local, pool.generation)
 
 
