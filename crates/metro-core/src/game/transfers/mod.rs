@@ -292,6 +292,9 @@ fn resolve_placement(world: &World, target: RailPlacement) -> Option<PlacedTrain
     )
 }
 pub(crate) fn accept_requests(world: &mut World) {
+    if world.resource::<Messages<VehicleCommand>>().is_empty() {
+        return;
+    }
     let requests = world.resource_scope(|world, mut cursor: Mut<Requests>| {
         cursor
             .0

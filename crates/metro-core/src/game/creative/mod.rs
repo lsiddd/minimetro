@@ -125,6 +125,9 @@ impl Plugin for CreativePlugin {
 #[derive(Resource, Default)]
 struct Requests(bevy::ecs::message::MessageCursor<CreativeCommand>);
 fn apply(world: &mut World) {
+    if world.resource::<Messages<CreativeCommand>>().is_empty() {
+        return;
+    }
     let requests = world.resource_scope(|world, mut cursor: Mut<Requests>| {
         cursor
             .0

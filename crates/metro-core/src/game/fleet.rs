@@ -169,6 +169,9 @@ fn apply_commands(
     stations: Query<&Station>,
     placement: PlacementQueries,
 ) {
+    if requests.is_empty() {
+        return;
+    }
     let (state, network, fleet, weekly, held, result, mode, maps) = context;
     let city = maps
         .as_ref()
