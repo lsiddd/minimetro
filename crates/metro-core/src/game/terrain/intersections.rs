@@ -260,22 +260,56 @@ impl<'a> TunnelQuery<'a> {
         ) && !river.islands.iter().any(|island| island.contains(p))
     }
 
+    fn crosses_bank(&self, a: Vec2, b: Vec2) -> bool {
+        if let Some(c) = self.bank_candidates(a, b) {
+            c.iter().any(|&i| self.banks[i].intersects(a, b))
+        } else {
+            self.banks.iter().any(|banks| banks.intersects(a, b))
+        }
+    }
+
     pub fn needs_tunnel(&self, path: &TrackPath) -> bool {
         self.river.is_some_and(|river| {
             path.points()
                 .iter()
                 .any(|point| self.in_water(river, *point))
-                || path.points().windows(2).any(|track| {
-                    if let Some(c) = self.bank_candidates(track[0], track[1]) {
-                        c.iter()
-                            .any(|&i| self.banks[i].intersects(track[0], track[1]))
-                    } else {
-                        self.banks
-                            .iter()
-                            .any(|banks| banks.intersects(track[0], track[1]))
-                    }
-                })
+                || path
+                    .points()
+                    .windows(2)
+                    .any(|p| self.crosses_bank(p[0], p[1]))
         })
+    }
+
+    /// Both directions share corner samples. Length accumulation and bank
+    /// intersection tests retain each direction's floating-point order.
+    pub fn direct_pair(&self, a: Vec2, b: Vec2) -> [(f32, bool); 2] {
+        let points = TrackPath::direct_points(a, b);
+        let count = points.len();
+        let path = TrackPath::from_points(points);
+        let points = path.points();
+        if points.len() != count {
+            // Deduplication keeps the first point of each run in travel order.
+            let back = TrackPath::between(b, a);
+            return [
+                (path.length(), self.needs_tunnel(&path)),
+                (back.length(), self.needs_tunnel(&back)),
+            ];
+        }
+        let reverse = points
+            .windows(2)
+            .rev()
+            .fold(0., |sum, p| sum + p[1].distance(p[0]));
+        let mut result = [(path.length(), false), (reverse, false)];
+        if let Some(river) = self.river {
+            let wet = points.iter().any(|&p| self.in_water(river, p));
+            result[0].1 = wet || points.windows(2).any(|p| self.crosses_bank(p[0], p[1]));
+            result[1].1 = wet
+                || points
+                    .windows(2)
+                    .rev()
+                    .any(|p| self.crosses_bank(p[1], p[0]));
+        }
+        result
     }
 }
 
@@ -283,6 +317,29 @@ impl<'a> TunnelQuery<'a> {
 mod tests {
     use super::*;
     use crate::game::{maps::CityMap, terrain::segments_intersect};
+
+    #[test]
+    fn direct_pairs_preserve_directed_rounding_and_point_deduplication() {
+        let terrain = CityMap::London.terrain();
+        let query = TunnelQuery::new(&terrain);
+        let points = [
+            Vec2::ZERO,
+            Vec2::new(0.0005, 0.0005),
+            Vec2::new(0.003, 10.),
+            Vec2::new(-298.125, -120.84),
+            Vec2::new(264.75, 116.125),
+            Vec2::new(-52., 65.),
+        ];
+        for a in points {
+            for b in points {
+                let expected = [(a, b), (b, a)].map(|(from, to)| {
+                    let path = TrackPath::between(from, to);
+                    (path.length(), query.needs_tunnel(&path))
+                });
+                assert_eq!(query.direct_pair(a, b), expected);
+            }
+        }
+    }
 
     #[test]
     fn triangle_lanes_match_padded_collinear_reversed_and_boundary_cases() {

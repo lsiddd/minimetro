@@ -47,10 +47,18 @@ impl TrackPath {
     }
 
     pub fn between(a: Vec2, b: Vec2) -> Self {
-        Self::rounded(a, b, 16.)
+        Self::from_points(Self::direct_points(a, b))
+    }
+
+    pub(crate) fn direct_points(a: Vec2, b: Vec2) -> Vec<Vec2> {
+        Self::rounded_points(a, b, 16.)
     }
 
     pub fn rounded(a: Vec2, b: Vec2, radius: f32) -> Self {
+        Self::from_points(Self::rounded_points(a, b, radius))
+    }
+
+    fn rounded_points(a: Vec2, b: Vec2, radius: f32) -> Vec<Vec2> {
         let reverse = a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)).is_gt();
         let [start, corner, end] = if reverse {
             route_points(b, a)
@@ -80,7 +88,7 @@ impl TrackPath {
         if reverse {
             points.reverse();
         }
-        Self::from_points(points)
+        points
     }
 
     pub fn from_points(mut points: Vec<Vec2>) -> Self {

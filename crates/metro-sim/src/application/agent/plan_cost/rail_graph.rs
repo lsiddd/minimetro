@@ -1,4 +1,4 @@
-use super::{CityMap, Network, TrackPath, path_crosses_water, public_tunnel_query};
+use super::{CityMap, Network, path_crosses_water, public_tunnel_query};
 use crate::game::{motion::TrainMotion, network::MAX_LINES, tracks::TrackLayout};
 use bevy::{platform::collections::HashMap, prelude::*};
 use std::{
@@ -13,7 +13,7 @@ pub type RailGraph = (Vec<Vec<[f32; 4]>>, Vec<Leg>);
 
 type DirectTracks = Arc<[[f32; 2]]>;
 type DirectCache = VecDeque<(Vec<[u32; 2]>, DirectTracks)>;
-type SegmentCache = HashMap<[[u32; 2]; 2], [f32; 2]>;
+type SegmentCache = HashMap<[[u32; 2]; 2], [[f32; 2]; 2]>;
 
 // Paused edits change routes without moving stations. Cache the exact directed
 // matrix for each layout instead of locking the shared path cache for every pair.
@@ -31,28 +31,24 @@ fn direct_tracks(positions: &[Vec2]) -> DirectTracks {
     }
     let regular = TrainMotion::default();
     let query = public_tunnel_query(CityMap::London);
-    let mut tracks = Vec::with_capacity(positions.len().pow(2));
+    let n = positions.len();
+    let mut tracks = vec![[0.; 2]; n * n];
     // Sibling rollouts can add different stations to the same visible map.
     // Reuse only exact directed pairs, including the order of rounded corners.
     thread_local! { static SEGMENTS: RefCell<SegmentCache> = RefCell::default(); }
     SEGMENTS.with_borrow_mut(|segments| {
         for (i, &start) in positions.iter().enumerate() {
-            for (j, &end) in positions.iter().enumerate() {
-                if i == j {
-                    tracks.push([0.; 2]);
-                    continue;
-                }
-                if segments.len() >= 4096 {
+            for (j, &end) in positions.iter().enumerate().skip(i + 1) {
+                if segments.len() >= 2048 {
                     segments.clear();
                 }
-                let track = segments.entry([key[i], key[j]]).or_insert_with(|| {
-                    let path = TrackPath::between(start, end);
-                    [
-                        regular.approach_seconds(path.length()),
-                        f32::from(query.needs_tunnel(&path)),
-                    ]
+                let pair = segments.entry([key[i], key[j]]).or_insert_with(|| {
+                    query.direct_pair(start, end).map(|(length, tunnel)| {
+                        [regular.approach_seconds(length), f32::from(tunnel)]
+                    })
                 });
-                tracks.push(*track);
+                tracks[i * n + j] = pair[0];
+                tracks[j * n + i] = pair[1];
             }
         }
     });
@@ -162,6 +158,7 @@ pub fn london_tracks(points: Vec<[f32; 2]>, routes: Vec<Route>) -> Result<RailGr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::geometry::TrackPath;
 
     #[test]
     fn direct_matrix_follows_exact_ordered_positions_across_route_edits() {
