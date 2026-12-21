@@ -73,7 +73,7 @@ def test_history_discards_partial_rows_and_refreshes_after_append(tmp_path):
     assert monitor.status()["history"][-1] == {"time": 1442}
 
 
-@pytest.mark.parametrize("status", ["completed", "stopped", "failed"])
+@pytest.mark.parametrize("status", ["completed", "paused", "stopped", "failed"])
 def test_terminal_state_overrides_a_live_pid(tmp_path, status):
     write(tmp_path / "live.json", status=status, pid=os.getpid(), error="failed\nat update 8")
     result = dashboard.Dashboard(tmp_path).status()

@@ -1392,11 +1392,13 @@
               ? 'Ao vivo'
               : l.status === 'completed'
                 ? 'Concluído'
-                : l.status === 'stopped'
-                  ? 'Interrompido'
-                  : data.error
-                    ? 'Falhou'
-                    : 'Aguardando';
+                : l.status === 'paused'
+                  ? 'Pausado'
+                  : l.status === 'stopped'
+                    ? 'Interrompido'
+                    : data.error
+                      ? 'Falhou'
+                      : 'Aguardando';
         text('state', state);
         $('state').classList.toggle('off', !running || stale || offline);
         const warn = offline
