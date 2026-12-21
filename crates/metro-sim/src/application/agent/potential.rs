@@ -71,7 +71,9 @@ fn waiting_potential(world: &mut World, active: [bool; MAX_LINES]) -> f64 {
         }
     }
     let mut value = 0.;
-    for (station, queue, pressure) in stations.iter(world) {
+    let mut ordered = stations.iter(world).collect::<Vec<_>>();
+    ordered.sort_unstable_by_key(|(entity, ..)| entity.to_bits());
+    for (station, queue, pressure) in ordered {
         value -= PRESSURE_WEIGHT
             * (f64::from(pressure.seconds) / f64::from(OVERCROWDING_DEFEAT_SECONDS)).powi(2);
         if queue.passengers.is_empty() {

@@ -24,7 +24,7 @@ def test_training_forks_preserve_the_exact_slot_and_resample_only_future_events(
         ):
             assert forks.observe_objects(controls=True) == [root] * len(seeds)
             assert forks.training_entities(packed=True) == [rows] * len(seeds)
-            assert forks.training_potentials() == pytest.approx([potential] * len(seeds))
+            assert forks.training_potentials() == [potential] * len(seeds)
             future = forks.step_active(
                 ids, [plan()] * len(seeds), [4200] * len(seeds), controls=True
             )
