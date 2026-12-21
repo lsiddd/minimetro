@@ -8,18 +8,14 @@ const PARALLEL_EPSILON: f32 = 0.00001;
 const SIDE_EPSILON: f32 = 0.0001;
 const CELL: i32 = 32;
 const RADIUS: i32 = 32;
+const SHORT_SEGMENT: f32 = 2.5;
+const BANK_LIMIT: f32 = 8192.;
+const DIAGONAL_TOLERANCE: f32 = 1. / 8192.;
+const DIRECTIONS: usize = 4;
 
 struct Candidates {
-    min: Vec2,
-    max: Vec2,
     triangles: Vec<usize>,
     banks: Vec<usize>,
-}
-
-impl Candidates {
-    fn covers(&self, point: Vec2) -> bool {
-        point.cmpge(self.min).all() && point.cmple(self.max).all()
-    }
 }
 
 struct BankBatch {
@@ -61,13 +57,25 @@ impl BankBatch {
     }
 
     fn may_intersect(&self, min: Vec2, max: Vec2) -> bool {
-        // The numerator of t is side(start). Bound |denominator| for any two
-        // endpoints in this cell. Division retains the exact test's rounding at 1.
+        // The numerator of t is side(start). Bound |denominator| for the short
+        // segments of a rounded bend. Division retains the test's rounding at 1.
         let (low, high) = self.side_range(min, max);
-        let span = max - min;
-        let bound = Vec4::splat(span.x) * self.dy.abs() + Vec4::splat(span.y) * self.dx.abs();
+        let span = Vec4::splat(SHORT_SEGMENT);
+        let bound = span * self.dy.abs() + span * self.dx.abs();
         let nearest = low.max(-high).max(Vec4::ZERO);
         (bound.cmpge(Vec4::splat(PARALLEL_EPSILON)) & (nearest / bound).cmple(Vec4::ONE)).any()
+    }
+
+    fn near_projection(&self, axis: usize, min: f32) -> bool {
+        let projection = [self.y, self.x, self.x - self.y, self.x + self.y][axis];
+        // For a hit, |u| <= 1 bounds the normal distance from the bank start
+        // by |dx| + |dy|. With coordinates <= 8192 and cell queries <= 1024,
+        // projecting an almost diagonal segment adds at most 18432/8192 units.
+        // Four units also enclose the f32 product, difference and division errors.
+        let span = self.dx.abs() + self.dy.abs() + Vec4::splat(4.);
+        (projection.cmpge(Vec4::splat(min) - span)
+            & projection.cmple(Vec4::splat(min + CELL as f32) + span))
+        .any()
     }
 
     fn intersects(&self, start: Vec2, end: Vec2) -> bool {
@@ -134,6 +142,7 @@ pub struct TunnelQuery<'a> {
     banks: Vec<BankBatch>,
     ribbon: Vec<RibbonTriangles>,
     grid: Vec<Candidates>,
+    strips: [Vec<Vec<usize>>; DIRECTIONS],
 }
 
 impl<'a> TunnelQuery<'a> {
@@ -162,6 +171,7 @@ impl<'a> TunnelQuery<'a> {
             banks: banks.chunks(BANK_LANES).map(BankBatch::new).collect(),
             ribbon,
             grid: Vec::new(),
+            strips: Default::default(),
         }
     }
 
@@ -172,19 +182,25 @@ impl<'a> TunnelQuery<'a> {
             || query.banks.iter().any(|b| {
                 [b.x, b.y, b.dx, b.dy]
                     .into_iter()
-                    .any(|v| !v.is_finite() || v.abs().max_element() > 1e10)
+                    .any(|v| !v.is_finite() || v.abs().max_element() > BANK_LIMIT)
             })
         {
             return query;
         }
+        for (axis, strips) in query.strips.iter_mut().enumerate() {
+            for i in -2 * RADIUS..2 * RADIUS {
+                strips.push(
+                    (0..query.banks.len())
+                        .filter(|&j| query.banks[j].near_projection(axis, (i * CELL) as f32))
+                        .collect(),
+                );
+            }
+        }
         for y in -RADIUS..RADIUS {
             for x in -RADIUS..RADIUS {
-                // Overlap adjacent cells for the short segments of a rounded corner.
-                let min = Vec2::new((x * CELL) as f32, (y * CELL) as f32) - Vec2::splat(4.);
-                let max = min + Vec2::splat(CELL as f32 + 8.);
+                let min = Vec2::new((x * CELL) as f32, (y * CELL) as f32);
+                let max = min + Vec2::splat(CELL as f32);
                 query.grid.push(Candidates {
-                    min,
-                    max,
                     triangles: (0..query.ribbon.len())
                         .filter(|&i| query.ribbon[i].may_contain(min, max))
                         .collect(),
@@ -201,11 +217,36 @@ impl<'a> TunnelQuery<'a> {
         if self.grid.is_empty() || !p.abs().cmplt(Vec2::splat((RADIUS * CELL) as f32)).all() {
             return None;
         }
-        let x = (p.x as i32).div_euclid(CELL) + RADIUS;
-        let y = (p.y as i32).div_euclid(CELL) + RADIUS;
-        self.grid
-            .get((y * RADIUS * 2 + x) as usize)
-            .filter(|c| c.covers(p))
+        let x = (p.x.floor() as i32).div_euclid(CELL) + RADIUS;
+        let y = (p.y.floor() as i32).div_euclid(CELL) + RADIUS;
+        self.grid.get((y * RADIUS * 2 + x) as usize)
+    }
+
+    fn bank_candidates(&self, start: Vec2, end: Vec2) -> Option<&[usize]> {
+        let cell = self.candidates(start)?;
+        let d = end - start;
+        let size = d.abs().max_element();
+        if !d.is_finite() || size > BANK_LIMIT {
+            return None;
+        }
+        if size <= SHORT_SEGMENT {
+            return Some(&cell.banks);
+        }
+        let (axis, projection) = if d.y == 0. {
+            (0, start.y)
+        } else if d.x == 0. {
+            (1, start.x)
+        } else if (d.x.abs() - d.y.abs()).abs() <= size * DIAGONAL_TOLERANCE {
+            if d.x.signum() == d.y.signum() {
+                (2, start.x - start.y)
+            } else {
+                (3, start.x + start.y)
+            }
+        } else {
+            return None;
+        };
+        let strip = (projection.floor() as i32).div_euclid(CELL) + 2 * RADIUS;
+        self.strips[axis].get(strip as usize).map(Vec::as_slice)
     }
 
     fn in_water(&self, river: &River, p: Vec2) -> bool {
@@ -224,9 +265,8 @@ impl<'a> TunnelQuery<'a> {
                 .iter()
                 .any(|point| self.in_water(river, *point))
                 || path.points().windows(2).any(|track| {
-                    if let Some(c) = self.candidates(track[0]).filter(|c| c.covers(track[1])) {
-                        c.banks
-                            .iter()
+                    if let Some(c) = self.bank_candidates(track[0], track[1]) {
+                        c.iter()
                             .any(|&i| self.banks[i].intersects(track[0], track[1]))
                     } else {
                         self.banks
@@ -383,6 +423,25 @@ mod tests {
             );
         };
         for (a, b) in terrain.river.as_ref().unwrap().banks().step_by(5) {
+            let center = (a + b) * 0.5;
+            for delta in [
+                Vec2::X * SHORT_SEGMENT,
+                Vec2::Y * SHORT_SEGMENT.next_up(),
+                Vec2::X * 700.,
+                Vec2::Y * 700.,
+                Vec2::new(512., 512. * (1. - DIAGONAL_TOLERANCE)),
+                Vec2::new(-512., 512. * (1. - DIAGONAL_TOLERANCE)),
+                Vec2::splat(-1024.),
+            ] {
+                let (start, end) = (center - delta * 0.5, center + delta * 0.5);
+                if let Some(indices) = query.bank_candidates(start, end) {
+                    for (i, banks) in query.banks.iter().enumerate() {
+                        if banks.intersects(start, end) {
+                            assert!(indices.contains(&i), "{start:?} → {end:?}");
+                        }
+                    }
+                }
+            }
             for p in [a, (a + b) * 0.5] {
                 for y in [p.y.next_down(), p.y, p.y.next_up()] {
                     let q = Vec2::new(p.x, y);
