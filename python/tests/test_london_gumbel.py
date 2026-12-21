@@ -157,15 +157,17 @@ def test_indexed_search_candidates_match_expanded_inputs_and_gradients():
     city = initial()
     other = dict(city, upgrade_offers=["Line", "Interchange"])
     roots = [frame(o, model.new_history()) for o in (city, other)]
-    owner = torch.tensor([1, 0, 1, 0, 0])
+    owner = torch.tensor([1, 0, 1, 0, 0] * 4)
     frames = [roots[i] for i in owner]
     actions = np.stack([control_catalog(f, True)[-1] for f in frames])
     z, raw = model.encode(roots)
     (full,) = model.decide(frames, actions, encoded=(z[owner], raw[owner]), logp_only=True)
     (indexed,) = model.decide(frames, actions, encoded=(z, raw), encoded_rows=owner, logp_only=True)
     torch.testing.assert_close(full, indexed)
-    torch.testing.assert_close(
-        torch.autograd.grad(full.sum(), z)[0], torch.autograd.grad(indexed.sum(), z)[0]
-    )
+    inputs = (z, model.k[1].weight, model.k[2].weight)
+    expected = torch.autograd.grad(full.mean(), inputs)
+    actual = torch.autograd.grad(indexed.mean(), inputs)
+    for original, shared in zip(expected, actual, strict=True):
+        torch.testing.assert_close(original, shared)
     with pytest.raises(ValueError, match="root index"):
         model.decide(frames, actions, encoded=(z, raw), encoded_rows=owner - 1, logp_only=True)

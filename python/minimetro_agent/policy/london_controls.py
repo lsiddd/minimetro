@@ -326,8 +326,14 @@ class LondonControlAttention(LondonLinkAttention):
             out[col] = values
             return a
 
-        def pointer(i, nodes, ctx):
-            return (self.k[i](nodes) * self.q[i](ctx)[:, None]).sum(-1) / math.sqrt(z.size(-1))
+        def pointer(i, nodes, ctx, indices):
+            # Distillation scores several controls against the same root. Project
+            # its entity keys once, preserving the per-candidate operand indices.
+            if nodes is None:
+                keys = self.k[i](z)[encoded_rows[:, None], indices]
+            else:
+                keys = self.k[i](nodes)
+            return (keys * self.q[i](ctx)[:, None]).sum(-1) / math.sqrt(z.size(-1))
 
         def uses(kinds):
             families = selected if _beam is None else out[0].tolist()
@@ -338,10 +344,14 @@ class LondonControlAttention(LondonLinkAttention):
             if _beam is not None:
                 ix = ix.expand(len(rows), -1)
             batch = state_rows[:, None] if _beam is None else 0
-            return z[batch, ix], raw[batch, ix]
+            shared = encoded_rows is not None and z.size(0) * z.size(1) < ix.numel()
+            return None if shared else z[batch, ix], raw[batch, ix], ix
 
-        def advance(i, ctx, nodes, chosen, enabled):
-            token = nodes[rows, chosen] * enabled
+        def advance(i, ctx, nodes, chosen, enabled, indices):
+            if nodes is None:
+                token = z[encoded_rows, indices[rows, chosen]] * enabled
+            else:
+                token = nodes[rows, chosen] * enabled
             return self.ctx[i](torch.cat((ctx, token), -1))
 
         def durations():
@@ -375,8 +385,8 @@ class LondonControlAttention(LondonLinkAttention):
         is_carriage = uses({Control.CARRIAGE})
         train_offset = 1 + count_s + count_l
         offset = torch.where(is_carriage[:, 0], train_offset, torch.ones_like(count_s))
-        operands, features = entities(offset, n)
-        src = draw(pointer(1, operands, ctx), 2)
+        operands, features, operand_ix = entities(offset, n)
+        src = draw(pointer(1, operands, ctx, operand_ix), 2)
         if partial:
             current, owners = combine(
                 list(expand_selected(catalogs, pending, selected, src.tolist()))
@@ -387,9 +397,9 @@ class LondonControlAttention(LondonLinkAttention):
             ctx, operands, features, is_carriage = _beam.gather(
                 ctx, operands, features, is_carriage
             )
-        ctx = advance(1, ctx, operands, src, uses(WITH_SOURCE))
+        ctx = advance(1, ctx, operands, src, uses(WITH_SOURCE), operand_ix)
         origin = features[rows, src][:, None]
-        scores = pointer(2, operands, ctx)
+        scores = pointer(2, operands, ctx, operand_ix)
         if not self.config.get("control_version"):
             delta = features[:, :, 24:26] - origin[:, :, 24:26]
             forward = (origin[:, :, 14:24] * features[:, :, 4:14]).sum(-1)
@@ -415,9 +425,9 @@ class LondonControlAttention(LondonLinkAttention):
             return (torch.tensor(current, dtype=torch.long),)
         if _beam is not None:
             ctx, operands, features, origin = _beam.gather(ctx, operands, features, origin)
-        ctx = advance(2, ctx, operands, dst, uses(WITH_DESTINATION))
-        lines, _ = entities(1 + count_s, int(count_l.max()))
-        line = draw(pointer(0, lines, ctx), 1)
+        ctx = advance(2, ctx, operands, dst, uses(WITH_DESTINATION), operand_ix)
+        lines, _, line_ix = entities(1 + count_s, int(count_l.max()))
+        line = draw(pointer(0, lines, ctx, line_ix), 1)
         if actions_only and len(current) == len(fs):
             return (torch.tensor(current, dtype=torch.long),)
         if _beam is not None:
@@ -428,9 +438,9 @@ class LondonControlAttention(LondonLinkAttention):
         train_count = max(1, max(f.nt for f in fs))
         vehicle_choice = replay[:, 4, 1:].any() if replay is not None else current[:, 4].any()
         if vehicle_choice or is_carriage.any():
-            ctx = advance(3, ctx, lines, line, uses(WITH_LINE))
+            ctx = advance(3, ctx, lines, line, uses(WITH_LINE), line_ix)
         if vehicle_choice:
-            trains, tr = entities(train_offset, train_count)
+            trains, tr, train_ix = entities(train_offset, train_count)
             same = tr.gather(2, (34 + line)[:, None, None].expand(-1, tr.size(1), 1)).squeeze(-1)
             vehicle = torch.stack(
                 (
@@ -442,7 +452,7 @@ class LondonControlAttention(LondonLinkAttention):
                 ),
                 -1,
             )
-            vehicle_scores = pointer(3, trains, ctx) + self.vehicle(vehicle).squeeze(-1)
+            vehicle_scores = pointer(3, trains, ctx, train_ix) + self.vehicle(vehicle).squeeze(-1)
             # Only allocation has an extra source. Zero is stock, 1..n identify live trains.
             draw(
                 torch.where(
