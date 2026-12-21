@@ -30,16 +30,26 @@ pub struct TrainService {
     pub excluded: Vec<(u64, u64)>,
 }
 
+pub(super) type Vehicles = QueryState<(Entity, &'static Train, Option<&'static PendingTransfer>)>;
+
 impl Simulator {
     pub fn add_controls(&mut self, observation: &mut PublicObservation) {
-        add_controls(self.app.world_mut(), observation);
+        project_controls(
+            self.app.world(),
+            observation,
+            &mut self.observation_cache.vehicles,
+        );
     }
 }
 
 /// Optional extension to the original v6 glyph projection. The same filters
 /// run on the desktop and in the headless collector.
 pub fn add_controls(world: &mut World, observation: &mut PublicObservation) {
-    let mut vehicles = world.query::<(Entity, &Train, Option<&PendingTransfer>)>();
+    let mut vehicles = world.query();
+    project_controls(world, observation, &mut vehicles);
+}
+
+fn project_controls(world: &World, observation: &mut PublicObservation, vehicles: &mut Vehicles) {
     let network = world.resource::<Network>();
     let load = LineLoad::collect(
         network,
@@ -76,13 +86,12 @@ pub fn add_controls(world: &mut World, observation: &mut PublicObservation) {
         let transferable = active && pending.is_none() && observation.mode != GameMode::Extreme;
         let mut excluded = Vec::new();
         if let Some(line) = route.filter(|_| transferable) {
-            let stops = &line.stops;
-            for (&a, &b) in stops
-                .iter()
-                .zip(stops.iter().cycle().skip(1))
-                .take(stops.len() - usize::from(!line.closed))
-            {
+            for (a, b) in line.connections() {
                 for (from, to) in [(a, b), (b, a)] {
+                    // Only the current leg or a departure from its destination can be excluded.
+                    if from != leg.to && (from, to) != (leg.from, leg.to) {
+                        continue;
+                    }
                     let target = RailPlacement {
                         line: train.line,
                         from,

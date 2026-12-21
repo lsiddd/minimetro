@@ -35,6 +35,7 @@ type TrainData = (
 );
 
 pub(super) struct ObservationCache {
+    pub(super) vehicles: super::operations::Vehicles,
     stations: QueryState<StationData>,
     trains: QueryState<TrainData>,
     positions: QueryState<(Entity, &'static Station)>,
@@ -48,6 +49,7 @@ pub(super) struct ObservationCache {
 impl ObservationCache {
     pub(super) fn new(world: &mut World) -> Self {
         Self {
+            vehicles: world.query(),
             stations: world.query(),
             trains: world.query(),
             positions: world.query(),
