@@ -38,6 +38,7 @@ from minimetro_agent.learning.london_crises import (
     crisis_week,
 )
 from minimetro_agent.learning.london_curriculum import PrefixArchive
+from minimetro_agent.learning.london_distillation import search_losses
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
 from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
 from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
@@ -312,7 +313,9 @@ def update(
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
     gae = control_gae if graph else episode_gae
-    for ep in eps:
+    # Search choices are supervised targets. Only policy samples enter the PPO ratio.
+    searched = [item for ep in eps for item in ep] if getattr(c, "search", False) else []
+    for ep in () if searched else eps:
         for f, a, p, adv, ret in gae(ep, c.lam):
             flat.append((f, a, p))
             aa.append(adv)
@@ -323,14 +326,20 @@ def update(
             alpha = short_weight(previous_decisions + 1, c.decisions + 1)
         else:
             alpha = short_weight(iteration, c.iterations)
-    if graph:
+    if searched:
+        if not graph or (grouped_advantages is not None and c.terminal_weight):
+            raise ValueError("search distillation requires graph controls without terminal mixing")
+        active_heads = torch.empty((0, 6), dtype=torch.bool)
+        aa = torch.empty((0, 6))
+    elif graph:
         active_heads = torch.from_numpy(np.stack([item[2].active for item in flat]))
         aa = mix_control_advantages(aa, active_heads, alpha)
     else:
         aa = mix_advantages(aa, alpha)
-    main_samples = len(flat)
+    main_ppo = len(flat)
+    main_samples = main_ppo + len(searched)
     group_report = {}
-    if grouped_advantages is not None:
+    if grouped_advantages is not None and not searched:
         centered = grouped_advantages / max(25.0, grouped_advantages.std())
         per_action = torch.from_numpy(
             np.repeat(centered.clip(-3, 3), [len(ep) for ep in eps])
@@ -351,7 +360,7 @@ def update(
             flat.extend(group.roots)
             comparisons.extend(adv)
             targets.extend(ret)
-        enabled = torch.from_numpy(np.stack([p.active for _, _, p in flat[main_samples:]]))
+        enabled = torch.from_numpy(np.stack([p.active for _, _, p in flat[main_ppo:]]))
         aa = torch.cat((aa, mix_control_advantages(comparisons, enabled, alpha)))
         active_heads = torch.cat((active_heads, enabled))
         group_report.update(
@@ -369,12 +378,17 @@ def update(
             flat.append((f, a, p))
             targets.append(target)
         group_report["branch_root_minimum_score"] = min(t[0].public["score"] for t in extras)
-    branch_count = len(flat) - main_samples
+    branch_count = len(flat) - main_ppo
     targets = torch.as_tensor(np.asarray(targets), dtype=torch.float)
     pg_weights = branch_policy_weights(
         main_samples, branch_count, getattr(c, "branch_policy_share", 0.0)
     )
-    order = np.arange(len(flat))
+    search_weight = 1.0
+    if searched and pg_weights is not None:
+        search_weight = pg_weights[0].item()
+        pg_weights = pg_weights[main_samples:]
+    order = np.arange(len(flat) + len(searched))
+    search_stats = []
     W = net.blocks[0].attention.in_proj_weight
     previous_weights = W.detach().clone()
     kls = []
@@ -396,45 +410,74 @@ def update(
         rng.shuffle(order)
         e = []
         for start in range(0, len(order), c.mini):
-            ix = order[start : start + c.mini]
-            fs = [flat[i][0] for i in ix]
-            actions = [flat[i][1] for i in ix]
-            samples = [flat[i][2] for i in ix]
-            old = (
-                torch.from_numpy(np.stack([s.logp for s in samples]))
-                if graph
-                else torch.tensor(samples)
-            )
-            extra = (
-                {"critic_state": [s.physics for s in samples], "return_tokens": True}
-                if graph
-                else {}
-            )
-            prediction = net.decide(
-                fs,
-                actions,
-                behavior_temperature=c.train_temperature,
-                return_forecast=forecast_targets is not None,
-                **extra,
-            )
-            _, lp, v, ent = prediction[:4]
-            ratio = (lp - old).exp()
-            adv = aa[ix]
-            clipped = torch.minimum(adv * ratio, adv * ratio.clamp(1 - c.clip, 1 + c.clip))
-            if graph:
-                enabled = active_heads[ix]
-                if not torch.equal(prediction[4], enabled):
-                    raise RuntimeError("PPO replay changed the control masks")
-                if pg_weights is not None:
-                    clipped = clipped * pg_weights[ix, None]
-                objective = -active_mean(clipped, enabled)
-                ent = active_mean(ent, enabled)
-            else:
-                objective = (
-                    -(clipped * pg_weights[ix]).mean()
-                    if pg_weights is not None
-                    else -clipped.mean()
+            batch = order[start : start + c.mini]
+            ix = batch[batch < len(flat)] if searched else batch
+            if len(ix):
+                fs = [flat[i][0] for i in ix]
+                actions = [flat[i][1] for i in ix]
+                samples = [flat[i][2] for i in ix]
+                old = (
+                    torch.from_numpy(np.stack([s.logp for s in samples]))
+                    if graph
+                    else torch.tensor(samples)
                 )
+                extra = (
+                    {"critic_state": [s.physics for s in samples], "return_tokens": True}
+                    if graph
+                    else {}
+                )
+                prediction = net.decide(
+                    fs,
+                    actions,
+                    behavior_temperature=c.train_temperature,
+                    return_forecast=forecast_targets is not None,
+                    **extra,
+                )
+                _, lp, v, ent = prediction[:4]
+                ratio = (lp - old).exp()
+                adv = aa[ix]
+                clipped = torch.minimum(adv * ratio, adv * ratio.clamp(1 - c.clip, 1 + c.clip))
+                if graph:
+                    enabled = active_heads[ix]
+                    if not torch.equal(prediction[4], enabled):
+                        raise RuntimeError("PPO replay changed the control masks")
+                    if pg_weights is not None:
+                        clipped = clipped * pg_weights[ix, None]
+                    objective = -active_mean(clipped, enabled)
+                    ent = active_mean(ent, enabled)
+                else:
+                    objective = (
+                        -(clipped * pg_weights[ix]).mean()
+                        if pg_weights is not None
+                        else -clipped.mean()
+                    )
+                if graph:
+                    value_mask = enabled.clone()
+                    value_mask[:, 0] = True
+                    value_loss = hl_gauss_loss(v[value_mask], targets[ix][value_mask])
+                else:
+                    value_loss = (
+                        hl_gauss_loss(v, targets[ix])
+                        if controls
+                        else F.smooth_l1_loss(v, targets[ix])
+                    )
+            if len(ix) < len(batch):
+                rows = [searched[i - len(flat)] for i in batch if i >= len(flat)]
+                policy_ce, tree_loss = search_losses(net, rows, c.train_temperature)
+                search_stats.append(
+                    (len(rows), policy_ce.detach().item(), tree_loss.detach().item())
+                )
+                if len(ix):
+                    fraction = len(ix) / len(batch)
+                    objective = fraction * objective + (1 - fraction) * search_weight * policy_ce
+                    value_loss = fraction * value_loss + (1 - fraction) * tree_loss
+                    ent = fraction * ent
+                else:
+                    objective, value_loss, ent = (
+                        search_weight * policy_ce,
+                        tree_loss,
+                        policy_ce.new_zeros(()),
+                    )
             if pg_att is None:
                 probes = [W]
                 if adapter:
@@ -465,14 +508,6 @@ def update(
                 )
                 if all(x is not None for x in grads):
                     waypoint_grad = [float(x.norm()) for x in grads]
-            if graph:
-                value_mask = enabled.clone()
-                value_mask[:, 0] = True
-                value_loss = hl_gauss_loss(v[value_mask], targets[ix][value_mask])
-            else:
-                value_loss = (
-                    hl_gauss_loss(v, targets[ix]) if controls else F.smooth_l1_loss(v, targets[ix])
-                )
             loss = objective + 0.45 * value_loss - c.entropy * ent.mean()
             if forecast_targets is not None:
                 aux = forecast_loss(prediction[4], fs, forecast_targets)
@@ -500,14 +535,28 @@ def update(
                 torch.nn.utils.clip_grad_norm_(params, 0.65, error_if_nonfinite=True)
             opt.step()
             with torch.no_grad():
-                divergence = (ratio - 1) - (lp - old)
-                e.append((active_mean(divergence, enabled) if graph else divergence.mean()).item())
+                if len(ix):
+                    divergence = (ratio - 1) - (lp - old)
+                    e.append(
+                        (active_mean(divergence, enabled) if graph else divergence.mean()).item()
+                    )
                 losses.append(float(loss.detach()))
-        kls.append(float(np.mean(e)))
-        if kls[-1] > 0.042:
-            break
+        if e:
+            kls.append(float(np.mean(e)))
+            if kls[-1] > 0.042:
+                break
+    if searched:
+        n, ce, vl = np.asarray(search_stats).T
+        group_report.update(
+            search_roots=len(searched),
+            search_policy_loss=float(np.average(ce, weights=n)),
+            search_value_loss=float(np.average(vl, weights=n)),
+            search_simulations=sum(int(r.tree.visits.sum()) for _, _, r in searched),
+            search_decisions=sum(r.decisions for _, _, r in searched),
+            search_simulated_ticks=sum(r.simulated_ticks for _, _, r in searched),
+        )
     return dict(
-        samples=len(flat),
+        samples=len(order),
         **group_report,
         **({"short_advantage_weight": alpha} if controls else {}),
         **(
@@ -520,7 +569,7 @@ def update(
                     )
                 )
             }
-            if graph
+            if graph and len(flat)
             else {}
         ),
         main_samples=main_samples,
@@ -528,7 +577,7 @@ def update(
         **(
             {
                 "branch_pg_share": getattr(c, "branch_policy_share", 0.0)
-                or branch_count / len(flat),
+                or branch_count / len(order),
             }
             if extras
             else {}
@@ -538,7 +587,7 @@ def update(
         policy_gradient_qkv=pg_att,
         **({"waypoint_policy_gradient": waypoint_grad} if waypoint_grad is not None else {}),
         attention_weight_change=float((W.detach() - previous_weights).norm()),
-        epochs=len(kls),
+        epochs=epoch + 1,
         **(
             {
                 "pressure_forecast_loss": float(np.mean(forecast_losses)),
