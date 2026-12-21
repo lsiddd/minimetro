@@ -187,6 +187,7 @@ class LondonControlAttention(LondonLinkAttention):
         compact=False,
         *,
         encoded=None,
+        logp_only=False,
         _beam=None,
     ):
         if not fs or return_forecast or not behavior_temperature > 0 or not temperature > 0:
@@ -201,6 +202,8 @@ class LondonControlAttention(LondonLinkAttention):
             not return_tokens or actions is not None or len({id(f) for f in fs}) != len(fs)
         ):
             raise ValueError("compact storage requires a sampled token decision")
+        if logp_only and (actions is None or actions_only or return_tokens):
+            raise ValueError("joint log probabilities require fixed controls")
         fixed = None if actions is None else torch.as_tensor(actions, dtype=torch.long)
         if fixed is not None and fixed.shape != (len(fs), 6):
             raise ValueError("expected six control operands")
@@ -258,7 +261,9 @@ class LondonControlAttention(LondonLinkAttention):
                 out[col] = a + offset
                 return a
             masked = (logits / behavior_temperature).masked_fill(~mask, -1e9)
-            if actions_only:
+            if logp_only:
+                logp = logp + masked.log_softmax(-1)[rows, a]
+            elif actions_only:
                 a = frozen_operand(masked, greedy, uniforms, col, temperature)
             else:
                 if (
@@ -420,6 +425,8 @@ class LondonControlAttention(LondonLinkAttention):
             offers = torch.nn.functional.pad(offers, (0, n_aux - len(OFFERS)))
             offers = torch.where(is_carriage, choices / math.sqrt(z.size(-1)), offers)
         draw(offers, 5)
+        if logp_only:
+            return (logp,)
         result = torch.stack(out, dim=1)
         if compact:
             retain_control_masks(fs, self.legality, result, recorded)
