@@ -126,6 +126,12 @@ def test_route_masks_share_geometry_but_track_tunnels_stations_and_occupied_rail
     city["lines"][0]["stops"].reverse()
     control_catalogs([frame(city, History())], True)
     assert counts == [1] * 5
+    city["lines"][0]["stops"].append(city["stations"][2]["id"])
+    extended = control_catalogs([frame(city, History())], True)[0]
+    city["trains"][0]["x"] += 1
+    moved = control_catalogs([frame(city, History())], True)[0]
+    np.testing.assert_array_equal(extended, moved)
+    assert counts == [1] * 6
 
 
 def test_forced_vehicle_choices_skip_the_train_head_and_retain_compact_support(monkeypatch):

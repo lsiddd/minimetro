@@ -263,6 +263,8 @@ def _geometry_key(o):
         or any(len(line["stops"]) > 40 for line in lines)
     ):
         return id(o)
+    # Only two-stop lines can retain a crossing in with_visible_occupied_tracks.
+    single_legs = {r["index"] for r in lines if len(r["stops"]) == 2}
     return (
         o["map"],
         o["mode"],
@@ -270,7 +272,7 @@ def _geometry_key(o):
         o["stock"]["unlocked_lines"],
         tuple((s["id"], s["x"], s["y"]) for s in o["stations"]),
         tuple((r["index"], tuple(r["stops"]), r["closed"]) for r in lines),
-        tuple((t["line"], t["x"], t["y"]) for t in o["trains"]),
+        tuple((t["line"], t["x"], t["y"]) for t in o["trains"] if t["line"] in single_legs),
     )
 
 
