@@ -554,22 +554,6 @@ fn resolve_transfers(world: &mut World) {
         }
     }
 }
-#[cfg(test)]
-mod placement_clock_tests {
-    use super::*;
-    #[test]
-    fn london_pulse_preserves_order_phase_through_activation() {
-        for (order, active, eligible) in [
-            (3, 3, 25),
-            (23, 23, 25),
-            (3, 59, 59),
-            (3, 70, 75),
-            (25, 25, 50),
-        ] {
-            assert_eq!(london_departure_tick(order, active), eligible);
-        }
-    }
-}
 
 #[cfg(feature = "test-support")]
 pub(crate) fn unload(world: &mut World, source: Entity, station: Entity, carriage: Option<usize>) {
@@ -601,5 +585,22 @@ pub(crate) fn unload(world: &mut World, source: Entity, station: Entity, carriag
     let mut stats = world.resource_mut::<PassengerStats>();
     for passenger in completed {
         stats.record_delivery(passenger);
+    }
+}
+
+#[cfg(test)]
+mod placement_clock_tests {
+    use super::*;
+    #[test]
+    fn london_pulse_preserves_order_phase_through_activation() {
+        for (order, active, eligible) in [
+            (3, 3, 25),
+            (23, 23, 25),
+            (3, 59, 59),
+            (3, 70, 75),
+            (25, 25, 50),
+        ] {
+            assert_eq!(london_departure_tick(order, active), eligible);
+        }
     }
 }
