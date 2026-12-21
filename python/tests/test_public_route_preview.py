@@ -55,7 +55,8 @@ def test_compact_line_preview_matches_complete_commands_in_original_order():
             ]
 
 
-def test_cached_mask_tracks_tunnel_occupancy_budget_and_proposal_order():
+@pytest.mark.parametrize("copies", [1, 513])
+def test_cached_mask_tracks_tunnel_occupancy_budget_and_proposal_order(copies):
     with NativeBatch([42]) as game:
         o = game.observe()[0]
     o["map"] = "Procedural"
@@ -69,7 +70,9 @@ def test_cached_mask_tracks_tunnel_occupancy_budget_and_proposal_order():
     changes = [(0, [2, 3], False), (0, [2, 1], False)]
 
     def validate(city, proposals):
-        return native_module().public_line_choices([(city, proposals)])[0]
+        mask = native_module().public_line_choices([(city, proposals * copies)])[0]
+        assert mask == mask[:2] * copies
+        return mask[:2]
 
     assert validate(o, changes) == [False, True]
     assert validate(o, changes[::-1]) == [True, False]

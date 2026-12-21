@@ -9,9 +9,11 @@ struct Entry {
     key: RouteMaskKey,
     edits: Vec<LineEdit>,
     mask: Vec<bool>,
+    slots: usize,
 }
 
 static MASKS: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
+const CACHE_SLOTS: usize = 128;
 
 fn validate(preview: &PublicRoutePreview, edits: &[LineEdit]) -> Vec<bool> {
     let allowed = |(index, stops, closed): &LineEdit| preview.allows_line(*index, stops, *closed);
@@ -24,10 +26,9 @@ fn validate(preview: &PublicRoutePreview, edits: &[LineEdit]) -> Vec<bool> {
 fn city_mask((source, edits): (serde_json::Value, Vec<LineEdit>)) -> Result<Vec<bool>, String> {
     let view = serde_json::from_value(source).map_err(|e| e.to_string())?;
     let preview = PublicRoutePreview::with_visible_occupied_tracks(&view)?;
-    if edits.is_empty()
-        || edits.len() > 1024
-        || edits.iter().map(|e| e.1.len()).sum::<usize>() > 8192
-    {
+    let stops = edits.iter().map(|e| e.1.len()).sum::<usize>();
+    let slots = edits.len().div_ceil(1024).max(stops.div_ceil(8192));
+    if slots == 0 || slots > CACHE_SLOTS {
         return Ok(validate(&preview, &edits));
     }
     let key = preview.mask_key();
@@ -45,12 +46,19 @@ fn city_mask((source, edits): (serde_json::Value, Vec<LineEdit>)) -> Result<Vec<
     }
     let mask = validate(&preview, &edits);
     let mut cache = MASKS.lock().unwrap_or_else(|e| e.into_inner());
-    cache.truncate(127);
     cache.push_front(Entry {
         key,
         edits,
         mask: mask.clone(),
+        slots,
     });
+    let mut used = 0;
+    if let Some(first_excess) = cache.iter().position(|entry| {
+        used += entry.slots;
+        used > CACHE_SLOTS
+    }) {
+        cache.truncate(first_excess);
+    }
     Ok(mask)
 }
 
