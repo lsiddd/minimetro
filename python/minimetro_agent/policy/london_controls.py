@@ -176,6 +176,8 @@ class LondonControlAttention(LondonLinkAttention):
         critic_state=None,
         return_tokens=False,
         compact=False,
+        *,
+        encoded=None,
     ):
         if not fs or return_forecast or not behavior_temperature > 0 or not temperature > 0:
             raise ValueError("expected public frames, positive temperatures and no forecast")
@@ -193,7 +195,12 @@ class LondonControlAttention(LondonLinkAttention):
         if fixed is not None and fixed.shape != (len(fs), 6):
             raise ValueError("expected six control operands")
         replay = replay_control_masks(fs, self.legality, fixed)
-        z, raw = self.encode(fs)
+        if encoded is None:
+            z, raw = self.encode(fs)
+        else:
+            z, raw = encoded
+            if fixed is None or z.shape[:2] != raw.shape[:2] or len(z) != len(fs):
+                raise ValueError("expected one shared encoding per replayed control")
         rows = torch.arange(len(fs))
         recorded = {}
         if replay is None:
