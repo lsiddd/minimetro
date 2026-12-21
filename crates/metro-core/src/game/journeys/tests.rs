@@ -57,6 +57,52 @@ fn persistent_forecasts_match_fresh_planners_after_live_and_topology_changes() {
 fn ids() -> [Entity; 4] {
     [1, 2, 3, 4].map(Entity::from_bits)
 }
+
+#[test]
+fn reused_routes_match_fresh_timetables_after_vehicle_and_queue_changes() {
+    let (network, map, services) = dense_fixture();
+    let interchanges = HashSet::new();
+    let mut cache = JourneyCache::default();
+    let mut compare = |services: &[Service], queue| {
+        let queues = [(services[0].to, queue)];
+        let mut fresh = JourneyCache::default();
+        let expected = fresh.refresh_with_queues(&network, &map, &interchanges, services, &queues);
+        let actual = cache.refresh_with_queues(&network, &map, &interchanges, services, &queues);
+        for (station, ..) in &map {
+            assert_eq!(
+                actual
+                    .rides
+                    .get(station)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+                expected
+                    .rides
+                    .get(station)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            );
+        }
+    };
+    let mut train = services[0];
+    compare(&[train], 0);
+    train.dwell += 3.;
+    train.distance = train.length / 2.;
+    train.speed = 13.;
+    train.full = true;
+    train.unload_destinations[Shape::Triangle as usize] = true;
+    compare(&[train], 2);
+    train.vehicle = crate::game::motion::VehicleKind::Shinkansen.definition();
+    compare(&[train], 3);
+    train.length += 21.;
+    compare(&[train], 4);
+    train.active_link = false;
+    compare(&[train], 0);
+    train.direction *= -1;
+    compare(&[train, services[4]], 1);
+    compare(&[services[4], train], 0);
+    compare(&[services[1]], 2);
+}
+
 fn sample(
     network: &Network,
     map: &[(Entity, Shape, Vec2)],
@@ -212,6 +258,7 @@ fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
         best: HashMap::new(),
         decisions: HashMap::new(),
         search: SearchScratch::default(),
+        routes: Vec::new(),
         visits: HashMap::new(),
         forecast: Vec::new(),
     };
@@ -252,6 +299,7 @@ fn converging_rides_choose_the_earliest_arrival_and_searches_do_not_leak_state()
         best: default(),
         decisions: default(),
         search: default(),
+        routes: Vec::new(),
         visits: HashMap::new(),
         forecast: Vec::new(),
     };

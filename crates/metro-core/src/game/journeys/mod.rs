@@ -62,6 +62,7 @@ impl Service {
     }
 }
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Ride {
     train: Entity,
     to: Entity,
@@ -86,6 +87,93 @@ impl Ride {
         (departure.is_finite() && departure + 0.0001 >= ready).then_some(departure)
     }
 }
+
+#[derive(PartialEq)]
+struct RouteKey {
+    line: usize,
+    from: Entity,
+    to: Entity,
+    direction: i8,
+    length_bits: u32,
+    vehicle: crate::game::motion::VehicleDefinition,
+    active_link: bool,
+}
+
+struct ForecastLeg {
+    from: Entity,
+    to: Entity,
+    shape: Option<Shape>,
+    travel: f32,
+    boardable: bool,
+}
+
+/// Only the stop sequence and rest-to-rest times survive between forecasts.
+#[derive(Default)]
+struct ForecastRoute {
+    key: Option<RouteKey>,
+    legs: Vec<ForecastLeg>,
+    cycle_start: Option<usize>,
+}
+
+impl ForecastRoute {
+    fn refresh(
+        &mut self,
+        service: &Service,
+        line: &Line,
+        lengths: &HashMap<(usize, Entity, Entity), f32>,
+        shapes: &HashMap<Entity, Shape>,
+        visits: &mut HashMap<(Entity, Entity, i8), usize>,
+    ) {
+        let key = RouteKey {
+            line: service.line,
+            from: service.from,
+            to: service.to,
+            direction: service.direction,
+            length_bits: service.length.to_bits(),
+            vehicle: service.vehicle,
+            active_link: service.active_link,
+        };
+        if self.key.as_ref() == Some(&key) {
+            return;
+        }
+        self.key = Some(key);
+        self.legs.clear();
+        self.cycle_start = None;
+        visits.clear();
+        let (mut from, mut to) = (service.from, service.to);
+        let mut direction = service.direction;
+        let mut length = service.length;
+        for depth in 0..=line.stops.len() * 2 + 2 {
+            if let Some(index) = visits.insert((from, to, direction), depth) {
+                self.cycle_start = Some(index);
+                break;
+            }
+            // An edited-out leg still takes time, but offers no departure.
+            let boardable = depth > 0
+                || (service.active_link && lengths.contains_key(&(service.line, from, to)));
+            self.legs.push(ForecastLeg {
+                from,
+                to,
+                shape: shapes.get(&from).copied(),
+                travel: service.travel_time(length, 0.),
+                boardable,
+            });
+            from = to;
+            let Some(next) = next_stop(line, from, &mut direction) else {
+                break;
+            };
+            to = next;
+            let Some(&next_length) = lengths.get(&(service.line, from, to)) else {
+                break;
+            };
+            if !next_length.is_finite() {
+                break;
+            }
+            length = next_length;
+        }
+    }
+}
+
 pub(crate) struct Journeys {
     rides: HashMap<Entity, Vec<Ride>>,
     shapes: HashMap<Entity, Shape>,
@@ -97,7 +185,8 @@ pub(crate) struct Journeys {
     best: HashMap<(Entity, Option<Entity>, u32), [Option<f32>; 10]>,
     decisions: HashMap<(Entity, Shape), bool>,
     search: SearchScratch,
-    visits: HashMap<(Entity, Entity, i8), (usize, f32)>,
+    routes: Vec<ForecastRoute>,
+    visits: HashMap<(Entity, Entity, i8), usize>,
     forecast: Vec<(Entity, Ride)>,
 }
 
@@ -194,6 +283,7 @@ impl Journeys {
             best: HashMap::new(),
             decisions: HashMap::new(),
             search: SearchScratch::default(),
+            routes: Vec::new(),
             visits: HashMap::new(),
             forecast: Vec::new(),
         };
@@ -210,9 +300,10 @@ impl Journeys {
         }
         self.best.clear();
         self.decisions.clear();
-        let visits = &mut self.visits;
+        self.routes
+            .resize_with(services.len(), ForecastRoute::default);
         let forecast = &mut self.forecast;
-        for service in services {
+        for (service, route) in services.iter().zip(&mut self.routes) {
             if !service.dwell.is_finite() {
                 continue;
             }
@@ -223,48 +314,32 @@ impl Journeys {
             else {
                 continue;
             };
-            let mut from = service.from;
-            let mut to = service.to;
-            let mut direction = service.direction;
+            route.refresh(service, line, &self.lengths, &self.shapes, &mut self.visits);
             // Future demand is unknown: assume service at future stations.
             // The current approach uses the actual velocity, including braking.
-            let mut travel = service.travel_time(service.length, 0.);
-            let mut departure = service.arrival() - travel;
+            let mut departure = service.arrival() - route.legs[0].travel;
             let mut full = service.full;
-            visits.clear();
+            let mut cycle = None;
             forecast.clear();
-            for depth in 0..=line.stops.len() * 2 + 2 {
-                if let Some((index, previous)) =
-                    visits.insert((from, to, direction), (forecast.len(), departure))
-                {
-                    let period = departure - previous;
-                    if period > 0.001 {
-                        for (_, ride) in &mut forecast[index..] {
-                            ride.period = Some(period);
-                        }
-                    }
-                    break;
+            for (depth, leg) in route.legs.iter().enumerate() {
+                if route.cycle_start == Some(depth) {
+                    cycle = Some((forecast.len(), departure));
                 }
                 if full
-                    && self
-                        .shapes
-                        .get(&from)
-                        .is_some_and(|shape| service.unload_destinations[*shape as usize])
+                    && leg
+                        .shape
+                        .is_some_and(|shape| service.unload_destinations[shape as usize])
                 {
                     full = false;
                 }
-                // A train still has to travel the occupied link after an edit.
-                // Only an active departure is an available passenger connection.
-                if depth > 0
-                    || (service.active_link && self.lengths.contains_key(&(service.line, from, to)))
-                {
+                if leg.boardable {
                     forecast.push((
-                        from,
+                        leg.from,
                         Ride {
                             train: service.entity,
-                            to,
+                            to: leg.to,
                             departure,
-                            travel,
+                            travel: leg.travel,
                             period: None,
                             full_initial: full,
                             no_known_vacancy: false,
@@ -274,23 +349,21 @@ impl Journeys {
                 // Native Train.EstimatedTimeAtStation is intentionally a coarse
                 // forecast. Actual platform work is timed per passenger and its
                 // remaining time is already carried by service.dwell above.
-                let queue = self.platforms.get(&to).copied().unwrap_or(0);
-                let dwell = forecast_loading_delay(depth + 1, queue + service.load);
-                departure += travel + dwell;
-                from = to;
-                let Some(next) = next_stop(line, from, &mut direction) else {
-                    break;
+                let queue = if depth < 2 {
+                    self.platforms.get(&leg.to).copied().unwrap_or(0)
+                } else {
+                    0
                 };
-                to = next;
-                let path_length = self
-                    .lengths
-                    .get(&(service.line, from, to))
-                    .copied()
-                    .unwrap_or(f32::INFINITY);
-                if !path_length.is_finite() {
-                    break;
+                let dwell = forecast_loading_delay(depth + 1, queue + service.load);
+                departure += leg.travel + dwell;
+            }
+            if let Some((index, previous)) = cycle {
+                let period = departure - previous;
+                if period > 0.001 {
+                    for (_, ride) in &mut forecast[index..] {
+                        ride.period = Some(period);
+                    }
                 }
-                travel = service.travel_time(path_length, 0.);
             }
             if full {
                 // Repeating a timetable does not by itself create seats. A later
