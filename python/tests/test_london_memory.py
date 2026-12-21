@@ -1,6 +1,10 @@
+from types import SimpleNamespace
+
+import numpy as np
 import torch
 from minimetro_agent.policy.london_attention import D
 from minimetro_agent.policy.london_graph import EntityInputs
+from minimetro_agent.policy.london_memory import CONTEXT, WINDOW, EntityMemory, EntityStep
 
 
 def test_typed_projection_preserves_order_padding_and_gradients():
@@ -30,3 +34,38 @@ def test_typed_projection_preserves_order_padding_and_gradients():
         torch.autograd.grad(expected, inputs, weights),
     )
     assert not project(torch.zeros_like(x)).any()
+
+
+def test_packed_replay_matches_separate_cities_with_reordered_and_reused_entities():
+    torch.manual_seed(307)
+    rng = np.random.default_rng(307)
+    memory, project = EntityMemory(16), EntityInputs(16)
+
+    def city(n, steps):
+        history = []
+        for t in range(steps):
+            keys = [(0, 0), (2, 0, t // 5), *((1, i) for i in range(n))]
+            if t == 4:
+                keys.reverse()
+            x = rng.standard_normal((len(keys), D), dtype=np.float32)
+            x[:, :4] = np.eye(4)[[key[0] for key in keys]]
+            feedback = rng.standard_normal((len(keys), CONTEXT), dtype=np.float32)
+            hidden = rng.standard_normal((len(keys), 16), dtype=np.float32)
+            history.append(EntityStep({k: i for i, k in enumerate(keys)}, x, feedback, hidden))
+        return SimpleNamespace(memory=tuple(history), x=history[-1].raw)
+
+    frames = [city(2, 1), city(6, WINDOW + 1), city(3, WINDOW)]
+    raw = torch.nn.utils.rnn.pad_sequence([torch.from_numpy(f.x) for f in frames], batch_first=True)
+    raw.requires_grad_()
+    expected = torch.nn.utils.rnn.pad_sequence(
+        [memory([f], raw[i : i + 1, : len(f.x)], project)[0] for i, f in enumerate(frames)],
+        batch_first=True,
+    )
+    result = memory(frames, raw, project)
+    torch.testing.assert_close(result, expected)
+    weights = torch.randn_like(result)
+    inputs = (raw, *memory.parameters(), *project.parameters())
+    torch.testing.assert_close(
+        torch.autograd.grad(result, inputs, weights, allow_unused=True),
+        torch.autograd.grad(expected, inputs, weights, allow_unused=True),
+    )
