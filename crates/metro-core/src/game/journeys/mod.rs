@@ -5,10 +5,10 @@ use crate::game::{
     simulation::{RailLeg, Train, TrainMotion, next_stop},
     stations::Shape,
 };
-use bevy::prelude::*;
+use bevy::{platform::collections::HashMap, prelude::*};
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap, HashSet},
+    collections::{BinaryHeap, HashSet},
 };
 #[derive(Clone, Copy)]
 pub(crate) struct Service {
