@@ -364,9 +364,12 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
             if lanes[a].path.is_some() && lanes[b].path.is_some() {
                 continue;
             }
-            let ab = overlap_ranges(&edges[a].base, &edges[b].base);
-            let ba = overlap_ranges(&edges[b].base, &edges[a].base);
-            if !ab.is_empty() && !ba.is_empty() {
+            let ab = lane_cache::overlaps(&edges[a], &edges[b]);
+            if ab.is_empty() {
+                continue;
+            }
+            let ba = lane_cache::overlaps(&edges[b], &edges[a]);
+            if !ba.is_empty() {
                 neighbours[a].push(Neighbour {
                     index: b,
                     ranges: ab,

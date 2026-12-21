@@ -1,17 +1,52 @@
-use super::{Edge, TrackPath};
+use super::{Edge, TrackPath, overlap_ranges};
 use std::{cell::RefCell, collections::HashMap};
 
 #[derive(Hash, PartialEq, Eq)]
-struct Shape {
+struct Curve {
     start: [u32; 2],
     end: [u32; 2],
     radius: u32,
+}
+
+impl From<&Edge> for Curve {
+    fn from(edge: &Edge) -> Self {
+        Self {
+            start: edge.control[0].to_array().map(f32::to_bits),
+            end: edge.control[2].to_array().map(f32::to_bits),
+            radius: edge.radius.to_bits(),
+        }
+    }
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct Shape {
+    curve: Curve,
     line: usize,
     same_connection: bool,
 }
 
+type Overlaps = HashMap<[Curve; 2], Vec<(f32, f32)>>;
+
 thread_local! {
     static PATHS: RefCell<HashMap<Vec<Shape>, TrackPath>> = RefCell::default();
+    static OVERLAPS: RefCell<Overlaps> = RefCell::default();
+}
+
+pub(super) fn overlaps(a: &Edge, b: &Edge) -> Vec<(f32, f32)> {
+    OVERLAPS.with_borrow_mut(|cache| {
+        let key = [Curve::from(a), Curve::from(b)];
+        if let Some(ranges) = cache.get(&key) {
+            return ranges.clone();
+        }
+        let ranges = overlap_ranges(&a.base, &b.base);
+        if ranges.len() <= 32 {
+            if cache.len() >= 2048 {
+                cache.clear();
+            }
+            cache.insert(key, ranges.clone());
+        }
+        ranges
+    })
 }
 
 #[derive(Default)]
@@ -30,9 +65,7 @@ impl Lane {
             .map(|i| {
                 let edge = &edges[i];
                 Shape {
-                    start: edge.control[0].to_array().map(f32::to_bits),
-                    end: edge.control[2].to_array().map(f32::to_bits),
-                    radius: edge.radius.to_bits(),
+                    curve: Curve::from(edge),
                     line: edge.line,
                     same_connection: edge.same_connection(&edges[index]),
                 }
