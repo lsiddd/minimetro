@@ -364,7 +364,7 @@ def test_control_metrics_separate_trunk_lifetime_from_two_stop_redraws():
             dict(tick=tick, upgrade_offers=["Line", "Carriage"]),
             {"actions": [dict(type=kind, line=0, **fields)]},
             accepted,
-            dict(terminal=False),
+            dict(tick=tick, terminal=False),
         )
 
     record(0, stops=[1, 2])
@@ -381,6 +381,33 @@ def test_control_metrics_separate_trunk_lifetime_from_two_stop_redraws():
     assert result["weekly_choices"] == {"carriage": 1}
     assert result["median_trunk_seconds"] == 60
     assert result["median_two_stop_edit_seconds"] == 3.25
+
+
+def test_ring_occupancy_uses_elapsed_game_time_and_continuous_line_identity():
+    from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
+
+    stats = ControlMetrics()
+
+    def advance(start, end, loops, pairs):
+        lines = [dict(index=i, closed=True, stops=[1, 2, 3]) for i in loops]
+        lines.extend(dict(index=5 + i, closed=False, stops=[2, 3]) for i in range(pairs))
+        stats.record(
+            dict(tick=start, lines=lines),
+            dict(actions=[dict(type="wait")]),
+            True,
+            dict(tick=end, terminal=end == 600),
+        )
+
+    advance(0, 60, [], 1)
+    advance(60, 180, [0, 1], 1)
+    advance(180, 180, [], 0)
+    advance(180, 240, [1], 2)
+    advance(240, 300, [0], 3)
+    advance(300, 600, [], 0)
+    summary = control_summary([dict(controls=stats.report())])
+    assert summary["median_longest_ring_seconds"] == 3
+    assert summary["ring_time_fraction"] == 0.4
+    assert summary["ring_with_one_or_two_pairs_time_fraction"] == 0.3
 
 
 def test_typed_control_inputs_preserve_padding_and_restore_original_checkpoint_format():
