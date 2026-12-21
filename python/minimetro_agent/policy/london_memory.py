@@ -28,6 +28,16 @@ class EntityStep:
     feedback: np.ndarray
     hidden: np.ndarray | None = None
 
+    def matching_rows(self, previous):
+        if self.rows == previous.rows:
+            return slice(None), slice(len(self.rows))
+        src, dst = [], []
+        for key, j in self.rows.items():
+            if key in previous.rows:
+                src.append(previous.rows[key])
+                dst.append(j)
+        return src, dst
+
 
 def entity_step(f, generations, last):
     o = f.public
@@ -64,7 +74,7 @@ class EntityMemory(nn.Module):
         self.width = width
         self.cell = nn.GRUCell(width + CONTEXT, width)
 
-    def forward(self, frames, raw, project):
+    def prepare(self, frames, raw, project):
         batch, count = raw.shape[:2]
         replay = torch.is_grad_enabled() or any(
             len(f.memory) > 1 and f.memory[-2].hidden is None for f in frames
@@ -81,11 +91,7 @@ class EntityMemory(nn.Module):
             for offset, row in enumerate(reversed(f.memory[:-1]), 1):
                 if offset > steps:
                     break
-                src, dst = [], []
-                for key, j in current.rows.items():
-                    if key in row.rows:
-                        src.append(row.rows[key])
-                        dst.append(j)
+                src, dst = current.matching_rows(row)
                 if offset == steps:
                     if row.hidden is not None:
                         initial[i, dst] = row.hidden[src]
@@ -95,15 +101,28 @@ class EntityMemory(nn.Module):
         inputs = (
             torch.cat((torch.from_numpy(past), raw.unsqueeze(0))) if steps > 1 else raw.unsqueeze(0)
         )
+        inputs = inputs.flatten(1, 2)
         tokens = project(inputs)
         active = inputs[..., :4].sum(-1, keepdim=True) > 0
-        features = torch.cat((tokens, torch.from_numpy(signals)), dim=-1).flatten(1, 2)
-        hidden = torch.from_numpy(initial).flatten(0, 1)
-        for data, valid in zip(features, active.flatten(1, 2)):
+        return (
+            tokens,
+            torch.from_numpy(signals).flatten(1, 2),
+            torch.from_numpy(initial).flatten(0, 1),
+            active,
+        )
+
+    def replay(self, tokens, signals, initial, active):
+        features = torch.cat((tokens, signals), dim=-1)
+        hidden = initial
+        for data, valid in zip(features, active):
             hidden = self.cell(data, hidden) * valid
-        hidden = hidden.view(batch, count, self.width)
+        return hidden
+
+    def forward(self, frames, raw, project):
+        tokens, signals, initial, active = self.prepare(frames, raw, project)
+        hidden = self.replay(tokens, signals, initial, active).view(*raw.shape[:2], self.width)
         if not torch.is_grad_enabled():
             for i, f in enumerate(frames):
                 if f.memory:
                     f.memory[-1].hidden = hidden[i, : len(f.x)].numpy().copy()
-        return tokens[-1] + hidden
+        return tokens[-1].view_as(hidden) + hidden
