@@ -6,8 +6,10 @@ use crate::game::{
     simulation::next_stop,
     traffic::{HEADWAY, RouteLengths, TrafficFrame, VehiclePosition, distance_ahead},
 };
-use bevy::prelude::*;
-use std::collections::{HashMap, HashSet};
+use bevy::{
+    ecs::entity::{EntityHashMap, EntityHashSet},
+    prelude::*,
+};
 /// A dependency exists only while another composition currently blocks movement.
 /// Traversing it includes the leader's body clearance and any intervening platform.
 #[cfg(test)]
@@ -18,7 +20,7 @@ pub(crate) fn holds(
     dwell: impl Fn(Entity) -> f32,
     speed: impl Fn(Entity) -> f32,
     station_dwell: impl Fn(Entity) -> f32,
-) -> HashMap<Entity, f32> {
+) -> EntityHashMap<f32> {
     holds_with_profiles(
         frame,
         network,
@@ -38,7 +40,7 @@ pub(crate) fn holds_with_profiles(
     speed: impl Fn(Entity) -> f32,
     vehicle: impl Fn(Entity) -> crate::game::motion::VehicleDefinition,
     station_dwell: impl Fn(Entity) -> f32,
-) -> HashMap<Entity, f32> {
+) -> EntityHashMap<f32> {
     holds_with_releases(
         frame,
         network,
@@ -60,9 +62,9 @@ pub(crate) fn holds_with_releases(
     speed: impl Fn(Entity) -> f32,
     vehicle: impl Fn(Entity) -> crate::game::motion::VehicleDefinition,
     timing: (impl Fn(Entity) -> f32, impl Fn(Entity) -> Option<f32>),
-) -> HashMap<Entity, f32> {
+) -> EntityHashMap<f32> {
     let (station_dwell, disappears_at) = timing;
-    let mut dependencies: HashMap<Entity, Vec<(Entity, f32)>> = HashMap::new();
+    let mut dependencies: EntityHashMap<Vec<(Entity, f32)>> = EntityHashMap::new();
     let mut lengths = RouteLengths::default();
     let mut vehicles = frame.0.iter().collect::<Vec<_>>();
     vehicles.sort_by_key(|vehicle| vehicle.entity.to_bits());
@@ -104,14 +106,15 @@ pub(crate) fn holds_with_releases(
                 .push((leader.entity, time));
         }
     }
-    let mut memo = HashMap::new();
+    let mut memo = EntityHashMap::with_capacity(vehicles.len());
+    let mut visiting = EntityHashSet::new();
     for vehicle in &vehicles {
         release(
             vehicle.entity,
             &dependencies,
             &dwell,
             &disappears_at,
-            &mut HashSet::new(),
+            &mut visiting,
             &mut memo,
         );
     }
@@ -119,20 +122,25 @@ pub(crate) fn holds_with_releases(
 }
 fn release(
     entity: Entity,
-    dependencies: &HashMap<Entity, Vec<(Entity, f32)>>,
+    dependencies: &EntityHashMap<Vec<(Entity, f32)>>,
     dwell: &impl Fn(Entity) -> f32,
     disappears_at: &impl Fn(Entity) -> Option<f32>,
-    visiting: &mut HashSet<Entity>,
-    memo: &mut HashMap<Entity, f32>,
+    visiting: &mut EntityHashSet,
+    memo: &mut EntityHashMap<f32>,
 ) -> f32 {
     if let Some(time) = memo.get(&entity) {
         return *time;
     }
+    let Some(leaders) = dependencies.get(&entity) else {
+        let release = dwell(entity).max(0.);
+        memo.insert(entity, release);
+        return release;
+    };
     if !visiting.insert(entity) {
         return f32::INFINITY;
     }
     let mut time = dwell(entity).max(0.);
-    for (leader, travel) in dependencies.get(&entity).into_iter().flatten() {
+    for (leader, travel) in leaders {
         let release = release(*leader, dependencies, dwell, disappears_at, visiting, memo) + travel;
         time = time.max(release.min(disappears_at(*leader).unwrap_or(f32::INFINITY)));
     }
@@ -185,6 +193,7 @@ fn clear_time(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     fn fixture() -> (Network, HashMap<Entity, Vec2>, [Entity; 3]) {
         let ids = [1, 2, 3].map(Entity::from_bits);
         let points = HashMap::from([
