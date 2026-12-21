@@ -228,7 +228,7 @@ fn sync_trains(
     }
 }
 
-type MovingVehicles<'w, 's> = Query<
+type MovingVehicles<'w, 's, S = &'static crate::game::passengers::PassengerStop> = Query<
     'w,
     's,
     (
@@ -240,7 +240,7 @@ type MovingVehicles<'w, 's> = Query<
         &'static RollingStock,
         &'static mut Onboard,
         &'static mut TrainMotion,
-        &'static crate::game::passengers::PassengerStop,
+        S,
     ),
 >;
 

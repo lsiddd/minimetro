@@ -4,7 +4,7 @@ use super::{stops::StopPlan, *};
 use crate::game::{
     maps::{CityMap, MapSelection},
     modes::{GameMode, ModeSelection},
-    passengers::{PassengerDemand, PassengerStats, StationQueue},
+    passengers::{PassengerDemand, PassengerStats, PassengerStop, ServicePhase, StationQueue},
     progression::{WEEK_SECONDS, WeeklyProgress},
     state::{DAY_SECONDS, GameClock, GameState, OVERCROWDING_DEFEAT_SECONDS, Overcrowding},
     stations::CityGenerator,
@@ -32,7 +32,7 @@ impl Transit {
 #[derive(Default)]
 struct Scratch {
     stops: Vec<StopPlan>,
-    pending: Vec<(bool, LegAdvance)>,
+    pending: Vec<(bool, Option<LegAdvance>)>,
 }
 
 type Context<'w> = (
@@ -57,7 +57,7 @@ fn advance(
     In(limit): In<u32>,
     (time, state, mode, maps, network, fleet, mut traffic): Context,
     (mut clock, mut weekly, mut city, mut demand, mut stats): Clocks,
-    mut trains: MovingVehicles,
+    mut trains: MovingVehicles<'_, '_, &'static mut PassengerStop>,
     withdrawals: Withdrawals,
     mut stations: Query<(&Station, &mut StationQueue, &mut Overcrowding)>,
     mut scratch: Local<Scratch>,
@@ -80,13 +80,39 @@ fn advance(
     stops.clear();
     traffic.0.clear();
     for (entity, train, leg, _, _, stock, riders, motion, stop) in &trains {
-        if train.dwell != 0.
-            || motion.placement_departure_pending
+        if motion.placement_departure_pending
             || motion.shinkansen.is_none()
+            || train.route(&network).is_none()
+        {
+            return 0;
+        }
+        let withdrawing = withdrawals.contains(entity);
+        if stop.station.is_some() {
+            let Ok((station, queue, _)) = stations.get(leg.from) else {
+                return 0;
+            };
+            // Only the fixed release timer can change when boarding, delivery
+            // and transfer are all impossible until the next birth or arrival.
+            if stop.station != Some(leg.from)
+                || stop.phase != ServicePhase::Departing
+                || withdrawing
+                || train.distance != 0.
+                || motion.speed != 0.
+                || stop.pending.is_some()
+                || stop.withdrawal.is_some()
+                || (!riders.passengers.is_empty() && !stop.first_pickup_recorded)
+                || (!queue.passengers.is_empty() && riders.passengers.len() < riders.capacity)
+                || riders
+                    .passengers
+                    .iter()
+                    .chain(&queue.passengers)
+                    .any(|p| p.destination == station.shape)
+            {
+                return 0;
+            }
+        } else if train.dwell != 0.
             || train.distance <= 0.001
             || train.distance >= leg.path.length()
-            || stop.station.is_some()
-            || train.route(&network).is_none()
         {
             return 0;
         }
@@ -98,7 +124,7 @@ fn advance(
             train,
             leg,
             riders,
-            withdrawals.contains(entity),
+            withdrawing,
             || {
                 stations
                     .get(leg.to)
@@ -141,7 +167,7 @@ fn advance(
             break;
         }
         pending.clear();
-        for (((_, train, leg, _, _, _, _, motion, _), plan), follower) in
+        for (((_, train, leg, _, _, _, _, motion, service), plan), follower) in
             trains.iter().zip(stops.iter()).zip(&traffic.0)
         {
             let Some(stop) = plan.local(motion, leg.path.length() - train.distance, dt) else {
@@ -154,6 +180,13 @@ fn advance(
                 |id| stations.get(id).ok().map(|(s, _, _)| s.position),
                 motion.definition().braking_distance(motion.speed) + motion.max_speed() * dt,
             );
+            if service.station.is_some() {
+                if service.remaining - dt <= 0.00001 {
+                    break 'ticks;
+                }
+                pending.push((stop, None));
+                continue;
+            }
             let advance = advance_leg(
                 train,
                 leg,
@@ -167,22 +200,33 @@ fn advance(
             if advance.reached_boundary || train.distance + advance.distance >= leg.path.length() {
                 break 'ticks;
             }
-            pending.push((stop, advance));
+            pending.push((stop, Some(advance)));
         }
         if !city.growth.advance_before_event(seconds) {
             break;
         }
         // No birth, junction, station service, transfer or topology change can
         // occur. Preserve the same per-tick floating point operations and order.
-        for (
-            (
-                (_, mut train, leg, mut transform, mut trail, stock, mut riders, mut motion, _),
-                (stop, step),
-            ),
-            follower,
-        ) in trains.iter_mut().zip(pending.drain(..)).zip(&mut traffic.0)
+        for ((vehicle, (stop, step)), follower) in
+            trains.iter_mut().zip(pending.drain(..)).zip(&mut traffic.0)
         {
+            let (
+                _,
+                mut train,
+                leg,
+                mut transform,
+                mut trail,
+                stock,
+                mut riders,
+                mut motion,
+                mut service,
+            ) = vehicle;
             motion.stop_at_next = stop;
+            let Some(step) = step else {
+                service.remaining -= dt;
+                train.dwell = service.remaining;
+                continue;
+            };
             motion.speed = step.speed;
             train.distance += step.distance;
             follower.distance = train.distance;
