@@ -29,11 +29,18 @@ class EntityInputs(nn.Module):
 
     def forward(self, x):
         flat = x.flatten(0, -2)
-        result = x.new_zeros((len(flat), self.width))
+        indices, groups = [], []
         for kind, (fields, encoder) in enumerate(zip(self.columns, self.encoders)):
             ids = flat[:, kind].nonzero().flatten()
             if ids.numel():
-                result[ids] = encoder(flat.index_select(0, ids)[:, fields])
+                indices.append(ids)
+                features = flat.index_select(0, ids).index_select(
+                    1, flat.new_tensor(fields, dtype=torch.long)
+                )
+                groups.append(encoder(features))
+        result = x.new_zeros((len(flat), self.width))
+        if groups:
+            result.index_copy_(0, torch.cat(indices), torch.cat(groups))
         return result.view(*x.shape[:-1], self.width)
 
 
