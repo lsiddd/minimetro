@@ -341,6 +341,11 @@ class LondonAttention(EntityEncoder):
         self.pairs = nn.Sequential(nn.Linear(9, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
         self.vehicle = nn.Sequential(nn.Linear(5, d // 2), nn.GELU(), nn.Linear(d // 2, 1))
 
+    def _apply_pressure(
+        self, z: torch.Tensor, raw: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        return z, None
+
     def decide(
         self,
         fs,
@@ -379,10 +384,7 @@ class LondonAttention(EntityEncoder):
         return_forecast=False,
     ):
         """Decode spatial actions using the same encoding as any additional heads."""
-        pressure = None
-        if hasattr(self, "pressure_head"):
-            pressure = self.pressure_head(z).squeeze(-1)
-            z = z + self.pressure_gate.tanh() * pressure.sigmoid()[:, :, None] * raw[:, :, 1:2]
+        z, pressure = self._apply_pressure(z, raw)
         if return_forecast and (pressure is None or actions_only):
             raise ValueError("a training forecast requires a forecast head and a full decision")
         B = len(fs)
@@ -645,7 +647,9 @@ class LondonAttention(EntityEncoder):
             offers[i, f.offers] = True
         draw(self.offer(g), tensor(offers), kind == UPGRADE, 5)
         result = torch.stack(chosen, 1), logp, self.value(g).squeeze(-1), entropy
-        return (*result, pressure[:, 1 : S + 1]) if return_forecast else result
+        if return_forecast and pressure is not None:
+            return (*result, pressure[:, 1 : S + 1])
+        return result
 
 
 def to_plan(o, a):

@@ -15,6 +15,11 @@ class LondonPressureAttention(LondonAttention):
         )
         self.pressure_gate = nn.Parameter(torch.zeros(width))
 
+    def _apply_pressure(self, z, raw):
+        pressure = self.pressure_head(z).squeeze(-1)
+        z = z + self.pressure_gate.tanh() * pressure.sigmoid()[:, :, None] * raw[:, :, 1:2]
+        return z, pressure
+
     def transfer_spatial_weights(self, state):
         missing, extra = self.load_state_dict(state, strict=False)
         if extra or not missing or any(not key.startswith("pressure_") for key in missing):
