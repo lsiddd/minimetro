@@ -188,7 +188,7 @@ class LondonAttentionSession(PlanSession):
             self.outcome(before["tick"], decision.plan, True)
 
     def confirm_previous(self, observation, previous_plan, previous_outcome=None):
-        pending = self.confirmed_action is None and self.last_observation is not None
+        pending = self.last_observation if self.confirmed_action is None else None
         super().confirm_previous(observation, previous_plan, previous_outcome)
-        if pending and self.confirmed_action:
-            self.outcome(self.last_observation["tick"], self.last_proposal, True)
+        if pending is not None and self.confirmed_action:
+            self.outcome(pending["tick"], self.last_proposal, True)
