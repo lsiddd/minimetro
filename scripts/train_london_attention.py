@@ -754,6 +754,7 @@ def main():
             c.eval_temperature = state.get("evaluation_temperature", 0.0)
         if c.policy_rng is None:
             c.policy_rng = state.get("evaluation_rng", 362983)
+    del state
     if c.forecast and (c.branches or c.forecast_weight <= 0):
         raise ValueError(
             "forecast training requires full trajectories and a positive forecast loss"
@@ -786,7 +787,8 @@ def main():
     m = native_module()
 
     def hashfile(p):
-        return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+        with Path(p).open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
 
     protocol = dict(
         config={k: str(v) if isinstance(v, Path) else v for k, v in vars(c).items()},
@@ -908,6 +910,7 @@ def main():
     root_cursor = resume["root_cursor"] if resume else None
     if resume:
         restore_training_state(d, resume, opt, rng)
+        del resume
         print("resumed_update", start, "best_development", best, flush=True)
     else:
         print("initial_development", test(0), flush=True)
