@@ -455,10 +455,6 @@ pub(super) fn service_trains(
         .iter()
         .map(|(id, s, _)| (id, s.shape, s.position))
         .collect::<Vec<_>>();
-    let positions = map
-        .iter()
-        .map(|(id, _, p)| (*id, *p))
-        .collect::<HashMap<_, _>>();
     let frame = crate::game::traffic::TrafficFrame(
         trains
             .iter()
@@ -470,7 +466,7 @@ pub(super) fn service_trains(
     let holds = crate::game::departure::holds_with_releases(
         &frame,
         &network,
-        |id| positions.get(&id).copied(),
+        |id| stations.get(id).ok().map(|(_, station, _)| station.position),
         |id| trains.get(id).map_or(0., |(_, t, ..)| t.dwell),
         |id| trains.get(id).map_or(0., |(_, _, _, _, m, ..)| m.speed),
         |id| {
