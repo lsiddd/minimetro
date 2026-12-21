@@ -338,17 +338,36 @@ impl PublicRoutePreview {
                 return None;
             }
         } else {
+            let retained = self.retained_crossings(network, index, &line);
+            let budget = || {
+                *self.displayed_budget.get_or_init(|| {
+                    self.free_tunnels
+                        .saturating_add(self.tunnels(&self.view.base))
+                })
+            };
+            // With at most three stops every pair of legs shares a station.
+            // No geometry can fail if even a tunnel on every leg fits.
+            if line.stops.len() <= 3 {
+                let upper = retained
+                    + line.connections().count()
+                    + network
+                        .lines
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != index)
+                        .map(|(_, other)| other.connections().count())
+                        .sum::<usize>();
+                if upper <= self.free_tunnels || upper <= budget() {
+                    return Some(line);
+                }
+            }
             let mut proposed = network.clone();
             proposed.lines[index] = line.clone();
             let tunnels =
                 valid_route_tunnel_count(&proposed, index, &self.view.positions, |path| {
                     path_crosses_water(self.city, path)
                 })?;
-            let budget = self.displayed_budget.get_or_init(|| {
-                self.free_tunnels
-                    .saturating_add(self.tunnels(&self.view.base))
-            });
-            if tunnels + self.retained_crossings(network, index, &line) > *budget {
+            if tunnels + retained > budget() {
                 return None;
             }
         }
@@ -586,6 +605,19 @@ mod tests {
             assert!(!check(&preview, 1, &[1, 4, 2, 3], false));
             assert!(check(&preview, 1, &[1, 3, 4, 2], false));
         }
+    }
+
+    #[test]
+    fn short_route_budget_includes_the_closing_leg_and_other_lines() {
+        let mut observation = public_fixture(&[vec![1, 2], vec![]]);
+        observation.stock.tunnels = 1;
+        let preview = PublicRoutePreview::new(&observation).unwrap();
+        assert!(preview.allows_line(1, &[1, 3, 2], false));
+        assert!(!preview.allows_line(1, &[1, 3, 2], true));
+        observation.stock.tunnels = 3;
+        let preview = PublicRoutePreview::new(&observation).unwrap();
+        assert!(preview.allows_line(1, &[1, 3, 2], true));
+        assert!(!preview.allows_line(1, &[1, 3, 1], true));
     }
 
     #[test]
