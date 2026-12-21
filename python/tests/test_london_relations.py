@@ -220,6 +220,10 @@ def test_replay_shares_topology_without_sharing_train_arrivals():
     later["trains"][0]["service"]["eta"] = 3.0
     f, g = (frame(o, History()) for o in (base, later))
     expected = graph_batch([f, g], retain=True)[2]
+    arrivals = expected[:, -1, 1 : f.ns + 1, 35:37]
+    assert torch.equal(arrivals, expected[:, 1 : f.ns + 1, -1, 35:37])
+    torch.testing.assert_close(arrivals[:, 1, 0], torch.tensor([12.0 / 60, 3.0 / 60]))
+    assert arrivals[..., 1].all()
     assert f.rail_features[0] is g.rail_features[0]
     assert f.rail_features[1] != g.rail_features[1]
     assert torch.equal(expected.flip(0), graph_batch([g, f])[2])

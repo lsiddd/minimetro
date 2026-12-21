@@ -149,16 +149,19 @@ def _arrivals(f, data, times):
         k = stops.index(b)
         direction = 1 if stops[(k - 1) % count] == a else -1
         eta = state["eta"]
+        speed_class = int(train.get("shinkansen", False))
         for _ in range(count if closed else 2 * count):
             if not data[row, b, 28]:
-                data[row, b, 27:29] = data[b, row, 27:29] = eta / 60, 1
+                data[row, b, 27] = eta / 60
+                data[row, b, 28] = 1
             if not closed and not 0 <= k + direction < count:
                 direction = -direction
             k = (k + direction) % count
             c = stops[k]
-            if c is None or (line, b, c) not in times:
+            leg = times.get((line, b, c))
+            if leg is None:
                 break
-            eta += times[line, b, c][int(train.get("shinkansen", False))]
+            eta += leg[speed_class]
             b = c
 
 
@@ -233,19 +236,24 @@ def rail_relations(frames, raw, *, retain=False):
             data[:size, :size, :27] = np.frombuffer(zlib.decompress(packed), np.float32).reshape(
                 size, size, 27
             )
-            arrivals[:] = np.frombuffer(zlib.decompress(times), np.float32).reshape(arrivals.shape)
+            if f.nt:
+                arrivals[:] = np.frombuffer(zlib.decompress(times), np.float32).reshape(
+                    arrivals.shape
+                )
+        else:
+            graph = graphs[id(f)]
+            if graph.links is None:
+                ids, shapes = _segments(f, ordered=True)
+                ids.flags.writeable = shapes.flags.writeable = False
+                graph.links = True, ids, shapes
+            f.link_features = graph.links
+            data[:size, :size, :27] = graph.data
+            if f.nt:
+                _arrivals(f, data, graph.times)
+            if retain:
+                f.rail_features = graph.packed, zlib.compress(arrivals.tobytes(), level=1)
+        if f.nt:
             data[: f.ns, size:, 27:] = arrivals.transpose(1, 0, 2)
-            continue
-        graph = graphs[id(f)]
-        if graph.links is None:
-            ids, shapes = _segments(f, ordered=True)
-            ids.flags.writeable = shapes.flags.writeable = False
-            graph.links = True, ids, shapes
-        f.link_features = graph.links
-        data[:size, :size, :27] = graph.data
-        _arrivals(f, data, graph.times)
-        if retain:
-            f.rail_features = graph.packed, zlib.compress(arrivals.tobytes(), level=1)
     base = public_relations(frames, raw)
     weighted = base[..., 3] * (raw[..., 27] * raw[..., 1])[:, :, None]
     return torch.cat(
