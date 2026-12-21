@@ -57,7 +57,8 @@ def atomic_json(p, v):
 
 def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=None):
     batch = native_module().SimBatch([int(s) for s in seeds], c.workers, "London")
-    obs = batch.observe_objects()
+    controls = isinstance(net, LondonControlAttention)
+    obs = batch.observe_objects(controls=True) if controls else batch.observe_objects()
     active = list(range(len(obs)))
     H = [getattr(net, "new_history", History)() for _ in obs]
     if starts and not training:
@@ -108,7 +109,12 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                     act = frozen_decisions(net, fs, u, temp, actions_only=True)[0]
             acts = act.tolist()
             plans = [to_plan(obs[i], a) for i, a in zip(active, acts)]
-            res = batch.step_active(active, plans, [c.interval] * len(active))
+            res = batch.step_active(
+                active,
+                plans,
+                [c.interval] * len(active),
+                **({"controls": True} if controls else {}),
+            )
             assert res["indices"] == active
             keep = []
             for j, (i, f, a, p) in enumerate(zip(active, fs, acts, plans)):
@@ -356,11 +362,15 @@ def main():
     ap.add_argument("--eval", type=str)
     ap.add_argument("--load", type=Path)
     ap.add_argument(
-        "--save-training-state", action=argparse.BooleanOptionalAction, default=None,
+        "--save-training-state",
+        action=argparse.BooleanOptionalAction,
+        default=None,
         help="save AdamW, random streams and weights in training.pt (default for PPO without a prefix archive)",
     )
     ap.add_argument(
-        "--resume", type=Path, metavar="TRAINING_PT",
+        "--resume",
+        type=Path,
+        metavar="TRAINING_PT",
         help="continue in a new directory with inherited settings; --iterations is the total target",
     )
     for key, value in dict(
@@ -406,7 +416,12 @@ def main():
     ap.add_argument("--train-temperature", type=float, default=1.0)
     ap.add_argument("--prefix-fraction", type=float, default=0.0)
     ap.add_argument("--group-size", type=int, default=1)
-    ap.add_argument("--endgame-reuses", type=int, default=0, help="train several on-policy completions from each exact frozen opening")
+    ap.add_argument(
+        "--endgame-reuses",
+        type=int,
+        default=0,
+        help="train several on-policy completions from each exact frozen opening",
+    )
     ap.add_argument("--terminal-weight", type=float, default=0.0)
     ap.add_argument("--policy-rng", type=int)
     ap.add_argument("--branches", type=int, default=0)
@@ -438,10 +453,14 @@ def main():
     if c.terminal_weight and c.group_size < 2:
         raise ValueError("a terminal baseline needs a second independent trajectory on each city")
     if c.endgame_reuses and not (
-        c.endgame_score and not c.eval and 2 <= c.group_size <= c.endgame_reuses <= 4
+        c.endgame_score
+        and not c.eval
+        and 2 <= c.group_size <= c.endgame_reuses <= 4
         and c.endgame_reuses % c.group_size == 0
     ):
-        raise ValueError("opening reuse requires an endgame training run and complete groups of two to four")
+        raise ValueError(
+            "opening reuse requires an endgame training run and complete groups of two to four"
+        )
     d = c.output.resolve()
     assert (
         0 <= c.prefix_fraction <= 0.5
@@ -594,7 +613,9 @@ def main():
     runtime = runtime_versions(protocol)
     if resume:
         if resume["runtime"] != runtime:
-            raise ValueError("resume runtime differs in the simulator rules, native binding, PyTorch or NumPy")
+            raise ValueError(
+                "resume runtime differs in the simulator rules, native binding, PyTorch or NumPy"
+            )
         protocol["weights"] = resume_digest
         protocol["resumed_at_update"] = resume["policy"]["iteration"]
     d.mkdir(parents=True, exist_ok=False)
@@ -708,10 +729,19 @@ def main():
             else:
                 with accelerator.updates() if accelerator else nullcontext():
                     metrics = update(
-                        net, opt, eps, c, rng, extras, forecast_targets=ft, grouped_advantages=grouped
+                        net,
+                        opt,
+                        eps,
+                        c,
+                        rng,
+                        extras,
+                        forecast_targets=ft,
+                        grouped_advantages=grouped,
                     )
             score = float(np.mean([e["score"] for e in rows if e["start_tick"] == 0]))
-            doc = dict(update=k, training_episodes=rows, train_mean=score, **metrics, **root_metrics)
+            doc = dict(
+                update=k, training_episodes=rows, train_mean=score, **metrics, **root_metrics
+            )
             if k in (1, 3) or k % c.dev_every == 0:
                 doc["dev_mean"] = test(k)
             save("last.pt", k)
@@ -721,10 +751,12 @@ def main():
                 root_cursor = None
                 if completed < c.endgame_reuses:
                     root_cursor = dict(
-                        seeds=[row["seed"] for row in rows[::c.group_size]],
+                        seeds=[row["seed"] for row in rows[:: c.group_size]],
                         completed=completed,
                     )
-                write_training_state(d, c, policy_checkpoint(k), opt, rng, best, root_cursor, runtime)
+                write_training_state(
+                    d, c, policy_checkpoint(k), opt, rng, best, root_cursor, runtime
+                )
             print(
                 f"update={k} train={score:.1f} dev={doc.get('dev_mean')} best_dev={best:.1f} samples={metrics['samples']} dAttn={metrics['attention_weight_change']:.4f} qkv={metrics['policy_gradient_qkv']} wall={time.monotonic() - st:.0f}s",
                 flush=True,

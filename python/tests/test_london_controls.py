@@ -244,3 +244,24 @@ def test_allocation_chooses_geometry_before_line_then_stock_or_train():
         "deploy_train_at",
         "move_train_to",
     ]
+
+
+def test_operational_tokens_preserve_slopes_while_paused_and_encode_the_leg():
+    b = native_module().SimBatch([6501241], 1, "London")
+    try:
+        plan = {"actions": [dict(type="set_line", line=0, stops=[1, 2, 3], closed=True)]}
+        o = b.step_active([0], [plan], [100], controls=True)["observations"][0]
+        h = LondonControlAttention.new_history()
+        f = frame(o, h)
+        t = o["trains"][0]["service"]
+        assert f.x[-1, 31] == pytest.approx(t["speed"] / 65)
+        assert f.x[-1, 44] and f.x[-1, 6] and f.x[-1, 9]
+        assert f.x[t["to"], 33] == pytest.approx(t["eta"] / 10)
+        assert f.x[1:4, 32].all()
+        o["tick"] += 30
+        o["stations"][0].update(pressure=0.25, queue=["Circle", "Triangle"])
+        changed = frame(o, h)
+        assert changed.x[1, 31] == 0.5 and changed.x[1, 43] != changed.x[1, 44]
+        np.testing.assert_equal(frame(o, h).x, changed.x)
+    finally:
+        b.close()

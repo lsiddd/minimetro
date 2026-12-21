@@ -25,6 +25,7 @@ class LondonLinkAttention(LondonAttention):
 
     def encode(self, frames):
         z, raw = super().encode(frames)
+        ordered = self.config.get("controls", False)
         segments = []
         for f in frames:
             edges = []
@@ -33,11 +34,12 @@ class LondonLinkAttention(LondonAttention):
                 count = len(route.positions) - (not closed)
                 for k, a, b in route.segments(closed):
                     pa, pb = f.x[1 + a, 24:26], f.x[1 + b, 24:26]
-                    # Public shape is invariant to reversing the order of route stops.
+                    # Insertion after a stop is directional, including the closing edge.
+                    position = k if ordered else (0 if closed else min(k, count - 1 - k))
                     shape = (
                         float(np.linalg.norm(pa - pb)),
                         closed,
-                        0 if closed else min(k, count - 1 - k) / max(1, count),
+                        position / count,
                         count / 12,
                     )
                     edges.append((1 + a, 1 + b, 1 + f.ns + j, shape))
@@ -55,7 +57,7 @@ class LondonLinkAttention(LondonAttention):
         ix = torch.from_numpy(ids)
         rows = torch.arange(B)[:, None]
         a, b, ln = (z[rows, ix[:, :, k]] for k in range(3))
-        pair = torch.cat(((a + b) / 2, (a - b).abs()), dim=-1)
+        pair = torch.cat(((a + b) / 2, a - b if ordered else (a - b).abs()), dim=-1)
         links = self.edge_norm(
             self.edge_ends(pair) + self.edge_line(ln) + self.edge_shape(torch.from_numpy(geometry))
         )

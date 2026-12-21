@@ -185,7 +185,7 @@ def frame(o, h):
         for car in tr["passengers"]:
             for sh in car:
                 v[14 + IDX[sh.lower()]] += 1.0 / 6
-    return Frame(
+    result = Frame(
         a,
         s,
         line_count,
@@ -202,6 +202,9 @@ def frame(o, h):
         tuple(h.orders),
         move_context=h.capture(o) if hasattr(h, "capture") else None,
     )
+    if hasattr(h, "enrich"):
+        h.enrich(result)
+    return result
 
 
 def potential(f):

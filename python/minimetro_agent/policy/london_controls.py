@@ -17,6 +17,7 @@ from .london_control_actions import (
     control_catalog,
     control_plan,
 )
+from .london_control_state import ControlHistory
 from .london_links import LondonLinkAttention
 
 
@@ -24,6 +25,7 @@ class LondonControlAttention(LondonLinkAttention):
     """Use station, line, train and carriage pointers with common rollout and PPO support."""
 
     to_plan = staticmethod(control_plan)
+    new_history = ControlHistory
 
     def __init__(self, width=64, heads=4, depth=2, legality=False):
         super().__init__(width, heads, depth, legality)
