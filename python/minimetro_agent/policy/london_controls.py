@@ -91,7 +91,8 @@ class LondonControlAttention(LondonLinkAttention):
         z, raw = self.encode(fs)
         rows = torch.arange(len(fs))
         current = [control_catalog(f, self.legality) for f in fs]
-        out = []
+        # Keep the stored six-column layout independent of the sampling order.
+        out = [rows] * 6
         logp = z.new_zeros(len(fs))
         entropy = z.new_zeros(len(fs))
 
@@ -118,7 +119,7 @@ class LondonControlAttention(LondonLinkAttention):
             current = [
                 t[t[:, col] == v] if len(t) > 1 else t for t, v in zip(current, values.tolist())
             ]
-            out.append(values)
+            out[col] = values
             return a
 
         def pointer(i, nodes, ctx):
@@ -143,16 +144,13 @@ class LondonControlAttention(LondonLinkAttention):
         kinds = draw(self.family(g), 0, FIRST_CONTROL)
         selected = [Control(k) for k in out[0].tolist()]
         ctx = self.ctx[0](torch.cat((g, self.kinds(kinds)), -1))
-        lines, _ = entities(1 + count_s, int(count_l.max()))
-        line = draw(pointer(0, lines, ctx), 1)
-        ctx = advance(1, ctx, lines, line, uses(WITH_LINE))
         # Moving a carriage uses train tokens on both ends. Other pairs use station tokens.
         is_carriage = uses({Control.CARRIAGE})
         train_offset = 1 + count_s + count_l
         offset = torch.where(is_carriage[:, 0], train_offset, torch.ones_like(count_s))
         operands, features = entities(offset, n)
         src = draw(pointer(1, operands, ctx), 2)
-        ctx = advance(2, ctx, operands, src, uses(WITH_SOURCE))
+        ctx = advance(1, ctx, operands, src, uses(WITH_SOURCE))
         origin = features[rows, src][:, None]
         delta = features[:, :, 24:26] - origin[:, :, 24:26]
         forward = (origin[:, :, 14:24] * features[:, :, 4:14]).sum(-1)
@@ -174,7 +172,10 @@ class LondonControlAttention(LondonLinkAttention):
         # Waiting-passenger/shape features describe stations, not the receiving train of a carriage.
         scores = pointer(2, operands, ctx) + self.pairs(relation).squeeze(-1) * (~is_carriage)
         dst = draw(scores, 3)
-        ctx = advance(3, ctx, operands, dst, uses(WITH_DESTINATION))
+        ctx = advance(2, ctx, operands, dst, uses(WITH_DESTINATION))
+        lines, _ = entities(1 + count_s, int(count_l.max()))
+        line = draw(pointer(0, lines, ctx), 1)
+        ctx = advance(3, ctx, lines, line, uses(WITH_LINE))
         trains, tr = entities(train_offset, max(1, max(f.nt for f in fs)))
         same = tr.gather(2, (34 + line)[:, None, None].expand(-1, tr.size(1), 1)).squeeze(-1)
         vehicle = torch.stack(

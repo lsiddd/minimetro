@@ -231,8 +231,12 @@ def test_allocation_chooses_geometry_before_line_then_stock_or_train():
     o["trains"] = [dict(id=31, line=1, x=2, y=1, angle=0, carriages=0, passengers=[[]])]
     f = frame(o, History())
     net = LondonControlAttention(16, 4, 1)
+    order = []
+    for i, head in enumerate(net.q):
+        head.register_forward_hook(lambda *_, i=i: order.append(i))
     options = [action(C.ALLOCATE, src=0, dst=1, train=t) for t in (0, 1)]
     acts, p, _, _ = net.decide([f, f], options)
+    assert order == [1, 2, 0, 3]
     assert acts.tolist() == options
     (-p[0]).backward()
     assert net.stock_query.weight.grad.norm() > 0
