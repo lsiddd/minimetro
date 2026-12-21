@@ -954,6 +954,7 @@ def main():
                         grouped_advantages=grouped,
                         iteration=k,
                     )
+            del eps, extras, ft
             score = float(np.mean([e["score"] for e in rows if e["start_tick"] == 0]))
             doc = dict(
                 update=k,
