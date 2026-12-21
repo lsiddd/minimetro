@@ -6,6 +6,7 @@ use crate::game::{
 };
 use bevy::prelude::*;
 use std::{
+    borrow::Cow,
     collections::{BTreeSet, HashMap, VecDeque},
     sync::Arc,
 };
@@ -123,11 +124,15 @@ impl<P: Fn(Entity) -> Option<Vec2>> TrackLayout<P> {
     }
 
     pub fn path_for(&self, line: usize, from: Entity, to: Entity) -> Option<TrackPath> {
+        self.curve(line, from, to).map(Cow::into_owned)
+    }
+
+    pub fn curve(&self, line: usize, from: Entity, to: Entity) -> Option<Cow<'_, TrackPath>> {
         let (start, end) = self.endpoints(from, to)?;
         Some(match self.cached.layout.paths.get(&key(line, from, to)) {
-            Some(cached) if cached.origin == from => cached.path.clone(),
-            Some(cached) => cached.path.reversed(),
-            None => TrackPath::between(start, end),
+            Some(cached) if cached.origin == from => Cow::Borrowed(&cached.path),
+            Some(cached) => Cow::Owned(cached.path.reversed()),
+            None => Cow::Owned(TrackPath::between(start, end)),
         })
     }
 

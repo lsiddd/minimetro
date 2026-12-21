@@ -36,9 +36,17 @@ pub fn valid_route_geometry(
     };
     *replacement = line.clone();
     let layout = TrackLayout::new(&proposed, |id| positions.get(&id).copied());
-    let mut paths = Vec::new();
+    valid_line_geometry(&layout, index, line)
+}
+
+pub(crate) fn valid_line_geometry(
+    layout: &TrackLayout<impl Fn(Entity) -> Option<Vec2>>,
+    index: usize,
+    line: &Line,
+) -> bool {
+    let mut paths = Vec::with_capacity(line.stops.len());
     for (a, b) in line.connections() {
-        let Some(path) = layout.path_for(index, a, b) else {
+        let Some(path) = layout.curve(index, a, b) else {
             return false;
         };
         paths.push((a, b, path));

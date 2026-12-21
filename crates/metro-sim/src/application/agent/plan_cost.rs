@@ -6,8 +6,8 @@ use crate::game::{
     maps::CityMap,
     modes::GameMode,
     network::{Line, Network},
-    terrain::{Terrain, TunnelQuery, active_tunnel_count},
-    tracks::{connects, path_for, valid_route_geometry},
+    terrain::{Terrain, TunnelQuery, active_tunnel_count, valid_route_tunnel_count},
+    tracks::{connects, path_for},
 };
 use bevy::prelude::*;
 use serde::Serialize;
@@ -325,16 +325,17 @@ impl PublicRoutePreview {
                 return None;
             }
         } else {
-            if !valid_route_geometry(network, index, &line, &self.view.positions) {
-                return None;
-            }
             let mut proposed = network.clone();
             proposed.lines[index] = line.clone();
+            let tunnels =
+                valid_route_tunnel_count(&proposed, index, &self.view.positions, |path| {
+                    path_crosses_water(self.city, path)
+                })?;
             let budget = self.displayed_budget.get_or_init(|| {
                 self.free_tunnels
                     .saturating_add(self.tunnels(&self.view.base))
             });
-            if self.tunnels(&proposed) + self.retained_crossings(network, index, &line) > *budget {
+            if tunnels + self.retained_crossings(network, index, &line) > *budget {
                 return None;
             }
         }

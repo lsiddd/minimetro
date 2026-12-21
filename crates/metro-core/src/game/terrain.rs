@@ -8,11 +8,12 @@ use crate::game::{
     network::{Line, Network},
     simulation::{RailLeg, Train},
     stations::Station,
+    tracks::{TrackLayout, valid_line_geometry},
 };
 pub use allocation_cache::TunnelAllocationCache;
 use bevy::{ecs::system::SystemParam, prelude::*};
 pub use intersections::TunnelQuery;
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct River {
@@ -303,14 +304,12 @@ pub fn allocations(
 }
 fn visit_active_tracks(
     network: &Network,
-    positions: &HashMap<Entity, Vec2>,
-    mut visit: impl FnMut(usize, Entity, Entity, TrackPath),
+    layout: &TrackLayout<impl Fn(Entity) -> Option<Vec2>>,
+    mut visit: impl FnMut(usize, Entity, Entity, Cow<'_, TrackPath>),
 ) {
-    let layout =
-        crate::game::tracks::TrackLayout::new(network, |entity| positions.get(&entity).copied());
     for (index, line) in network.lines.iter().enumerate() {
         for (from, to) in line.connections() {
-            if let Some(path) = layout.path_for(index, from, to) {
+            if let Some(path) = layout.curve(index, from, to) {
                 visit(index, from, to, path);
             }
         }
@@ -322,10 +321,31 @@ fn visit_active_tracks(
 pub fn active_tunnel_count(
     network: &Network,
     positions: &HashMap<Entity, Vec2>,
+    needs_tunnel: impl FnMut(&TrackPath) -> bool,
+) -> usize {
+    let layout = TrackLayout::new(network, |id| positions.get(&id).copied());
+    count_tunnels(network, &layout, needs_tunnel)
+}
+
+pub fn valid_route_tunnel_count(
+    proposed: &Network,
+    index: usize,
+    positions: &HashMap<Entity, Vec2>,
+    needs_tunnel: impl FnMut(&TrackPath) -> bool,
+) -> Option<usize> {
+    let line = proposed.lines.get(index)?;
+    let layout = TrackLayout::new(proposed, |id| positions.get(&id).copied());
+    valid_line_geometry(&layout, index, line)
+        .then(|| count_tunnels(proposed, &layout, needs_tunnel))
+}
+
+fn count_tunnels(
+    network: &Network,
+    layout: &TrackLayout<impl Fn(Entity) -> Option<Vec2>>,
     mut needs_tunnel: impl FnMut(&TrackPath) -> bool,
 ) -> usize {
     let mut keys = std::collections::HashSet::new();
-    visit_active_tracks(network, positions, |index, from, to, path| {
+    visit_active_tracks(network, layout, |index, from, to, path| {
         let key = TunnelKey::new(index, from, to);
         if !keys.contains(&key) && needs_tunnel(&path) {
             keys.insert(key);
@@ -349,7 +369,7 @@ pub fn crossing_paths(
     let mut result = Vec::new();
     let mut seen = std::collections::HashSet::new();
     path_cache::with_crossings(terrain, |crosses| {
-        let mut add = |line, from: Entity, to: Entity, path: TrackPath| {
+        let mut add = |line, from: Entity, to: Entity, path: Cow<'_, TrackPath>| {
             if !crosses(&path) {
                 return;
             }
@@ -363,12 +383,13 @@ pub fn crossing_paths(
             }
             let key = TunnelKey::new(line, from, to);
             if seen.insert((key, geometry)) {
-                result.push((key, path));
+                result.push((key, path.into_owned()));
             }
         };
-        visit_active_tracks(&effective, positions, &mut add);
+        let layout = TrackLayout::new(&effective, |id| positions.get(&id).copied());
+        visit_active_tracks(&effective, &layout, &mut add);
         for (line, from, to, path) in occupied {
-            add(*line, *from, *to, path.clone());
+            add(*line, *from, *to, Cow::Borrowed(path));
         }
     });
     result
