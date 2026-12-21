@@ -105,6 +105,15 @@ def test_stdin_entry_point_keeps_search_in_process(monkeypatch):
         assert pool is None
 
 
+def test_even_batches_can_fill_four_processes_within_the_worker_budget():
+    actor = LondonControlAttention(16, 4, 1, True)
+    config = SearchConfig(workers=6)
+    with search_workers(actor, config, 8) as pool:
+        assert pool.processes == 4
+    with search_workers(actor, config, 6) as pool:
+        assert pool.processes == 3
+
+
 def test_active_cities_share_workers_without_changing_the_current_search_budget(monkeypatch):
     from concurrent.futures import Future
     from types import SimpleNamespace

@@ -59,6 +59,9 @@ def _can_spawn():
 @contextmanager
 def search_workers(model, config, games, *, reuse=None):
     processes = min(4, games, config.workers // 2) if config else 0
+    # Eight cities can finish in two full waves even with only six workers.
+    if config and config.workers >= 4 and games >= 4 and games % 4 == 0:
+        processes = 4
     # Device rollout and diagnostic hooks (including attention ablations)
     # have process-local state that can't be sent to spawned workers.
     if (
