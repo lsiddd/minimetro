@@ -229,13 +229,15 @@ impl Journeys {
             let mut direction = service.direction;
             // Future demand is unknown: assume service at future stations.
             // The current approach uses the actual velocity, including braking.
-            let mut departure = service.arrival() - service.travel_time(service.length, 0.);
-            let mut length = service.length;
+            let mut travel = service.travel_time(service.length, 0.);
+            let mut departure = service.arrival() - travel;
             let mut full = service.full;
             visits.clear();
             forecast.clear();
             for depth in 0..=line.stops.len() * 2 + 2 {
-                if let Some((index, previous)) = visits.get(&(from, to, direction)).copied() {
+                if let Some((index, previous)) =
+                    visits.insert((from, to, direction), (forecast.len(), departure))
+                {
                     let period = departure - previous;
                     if period > 0.001 {
                         for (_, ride) in &mut forecast[index..] {
@@ -244,13 +246,12 @@ impl Journeys {
                     }
                     break;
                 }
-                visits.insert((from, to, direction), (forecast.len(), departure));
-                if self.shapes.get(&from).is_some_and(|shape| {
-                    Shape::ALL
-                        .iter()
-                        .position(|candidate| candidate == shape)
-                        .is_some_and(|index| service.unload_destinations[index])
-                }) {
+                if full
+                    && self
+                        .shapes
+                        .get(&from)
+                        .is_some_and(|shape| service.unload_destinations[*shape as usize])
+                {
                     full = false;
                 }
                 // A train still has to travel the occupied link after an edit.
@@ -264,7 +265,7 @@ impl Journeys {
                             train: service.entity,
                             to,
                             departure,
-                            travel: service.travel_time(length, 0.),
+                            travel,
                             period: None,
                             full_initial: full,
                             no_known_vacancy: false,
@@ -276,7 +277,7 @@ impl Journeys {
                 // remaining time is already carried by service.dwell above.
                 let queue = self.platforms.get(&to).copied().unwrap_or(0);
                 let dwell = forecast_loading_delay(depth + 1, queue + service.load);
-                departure += service.travel_time(length, 0.) + dwell;
+                departure += travel + dwell;
                 from = to;
                 let Some(next) = next_stop(line, from, &mut direction) else {
                     break;
@@ -290,7 +291,7 @@ impl Journeys {
                 if !path_length.is_finite() {
                     break;
                 }
-                length = path_length;
+                travel = service.travel_time(path_length, 0.);
             }
             if full {
                 // Repeating a timetable does not by itself create seats. A later
