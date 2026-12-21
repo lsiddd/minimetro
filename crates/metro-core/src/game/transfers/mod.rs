@@ -423,15 +423,14 @@ fn waiting_at(world: &World, entity: Entity) -> Option<Entity> {
     }
 }
 /// Exclusive processing keeps updates to two vehicles and a queue atomic.
-fn resolve_transfers(world: &mut World) {
-    if !allowed(world) {
-        return;
-    }
-    let mut pending = world
-        .query::<(Entity, &PendingTransfer)>()
+fn resolve_transfers(world: &mut World, transfers: &mut QueryState<(Entity, &PendingTransfer)>) {
+    let mut pending = transfers
         .iter(world)
         .map(|(e, p)| (e, *p))
         .collect::<Vec<_>>();
+    if pending.is_empty() || !allowed(world) {
+        return;
+    }
     // Rendering components and save restoration change archetype query order.
     // Resolve noncommutative stock transfers by the preserved entity order.
     pending.sort_by_key(|(source, _)| source.to_bits());
