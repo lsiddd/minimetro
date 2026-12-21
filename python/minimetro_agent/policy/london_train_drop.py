@@ -25,14 +25,14 @@ class LondonTrainDropAttention(LondonAttention):
     def __init__(self, width=64, heads=4, depth=2, legality=False):
         super().__init__(width, heads, depth, legality)
         self.config["train_drop"] = True
-        self.drop_position = nn.Sequential(
-            nn.Linear(4 * width, width), nn.Tanh(), nn.Linear(width, len(FRACTIONS))
-        )
+        hidden = nn.Linear(4 * width, width)
+        output = nn.Linear(width, len(FRACTIONS))
+        self.drop_position = nn.Sequential(hidden, nn.Tanh(), output)
         # The endpoint learned by the parent remains the most probable initial choice.
-        nn.init.zeros_(self.drop_position[-1].weight)
+        nn.init.zeros_(output.weight)
         with torch.no_grad():
-            self.drop_position[-1].bias.zero_()
-            self.drop_position[-1].bias[0] = 1.5
+            output.bias.zero_()
+            output.bias[0] = 1.5
 
     def transfer_parent(self, weights):
         missing, unexpected = self.load_state_dict(weights, strict=False)
