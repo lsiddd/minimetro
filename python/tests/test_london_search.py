@@ -75,3 +75,23 @@ def test_interior_nodes_require_matching_public_traffic_and_command_feedback():
     assert edge.child(False, {"revision": 7, "stations": [{"queue": ["Circle"]}]}) is node
     assert edge.child(True, snapshot) is not node
     assert edge.child(False, {"revision": 7, "stations": [{"queue": []}]}) is not node
+
+
+def test_one_visit_per_candidate_evaluates_only_the_leaf_critic():
+    actor = LondonControlAttention(16, 4, 1, True)
+    with closing(native_module().SimBatch([47])) as batch:
+        public = batch.observe_objects(controls=True)[0]
+    history = actor.new_history()
+    sizes = []
+    handle = actor.critic.register_forward_hook(lambda _, args, output: sizes.append(len(output)))
+    try:
+        search_control(
+            actor,
+            frame(public, history),
+            history,
+            np.random.default_rng(61),
+            SearchConfig(simulations=16),
+        )
+    finally:
+        handle.remove()
+    assert sizes == [16]

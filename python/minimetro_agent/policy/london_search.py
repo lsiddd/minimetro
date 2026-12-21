@@ -131,12 +131,20 @@ class _Search:
                 work = [i for i in active if not tail or observations[i]["upgrade_offers"]]
                 if work:
                     fs = [frame(observations[i], histories[i]) for i in work]
-                    acts, _, logits, _ = self.model.decide(
-                        fs, uniforms=self.rng.random((len(fs), 6)), temperature=self.temperature
+                    nodes = [edges[i].child(histories[i].refused, observations[i]) for i in work]
+                    # New, distinct nodes have just one proposal each. A repeated
+                    # node in this same batch can already need its value prior.
+                    fresh = not any(n.edges for n in nodes) and len(set(nodes)) == len(nodes)
+                    output = self.model.decide(
+                        fs,
+                        uniforms=self.rng.random((len(fs), 6)),
+                        temperature=self.temperature,
+                        actions_only=fresh,
                     )
-                    values = value_estimates(logits).numpy()
-                    for i, proposal, value in zip(work, acts.tolist(), values, strict=True):
-                        node = edges[i].child(histories[i].refused, observations[i])
+                    values = [None] * len(fs) if fresh else value_estimates(output[2]).numpy()
+                    for i, node, proposal, value in zip(
+                        work, nodes, output[0].tolist(), values, strict=True
+                    ):
                         actions[i], edges[i] = node.choose(proposal, value)
             commands, ticks = [], []
             for i in active:
