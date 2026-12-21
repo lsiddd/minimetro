@@ -308,12 +308,12 @@ class EntityEncoder(nn.Module):
         B = len(fs)
         N = max(len(f.x) for f in fs)
         x = np.zeros((B, N, D), np.float32)
-        pad = np.ones((B, N), bool)
+        padding = np.ones((B, N), bool)
         for i, f in enumerate(fs):
             x[i, : len(f.x)] = f.x
-            pad[i, : len(f.x)] = False
+            padding[i, : len(f.x)] = False
         raw = torch.from_numpy(x)
-        pad = torch.from_numpy(pad)
+        pad = torch.from_numpy(padding)
         z = self.input(raw)
         for b in self.blocks:
             z = b(z, pad)
