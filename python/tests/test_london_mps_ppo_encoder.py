@@ -183,3 +183,30 @@ def test_encoder_rejects_unsupported_or_missing_devices():
     for device in {"mps", "cuda"} - set(devices):
         with pytest.raises(ValueError, match="unavailable"):
             PpoEncoder(actor, device=device)
+
+
+@pytest.mark.parametrize("device", devices)
+def test_mixed_precision_is_limited_to_the_transformer(device):
+    torch.manual_seed(28)
+    actor = LondonControlAttention(16, 4, 1)
+    fs = cities()
+    if (device == "cuda" and not torch.cuda.is_bf16_supported(including_emulation=False)) or (
+        device == "mps" and not torch.backends.mps.is_macos_or_newer(14, 0)
+    ):
+        with pytest.raises(ValueError, match="bfloat16"):
+            PpoEncoder(actor, device=device, bf16=True)
+        return
+    expected = actor.encode(fs)[0]
+    encoder = PpoEncoder(actor, device=device, bf16=True, batch_size=len(fs))
+    precision = []
+    for layer in (encoder.prototype.memory.cell, encoder.prototype.blocks[0].expand):
+        layer.register_forward_hook(lambda module, args, output: precision.append(output.dtype))
+    with encoder.updates():
+        actual, raw = actor.encode(fs)
+        actual[:, 0, 0].sum().backward()
+    assert precision == [torch.float32, torch.bfloat16]
+    assert actual.dtype == raw.dtype == torch.float32
+    torch.testing.assert_close(actual, expected, atol=0.025, rtol=0.025)
+    grad = actor.blocks[0].attention.in_proj_weight.grad
+    assert grad.dtype == torch.float32 and grad.device.type == "cpu"
+    assert torch.isfinite(grad).all() and grad.norm() > 0

@@ -1,7 +1,7 @@
 """Training-only offload for the London encoder. The optimizer and its state stay on CPU."""
 
 import copy
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import numpy as np
 import torch
@@ -14,8 +14,9 @@ from minimetro_agent.policy.london_graph import graph_batch
 
 
 class _SpatialStack(nn.Module):
-    def __init__(self, actor):
+    def __init__(self, actor, bf16):
         super().__init__()
+        self.bf16 = bf16
         self.input = nn.Identity() if actor.config.get("control_version") else actor.input
         self.memory = getattr(actor, "memory", None)
         self.blocks = actor.blocks
@@ -31,15 +32,20 @@ class _SpatialStack(nn.Module):
             hidden = self.memory.replay(x, signals, initial, active)
             z = (x[-1] + hidden).view(*padding.shape, -1)
             relations = (edges,)
-        for block in self.blocks:
-            z = block(z, padding, *relations)
-        return self.norm(z)
+        # Recurrent replay and the policy heads stay in float32.
+        precision = (
+            torch.autocast(z.device.type, dtype=torch.bfloat16) if self.bf16 else nullcontext()
+        )
+        with precision:
+            for block in self.blocks:
+                z = block(z, padding, *relations)
+            return self.norm(z).float()
 
 
 class PpoEncoder:
     """The shared CPU optimizer always owns its original Parameter objects and Adam moments."""
 
-    def __init__(self, actor, *, device="mps", batch_size=128):
+    def __init__(self, actor, *, device="mps", batch_size=128, bf16=False):
         if type(batch_size) is not int or batch_size < 1:
             raise ValueError("expected a positive PPO minibatch size")
         self.batch_size = batch_size
@@ -51,11 +57,19 @@ class PpoEncoder:
             raise ValueError("CUDA is unavailable for the PPO encoder")
         if device == "mps" and not torch.backends.mps.is_available():
             raise ValueError("Apple Metal (MPS) is unavailable for the PPO encoder")
+        if (
+            bf16
+            and device == "cuda"
+            and not torch.cuda.is_bf16_supported(including_emulation=False)
+        ):
+            raise ValueError("CUDA encoder requires native bfloat16 support for mixed precision")
+        if bf16 and device == "mps" and not torch.backends.mps.is_macos_or_newer(14, 0):
+            raise ValueError("Metal bfloat16 requires macOS 14 or newer")
         self.device = torch.device(device)
         if any(p.device.type != "cpu" or p.dtype != torch.float32 for p in actor.parameters()):
             raise ValueError("expected float32 CPU master parameters")
         self.actor = actor
-        source = _SpatialStack(actor)
+        source = _SpatialStack(actor, bf16)
         if any(True for _ in source.buffers()):
             raise ValueError("this encoder has not been checked with mutable module buffers")
         self.weights = list(source.named_parameters())
