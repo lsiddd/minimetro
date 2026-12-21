@@ -5,7 +5,7 @@ use crate::game::{
     simulation::{RailLeg, Train, TrainMotion, next_stop},
     stations::Shape,
 };
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{ecs::entity::EntityHashMap, platform::collections::HashMap, prelude::*};
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashSet},
@@ -121,7 +121,7 @@ impl ForecastRoute {
         service: &Service,
         line: &Line,
         lengths: &HashMap<(usize, Entity, Entity), f32>,
-        shapes: &HashMap<Entity, Shape>,
+        shapes: &EntityHashMap<Shape>,
         visits: &mut HashMap<(Entity, Entity, i8), usize>,
     ) {
         let key = RouteKey {
@@ -175,15 +175,15 @@ impl ForecastRoute {
 }
 
 pub(crate) struct Journeys {
-    rides: HashMap<Entity, Vec<Ride>>,
-    shapes: HashMap<Entity, Shape>,
-    platforms: HashMap<Entity, usize>,
+    rides: EntityHashMap<Vec<Ride>>,
+    shapes: EntityHashMap<Shape>,
+    platforms: EntityHashMap<usize>,
     // Fixed topology for this service step; capacity changes only refresh rides.
     lines: [Line; 7],
     interchanges: HashSet<Entity>,
     lengths: HashMap<(usize, Entity, Entity), f32>,
     best: HashMap<(Entity, Option<Entity>, u32), [Option<f32>; 10]>,
-    decisions: HashMap<(Entity, Shape), bool>,
+    decisions: EntityHashMap<[Option<bool>; 10]>,
     search: SearchScratch,
     routes: Vec<ForecastRoute>,
     visits: HashMap<(Entity, Entity, i8), usize>,
@@ -254,7 +254,7 @@ impl Journeys {
         let positions = stations
             .iter()
             .map(|(entity, _, point)| (*entity, *point))
-            .collect::<HashMap<_, _>>();
+            .collect::<EntityHashMap<_>>();
         let layout = crate::game::tracks::TrackLayout::new(network, |entity| {
             positions.get(&entity).copied()
         });
@@ -272,16 +272,16 @@ impl Journeys {
         let shapes = stations
             .iter()
             .map(|(entity, shape, _)| (*entity, *shape))
-            .collect::<HashMap<_, _>>();
+            .collect::<EntityHashMap<_>>();
         let mut journeys = Self {
-            rides: HashMap::new(),
+            rides: EntityHashMap::new(),
             shapes,
-            platforms: HashMap::new(),
+            platforms: EntityHashMap::new(),
             lines: network.lines.clone(),
             interchanges: interchanges.clone(),
             lengths,
             best: HashMap::new(),
-            decisions: HashMap::new(),
+            decisions: EntityHashMap::new(),
             search: SearchScratch::default(),
             routes: Vec::new(),
             visits: HashMap::new(),
@@ -468,15 +468,19 @@ impl Journeys {
         if !self.offers_departure(service) {
             return false;
         }
-        if let Some(decision) = self.decisions.get(&(service.entity, destination)) {
-            return *decision;
+        let index = destination as usize;
+        if let Some(decision) = self
+            .decisions
+            .get(&service.entity)
+            .and_then(|row| row[index])
+        {
+            return decision;
         }
         let arrival = service.dwell + service.travel_time(service.length, service.speed);
         let riding = self.cost(service.to, Some(service.entity), arrival, destination);
         let decision =
             riding.is_finite() && riding <= self.cost(service.from, None, 0., destination) + 0.02;
-        self.decisions
-            .insert((service.entity, destination), decision);
+        self.decisions.entry(service.entity).or_default()[index] = Some(decision);
         decision
     }
 

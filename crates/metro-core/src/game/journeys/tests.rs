@@ -246,17 +246,17 @@ fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
         no_known_vacancy: false,
     };
     let mut journeys = Journeys {
-        platforms: HashMap::new(),
-        rides: HashMap::from([
+        platforms: EntityHashMap::new(),
+        rides: EntityHashMap::from([
             (a, vec![ride(one, x, 0., 30.), ride(direct, c, 0., 50.)]),
             (x, vec![ride(two, c, 31., 1.)]),
         ]),
-        shapes: HashMap::from([(a, Shape::Circle), (x, Shape::Triangle), (c, Shape::Square)]),
+        shapes: EntityHashMap::from([(a, Shape::Circle), (x, Shape::Triangle), (c, Shape::Square)]),
         lines: default(),
         interchanges: HashSet::new(),
         lengths: HashMap::new(),
         best: HashMap::new(),
-        decisions: HashMap::new(),
+        decisions: EntityHashMap::new(),
         search: SearchScratch::default(),
         routes: Vec::new(),
         visits: HashMap::new(),
@@ -281,13 +281,13 @@ fn converging_rides_choose_the_earliest_arrival_and_searches_do_not_leak_state()
         no_known_vacancy: false,
     };
     let mut journeys = Journeys {
-        platforms: HashMap::new(),
-        rides: HashMap::from([
+        platforms: EntityHashMap::new(),
+        rides: EntityHashMap::from([
             (a, vec![ride(b, 0., 30.), ride(c, 0., 5.)]),
             (c, vec![ride(b, 6., 1.)]),
             (b, vec![ride(d, 8., 1.)]),
         ]),
-        shapes: HashMap::from([
+        shapes: EntityHashMap::from([
             (a, Shape::Circle),
             (b, Shape::Triangle),
             (c, Shape::Star),
@@ -410,7 +410,7 @@ fn arrival_cache_matches_individual_searches_across_times_trains_and_destination
 fn dense_network_forecasts_reuse_decisions_for_identical_waiting_destinations() {
     let (network, map, services) = dense_fixture();
     let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &services);
-    for service in services {
+    for &service in &services {
         for destination in Shape::BASIC {
             let decision = journeys.board(service, destination);
             for _ in 0..50 {
@@ -418,7 +418,7 @@ fn dense_network_forecasts_reuse_decisions_for_identical_waiting_destinations() 
             }
         }
     }
-    assert!(journeys.decisions.len() <= 84);
+    assert_eq!(journeys.decisions.len(), services.len());
 }
 
 #[test]
