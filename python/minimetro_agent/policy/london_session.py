@@ -130,8 +130,8 @@ class LondonAttentionSession(PlanSession):
     def reset(self):
         super().reset()
         self.history = getattr(self.model, "new_history", History)()
-        self.temperature = getattr(self.model, "evaluation_temperature", 0.0)
-        self.policy_rng = np.random.default_rng(getattr(self.model, "evaluation_rng", 362983))
+        self.temperature = self.model.evaluation_temperature
+        self.policy_rng = np.random.default_rng(self.model.evaluation_rng)
         self.uniforms = self.policy_rng.random(6)
 
     def outcome(self, t, proposal, ok):

@@ -321,6 +321,9 @@ class EntityEncoder(nn.Module):
 
 
 class LondonAttention(EntityEncoder):
+    evaluation_temperature = 0.0
+    evaluation_rng = 362983
+
     def __init__(self, width=64, heads=4, depth=2, legality=False):
         super().__init__(width, heads, depth)
         self.config = dict(width=width, heads=heads, depth=depth)

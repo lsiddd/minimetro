@@ -14,7 +14,7 @@ from .afterstate import AfterstateConfig, AfterstateModel, AfterstatePolicy
 from .config import ModelConfig as ModelConfig
 from .dispatch import DISPATCH_WIDTHS, DispatchConfig, DispatchModel, DispatchPolicy
 from .linear import LinearConfig, LinearPlanModel, LinearPlanPolicy
-from .london_attention import EntityEncoder
+from .london_attention import LondonAttention
 from .london_session import LondonAttentionConfig, LondonAttentionSession
 from .network import PlanPolicyValue
 from .session import NeuralPolicy
@@ -27,7 +27,7 @@ def model_payload(model):
         "rules_version": RULES_VERSION,
         "model_config": (
             {"architecture_version": 15, **model.config}
-            if isinstance(model, EntityEncoder)
+            if isinstance(model, LondonAttention)
             else asdict(model.config)
         ),
         "model_state": model.state_dict(),
@@ -97,7 +97,7 @@ def training_model_config(config):
 
 
 def policy_for_model(model, *, seed=0, exploration=0.0, retain_inputs=False):
-    if isinstance(model, EntityEncoder):
+    if isinstance(model, LondonAttention):
         return LondonAttentionSession(model)
     if isinstance(model, DispatchModel):
         return DispatchPolicy(model)
@@ -126,8 +126,10 @@ def load_policy(checkpoint, *, seed=0):
             "train_config": {"city": "London", "decision_ticks": payload["interval"]},
             "training_update": payload["iteration"],
             "evaluation_policy": {
-                "temperature": payload.get("evaluation_temperature", 0.0),
-                "rng": payload.get("evaluation_rng", 362983),
+                "temperature": payload.get(
+                    "evaluation_temperature", LondonAttention.evaluation_temperature
+                ),
+                "rng": payload.get("evaluation_rng", LondonAttention.evaluation_rng),
             },
         }
     if payload.get("schema_version") != CHECKPOINT_SCHEMA or "model_state" not in payload:
@@ -137,10 +139,10 @@ def load_policy(checkpoint, *, seed=0):
     model = build_model(model_config(payload["model_config"]))
     model.load_state_dict(payload["model_state"])
     model.eval()
-    if isinstance(model, EntityEncoder):
+    if isinstance(model, LondonAttention):
         ev = payload.get("evaluation_policy", {})
-        temp = ev.get("temperature", 0.0)
-        prng = ev.get("rng", 362983)
+        temp = ev.get("temperature", model.evaluation_temperature)
+        prng = ev.get("rng", model.evaluation_rng)
         if (
             type(temp) not in (float, int)
             or not math.isfinite(temp)
