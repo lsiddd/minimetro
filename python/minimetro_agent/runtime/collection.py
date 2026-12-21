@@ -110,6 +110,19 @@ def step_decisions(engine, observations, decisions, limits, decision_ticks):
     """Execute plans once, then advance interruptible options in public chunks."""
     from minimetro_agent.features.plans import interrupt_hold
 
+    if all(d is None or "advance_ticks" in d.diagnostics for d in decisions):
+        result = engine.step(
+            [d.plan if d else plan() for d in decisions],
+            [
+                min(limit, d.diagnostics["advance_ticks"]) if d else 0
+                for d, limit in zip(decisions, limits, strict=True)
+            ],
+            events=True,
+        )
+        result["reward_segments"] = [
+            [{"offset_ticks": 0, "reward": float(r)}] for r in result["rewards"]
+        ]
+        return result
     targets = [
         min(limit, decision_ticks * int(decision.diagnostics.get("duration", 1)))
         if decision is not None
@@ -466,6 +479,8 @@ def _collect_episodes(
     score_only=False,
 ):
     """Advance all active slots, keeping each episode's feedback and records together."""
+    if any(getattr(p, "event_clock", False) for p in policies):
+        observations = engine.observe(controls=True)
     slots = [
         _Episode(number, seed, int(observation.get("tick", 0)), record_behavior, score_only)
         for number, seed, observation in zip(episodes, seeds, observations, strict=True)

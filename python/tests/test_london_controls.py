@@ -308,3 +308,32 @@ def test_clock_allows_four_edits_then_only_learned_advances_and_rearms():
         assert all(control_catalog(frame(weekly, h))[:, 0] == C.UPGRADE)
     finally:
         b.close()
+
+
+def test_session_executes_edits_without_a_hold_and_caps_advance_at_episode_limit():
+    from minimetro_agent.engine.native import NativeBatch
+    from minimetro_agent.policy.london_session import LondonAttentionSession
+    from minimetro_agent.runtime.collection import step_decisions
+
+    model = LondonControlAttention(16, 4, 1)
+    p = LondonAttentionSession(model)
+    b = NativeBatch([6501241])
+    try:
+        o = b.observe(controls=True)
+        for k in range(5):
+            with torch.no_grad():
+                model.family.bias.fill_(-40)
+                model.family.bias[
+                    int(C.OPEN if k == 0 else C.EXTEND if k == 1 else C.ADVANCE) - int(C.ADVANCE)
+                ] = 40
+            d = p.act(o[0])
+            result = step_decisions(b, o, [d], [15], 65)
+            n = result["observations"]
+            elapsed = result["executed_ticks"][0]
+            assert elapsed == (0 if k < 2 else 15)
+            if k == 2:
+                assert "service" in n[0]["trains"][0]
+            p.observe_transition(o[0], d, n[0], result["outcomes"][0], elapsed)
+            o = n
+    finally:
+        b.close()

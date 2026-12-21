@@ -8,6 +8,7 @@ import torch
 from minimetro_agent.contracts import Decision, plan, public_observation
 
 from .london_attention import History, LondonAttention, frame, frozen_decisions, to_plan
+from .london_control_actions import control_ticks
 from .options import PlanSession
 
 
@@ -130,6 +131,7 @@ class LondonAttentionSession(PlanSession):
     def reset(self):
         super().reset()
         self.history = getattr(self.model, "new_history", History)()
+        self.event_clock = self.model.config.get("controls", False)
         self.temperature = self.model.evaluation_temperature
         self.policy_rng = np.random.default_rng(self.model.evaluation_rng)
         self.uniforms = self.policy_rng.random(6)
@@ -174,7 +176,12 @@ class LondonAttentionSession(PlanSession):
             for (i, p, o), a in zip(work, actions, strict=True):
                 cmd = to_plan(o, a)
                 p.remember_choice(o, {"duration": 1}, cmd)
-                result[i] = Decision(cmd, {"family": cmd["actions"][-1]["type"], "duration": 1})
+                diagnostics = {"family": cmd["actions"][-1]["type"], "duration": 1}
+                if p.event_clock:
+                    diagnostics["advance_ticks"] = control_ticks(a)
+                    # The event-aware engine returns only when another decision is due.
+                    p.hold_until = o["tick"]
+                result[i] = Decision(cmd, diagnostics)
         return [result[i] for i in range(len(policies))]
 
     def remember_rejection(self, observation, proposal, feedback_tick):

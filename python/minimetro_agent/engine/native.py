@@ -127,8 +127,11 @@ class NativeBatch:
         return [public_observation(value) for value in values]
 
     @_batch_operation
-    def observe(self):
-        return self._remember(self._require_open().observe_objects())
+    def observe(self, *, controls=False):
+        inner = self._require_open()
+        return self._remember(
+            inner.observe_objects(controls=True) if controls else inner.observe_objects()
+        )
 
     @_batch_operation
     def reset(self, seeds):
@@ -149,7 +152,7 @@ class NativeBatch:
         self._observed = None
 
     @_batch_operation
-    def step(self, plans, n_ticks):
+    def step(self, plans, n_ticks, *, events=False):
         inner = self._require_open()
         if len(plans) != self.size:
             raise ValueError("one plan per simulator is required")
@@ -176,7 +179,10 @@ class NativeBatch:
         }
         if active:
             following = inner.step_active(
-                active, [plans[i] for i in active], [ticks[i] for i in active]
+                active,
+                [plans[i] for i in active],
+                [ticks[i] for i in active],
+                **({"events": True, "controls": True} if events else {}),
             )
             for offset, index in enumerate(following.pop("indices")):
                 for key, values in following.items():

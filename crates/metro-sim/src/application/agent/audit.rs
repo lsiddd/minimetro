@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 pub struct ReplayStep {
+    /// Requested clock budget. Older transcripts use the fixed episode interval.
+    #[serde(default)]
+    pub advance: Option<u64>,
     pub plan: ActionPlan,
     pub accepted: bool,
     pub tick: u64,
@@ -208,7 +211,12 @@ pub fn audit_london_ending(
         .add_observer(before_return)
         .add_systems(Last, (after_tick, check_fleet));
     let mut obs = sim.observe();
+    let timed = replay.steps.first().is_some_and(|s| s.advance.is_some());
+    let mut edits = 0;
     for (index, step) in replay.steps.iter().enumerate() {
+        if timed != step.advance.is_some() {
+            return Err(format!("clock mode changed at {index}"));
+        }
         if obs.terminal {
             return Err(format!("extra command at {index}"));
         }
@@ -232,7 +240,28 @@ pub fn audit_london_ending(
                 .resource_mut::<ServiceAudit>()
                 .accepted_stock_placements += deployments as u64;
         }
-        obs = sim.advance_ticks(replay.interval).observation;
+        obs = if let Some(ticks) = step.advance {
+            match step.plan.actions.as_slice() {
+                [GameCommand::Wait] if matches!(ticks, 25 | 75 | 200) => edits = 0,
+                [GameCommand::ChooseUpgrade { .. }]
+                    if ticks == 0 && !obs.upgrade_offers.is_empty() => {}
+                [cmd]
+                    if ticks == 0
+                        && edits < 4
+                        && !matches!(
+                            cmd,
+                            GameCommand::Wait | GameCommand::ChooseUpgrade { .. }
+                        ) =>
+                {
+                    edits = if step.accepted { edits + 1 } else { 4 };
+                }
+                _ => return Err(format!("invalid action or pause budget at {index}")),
+            }
+            sim.advance_until_event(ticks)
+        } else {
+            sim.advance_ticks(replay.interval)
+        }
+        .observation;
         if (obs.tick, obs.score) != (step.tick, step.score) {
             return Err(format!("public score or tick diverged at {index}"));
         }
@@ -326,6 +355,7 @@ mod tests {
         };
         assert!(run(vec![]).unwrap_err().contains("before overcrowding"));
         let fake = ReplayStep {
+            advance: None,
             plan: ActionPlan {
                 actions: vec![GameCommand::Wait],
             },

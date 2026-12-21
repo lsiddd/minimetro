@@ -23,7 +23,8 @@ def audit(weights, output, seeds, workers, program):
     for p in histories:
         p.reset_for_interval(agent.decision_ticks)
     env = native_module().SimBatch(seeds, workers, "London")
-    obs = env.observe_objects()
+    controls = agent.event_clock
+    obs = env.observe_objects(controls=controls)
     live = list(range(len(seeds)))
     steps = [[] for _ in seeds]
     try:
@@ -31,7 +32,10 @@ def audit(weights, output, seeds, workers, program):
             ds = LondonAttentionSession.act_batch(
                 [histories[i] for i in live], [obs[i] for i in live]
             )
-            res = env.step_active(live, [d.plan for d in ds], [agent.decision_ticks] * len(live))
+            ticks = [d.diagnostics.get("advance_ticks", agent.decision_ticks) for d in ds]
+            res = env.step_active(
+                live, [d.plan for d in ds], ticks, controls=controls, events=controls
+            )
             keep = []
             for j, i in enumerate(live):
                 n = res["observations"][j]
@@ -42,7 +46,11 @@ def audit(weights, output, seeds, workers, program):
                     raise ValueError("episode truncated")
                 steps[i].append(
                     dict(
-                        plan=ds[j].plan, accepted=ack["accepted"], tick=n["tick"], score=n["score"]
+                        plan=ds[j].plan,
+                        accepted=ack["accepted"],
+                        tick=n["tick"],
+                        score=n["score"],
+                        **({"advance": ticks[j]} if controls else {}),
                     )
                 )
                 obs[i] = n
