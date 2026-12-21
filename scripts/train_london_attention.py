@@ -35,6 +35,7 @@ from minimetro_agent.learning.london_returns import (
     ControlSample,
     active_mean,
     control_gae,
+    control_replay_frame,
     discounts,
     episode_gae,
     hl_gauss_loss,
@@ -76,7 +77,7 @@ def atomic_json(p, v):
 
 
 @torch.inference_mode()
-def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=None):
+def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=None, *, compact=False):
     batch = native_module().SimBatch([int(s) for s in seeds], c.workers, "London")
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
@@ -143,6 +144,7 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                     behavior_temperature=c.train_temperature,
                     critic_state=physics,
                     return_tokens=True,
+                    compact=compact,
                 )
             elif training:
                 act, prob, val, _ = net.decide(fs, behavior_temperature=c.train_temperature)
@@ -204,7 +206,8 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                         if physics is not None
                         else prob[j].item()
                     )
-                    step = (f, a, sample, value, reward, discount)
+                    snapshot = control_replay_frame(f, a) if compact and graph else f
+                    step = (snapshot, a, sample, value, reward, discount)
                     seq[i].append((*step, elapsed) if controls else step)
                 obs[i] = n
                 cached[i] = nf
@@ -926,7 +929,16 @@ def main():
                     chosen = archive.sample(int(c.games * c.prefix_fraction), rng)
                     starts = chosen + [None] * (c.games - len(chosen))
                     seeds = [r.seed for r in chosen] + seeds[len(chosen) :]
-                eps, rows = play(net, seeds, c, True, extras, starts=starts, forecast_targets=ft)
+                eps, rows = play(
+                    net,
+                    seeds,
+                    c,
+                    True,
+                    extras,
+                    starts=starts,
+                    forecast_targets=ft,
+                    compact=archive is None,
+                )
                 if archive:
                     for i, ep in enumerate(eps):
                         if starts[i] is None:

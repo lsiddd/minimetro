@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import torch
 from minimetro_agent.engine.native import native_module
+from minimetro_agent.learning.london_returns import control_replay_frame
 from minimetro_agent.policy.london_attention import History, frame
 from minimetro_agent.policy.london_control_actions import Control as C
 from minimetro_agent.policy.london_control_actions import control_catalogs, control_plan
@@ -70,10 +71,9 @@ def test_compact_replay_preserves_masks_and_gradients_across_rollout_batches():
             choice, *_ = actor.decide([saved], greedy=True, return_tokens=True, compact=True)
             assert choice[0, 0] == kind
             assert ("london-controls", True) not in saved.legal
-            saved.public = {"lines": obs["lines"]}
-            if kind == C.CARRIAGE:
-                saved.public["trains"] = obs["trains"]
-            compact.append(saved)
+            compact.append(control_replay_frame(saved, choice[0].tolist()))
+            assert "stations" not in compact[-1].public
+            assert ("trains" in compact[-1].public) == (kind == C.CARRIAGE)
             actions.append(choice[0].tolist())
         actor.family.bias.zero_()
 

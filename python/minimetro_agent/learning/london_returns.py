@@ -1,10 +1,11 @@
 """Discount and trace decay in simulated time, shared by both service horizons."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import torch
 
+from minimetro_agent.policy.london_control_actions import Control
 from minimetro_agent.policy.london_controls import VALUE_BINS
 
 HALF_LIVES = (90, 600)
@@ -18,6 +19,16 @@ class ControlSample:
     logp: np.ndarray
     physics: np.ndarray
     active: np.ndarray
+
+
+def control_replay_frame(f, action):
+    """Keep the public inputs still needed after geometry and command masks are recorded."""
+    if f.rail_features is None:
+        return f
+    public = {"lines": f.public["lines"]}
+    if action[0] == Control.CARRIAGE:
+        public["trains"] = f.public["trains"]
+    return replace(f, public=public, blocked=frozenset(), orders=())
 
 
 def discounts(ticks, terminal):
