@@ -4,11 +4,11 @@ mod objects;
 mod owner;
 mod planning;
 use metro_sim::{
-    application::agent::{CriticRow, PublicObservation},
+    application::agent::PublicObservation,
     game::{commands::ActionPlan, maps::CityMap},
 };
 use owner::{BatchData, Operation, Owner};
-use pyo3::{exceptions::PyRuntimeError, prelude::*};
+use pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyBytes};
 
 use std::{collections::HashSet, sync::Mutex};
 
@@ -235,7 +235,9 @@ impl SimBatch {
         py.detach(|| Self::create(seeds, workers, city, None))
             .map_err(PyRuntimeError::new_err)
     }
-    fn training_entities(&self, py: Python<'_>) -> PyResult<Vec<Vec<CriticRow>>> {
+    /// Packed output is one immutable native-endian f32 matrix per city, in slot order.
+    #[pyo3(signature=(*,packed=false))]
+    fn training_entities<'py>(&self, py: Python<'py>, packed: bool) -> PyResult<Bound<'py, PyAny>> {
         let parts = py
             .detach(|| {
                 self.dispatch(
@@ -252,7 +254,21 @@ impl SimBatch {
                 rows.extend(values);
             }
         }
-        Ok(rows)
+        if !packed {
+            return rows.into_pyobject(py);
+        }
+        rows.into_iter()
+            .map(|city| {
+                let cells = city.as_flattened();
+                PyBytes::new_with(py, size_of_val(cells), |out| {
+                    for (dst, value) in out.chunks_exact_mut(size_of::<f32>()).zip(cells) {
+                        dst.copy_from_slice(&value.to_ne_bytes());
+                    }
+                    Ok(())
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?
+            .into_pyobject(py)
     }
 
     /// Reward feedback only. No counters or hidden passengers enter the observation.

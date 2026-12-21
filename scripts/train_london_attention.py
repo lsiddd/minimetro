@@ -57,6 +57,7 @@ from minimetro_agent.policy.london_control_actions import (
     control_ticks,
 )
 from minimetro_agent.policy.london_controls import VALUE_BINS, LondonControlAttention
+from minimetro_agent.policy.london_critic import PHYSICS_WIDTH
 from minimetro_agent.policy.london_editor import LondonEditorAttention
 from minimetro_agent.policy.london_endgame import LondonEndgameAttention
 from minimetro_agent.policy.london_links import LondonLinkAttention
@@ -129,8 +130,10 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
             decision += 1
             physics = None
             if training and graph:
-                states = batch.training_entities()
-                physics = [np.asarray(states[i], np.float32) for i in active]
+                states = batch.training_entities(packed=True)
+                physics = [
+                    np.frombuffer(states[i], np.float32).reshape(-1, PHYSICS_WIDTH) for i in active
+                ]
             u = np.asarray([streams[i].random(6) for i in active]) if streams else None
             if training and late_from:
                 act, prob, val = net.training_decisions(fs, u, temp, c.train_temperature)

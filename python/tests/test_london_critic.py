@@ -3,6 +3,7 @@ import torch
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.policy.london_attention import frame
 from minimetro_agent.policy.london_controls import LondonControlAttention
+from minimetro_agent.policy.london_critic import PHYSICS_WIDTH
 
 
 def test_training_entities_preserve_the_public_observation_and_follow_slot_order():
@@ -23,6 +24,11 @@ def test_training_entities_preserve_the_public_observation_and_follow_slot_order
         first, second = batch.training_entities()
         assert first == rows[0]
         assert any(row[1] and row[24] for row in second)
+        packed = batch.training_entities(packed=True)
+        for data, expected in zip(packed, (first, second), strict=True):
+            assert isinstance(data, bytes)
+            view = np.frombuffer(data, np.float32).reshape(-1, PHYSICS_WIDTH)
+            np.testing.assert_array_equal(view, np.asarray(expected, np.float32))
     finally:
         batch.close()
 
