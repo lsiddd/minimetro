@@ -3,6 +3,7 @@ pub mod audit;
 pub mod observation;
 pub mod operations;
 pub mod plan_cost;
+mod potential;
 pub mod scenario;
 pub mod simulator;
 

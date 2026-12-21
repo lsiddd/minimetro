@@ -65,6 +65,7 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
     if starts and not training:
         raise ValueError("frozen evaluation must start from fresh cities")
     obs = replay_prefixes(batch, obs, H, starts, c.interval)
+    phi = batch.training_potentials() if training and controls else None
     first = [(o["tick"], o["score"]) for o in obs]
     seq = [[] for _ in obs]
     result = [None] * len(obs)
@@ -117,6 +118,7 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                 ticks = [c.interval] * len(active)
                 res = batch.step_active(active, plans, ticks)
             assert res["indices"] == active
+            next_phi = batch.training_potentials() if phi is not None else None
             keep = []
             for j, (i, f, a, p) in enumerate(zip(active, fs, acts, plans)):
                 n = res["observations"][j]
@@ -141,9 +143,12 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                 if late_from and switches[i] is None and f.public["score"] >= late_from:
                     switches[i] = [f.public["tick"], f.public["score"]]
                 if training and (not late_from or f.public["score"] >= late_from):
-                    reward = (
-                        res["rewards"][j] + c.shaping * (discount * potential(nf) - potential(f))
-                    ) / c.scale
+                    before, after = (
+                        (phi[i], next_phi[i])
+                        if phi is not None and next_phi is not None
+                        else (potential(f), potential(nf))
+                    )
+                    reward = (res["rewards"][j] + c.shaping * (discount * after - before)) / c.scale
                     seq[i].append((f, a, prob[j].item(), val[j].item(), reward, discount))
                 obs[i] = n
                 cached[i] = nf
@@ -178,6 +183,7 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                     )
                 else:
                     keep.append(i)
+            phi = next_phi
             active = keep
     finally:
         batch.close()

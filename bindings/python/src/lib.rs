@@ -235,6 +235,26 @@ impl SimBatch {
         py.detach(|| Self::create(seeds, workers, city, None))
             .map_err(PyRuntimeError::new_err)
     }
+    /// Reward feedback only. No counters or hidden passengers enter the observation.
+    fn training_potentials(&self, py: Python<'_>) -> PyResult<Vec<f64>> {
+        let parts = py
+            .detach(|| {
+                self.dispatch(
+                    self.owners
+                        .iter()
+                        .map(|_| Operation::TrainingPotentials)
+                        .collect(),
+                )
+            })
+            .map_err(PyRuntimeError::new_err)?;
+        let mut result = Vec::with_capacity(self.size);
+        for part in parts {
+            if let BatchData::Potentials(values) = part {
+                result.extend(values);
+            }
+        }
+        Ok(result)
+    }
     #[pyo3(signature=(controls=false))]
     fn observe_objects(&self, py: Python<'_>, controls: bool) -> PyResult<Py<PyAny>> {
         let rows = py

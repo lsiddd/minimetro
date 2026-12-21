@@ -22,6 +22,7 @@ static NEXT_CHECKPOINT: AtomicU64 = AtomicU64::new(1);
 
 pub enum BatchData {
     Observations(Vec<PublicObservation>),
+    Potentials(Vec<f64>),
     Steps(Vec<(usize, StepResult, CommandOutcome)>),
     Tokens(Vec<u64>),
     InvalidScenario(String),
@@ -31,6 +32,7 @@ pub type Reply = Result<BatchData, String>;
 pub enum Operation {
     Reset(Vec<u64>, CityMap),
     Observe(bool),
+    TrainingPotentials,
     Step(Vec<(usize, ActionPlan, u64)>, bool, bool),
     StageScenario(Vec<PublicObservation>, Vec<u64>),
     FinishScenario { commit: bool },
@@ -86,6 +88,12 @@ impl Partition {
                 self.checkpoints.clear();
                 Ok(self.observations())
             }
+            Operation::TrainingPotentials => Ok(BatchData::Potentials(
+                self.slots
+                    .iter_mut()
+                    .map(|slot| slot.simulator.training_potential())
+                    .collect(),
+            )),
             Operation::Observe(false) => Ok(self.observations()),
             Operation::Observe(true) => Ok(BatchData::Observations(
                 self.slots
