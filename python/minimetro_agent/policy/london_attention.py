@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -30,6 +29,7 @@ D = 52
 WAIT, STOCK, MOVE, EXTEND, PIVOT, CARRIAGE, INTERCHANGE, UPGRADE = range(8)
 OFFERS = ("line", "carriage", "tunnels", "interchange", "locomotives", "shinkansen")
 IDX = {s: i for i, s in enumerate(SHAPES)}
+_SINGLE_DEMAND = isinstance(np.float32(0) + 1.0 / 6, np.float32)
 
 
 def plan_key(plan):
@@ -116,24 +116,46 @@ def frame(o, h):
         raise ValueError("attention policy expects London Normal, rules v6")
     stations, lines, trains = o["stations"], o["lines"], o["trains"]
     s, line_count, t = map(len, (stations, lines, trains))
-    a = np.zeros((1 + s + line_count + t, D), np.float32)
     tick = o["tick"]
     stock = o["stock"]
     index = {v["id"]: i for i, v in enumerate(stations)}
     routes = [VisibleRoute.from_ids(row["stops"], index) for row in lines]
     sources = [v["line"] for v in trains]
-    fleet = np.bincount(sources, minlength=line_count)
 
     def age(d, k):
         return min(1.0, (tick - d[k]) / 600.0) if k in d else 1.0
 
-    def configure(i, typ, x=0.0, y=0.0):
-        v = a[i]
-        v[typ] = 1.0
-        v[24:26] = (x / 550.0, y / 550.0)
-        return v
-
-    g = configure(0, 0)
+    packed = native_module().london_entity_rows(
+        [
+            (
+                v["x"],
+                v["y"],
+                IDX[v["shape"].lower()],
+                [IDX[sh.lower()] for sh in v["queue"]],
+                v["pressure"],
+                bool(v["interchange"]),
+                age(h.pickup, v["id"]),
+            )
+            for v in stations
+        ],
+        [(r.positions, bool(lines[j]["closed"]), age(h.line, j)) for j, r in enumerate(routes)],
+        [
+            (
+                tr["line"],
+                tr["x"],
+                tr["y"],
+                tr["angle"],
+                tr["carriages"],
+                age(h.train, tr["id"]),
+                [IDX[sh.lower()] for car in tr["passengers"] for sh in car],
+            )
+            for tr in trains
+        ],
+        _SINGLE_DEMAND,
+    )
+    a = np.frombuffer(packed, np.float32).reshape((1 + s + line_count + t, D))
+    g = a[0]
+    g[0] = 1.0
     g[26:34] = [
         s / 32,
         line_count / 7,
@@ -148,49 +170,7 @@ def frame(o, h):
     offers = [OFFERS.index(n.lower()) if n.lower() in OFFERS else 5 for n in o["upgrade_offers"]]
     for k in offers:
         g[45 + k] = 1.0
-    upgraded = np.zeros(s, bool)
-    for i, st in enumerate(stations):
-        v = configure(1 + i, 1, st["x"], st["y"])
-        v[4 + IDX[st["shape"].lower()]] = 1.0
-        for sh in st["queue"]:
-            v[14 + IDX[sh.lower()]] += 1.0 / 6
-        v[26:31] = (
-            len(st["queue"]) / 8,
-            st["pressure"],
-            st["interchange"],
-            age(h.pickup, st["id"]),
-            1.0 / (1.05 - st["pressure"]) / 20,
-        )
-        upgraded[i] = st["interchange"]
-    for j, r in enumerate(routes):
-        v = configure(1 + s + j, 2)
-        v[34 + j] = 1.0
-        count = len(r.positions)
-        v[26:31] = (count / 12, fleet[j] / 4, age(h.line, j), lines[j]["closed"], count == 0)
-        if r.visible:
-            ids = np.asarray(r.visible) + 1
-            members = a[ids]
-            v[4:26] = members[:, 4:26].sum(axis=0)
-            v[4:14] /= count
-            v[14:24] /= 3
-            v[24:26] /= len(ids)
-            v[31] = members[:, 27].max()
-            a[ids, 34 + j] = 1.0
-            for i in r.ends:
-                a[1 + i, 42] = 1.0
-    for i, tr in enumerate(trains):
-        v = configure(1 + s + line_count + i, 3, tr["x"], tr["y"])
-        v[34 + tr["line"]] = 1.0
-        v[26:31] = (
-            sum(map(len, tr["passengers"])) / 6,
-            tr["carriages"] / 4,
-            math.cos(tr["angle"]),
-            math.sin(tr["angle"]),
-            age(h.train, tr["id"]),
-        )
-        for car in tr["passengers"]:
-            for sh in car:
-                v[14 + IDX[sh.lower()]] += 1.0 / 6
+    upgraded = a[1 : 1 + s, 28].astype(bool)
     result = Frame(
         a,
         s,

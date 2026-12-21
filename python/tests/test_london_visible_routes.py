@@ -69,3 +69,33 @@ def test_no_visible_station_still_allows_a_weekly_choice():
     chosen, _, value, _ = LondonAttention(16, 2, 1).decide([f], greedy=True)
     assert torch.isfinite(value).all()
     assert to_plan(obs, chosen[0])["actions"][0]["type"] == "choose_upgrade"
+
+
+def test_public_features_preserve_repeated_demand_and_shared_stations():
+    obs = viewport([None, 0, 1])
+    station = obs["stations"][0]
+    station.update(queue=["Circle"] * 5, interchange=True, pressure=0.75)
+    obs["lines"][1]["stops"] = [obs["stations"][2]["id"], station["id"]]
+    obs["trains"] = [
+        dict(
+            id=44,
+            line=1,
+            x=0,
+            y=0,
+            angle=0.0,
+            carriages=1,
+            passengers=[["Circle"] * 2, ["Circle"] * 3],
+        )
+    ]
+    f = frame(obs, History(train={44: obs["tick"] - 150}))
+    demand = np.float32(0)
+    for _ in range(5):
+        demand = np.float32(demand + 1.0 / 6)
+    assert f.upgraded.tolist() == [True, False, False]
+    assert f.x[1, 34:36].tolist() == [1.0, 1.0]
+    assert f.x[1, 14] == f.x[-1, 14] == demand
+    assert f.x[-1, 28:31].tolist() == [1.0, 0.0, 0.25]
+    lines = f.x[1 + f.ns : 3 + f.ns]
+    assert lines[:, 27].tolist() == [0.0, 0.25]
+    assert lines[:, 31].tolist() == [0.75, 0.75]
+    np.testing.assert_array_equal(lines[:, 14], np.full(2, demand, np.float32) / 3)
