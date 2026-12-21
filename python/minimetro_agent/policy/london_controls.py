@@ -381,29 +381,37 @@ class LondonControlAttention(LondonLinkAttention):
         if _beam is not None:
             ctx, features, origin, lines = _beam.gather(ctx, features, origin, lines)
             dst = out[3]
-        ctx = advance(3, ctx, lines, line, uses(WITH_LINE))
-        trains, tr = entities(train_offset, max(1, max(f.nt for f in fs)))
-        same = tr.gather(2, (34 + line)[:, None, None].expand(-1, tr.size(1), 1)).squeeze(-1)
-        vehicle = torch.stack(
-            (
-                same,
-                (tr[:, :, 24:26] - origin[:, :, 24:26]).norm(dim=-1),
-                tr[:, :, 26],
-                tr[:, :, 30],
-                (tr[:, :, 14:24] * features[rows, dst][:, None, 4:14]).sum(-1),
-            ),
-            -1,
-        )
-        vehicle_scores = pointer(3, trains, ctx) + self.vehicle(vehicle).squeeze(-1)
-        # Only allocation has an extra source. Zero is stock, 1..n identify live trains.
-        draw(
-            torch.where(
-                uses({Control.ALLOCATE}),
-                torch.cat((self.stock_query(ctx), vehicle_scores), dim=1),
-                torch.nn.functional.pad(vehicle_scores, (0, 1)),
-            ),
-            4,
-        )
+        # An all-zero train column is forced. A carriage index can still need
+        # the line context in the final head, even when the train head is idle.
+        train_count = max(1, max(f.nt for f in fs))
+        vehicle_choice = replay[:, 4, 1:].any() if replay is not None else current[:, 4].any()
+        if vehicle_choice or is_carriage.any():
+            ctx = advance(3, ctx, lines, line, uses(WITH_LINE))
+        if vehicle_choice:
+            trains, tr = entities(train_offset, train_count)
+            same = tr.gather(2, (34 + line)[:, None, None].expand(-1, tr.size(1), 1)).squeeze(-1)
+            vehicle = torch.stack(
+                (
+                    same,
+                    (tr[:, :, 24:26] - origin[:, :, 24:26]).norm(dim=-1),
+                    tr[:, :, 26],
+                    tr[:, :, 30],
+                    (tr[:, :, 14:24] * features[rows, dst][:, None, 4:14]).sum(-1),
+                ),
+                -1,
+            )
+            vehicle_scores = pointer(3, trains, ctx) + self.vehicle(vehicle).squeeze(-1)
+            # Only allocation has an extra source. Zero is stock, 1..n identify live trains.
+            draw(
+                torch.where(
+                    uses({Control.ALLOCATE}),
+                    torch.cat((self.stock_query(ctx), vehicle_scores), dim=1),
+                    torch.nn.functional.pad(vehicle_scores, (0, 1)),
+                ),
+                4,
+            )
+        else:
+            draw(z.new_zeros((len(rows), train_count + 1)), 4)
         if _beam is not None:
             (ctx,) = _beam.gather(ctx)
             src = out[2]

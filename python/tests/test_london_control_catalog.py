@@ -126,3 +126,18 @@ def test_route_masks_share_geometry_but_track_tunnels_stations_and_occupied_rail
     city["lines"][0]["stops"].reverse()
     control_catalogs([frame(city, History())], True)
     assert counts == [1] * 5
+
+
+def test_forced_vehicle_choices_skip_the_train_head_and_retain_compact_support(monkeypatch):
+    actor = LondonControlAttention(16, 4, 1, legality=True)
+    batch = native_module().SimBatch([6501241], 1, "London")
+    try:
+        city = batch.observe_objects(controls=True)[0]
+    finally:
+        batch.close()
+    f = frame(city, actor.new_history())
+    monkeypatch.setattr(actor.vehicle, "forward", lambda _: pytest.fail("scored a forced train"))
+    actions, logp, _ = actor.gumbel_candidates(f, 16, np.random.default_rng(5), compact=True)
+    assert not actions[:, 4].any()
+    (replayed,) = actor.decide([f] * len(actions), actions, logp_only=True)
+    np.testing.assert_allclose(replayed.detach().numpy(), logp, atol=2e-6)
