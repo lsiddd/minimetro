@@ -6,10 +6,21 @@ import numpy as np
 import torch
 
 from minimetro_agent.policy.london_control_actions import Control
-from minimetro_agent.policy.london_controls import VALUE_BINS
+from minimetro_agent.policy.london_values import (
+    BIN_WIDTH,
+    EDGES,
+    LIMIT,
+)
+from minimetro_agent.policy.london_values import (
+    HALF_LIVES as HALF_LIVES,
+)
+from minimetro_agent.policy.london_values import (
+    discounts as discounts,
+)
+from minimetro_agent.policy.london_values import (
+    value_estimates as value_estimates,
+)
 
-HALF_LIVES = (90, 600)
-HALF_LIFE_TICKS = 60 * np.asarray(HALF_LIVES)
 # Preserve the trace decay of the original policy per 65 simulated ticks.
 TRACE_TICKS = 65
 
@@ -29,10 +40,6 @@ def control_replay_frame(f, action):
     if action[0] == Control.CARRIAGE:
         public["trains"] = f.public["trains"]
     return replace(f, public=public, blocked=frozenset(), orders=())
-
-
-def discounts(ticks, terminal):
-    return np.zeros(2) if terminal else np.exp2(-ticks / HALF_LIFE_TICKS)
 
 
 def episode_gae(episode, lam):
@@ -59,19 +66,6 @@ def mix_advantages(advantages, alpha):
     if alpha is None:
         return normalized
     return alpha * normalized[:, 0] + (1 - alpha) * normalized[:, 1]
-
-
-# Symlog centers span roughly +/- 2,980 units of scaled reward.
-LIMIT = 8.0
-BIN_WIDTH = 2 * LIMIT / (VALUE_BINS - 1)
-CENTERS = torch.linspace(-LIMIT, LIMIT, VALUE_BINS)
-EDGES = torch.linspace(-LIMIT - BIN_WIDTH / 2, LIMIT + BIN_WIDTH / 2, VALUE_BINS + 1)
-
-
-def value_estimates(logits):
-    """Return both baselines in reward units before computing GAE."""
-    mean = (logits.softmax(-1) * CENTERS.to(logits)).sum(-1)
-    return mean.sign() * mean.abs().expm1()
 
 
 def hl_gauss_targets(target):
