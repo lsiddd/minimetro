@@ -121,17 +121,15 @@ class NativeBatch:
     def closed(self):
         return self._inner is None
 
-    def _remember(self, values):
+    def _remember(self, values, *, controls=False):
         # Native results are freshly allocated and owned by this adapter.
-        self._observed = values
+        self._observed = (controls, values)
         return [public_observation(value) for value in values]
 
     @_batch_operation
     def observe(self, *, controls=False):
         inner = self._require_open()
-        return self._remember(
-            inner.observe_objects(controls=True) if controls else inner.observe_objects()
-        )
+        return self._remember(inner.observe_objects(controls=controls), controls=controls)
 
     @_batch_operation
     def reset(self, seeds):
@@ -161,14 +159,14 @@ class NativeBatch:
             type(n) is not int or not 0 <= n <= MAX_STEP_TICKS for n in ticks
         ):
             raise ValueError("one integer tick budget in 0..1000000 per simulator is required")
-        observed = self._observed
-        if observed is None:
-            observed = inner.observe_objects()
         active = [
             index
             for index, (proposal, count) in enumerate(zip(plans, ticks))
             if count or proposal != plan()
         ]
+        cached_controls, observed = self._observed or (False, None)
+        if observed is None or (len(active) < self.size and cached_controls != events):
+            observed = inner.observe_objects(controls=events)
         result: dict[str, list[Any]] = {
             "observations": list(observed),
             "rewards": [0.0] * self.size,
@@ -187,7 +185,7 @@ class NativeBatch:
             for offset, index in enumerate(following.pop("indices")):
                 for key, values in following.items():
                     result[key][index] = values[offset]
-        result["observations"] = self._remember(result["observations"])
+        result["observations"] = self._remember(result["observations"], controls=events)
         return result
 
     @_batch_operation

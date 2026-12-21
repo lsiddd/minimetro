@@ -46,6 +46,24 @@ def test_idle_cache_refreshes_after_edits_reset_and_restore():
         assert batch.step([plan()], 0)["observations"] == reset
 
 
+@pytest.mark.parametrize("initial_controls", [False, True])
+def test_idle_slots_follow_the_current_control_mode(initial_controls):
+    with NativeBatch([42, 43], workers=2) as batch:
+        stops = [station["id"] for station in batch.observe()[0]["stations"]]
+        route = {"type": "set_line", "line": 0, "stops": stops, "closed": False}
+        batch.step([plan([route]), plan()], [1, 0])
+        before = batch.observe(controls=initial_controls)[0]
+        for events in (not initial_controls, initial_controls):
+            result = batch.step([plan(), plan()], [0, 25], events=events)
+            idle, moving = result["observations"]
+            assert result["executed_ticks"] == [0, 25]
+            assert idle["tick"] == before["tick"]
+            assert ("room" in idle["lines"][0]) is events
+            assert ("room" in moving["lines"][0]) is events
+            assert ("service" in idle["trains"][0]) is events
+        assert idle == before
+
+
 def test_directed_drop_preserves_its_target_through_a_native_checkpoint():
     with NativeBatch([42]) as batch:
         stops = [station["id"] for station in batch.observe()[0]["stations"][:3]]
