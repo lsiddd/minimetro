@@ -425,17 +425,113 @@ pub(super) fn observe_world_cached(
         mode,
         revision: 0,
     };
-    // A revision of visible data only: changing hidden RNG/latents cannot affect it.
-    let structural = serde_json::json!({
-        "stations": observation.stations.iter().map(|s| (s.id,s.shape,s.interchange,s.x,s.y)).collect::<Vec<_>>(),
-        "lines": observation.lines,
-        "trains": observation.trains.iter().map(|t| (t.id,t.line,t.carriages)).collect::<Vec<_>>(),
-        "stock": observation.stock, "offers": observation.upgrade_offers,
-        "map": observation.map, "mode": observation.mode, "terminal": observation.terminal,
-    });
-    let bytes = serde_json::to_vec(&structural).expect("finite public projection");
-    observation.revision = bytes.into_iter().fold(0xcbf29ce484222325, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-    });
+    observation.revision = layout_revision(&observation);
     observation
+}
+
+fn layout_revision(observation: &PublicObservation) -> u64 {
+    // Keep the sorted key order and f32 -> f64 promotion of the original
+    // serde_json::Value representation. The revision is part of saved replays.
+    #[derive(Serialize)]
+    struct Line<'a> {
+        closed: bool,
+        index: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        room: Option<bool>,
+        stops: &'a [u64],
+    }
+    #[derive(Serialize)]
+    #[serde(remote = "PublicStock")]
+    struct Stock {
+        carriages: usize,
+        interchanges: usize,
+        locomotives: usize,
+        shinkansens: usize,
+        tunnels: usize,
+        unlocked_lines: usize,
+    }
+    #[derive(Serialize)]
+    struct Layout<'a> {
+        lines: Vec<Line<'a>>,
+        map: CityMap,
+        mode: GameMode,
+        offers: &'a [String],
+        stations: Vec<(u64, Shape, bool, f64, f64)>,
+        #[serde(with = "Stock")]
+        stock: &'a PublicStock,
+        terminal: bool,
+        trains: Vec<(u64, usize, usize)>,
+    }
+
+    let layout = Layout {
+        lines: observation
+            .lines
+            .iter()
+            .map(|line| Line {
+                closed: line.closed,
+                index: line.index,
+                room: line.room,
+                stops: &line.stops,
+            })
+            .collect(),
+        map: observation.map,
+        mode: observation.mode,
+        offers: &observation.upgrade_offers,
+        stations: observation
+            .stations
+            .iter()
+            .map(|s| (s.id, s.shape, s.interchange, f64::from(s.x), f64::from(s.y)))
+            .collect(),
+        stock: &observation.stock,
+        terminal: observation.terminal,
+        trains: observation
+            .trains
+            .iter()
+            .map(|t| (t.id, t.line, t.carriages))
+            .collect(),
+    };
+    serde_json::to_vec(&layout)
+        .expect("finite public projection")
+        .into_iter()
+        .fold(0xcbf29ce484222325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::agent::Simulator;
+    use crate::game::commands::{ActionPlan, GameCommand};
+
+    #[test]
+    fn layout_revision_matches_saved_observation_format() {
+        let mut simulator = Simulator::new(42);
+        let stops = simulator.observe().stations.iter().map(|s| s.id).collect();
+        simulator.apply_plan(&ActionPlan {
+            actions: vec![GameCommand::SetLine {
+                line: 0,
+                stops,
+                closed: false,
+            }],
+        });
+        let mut observation = simulator.advance_ticks(1337).observation;
+        simulator.add_controls(&mut observation);
+        observation.upgrade_offers.push("Carriage".into());
+        observation.terminal = true;
+        let original = serde_json::json!({
+            "stations": observation.stations.iter().map(|s| (s.id,s.shape,s.interchange,s.x,s.y)).collect::<Vec<_>>(),
+            "lines": observation.lines,
+            "trains": observation.trains.iter().map(|t| (t.id,t.line,t.carriages)).collect::<Vec<_>>(),
+            "stock": observation.stock, "offers": observation.upgrade_offers,
+            "map": observation.map, "mode": observation.mode, "terminal": observation.terminal,
+        });
+        let expected = serde_json::to_vec(&original)
+            .unwrap()
+            .into_iter()
+            .fold(0xcbf29ce484222325u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            });
+        assert_eq!(layout_revision(&observation), expected);
+    }
 }
