@@ -27,7 +27,15 @@ from minimetro_agent.learning.london_branches import (
     branch_roots,
 )
 from minimetro_agent.learning.london_collection import london_collection, use_async_collection
-from minimetro_agent.learning.london_crises import CrisisGroup
+from minimetro_agent.learning.london_crises import (
+    CRISIS_WEEKS,
+    CRITICAL_PRESSURE,
+    RISING_PRESSURE,
+    CrisisGroup,
+    crisis_rollouts,
+    crisis_seeds,
+    crisis_week,
+)
 from minimetro_agent.learning.london_curriculum import PrefixArchive
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
 from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
@@ -79,7 +87,16 @@ def atomic_json(p, v):
 
 @torch.inference_mode()
 def play(
-    net, seeds, c, training, extras=None, starts=None, forecast_targets=None, *, compact=False
+    net,
+    seeds,
+    c,
+    training,
+    extras=None,
+    starts=None,
+    forecast_targets=None,
+    *,
+    compact=False,
+    crisis_iteration=None,
 ):
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
@@ -112,13 +129,35 @@ def play(
             else None
         )
         decision = 0
+        crisis_weeks = [None] * len(obs)
 
         def decide(active, physics, group):
             nonlocal decision
             batch = group.batch
             prob = val = active_heads = None
             fs = [cached[i] for i in active]
-            if training and c.branches and decision % c.branch_every == 0:
+            if training and graph and c.branches and crisis_iteration is not None:
+                for i, f in zip(active, fs, strict=True):
+                    week = crisis_week(f, crisis_weeks[i], c.branch_min_score)
+                    if week is None:
+                        continue
+                    branch_seeds = crisis_seeds(
+                        seeds[i], crisis_iteration, i, f.public["tick"], c.branches
+                    )
+                    comparison = crisis_rollouts(
+                        net,
+                        batch,
+                        i - group.offset,
+                        f,
+                        H[i],
+                        c,
+                        week,
+                        branch_seeds,
+                        compact=compact,
+                    )
+                    extras.append(comparison)
+                    crisis_weeks[i] = week
+            elif training and not graph and c.branches and decision % c.branch_every == 0:
                 roots = branch_roots(active, fs, getattr(c, "branch_min_score", 0))
                 if roots:
                     ids, states = zip(*roots)
@@ -572,9 +611,21 @@ def main():
     )
     ap.add_argument("--terminal-weight", type=float, default=0.0)
     ap.add_argument("--policy-rng", type=int)
-    ap.add_argument("--branches", type=int, default=0)
-    ap.add_argument("--branch-every", type=int, default=12)
-    ap.add_argument("--branch-depth", type=int, default=4)
+    ap.add_argument(
+        "--branches", type=int, help="independent futures per crisis (default 8, 0 disables)"
+    )
+    ap.add_argument(
+        "--branch-start",
+        type=float,
+        default=0.5,
+        help="fraction of training before crisis sampling",
+    )
+    ap.add_argument("--branch-every", type=int, default=12, help="fixed-interval actors only")
+    ap.add_argument(
+        "--branch-depth",
+        type=int,
+        help="decisions per future before critic bootstrap (default 48 for controls)",
+    )
     ap.add_argument("--branch-min-score", type=int, default=0)
     ap.add_argument("--branch-policy-share", type=float, default=0.0)
     c = ap.parse_args()
@@ -601,7 +652,6 @@ def main():
                 c.waypoint,
                 c.train_drop,
                 c.endgame_score,
-                c.branches,
             )
         )
     )
@@ -635,9 +685,15 @@ def main():
         c.width = 192 if c.controls else 64
     if c.depth is None:
         c.depth = 4 if c.controls else 2
+    if c.branches is None:
+        c.branches = 8 if c.controls and not c.eval else 0
+    if c.branch_depth is None:
+        c.branch_depth = 48 if c.controls else 4
+    if not (c.branches == 0 or 2 <= c.branches <= 256) or c.branch_depth < 1:
+        ap.error("expected 0 or 2..256 branches and a positive depth")
+    if not 0 <= c.branch_start < 1:
+        ap.error("--branch-start must be in [0, 1)")
     if c.controls:
-        if c.branches:
-            ap.error("the historical fixed-interval branching collector cannot replay paused edits")
         if not resume and not (state and state["config"].get("controls")):
             c.legality = True
             c.interval = min(ADVANCE_TICKS)
@@ -650,7 +706,7 @@ def main():
         ap.error("training-state recovery supports PPO training without a prefix archive")
     if not (c.group_size >= 1 and c.games % c.group_size == 0 and 0 <= c.terminal_weight <= 1):
         raise ValueError("invalid complete-trajectory group settings")
-    if c.group_size > 1 and (c.prefix_fraction or c.branches):
+    if c.group_size > 1 and (c.prefix_fraction or (c.branches and not c.controls)):
         raise ValueError("complete-trajectory groups require fresh games")
     if c.terminal_weight and c.group_size < 2:
         raise ValueError("a terminal baseline needs a second independent trajectory on each city")
@@ -674,7 +730,7 @@ def main():
         and 0 <= c.branch_policy_share < 1
         and (c.branches or not (c.branch_min_score or c.branch_policy_share))
     )
-    assert (c.branches == 0 or c.branches >= 2) and c.branch_every > 0 and c.branch_depth > 0
+    assert c.branch_every > 0
     assert 1 <= c.dev_count <= 16 and c.games > 1 and 0 < c.gamma <= 1
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
@@ -840,6 +896,17 @@ def main():
             ),
             shaping="discounted change in onboard, staffed transfer and pressure potential, zero at terminal",
         )
+        if not c.eval:
+            protocol["async_collection"] = use_async_collection(c.games, c.workers)
+            if c.branches:
+                protocol["crises"] = dict(
+                    weeks=CRISIS_WEEKS,
+                    critical_pressure=CRITICAL_PRESSURE,
+                    rising_pressure=RISING_PRESSURE,
+                    max_roots_per_city_week=1,
+                    future_seeds="independent",
+                    baseline="leave-one-out with conditional critic",
+                )
     runtime = runtime_versions(protocol)
     if resume:
         if resume["runtime"] != runtime:
@@ -944,6 +1011,9 @@ def main():
     with root_context as root_batches:
         for k in range(start + 1, c.iterations + 1):
             extras = []
+            crisis_active = bool(
+                c.controls and c.branches and (k - 1) / c.iterations >= c.branch_start
+            )
             ft = {} if c.forecast else None
             root_metrics = {}
             if root_batches is not None:
@@ -964,6 +1034,7 @@ def main():
                     starts=starts,
                     forecast_targets=ft,
                     compact=archive is None,
+                    crisis_iteration=k if crisis_active else None,
                 )
                 if archive:
                     for i, seed in enumerate(seeds):
@@ -992,6 +1063,10 @@ def main():
                         grouped_advantages=grouped,
                         iteration=k,
                     )
+            if c.controls:
+                metrics["crisis_active"] = crisis_active
+                metrics.setdefault("crisis_roots", 0)
+                metrics.setdefault("branch_decisions", 0)
             del eps, extras, ft
             score = float(np.mean([e["score"] for e in rows if e["start_tick"] == 0]))
             doc = dict(

@@ -73,3 +73,26 @@ def test_forked_control_tokens_replay_with_independent_histories_and_update_ppo(
     assert abs(stats["approx_kl"][0]) < 1e-6
     assert stats["attention_weight_change"] > 0
     assert net.critic.state[0].weight.grad.norm() > 0
+
+
+def test_collecting_crises_preserves_the_sampled_parent_game(monkeypatch):
+    import train_london_attention as train
+
+    c = settings()
+    c.interval, c.branch_depth, c.branch_min_score = 25, 3, 0
+    torch.manual_seed(4411)
+    net = LondonControlAttention(16, 4, 1, legality=True)
+    rng = torch.get_rng_state()
+    extras = []
+    monkeypatch.setattr(train, "crisis_week", lambda f, last, score: 6 if last is None else None)
+    episodes, expected = train.play(net, [4_051_345], c, True, extras, compact=True)
+    assert not extras
+    after = torch.get_rng_state()
+    torch.set_rng_state(rng)
+    replay, records = train.play(
+        net, [4_051_345], c, True, extras, compact=True, crisis_iteration=2
+    )
+    assert len(extras) == 1 and len(extras[0].roots) == 8
+    assert torch.equal(torch.get_rng_state(), after)
+    assert records == expected
+    assert [x[1] for x in replay[0]] == [x[1] for x in episodes[0]]
