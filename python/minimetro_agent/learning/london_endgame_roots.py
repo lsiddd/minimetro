@@ -11,6 +11,7 @@ import torch
 
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.policy.london_attention import (
+    Frame,
     History,
     frame,
     frozen_decisions,
@@ -18,6 +19,8 @@ from minimetro_agent.policy.london_attention import (
     to_plan,
 )
 from minimetro_agent.policy.london_endgame import LondonEndgameAttention
+
+_Transition = tuple[Frame, list[int], float, float, float, float]
 
 
 @dataclass
@@ -158,7 +161,7 @@ class LondonEndgameRoots:
             raise RuntimeError("restoring a checkpoint changed the public roots")
         records = copy.deepcopy(self._records)
         streams = copy.deepcopy(self._streams)
-        episodes = [[] for _ in states]
+        episodes: list[list[_Transition]] = [[] for _ in states]
         active = [i for i, entry in enumerate(self.entry_tick_scores) if entry is not None]
         fs = [frame(states[i], records[i].history) for i in active]
         c = self._c
