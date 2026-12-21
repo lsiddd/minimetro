@@ -146,9 +146,9 @@ class LondonControlAttention(LondonLinkAttention):
         if self.config.get("control_version"):
             self.memory([f], torch.from_numpy(f.x).unsqueeze(0), self.input)
 
-    def encode_cpu(self, fs):
+    def _encode_dense(self, fs):
         if not self.config.get("control_version"):
-            return super().encode_cpu(fs)
+            return super()._encode_dense(fs)
         x, mask, relations, raw = self.graph_inputs(fs)
         for block in self.blocks:
             x = block(x, mask, relations)

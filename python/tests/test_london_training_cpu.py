@@ -118,3 +118,38 @@ def test_spatial_training_matches_dense_categorical_outputs_rng_and_gradients():
             torch.testing.assert_close(p.grad, q.grad, atol=4e-6, rtol=5e-5)
         for block in fast.blocks:
             assert all(g.norm() > 0 for g in block.attention.in_proj_weight.grad.chunk(3))
+
+
+def test_control_buckets_keep_entity_memory_outputs_and_gradients():
+    import copy
+
+    from minimetro_agent.policy.london_controls import LondonControlAttention
+
+    torch.manual_seed(23)
+    net = LondonControlAttention(16, 4, 1)
+    frames = []
+    for i in range(4):
+        history = net.new_history()
+        obs = public_frame(i).public
+        for index, line in enumerate(obs["lines"]):
+            line["index"] = index
+        frame(obs, history)
+        history.observe(obs["tick"], {"actions": [{"type": "wait"}]}, True)
+        frames.append(frame(dict(obs, tick=obs["tick"] + 25), history))
+    frames *= 16
+    dense = copy.deepcopy(net)
+    dense.encode_cpu = dense._encode_dense
+    sizes = []
+    net.blocks[0].register_forward_pre_hook(lambda _, args: sizes.append(args[0].shape[:2]))
+    for model in (dense, net):
+        z, raw = model.encode(frames)
+        valid = raw[..., :4].sum(-1).bool()
+        outputs = z[valid]
+        (outputs * torch.arange(16)).mean().backward()
+        if model is dense:
+            expected = outputs.detach()
+        else:
+            torch.testing.assert_close(outputs, expected, rtol=2e-5, atol=5e-6)
+    assert sum(b * n * n for b, n in sizes) < len(frames) * raw.shape[1] ** 2
+    for (name, p), q in zip(net.named_parameters(), dense.parameters(), strict=True):
+        torch.testing.assert_close(p.grad, q.grad, rtol=2e-4, atol=2e-6, msg=name)
