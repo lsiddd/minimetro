@@ -1,4 +1,5 @@
 import copy
+from contextlib import closing
 
 import numpy as np
 import torch
@@ -6,6 +7,30 @@ from minimetro_agent.engine.native import native_module
 from minimetro_agent.policy.london_attention import STOCK, History, LondonAttention, frame
 from minimetro_agent.policy.london_links import LondonLinkAttention
 from minimetro_agent.policy.london_session import LondonAttentionConfig
+
+
+def test_frozen_zero_gate_skips_only_the_inactive_residual(monkeypatch):
+    from minimetro_agent.policy.london_controls import LondonControlAttention
+
+    actor = LondonControlAttention(16, 4, 1, True).eval()
+    with closing(native_module().SimBatch([6_415_521], 1, "London")) as batch:
+        frames = [frame(batch.observe_objects(controls=True)[0], actor.new_history())]
+    with torch.no_grad():
+        expected, _ = actor.encode(frames)
+    calls = []
+    original = actor.edge_attention.forward
+
+    def track(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(actor.edge_attention, "forward", track)
+    with torch.inference_mode():
+        assert torch.equal(actor.encode(frames)[0], expected)
+        assert not calls
+        actor.edge_gate[0] = 0.1
+        actor.encode(frames)
+        assert calls == [True]
 
 
 def test_edge_attention_distinguishes_routes_with_identical_stations_and_endpoints():

@@ -43,6 +43,15 @@ class LondonLinkAttention(LondonAttention):
 
     def encode(self, frames):
         z, raw = self._spatial_tokens(frames)
+        z = z.cpu()
+        # The residual starts disabled. Its first gradient still needs the full branch.
+        if (
+            torch.is_inference_mode_enabled()
+            and not self.edge_gate.count_nonzero()
+            and not self.edge_attention._forward_hooks
+            and not self.edge_attention._forward_pre_hooks
+        ):
+            return z, raw
         ordered = self.config.get("controls", False)
         segments = [_segments(f, ordered) for f in frames]
         B, E = len(frames), 1 + max(len(ids) for ids, _ in segments)
@@ -56,7 +65,6 @@ class LondonLinkAttention(LondonAttention):
             pad[i, :end] = False
         ix = torch.from_numpy(ids)
         rows = torch.arange(B)[:, None]
-        z = z.cpu()
         a, b, ln = (z[rows, ix[:, :, k]] for k in range(3))
         pair = torch.cat(((a + b) / 2, a - b if ordered else (a - b).abs()), dim=-1)
         links = self.edge_norm(
