@@ -6,7 +6,7 @@ use crate::game::{
 };
 use bevy::prelude::*;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     sync::Arc,
 };
 type EdgeKey = (usize, Entity, Entity);
@@ -238,7 +238,7 @@ fn overlap_ranges(a: &TrackPath, b: &TrackPath) -> Vec<(f32, f32)> {
     let mut start = None;
     let mut previous = 0.;
     for distance in a.sample_distances(6.) {
-        let (other, error) = b.project(a.sample(distance).0);
+        let (other, error) = b.project(a.position_at(distance));
         let matches = error <= 1.5 && a.tangent(distance).dot(b.tangent(other)).abs() >= 0.985;
         if matches {
             if start.is_none() {
@@ -302,6 +302,9 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
         }
     }
     for (index, neighbours) in candidates.iter().enumerate() {
+        if neighbours.is_empty() {
+            continue;
+        }
         let lines = neighbours
             .iter()
             .map(|other| edges[*other].line)
@@ -334,7 +337,9 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
     }
     let mut layout = Layout::default();
     for (index, edge) in edges.iter().enumerate() {
-        let path = if neighbours[index].is_empty() {
+        let path = if candidates[index].is_empty() {
+            edge.base.clone()
+        } else if neighbours[index].is_empty() {
             TrackPath::between(edge.control[0], edge.control[2])
         } else if neighbours[index]
             .iter()
@@ -372,11 +377,14 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
 fn partial_path(index: usize, edges: &[Edge], neighbours: &[Neighbour]) -> TrackPath {
     let edge = &edges[index];
     let samples = edge.base.sample_distances(6.);
+    let points: Vec<_> = samples.iter().map(|d| edge.base.position_at(*d)).collect();
     let offsets = samples
         .iter()
-        .map(|distance| {
-            let point = edge.base.sample(*distance).0;
-            let mut peers = BTreeMap::from([(edge.line, (index, *distance, 0.))]);
+        .zip(&points)
+        .map(|(distance, point)| {
+            let own_bit = 1_u32 << edge.line;
+            let mut peers = own_bit;
+            let (mut reference, mut arc, mut error) = (edge, *distance, 0.);
             for neighbour in neighbours {
                 if !neighbour
                     .ranges
@@ -386,34 +394,41 @@ fn partial_path(index: usize, edges: &[Edge], neighbours: &[Neighbour]) -> Track
                     continue;
                 }
                 let other = &edges[neighbour.index];
-                let (arc, error) = other.base.project(point);
-                let entry = peers
-                    .entry(other.line)
-                    .or_insert((neighbour.index, arc, error));
-                if error < entry.2 {
-                    *entry = (neighbour.index, arc, error);
+                peers |= 1 << other.line;
+                if other.line <= reference.line {
+                    let (at, deviation) = other.base.project(*point);
+                    if other.line < reference.line || deviation < error {
+                        (reference, arc, error) = (other, at, deviation);
+                    }
                 }
             }
-            let rank = peers.keys().position(|line| *line == edge.line).unwrap();
-            let (_, (reference, arc, _)) = peers.first_key_value().unwrap();
-            edges[*reference].base.tangent(*arc).perp()
-                * ((rank as f32 - (peers.len() - 1) as f32 * 0.5) * LANE_SPACING)
+            let rank = (peers & (own_bit - 1)).count_ones();
+            reference.base.tangent(arc).perp()
+                * ((rank as f32 - (peers.count_ones() - 1) as f32 * 0.5) * LANE_SPACING)
         })
         .collect::<Vec<_>>();
     let fan = 48.0_f32.min(edge.base.length() * 0.4);
+    let (mut lo, mut hi) = (0, 0);
     TrackPath::from_points(
         samples
             .iter()
-            .map(|distance| {
+            .zip(points)
+            .map(|(distance, point)| {
+                while distance - samples[lo] >= 24. {
+                    lo += 1;
+                }
+                while hi < samples.len() && samples[hi] - distance < 24. {
+                    hi += 1;
+                }
                 let mut total = Vec2::ZERO;
                 let mut weight = 0.;
-                for (other, offset) in samples.iter().zip(&offsets) {
+                for (other, offset) in samples[lo..hi].iter().zip(&offsets[lo..hi]) {
                     let w = (1. - (other - distance).abs() / 24.).max(0.);
                     total += *offset * w;
                     weight += w;
                 }
                 let t = (distance.min(edge.base.length() - distance) / fan).clamp(0., 1.);
-                edge.base.sample(*distance).0 + total / weight.max(0.001) * (t * t * (3. - 2. * t))
+                point + total / weight.max(0.001) * (t * t * (3. - 2. * t))
             })
             .collect(),
     )

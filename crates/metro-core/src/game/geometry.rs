@@ -63,7 +63,8 @@ impl TrackPath {
             .max(0.)
             .min(incoming.length() * 0.45)
             .min(outgoing.length() * 0.45);
-        let mut points = vec![start];
+        let mut points = Vec::with_capacity(if trim > 0.001 { 19 } else { 2 });
+        points.push(start);
         if trim > 0.001 {
             let before = corner - incoming.normalize() * trim;
             let after = corner + outgoing.normalize() * trim;
@@ -87,7 +88,8 @@ impl TrackPath {
             points.push(Vec2::ZERO);
         }
         points.dedup_by(|a, b| a.distance_squared(*b) < 0.000001);
-        let mut cumulative = vec![0.0];
+        let mut cumulative = Vec::with_capacity(points.len());
+        cumulative.push(0.0);
         for pair in points.windows(2) {
             cumulative.push(cumulative.last().unwrap() + pair[0].distance(pair[1]));
         }
@@ -104,8 +106,9 @@ impl TrackPath {
     }
 
     pub(crate) fn sample_distances(&self, spacing: f32) -> Vec<f32> {
-        let mut distances = self.cumulative.clone();
         let steps = (self.length / spacing).ceil().max(1.) as usize;
+        let mut distances = Vec::with_capacity(self.cumulative.len() + steps + 1);
+        distances.extend_from_slice(&self.cumulative);
         distances.extend((0..=steps).map(|index| self.length * index as f32 / steps as f32));
         distances.sort_by(f32::total_cmp);
         distances.dedup_by(|a, b| (*a - *b).abs() < 0.001);
@@ -113,8 +116,9 @@ impl TrackPath {
         distances
     }
     pub(crate) fn tangent(&self, distance: f32) -> Vec2 {
-        (self.sample((distance + 6.).min(self.length)).0 - self.sample((distance - 6.).max(0.)).0)
-            .normalize_or_zero()
+        (self.position_at((distance + 6.).min(self.length))
+            - self.position_at((distance - 6.).max(0.)))
+        .normalize_or_zero()
     }
 
     /// Parallel lane with a smooth approach back to each station centre.
@@ -128,10 +132,8 @@ impl TrackPath {
             distances
                 .into_iter()
                 .map(|distance| {
-                    let (position, _) = self.sample(distance);
-                    let tangent = (self.sample((distance + 6.).min(self.length)).0
-                        - self.sample((distance - 6.).max(0.)).0)
-                        .normalize_or_zero();
+                    let position = self.position_at(distance);
+                    let tangent = self.tangent(distance);
                     let t = (distance.min(self.length - distance) / fan).clamp(0., 1.);
                     let taper = t * t * (3. - 2. * t);
                     position + tangent.perp() * offset * taper
@@ -156,8 +158,17 @@ impl TrackPath {
 
     /// Returns a position and tangent angle, clamped to the track's endpoints.
     pub fn sample(&self, distance: f32) -> (Vec2, f32) {
+        let (point, delta) = self.interpolate(distance);
+        (point, delta.to_angle())
+    }
+
+    pub(crate) fn position_at(&self, distance: f32) -> Vec2 {
+        self.interpolate(distance).0
+    }
+
+    fn interpolate(&self, distance: f32) -> (Vec2, Vec2) {
         if self.points.len() < 2 {
-            return (self.points[0], 0.0);
+            return (self.points[0], Vec2::X);
         }
         let d = distance.clamp(0.0, self.length);
         let end = self
@@ -167,10 +178,10 @@ impl TrackPath {
         let start = end - 1;
         let delta = self.points[end] - self.points[start];
         if d == self.length {
-            return (*self.points.last().unwrap(), delta.to_angle());
+            return (*self.points.last().unwrap(), delta);
         }
         let fraction = (d - self.cumulative[start]) / delta.length();
-        (self.points[start] + delta * fraction, delta.to_angle())
+        (self.points[start] + delta * fraction, delta)
     }
 }
 
