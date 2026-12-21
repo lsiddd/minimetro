@@ -472,3 +472,23 @@ def test_warm_start_preserves_each_old_attention_head_and_both_halves_of_context
         old.ctx[0][0].weight.view(16, 2, 16), actor.ctx[0][0].weight.view(32, 2, 32)[:16, :, :16]
     )
     assert torch.equal(actor.value[2].weight[:, :16], old.value[2].weight)
+
+
+@pytest.mark.parametrize("temperature", [0.3, 1.0, 1.7])
+@torch.inference_mode()
+def test_action_only_batches_preserve_operand_choices_and_unused_columns(temperature):
+    torch.manual_seed(732)
+    actor = LondonControlAttention(16, 4, 1, True)
+    city = initial()
+    weekly = dict(city, upgrade_offers=["Line", "Carriage"])
+    waiting = frame(city, actor.new_history())
+    waiting.edits_left = 0
+    offer = frame(weekly, actor.new_history())
+    free = frame(city, actor.new_history())
+    for frames in ([offer, waiting, offer], [waiting, free, offer, free], [free, offer, free]):
+        uniforms = np.random.default_rng(404).random((len(frames), 6))
+        full = actor.decide(frames, uniforms=uniforms, temperature=temperature)[0]
+        (fast,) = actor.decide(
+            frames, uniforms=uniforms, temperature=temperature, actions_only=True
+        )
+        assert torch.equal(full, fast)

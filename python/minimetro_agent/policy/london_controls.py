@@ -192,10 +192,8 @@ class LondonControlAttention(LondonLinkAttention):
     ):
         if not fs or return_forecast or not behavior_temperature > 0 or not temperature > 0:
             raise ValueError("expected public frames, positive temperatures and no forecast")
-        if actions_only and (
-            len(fs) != 1 or actions is not None or not (greedy or uniforms is not None)
-        ):
-            raise ValueError("fast decisions require one city and a fixed decoder")
+        if actions_only and (actions is not None or not (greedy or uniforms is not None)):
+            raise ValueError("fast decisions require a fixed decoder")
         if return_tokens and (actions_only or not self.config.get("control_version")):
             raise ValueError("token statistics require a full control decision")
         if compact and (
@@ -225,7 +223,7 @@ class LondonControlAttention(LondonLinkAttention):
                 None if len(fs) == 1 else np.repeat(np.arange(len(fs)), list(map(len, catalogs)))
             )
         # Keep the stored six-column layout independent of the sampling order.
-        out = [rows] * 6
+        out = [torch.zeros_like(rows) if actions_only else rows] * 6
         token_logp, token_entropy, token_active = [], [], []
         # A minibatch of forced choices has an exactly zero policy gradient.
         logp = z[:, 0, 0] * 0.0 if logp_only else z.new_zeros(len(fs))
@@ -322,10 +320,16 @@ class LondonControlAttention(LondonLinkAttention):
         g = z[:, 0]
         kinds = draw(self.family(g), 0, FIRST_CONTROL)
         selected = [Control(k) for k in out[0].tolist()]
-        if actions_only and selected[0] in (Control.ADVANCE, Control.UPGRADE):
-            draw(durations() if selected[0] == Control.ADVANCE else self.offer(g), 5)
+        if actions_only and all(c in (Control.ADVANCE, Control.UPGRADE) for c in selected):
+            if all(c == Control.ADVANCE for c in selected):
+                draw(durations(), 5)
+            elif all(c == Control.UPGRADE for c in selected):
+                draw(self.offer(g), 5)
+            else:
+                draw(torch.where(uses({Control.ADVANCE}), durations(), self.offer(g)), 5)
             return (torch.stack(out, dim=1),)
-        if actions_only and len(current) == 1:
+        # The filtered catalog remains in batch order with at least one row per city.
+        if actions_only and len(current) == len(fs):
             return (torch.tensor(current, dtype=torch.long),)
         count_s = torch.tensor([f.ns for f in fs])
         count_l = torch.tensor([f.nl for f in fs])
@@ -339,7 +343,7 @@ class LondonControlAttention(LondonLinkAttention):
         offset = torch.where(is_carriage[:, 0], train_offset, torch.ones_like(count_s))
         operands, features = entities(offset, n)
         src = draw(pointer(1, operands, ctx), 2)
-        if actions_only and len(current) == 1:
+        if actions_only and len(current) == len(fs):
             return (torch.tensor(current, dtype=torch.long),)
         if _beam is not None:
             ctx, operands, features, is_carriage = _beam.gather(
@@ -369,14 +373,14 @@ class LondonControlAttention(LondonLinkAttention):
             # Waiting-passenger/shape features describe stations, not the receiving train of a carriage.
             scores = scores + self.pairs(relation).squeeze(-1) * (~is_carriage)
         dst = draw(scores, 3)
-        if actions_only and len(current) == 1:
+        if actions_only and len(current) == len(fs):
             return (torch.tensor(current, dtype=torch.long),)
         if _beam is not None:
             ctx, operands, features, origin = _beam.gather(ctx, operands, features, origin)
         ctx = advance(2, ctx, operands, dst, uses(WITH_DESTINATION))
         lines, _ = entities(1 + count_s, int(count_l.max()))
         line = draw(pointer(0, lines, ctx), 1)
-        if actions_only and len(current) == 1:
+        if actions_only and len(current) == len(fs):
             return (torch.tensor(current, dtype=torch.long),)
         if _beam is not None:
             ctx, features, origin, lines = _beam.gather(ctx, features, origin, lines)
@@ -417,7 +421,9 @@ class LondonControlAttention(LondonLinkAttention):
             src = out[2]
             is_carriage = uses({Control.CARRIAGE})
             g = z[:, 0].expand(len(rows), -1)
-        if actions_only and not is_carriage.any():
+        if actions_only and not any(
+            c in (Control.ADVANCE, Control.UPGRADE, Control.CARRIAGE) for c in selected
+        ):
             return (torch.stack(out, dim=1),)
         offers = torch.where(uses({Control.ADVANCE}), durations(), self.offer(g))
         if is_carriage.any():
