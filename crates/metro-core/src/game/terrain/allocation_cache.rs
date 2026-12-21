@@ -28,12 +28,12 @@ fn point_bits(point: Vec2) -> [u32; 2] {
 }
 
 fn same_points(first: &[Vec2], second: &[Vec2]) -> bool {
+    // Identical paths dominate cache lookups. A non-short-circuit reduction
+    // lets the compiler compare several coordinates per instruction.
     first.len() == second.len()
-        && first
-            .iter()
-            .copied()
-            .map(point_bits)
-            .eq(second.iter().copied().map(point_bits))
+        && first.iter().zip(second).fold(true, |same, (a, b)| {
+            same & (point_bits(*a) == point_bits(*b))
+        })
 }
 
 pub(super) fn same_terrain(first: &Terrain, second: &Terrain) -> bool {
@@ -46,16 +46,9 @@ pub(super) fn same_terrain(first: &Terrain, second: &Terrain) -> bool {
                 && first
                     .widths
                     .iter()
-                    .map(|value| value.to_bits())
-                    .eq(second.widths.iter().map(|value| value.to_bits()))
-                && first.ribbon.len() == second.ribbon.len()
-                && first
-                    .ribbon
-                    .iter()
-                    .flatten()
-                    .copied()
-                    .map(point_bits)
-                    .eq(second.ribbon.iter().flatten().copied().map(point_bits))
+                    .zip(&second.widths)
+                    .fold(true, |same, (a, b)| same & (a.to_bits() == b.to_bits()))
+                && same_points(first.ribbon.as_flattened(), second.ribbon.as_flattened())
                 && first.islands.len() == second.islands.len()
                 && first
                     .islands
@@ -155,6 +148,25 @@ mod tunnel_cache_tests {
                 ..default()
             }),
         }
+    }
+
+    #[test]
+    fn cached_terrain_compares_exact_float_bits_and_both_banks() {
+        let mut terrain = flat_river();
+        let river = terrain.river.as_mut().unwrap();
+        river.widths = vec![0., 1.];
+        river.ribbon = vec![[Vec2::ZERO, Vec2::Y]; 17];
+        river.ribbon[16][1].y = f32::from_bits(0x7fc0_0001);
+        assert!(same_terrain(&terrain, &terrain.clone()));
+        let mut other = terrain.clone();
+        other.river.as_mut().unwrap().ribbon[16][1].y = f32::from_bits(0x7fc0_0002);
+        assert!(!same_terrain(&terrain, &other));
+        let mut other = terrain.clone();
+        other.river.as_mut().unwrap().ribbon[0][0].x = -0.;
+        assert!(!same_terrain(&terrain, &other));
+        let mut other = terrain.clone();
+        other.river.as_mut().unwrap().widths[0] = -0.;
+        assert!(!same_terrain(&terrain, &other));
     }
 
     fn check(
