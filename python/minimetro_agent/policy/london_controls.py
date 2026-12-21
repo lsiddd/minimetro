@@ -274,13 +274,8 @@ class LondonControlAttention(LondonLinkAttention):
             elif actions_only:
                 a = frozen_operand(masked, greedy, uniforms, col, temperature)
             else:
-                if (
-                    fixed is None
-                    and not greedy
-                    and uniforms is None
-                    and not torch.is_grad_enabled()
-                ):
-                    a, lp, ent = sample_operand(masked)
+                if fixed is None and not greedy and not torch.is_grad_enabled():
+                    a, lp, ent = sample_operand(masked, uniforms, col, temperature)
                 else:
                     dist = Categorical(logits=masked)
                     if fixed is None:

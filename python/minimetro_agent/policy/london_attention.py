@@ -267,18 +267,26 @@ def frozen_operand(masked, greedy, uniforms, head, temperature):
     return norm.argmax(-1) if greedy else inverse_cdf(norm, uniforms, head, temperature)
 
 
-def sample_operand(masked):
+def sample_operand(masked, uniforms=None, head=0, temperature=1.0):
     norm = masked - masked.logsumexp(dim=-1, keepdim=True)
     if torch.isnan(norm).any():
         raise ValueError("invalid categorical logits")
     prob = norm.softmax(-1)
-    choice = torch.multinomial(prob, 1, replacement=True)
+    if uniforms is None:
+        choice = torch.multinomial(prob, 1, replacement=True)
+    else:
+        sampling = prob if temperature == 1.0 else (norm / temperature).softmax(-1)
+        choice = _quantile(sampling, uniforms, head).unsqueeze(1)
     terms = norm.clamp_min(torch.finfo(norm.dtype).min) * prob
     return choice.squeeze(1), norm.gather(-1, choice).squeeze(1), -terms.sum(-1)
 
 
 def inverse_cdf(logits, uniforms, head, temperature):
-    mass = torch.softmax(logits / temperature, dim=-1).double().cumsum(dim=-1)
+    return _quantile(torch.softmax(logits / temperature, dim=-1), uniforms, head)
+
+
+def _quantile(probabilities, uniforms, head):
+    mass = probabilities.double().cumsum(dim=-1)
     # Normalize by the accumulated mass before inverse-CDF selection; zero-mass
     # padded choices and FP rounding must never become eligible.
     q = torch.as_tensor(uniforms[:, head], dtype=torch.float64) * mass[:, -1]

@@ -211,3 +211,24 @@ def test_calibrated_policy_reuses_its_random_draw_after_discard(tmp_path):
     assert (a.uniforms == b.uniforms).all()
     a.confirm_previous(o, first.plan, "accepted")
     assert (a.uniforms != b.uniforms).any()
+
+
+def test_uniform_operand_reuses_policy_probabilities_without_changing_temperature_or_entropy():
+    import numpy as np
+    from minimetro_agent.policy.london_attention import sample_operand, select_operand
+    from torch.distributions import Categorical
+
+    torch.manual_seed(917)
+    masked = torch.randn(16, 13)
+    masked[:3, 1:] = -1e9
+    masked[4:10, :5] = -1e9
+    uniforms = np.random.default_rng(76).random((16, 6))
+    uniforms[4, 2], uniforms[5, 2] = 0.0, np.nextafter(1.0, 0.0)
+    dist = Categorical(logits=masked)
+    state = torch.get_rng_state()
+    for temp in (0.3, 1.0, 2.0):
+        choice, logp, entropy = sample_operand(masked, uniforms, 2, temp)
+        assert torch.equal(choice, select_operand(dist, False, uniforms, 2, temp))
+        assert torch.equal(logp, dist.log_prob(choice))
+        assert torch.equal(entropy, dist.entropy())
+    assert torch.equal(torch.get_rng_state(), state)
