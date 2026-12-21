@@ -1,0 +1,1692 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Metro RL · Londres</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%232544d6'/%3E%3Cpath fill='none' stroke='white' stroke-width='4' d='M8 29V12L20 24L32 12V29'/%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        --bg: #f4f6fa;
+        --ink: #14213a;
+        --muted: #626f85;
+        --soft: #8994a6;
+        --line: #e1e6ef;
+        --blue: #335ce5;
+        --aqua: #008b83;
+        --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+        --radius: 16px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+        scroll-padding-top: 94px;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.45 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      button {
+        background: none;
+        padding: 0;
+        border: 0;
+      }
+      a {
+        text-decoration: none;
+        color: inherit;
+      }
+      select,
+      .btn {
+        background: #fff;
+        border: 1px solid #dce2ed;
+        border-radius: 9px;
+        font-weight: 550;
+        padding: 8px 12px;
+        font-size: 13px;
+      }
+      select {
+        appearance: none;
+        background: #fff
+          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 20 20' fill='none' stroke='%23566680' stroke-width='2'%3E%3Cpath d='M5 8l5 5 5-5'/%3E%3C/svg%3E")
+          no-repeat right 10px center;
+        padding-right: 32px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        white-space: nowrap;
+      }
+      .btn:hover,
+      select:hover {
+        background-color: #f7faff;
+        border-color: #acbbd6;
+      }
+      :focus-visible {
+        outline: 3px solid #96b9ff;
+        outline-offset: 3px;
+      }
+      .wrap {
+        width: min(1330px, 92%);
+        margin: auto;
+      }
+      header {
+        background: white;
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        border-bottom: 1px solid var(--line);
+      }
+      header .wrap,
+      .row,
+      .start,
+      .end,
+      .legend,
+      .icon,
+      .state,
+      nav,
+      .brand {
+        display: flex;
+        align-items: center;
+      }
+      .row,
+      header .wrap {
+        justify-content: space-between;
+        gap: 14px;
+      }
+      .start,
+      .end {
+        gap: 12px;
+      }
+      .brand {
+        gap: 11px;
+        font-weight: 730;
+        letter-spacing: -0.85px;
+        font-size: 22px;
+        white-space: nowrap;
+      }
+      .brand b {
+        font-weight: 720;
+        color: var(--blue);
+      }
+      nav {
+        margin-right: auto;
+        margin-left: clamp(14px, 4vw, 70px);
+        gap: 28px;
+      }
+      nav a {
+        padding: 24px 1px 22px;
+        font-size: 14px;
+        color: #627086;
+        font-weight: 520;
+        border-bottom: 3px solid transparent;
+      }
+      nav a.on,
+      nav a:hover {
+        color: var(--blue);
+        border-color: var(--blue);
+      }
+      .state {
+        font-size: 12px;
+        font-weight: 620;
+        color: #04765b;
+        background: #e4f7ee;
+        border-radius: 30px;
+        white-space: nowrap;
+        padding: 6px 11px;
+        gap: 8px;
+      }
+      .state:before {
+        content: '';
+        height: 7px;
+        width: 7px;
+        background: currentColor;
+        border-radius: 50%;
+        box-shadow: 0 0 0 3px #139b7520;
+      }
+      .state.off {
+        color: #805418;
+        background: #fff2d6;
+      }
+      header .end {
+        gap: 18px;
+      }
+      header .note {
+        font-size: 12px;
+      }
+      #refresh {
+        height: 34px;
+        width: 34px;
+        display: grid;
+        place-items: center;
+        border-radius: 9px;
+        border: 1px solid var(--line);
+      }
+      #refresh:hover {
+        color: var(--blue);
+      }
+      #refresh.spin svg {
+        animation: spin 0.55s linear;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      main {
+        padding-bottom: 28px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-weight: 680;
+        font-size: clamp(27px, 2.45vw, 36px);
+        line-height: 1.2;
+        letter-spacing: -1.25px;
+      }
+      h2 {
+        font-size: 18px;
+        font-weight: 650;
+        letter-spacing: -0.48px;
+      }
+      h3 {
+        font-size: 14px;
+        letter-spacing: -0.15px;
+        font-weight: 600;
+      }
+      .note,
+      .caption,
+      small {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      small {
+        font-size: 12px;
+      }
+      .title {
+        padding: 30px 0 24px;
+      }
+      .title p {
+        margin-top: 7px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .title p i {
+        height: 3px;
+        width: 3px;
+        border-radius: 3px;
+        background: #939eb1;
+      }
+      .progress {
+        width: clamp(290px, 29vw, 382px);
+      }
+      .progress strong {
+        font-size: 15px;
+      }
+      .progress strong span {
+        color: var(--muted);
+        font-weight: 450;
+      }
+      #phase {
+        color: var(--blue);
+        font-size: 13px;
+        font-weight: 550;
+      }
+      .track {
+        border-radius: 6px;
+        background: #e1e6f0;
+        overflow: hidden;
+        height: 6px;
+      }
+      .progress .track {
+        margin: 10px 0 0;
+      }
+      .track div {
+        height: 100%;
+        background: var(--blue);
+        border-radius: 6px;
+        transition: width 0.4s ease;
+      }
+      .cards,
+      .pair,
+      .details {
+        display: grid;
+        gap: 18px;
+      }
+      .cards {
+        grid-template-columns: repeat(4, 1fr);
+      }
+      .card {
+        border-radius: var(--radius);
+        border: 1px solid var(--line);
+        background: #fff;
+        box-shadow: 0 2px 4px #19284903;
+        min-width: 0;
+      }
+      .kpi {
+        padding: 18px 21px;
+        position: relative;
+      }
+      .kpi .label {
+        font-size: 13px;
+        font-weight: 530;
+        color: #51617a;
+      }
+      .icon {
+        position: absolute;
+        top: 18px;
+        right: 18px;
+        justify-content: center;
+        width: 37px;
+        height: 37px;
+        border-radius: 11px;
+        color: var(--accent, #335ce5);
+        background: var(--tint, #ebf1ff);
+      }
+      .kpi strong {
+        display: block;
+        font-size: clamp(26px, 2.2vw, 34px);
+        letter-spacing: -1.05px;
+        line-height: 1.16;
+        font-weight: 660;
+        margin: 8px 0 6px;
+      }
+      .kpi .note {
+        font-size: 12.5px;
+      }
+      .pair {
+        margin-top: 18px;
+        grid-template-columns: minmax(0, 1.63fr) minmax(0, 1fr);
+      }
+      .panel {
+        padding: 22px 23px 18px;
+      }
+      .panel > .row:first-child {
+        min-height: 35px;
+      }
+      .segment {
+        display: flex;
+        background: #f1f4f9;
+        border-radius: 9px;
+        padding: 3px;
+      }
+      .segment button {
+        color: var(--muted);
+        padding: 6px 12px;
+        border-radius: 7px;
+        font-weight: 530;
+        font-size: 12px;
+      }
+      .segment button[aria-pressed='true'] {
+        color: var(--blue);
+        background: white;
+        box-shadow: 0 1px 4px #263c7420;
+      }
+      .legend {
+        gap: 22px;
+        min-height: 40px;
+        font-size: 12px;
+        color: var(--muted);
+        flex-wrap: wrap;
+      }
+      .legend span {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        white-space: nowrap;
+      }
+      .legend i {
+        border-radius: 9px;
+        height: 3px;
+        width: 17px;
+        background: var(--color);
+      }
+      .chart {
+        position: relative;
+        width: 100%;
+        height: 237px;
+        touch-action: pan-y;
+      }
+      .chart svg {
+        overflow: visible;
+        display: block;
+      }
+      .chart text {
+        font:
+          11px -apple-system,
+          BlinkMacSystemFont,
+          sans-serif;
+        fill: #75829a;
+      }
+      .tip {
+        display: none;
+        position: absolute;
+        background: #16243e;
+        color: white;
+        pointer-events: none;
+        padding: 10px 13px;
+        border-radius: 9px;
+        font-size: 12px;
+        line-height: 1.65;
+        box-shadow: 0 4px 16px #172d5233;
+        white-space: nowrap;
+        z-index: 2;
+      }
+      .tip b {
+        font-weight: 550;
+        color: #d3dff5;
+      }
+      .chart:hover .tip.active {
+        display: block;
+      }
+      .chart .empty {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 6px;
+        height: 100%;
+        padding: 16px;
+        text-align: center;
+        border-radius: 12px;
+        background: #f7f9fc;
+      }
+      .chart-foot {
+        border-top: 1px solid #edf0f5;
+        display: flex;
+        gap: 10px;
+        justify-content: space-between;
+        padding-top: 13px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      #network {
+        position: relative;
+        height: 225px;
+        border-radius: 11px;
+        background:
+          radial-gradient(#dbe3f0 0.85px, transparent 0.95px) 0 0/17px 17px,
+          #f7f9fd;
+        overflow: hidden;
+        margin: 16px 0;
+      }
+      #network svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #network small {
+        background: #fff;
+        border-radius: 7px;
+        position: absolute;
+        bottom: 9px;
+        left: 10px;
+        padding: 3px 7px;
+        border: 1px solid var(--line);
+        font-size: 11px;
+      }
+      .mapStats {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+      }
+      .mapStats div {
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .mapStats div + div {
+        border-left: 1px solid var(--line);
+      }
+      .mapStats strong {
+        font-size: 19px;
+        font-weight: 620;
+      }
+      .table-head {
+        padding: 20px 23px;
+      }
+      .table-head .start {
+        gap: 10px;
+      }
+      .table-card {
+        margin-top: 18px;
+        overflow: hidden;
+      }
+      .tag {
+        display: inline-block;
+        color: #405371;
+        background: #eff3fa;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 3px 9px;
+        border-radius: 7px;
+      }
+      .scroll {
+        overflow: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        text-align: right;
+        white-space: nowrap;
+      }
+      td,
+      th {
+        padding: 12px 20px;
+        border-top: 1px solid #ebeff5;
+        font-size: 13px;
+      }
+      tr :first-child {
+        text-align: left;
+      }
+      th {
+        background: #f7f9fc;
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 530;
+      }
+      td:first-child,
+      th:first-child {
+        padding-left: 24px;
+      }
+      td:last-child,
+      th:last-child {
+        padding-right: 24px;
+      }
+      td:first-child button {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: #233451;
+        font-weight: 570;
+      }
+      td .swatch {
+        width: 6px;
+        height: 18px;
+        border-radius: 2px;
+        background: var(--color);
+      }
+      #cities tr {
+        cursor: pointer;
+      }
+      #cities tr:hover,
+      #cities tr.selected {
+        background: #f2f6ff;
+      }
+      #cities tr.selected button {
+        color: #2f57cc;
+      }
+      .meter {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .meter .track {
+        height: 5px;
+        width: 65px;
+      }
+      .meter span {
+        min-width: 34px;
+        text-align: right;
+      }
+      #cities td:last-child {
+        font-size: 12px;
+        color: #167961;
+      }
+      #cities .done td:last-child {
+        color: var(--muted);
+      }
+      .section-head {
+        padding: 30px 1px 16px;
+      }
+      .section-head h2 {
+        font-size: 23px;
+        letter-spacing: -0.75px;
+      }
+      .section-head p {
+        margin-top: 3px;
+      }
+      #learn .pair {
+        margin-top: 0;
+      }
+      #learn .chart {
+        height: 225px;
+      }
+      .detailList {
+        margin: 11px 0 0;
+      }
+      .detailList div {
+        padding: 12px 0;
+        border-bottom: 1px solid #edf0f5;
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        justify-content: space-between;
+      }
+      .detailList div:last-child {
+        border: 0;
+        padding-bottom: 0;
+      }
+      dt {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      dd {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 560;
+        text-align: right;
+      }
+      .details {
+        grid-template-columns: 1fr 1fr 1fr;
+      }
+      #banner {
+        background: #fff2d7;
+        color: #694816;
+        padding: 12px 18px;
+        border-radius: 10px;
+        margin-bottom: 16px;
+      }
+      .badge {
+        font-weight: 560;
+        color: #53688c;
+        font-size: 12px;
+        background: #eef2fb;
+        border-radius: 7px;
+        padding: 5px 9px;
+      }
+      footer {
+        color: var(--muted);
+        padding: 21px 0 0;
+        font-size: 12px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1100px) {
+        .wrap {
+          width: 94%;
+        }
+        .cards,
+        .pair,
+        .details {
+          gap: 13px;
+        }
+        .pair,
+        .table-card {
+          margin-top: 13px;
+        }
+        .panel {
+          padding: 18px;
+        }
+        .kpi {
+          padding: 17px;
+        }
+        .icon {
+          width: 30px;
+          height: 30px;
+          top: 15px;
+          right: 14px;
+        }
+        .icon svg {
+          width: 18px;
+        }
+        nav {
+          margin-left: 16px;
+          gap: 19px;
+        }
+        .pair {
+          grid-template-columns: 1.45fr 1fr;
+        }
+        header .end {
+          gap: 12px;
+        }
+        .segment button {
+          padding: 6px 9px;
+        }
+        .panel h2 {
+          font-size: 17px;
+        }
+        .table-head {
+          padding: 18px;
+        }
+      }
+      @media (max-width: 895px) {
+        header .note {
+          display: none;
+        }
+        .cards {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .pair,
+        .details {
+          grid-template-columns: 1fr;
+        }
+        .title {
+          align-items: start;
+          flex-direction: column;
+          gap: 19px;
+        }
+        .progress {
+          width: 100%;
+        }
+        .wrap {
+          width: 92%;
+        }
+        .kpi .icon {
+          width: 34px;
+          height: 34px;
+        }
+        .chart {
+          height: 227px;
+        }
+      }
+      @media (max-width: 670px) {
+        header .wrap {
+          flex-wrap: wrap;
+          gap: 0;
+          padding-top: 12px;
+        }
+        .brand {
+          font-size: 20px;
+        }
+        header nav {
+          order: 3;
+          width: 100%;
+          margin: 0;
+          justify-content: space-around;
+        }
+        nav a {
+          padding: 12px 0 10px;
+          font-size: 13px;
+        }
+        .title {
+          padding: 23px 0 16px;
+        }
+        .title p {
+          font-size: 12px;
+          gap: 7px;
+          flex-wrap: wrap;
+        }
+        html {
+          scroll-padding-top: 110px;
+        }
+        .cards,
+        .pair {
+          gap: 10px;
+        }
+        .kpi {
+          padding: 14px;
+        }
+        .kpi strong {
+          font-size: 24px;
+        }
+        .kpi .icon {
+          display: none;
+        }
+        .label {
+          font-size: 12px !important;
+        }
+        .kpi .note {
+          font-size: 11px;
+        }
+        .panel {
+          padding: 16px;
+        }
+        .panel > .row:first-child,
+        .table-head {
+          flex-wrap: wrap;
+          gap: 9px;
+        }
+        .table-head .note {
+          font-size: 12px;
+        }
+        .chart-foot {
+          flex-wrap: wrap;
+        }
+        .section-head h2 {
+          font-size: 20px;
+        }
+        .section-head {
+          align-items: start;
+        }
+        .caption {
+          font-size: 12px;
+        }
+        .legend {
+          gap: 12px;
+        }
+        .chart {
+          height: 200px;
+        }
+        #network {
+          height: 205px;
+        }
+        th,
+        td {
+          padding: 10px 13px;
+        }
+        .panel h2 {
+          font-size: 16px;
+        }
+        .segment {
+          width: 100%;
+          justify-content: space-around;
+        }
+        footer.row {
+          flex-wrap: wrap;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          scroll-behavior: auto !important;
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <a class="brand" href="#overview" aria-label="Metro RL">
+          <svg
+            width="37"
+            height="37"
+            viewBox="0 0 40 40"
+            fill="none"
+            stroke-width="4.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path stroke="#335ce5" d="M6 32V9Q6 5 9 9L20 21L31 9Q34 5 34 9V32" />
+            <path stroke="#0da899" d="M6 32L20 18L34 32" />
+            <g fill="white" stroke="#14213a" stroke-width="2.8">
+              <circle cx="6" cy="32" r="3.7" />
+              <circle cx="20" cy="19" r="4.5" />
+              <circle cx="34" cy="32" r="3.7" />
+            </g>
+          </svg>
+          <span>Metro <b>RL</b></span>
+        </a>
+        <nav aria-label="Seções">
+          <a href="#overview" class="on">Visão geral</a><a href="#learn">Aprendizado</a
+          ><a href="#execution">Execução</a>
+        </nav>
+        <div class="end">
+          <span class="note" id="updated">Conectando…</span>
+          <span class="state" id="state" role="status">Aguardando</span>
+          <button id="refresh" title="Atualizar agora" aria-label="Atualizar agora">
+            <svg
+              class="i"
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.8"
+            >
+              <path d="M20 5v6h-6M4 19v-6h6M4 8a8.5 8.5 0 0 1 16 3M20 16a8.5 8.5 0 0 1-16-3" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="overview">
+        <div class="row title">
+          <div>
+            <h1>Treinamento em Londres</h1>
+            <p class="note">
+              <span id="model">Transformer</span><i></i><span id="algorithm">Busca Gumbel AlphaZero</span
+              ><i></i><span id="source">Pesos aleatórios</span>
+            </p>
+          </div>
+          <div class="progress">
+            <div class="row"><strong id="progress">Atualização —</strong><span id="phase"></span></div>
+            <div class="track"><div id="bar"></div></div>
+          </div>
+        </div>
+        <div role="alert" id="banner" hidden></div>
+        <div class="cards">
+          <div class="card kpi">
+            <span class="icon"
+              ><svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="1.75"
+              >
+                <circle cx="9" cy="8" r="3.4" />
+                <path
+                  d="M2.8 19.5v-1a5 5 0 0 1 5-5h2.4a5 5 0 0 1 5 5v1M15.5 5.2a3.3 3.3 0 0 1 0 6.3m1.7 2.3c3 .5 4.2 2.2 4.2 5.4"
+                /></svg
+            ></span>
+            <div class="label">Entregas no lote</div>
+            <strong id="delivered">—</strong>
+            <div class="note" id="mean">Aguardando dados</div>
+          </div>
+          <div class="card kpi">
+            <span class="icon" style="--accent: #008e82; --tint: #e1f7f3"
+              ><svg
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="1.9"
+              >
+                <path d="M3 18l6-7 4 4 8-10M14 5h7v7" /></svg
+            ></span>
+            <div class="label">Decisões reais</div>
+            <strong id="decisions">—</strong>
+            <div class="note" id="throughput"></div>
+          </div>
+          <div class="card kpi">
+            <span class="icon" style="--accent: #8054d5; --tint: #f2edff"
+              ><svg
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="1.8"
+              >
+                <path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" /></svg
+            ></span>
+            <div class="label">Simulações da busca</div>
+            <strong id="simulations">—</strong>
+            <div class="note" id="budget"></div>
+          </div>
+          <div class="card kpi">
+            <span class="icon" style="--accent: #db7814; --tint: #fff2df"
+              ><svg
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="1.8"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 6v6l4 2" /></svg
+            ></span>
+            <div class="label">Tempo de treino</div>
+            <strong id="elapsed">—</strong>
+            <div class="note" id="started"></div>
+          </div>
+        </div>
+        <div class="pair">
+          <section class="card panel">
+            <div class="row">
+              <h2>Evolução do lote</h2>
+              <div class="segment" aria-label="Métrica do gráfico" id="segments">
+                <button data-key="score" aria-pressed="true">Entregas</button>
+                <button data-key="decisions" aria-pressed="false">Decisões</button>
+                <button data-key="speed" aria-pressed="false">Ritmo</button>
+                <button data-key="pressure" aria-pressed="false">Pressão</button>
+              </div>
+            </div>
+            <div id="liveLegend" class="legend"></div>
+            <div
+              class="chart"
+              id="curve"
+              role="img"
+              aria-label="Métricas reais ao longo do lote atual"
+            ></div>
+            <div class="chart-foot"><span id="sampleRange"></span><span id="gameCount"></span></div>
+          </section>
+          <section class="card panel">
+            <div class="row">
+              <h2>Mapa ao vivo</h2>
+              <select id="city" aria-label="Cidade no mapa"></select>
+            </div>
+            <div id="network"></div>
+            <div class="mapStats">
+              <div><strong id="stations">—</strong><small>Estações</small></div>
+              <div><strong id="trains">—</strong><small>Trens</small></div>
+              <div><strong id="waiting">—</strong><small>Passageiros na fila</small></div>
+            </div>
+          </section>
+        </div>
+        <section class="card table-card">
+          <div class="row table-head">
+            <div class="start">
+              <h2>Partidas em paralelo</h2>
+              <span id="active" class="tag"></span>
+            </div>
+            <span class="note">Selecione uma partida para ver a rede no mapa</span>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Cidade</th>
+                  <th>Semana</th>
+                  <th>Entregas</th>
+                  <th>Decisões</th>
+                  <th>Trens</th>
+                  <th>Na fila</th>
+                  <th>Pressão máx.</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody id="cities"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+      <section id="learn">
+        <div class="row section-head">
+          <div>
+            <h2>Aprendizado</h2>
+            <p class="caption" id="learnSub">Resultados por atualização concluída</p>
+          </div>
+          <button class="btn" id="export" title="Baixar as métricas registradas em CSV">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" /></svg
+            >Exportar CSV
+          </button>
+        </div>
+        <div class="pair">
+          <section class="card panel">
+            <div class="row">
+              <h2>Histórico do modelo</h2>
+              <select id="metric" aria-label="Comparar métricas por atualização">
+                <option value="score">Entregas médias</option>
+                <option value="loss">Perdas</option>
+                <option value="attention">Atenção</option>
+                <option value="moves">Recusas de mover</option>
+                <option value="ring">Tempo em anel</option>
+                <option value="crisis">Crises</option>
+              </select>
+            </div>
+            <div class="legend" id="learnLegend"></div>
+            <div class="chart" id="trend" role="img" aria-label="Histórico de treino e validação"></div>
+            <div class="chart-foot"><span id="learnFoot"></span><span id="learnCount"></span></div>
+          </section>
+          <section class="card panel">
+            <div class="row">
+              <h2>Validação</h2>
+              <span class="badge" id="devMode"></span>
+            </div>
+            <dl class="detailList" id="devResults"></dl>
+          </section>
+        </div>
+      </section>
+      <section id="execution">
+        <div class="section-head">
+          <h2>Execução</h2>
+          <p class="caption" id="runName"></p>
+        </div>
+        <div class="details">
+          <section class="card panel">
+            <h2>Transformer</h2>
+            <dl class="detailList" id="architecture"></dl>
+          </section>
+          <section class="card panel">
+            <h2>Planejamento</h2>
+            <dl class="detailList" id="search"></dl>
+          </section>
+          <section class="card panel">
+            <h2>Checkpoints</h2>
+            <dl class="detailList" id="files"></dl>
+          </section>
+        </div>
+      </section>
+      <footer class="row">
+        <span>Metro RL · Londres</span><span>Dados locais · Atualização automática a cada 3 s</span>
+      </footer>
+    </main>
+    <script>
+      'use strict';
+      const $ = (id) => document.getElementById(id);
+      const text = (id, v) => {
+        const node = $(id);
+        if (node.textContent !== String(v)) node.textContent = v;
+      };
+      const num = (x) => typeof x === 'number' && Number.isFinite(x);
+      const fmt = (n, d = 0) =>
+        num(n) ? n.toLocaleString('pt-BR', { maximumFractionDigits: d, minimumFractionDigits: d }) : '—';
+      const pct = (n) => (num(n) ? fmt(n * 100, 1) + '%' : '—');
+      const pair = (n) => String(n).padStart(2, '0');
+      const clock = (t) => new Date(t * 1000).toLocaleTimeString('pt-BR', { hour12: false });
+      const stamp = (t) =>
+        new Date(t * 1000).toLocaleString('pt-BR', {
+          hour12: false,
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+      const duration = (s) =>
+        [Math.floor(s / 3600), Math.floor(s / 60) % 60, Math.floor(s) % 60].map(pair).join(':');
+      const palette = [
+        '#335ce5',
+        '#00a092',
+        '#e38620',
+        '#8155d2',
+        '#d74672',
+        '#2984b7',
+        '#879038',
+        '#be6855',
+      ];
+      let data,
+        selected = 0,
+        liveKey = 'score',
+        lastSync = 0,
+        offline = false,
+        busy = false;
+      function list(id, entries) {
+        const dl = $(id);
+        dl.replaceChildren();
+        for (const [label, val] of entries) {
+          const row = document.createElement('div'),
+            dt = document.createElement('dt'),
+            dd = document.createElement('dd');
+          dt.textContent = label;
+          dd.textContent = val;
+          row.append(dt, dd);
+          dl.append(row);
+        }
+      }
+      function liveSeries() {
+        const labels = {
+          score: [
+            ['best', 'Melhor cidade'],
+            ['mean', 'Média por cidade'],
+          ],
+          decisions: [['decisions', 'Decisões reais acumuladas']],
+          speed: [['throughput', 'Decisões por segundo']],
+          pressure: [['pressure', 'Maior pressão nas estações']],
+        };
+        const rows = data.history.filter((r) => r.update === data.live.update);
+        if (
+          num(data.live.mean) &&
+          data.live.batch_decisions > 0 &&
+          (!rows.length || data.live.decisions > rows.at(-1).decisions)
+        )
+          rows.push(data.live);
+        text('sampleRange', rows.length ? 'Desde ' + clock(rows[0].time) : 'Aguardando o lote');
+        text('gameCount', fmt(data.live.refusals) + ' ordens recusadas');
+        return labels[liveKey].map(([key, label]) => ({
+          label,
+          points: rows.map((r) => [r.time, r[key]]),
+        }));
+      }
+      function learnedSeries() {
+        const us = data.updates,
+          vs = data.validation;
+        const train = (key, label) => ({ label, points: us.map((d) => [d.update, d[key]]) });
+        const dev = (key, label) => ({ label, points: vs.map((d) => [d.update, d[key]]) });
+        switch ($('metric').value) {
+          case 'score':
+            return [train('train_mean', 'Treino'), dev('mean', 'Validação')];
+          case 'loss':
+            return [
+              train('loss', 'Total'),
+              train('search_policy_loss', 'Política'),
+              train('search_value_loss', 'Valor'),
+            ];
+          case 'attention':
+            return [train('attention_weight_change', 'Variação dos pesos de atenção')];
+          case 'moves':
+            return [train('move_refusal_rate', 'Treino'), dev('move_refusal_rate', 'Validação')];
+          case 'ring':
+            return [
+              train('ring_time_fraction', 'Anéis'),
+              train('ring_with_one_or_two_pairs_time_fraction', 'Anéis com 1 ou 2 linhas curtas'),
+            ];
+          case 'crisis':
+            return [train('crisis_roots', 'Crises simuladas')];
+        }
+      }
+
+      function chart(id, legend, series, percent = false) {
+        const container = $(id),
+          w = container.clientWidth,
+          h = container.clientHeight;
+        if (!w || !h) return;
+        for (const s of series) s.points = s.points.filter(([x, y]) => num(x) && num(y));
+        const points = series.flatMap((s) => s.points);
+        const live = id === 'curve';
+        $(legend).innerHTML = series
+          .map((s, i) => `<span><i style="--color:${palette[i]}"></i>${s.label}</span>`)
+          .join('');
+        if (!points.length) {
+          container.innerHTML = `<div class="empty"><h3>${live ? 'Coletando dados…' : 'Aguardando dados desta métrica'}</h3><p class="note">${live ? 'O gráfico acompanha a coleta deste lote.' : 'Os resultados serão publicados após a otimização.'}</p></div>`;
+          return;
+        }
+        const left = percent ? 44 : 43,
+          right = w - 16,
+          top = 14,
+          bottom = h - 35;
+        const xs = points.map((p) => p[0]),
+          ys = points.map((p) => p[1]);
+        const xmin = Math.min(...xs),
+          xmax = Math.max(xmin + (live ? 10 : 1), ...xs);
+        const peak = Math.max(...ys, 0.001);
+        const magnitude = 10 ** Math.floor(Math.log10(peak / 4));
+        const step =
+          ([1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * magnitude * 4 >= peak) || 10) *
+          magnitude;
+        const ymax = percent ? 1 : Math.max(4 * step, peak < 1 && peak > 0.001 ? 0.01 : 1);
+        const x = (v) => left + ((v - xmin) / (xmax - xmin)) * (right - left),
+          y = (v) => bottom - (v / ymax) * (bottom - top);
+        const xLabel = (v) => (live ? clock(v) : fmt(v));
+        const yLabel = (v) =>
+          percent
+            ? fmt(v * 100) + '%'
+            : v >= 10000
+              ? fmt(v / 1000, 1) + 'k'
+              : Number(v.toFixed(ymax < 0.1 ? 4 : 2)).toLocaleString('pt-BR', { maximumFractionDigits: 4 });
+        let html = `<svg width="${w}" height="${h}" aria-hidden="true"><defs><linearGradient id="fill${id}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3868ff" stop-opacity=".16"/><stop offset="1" stop-color="#3868ff" stop-opacity=".015"/></linearGradient></defs>`;
+        for (let i = 0; i <= 4; i++) {
+          const v = (ymax * i) / 4,
+            py = y(v);
+          html += `<path d="M${left} ${py}H${right}" fill="none" stroke="#dfe5ee" stroke-dasharray="${i ? '4 4' : 'none'}"/><text x="${left - 11}" y="${py + 4}" text-anchor="end">${yLabel(v)}</text>`;
+        }
+        const ticks = Math.min(live ? 6 : xmax - xmin, Math.max(2, Math.floor((w - 55) / 95)));
+        for (let i = 0; i <= ticks; i++) {
+          const v = live
+            ? xmin + ((xmax - xmin) * i) / ticks
+            : Math.round(xmin + ((xmax - xmin) * i) / ticks);
+          html += `<text x="${x(v)}" y="${bottom + 23}" text-anchor="${!i ? 'start' : i === ticks ? 'end' : 'middle'}">${xLabel(v)}</text>`;
+        }
+        series.forEach(({ points: p }, i) => {
+          if (!p.length) return;
+          const path = p
+            .map(([a, b], j) => `${j ? 'L' : 'M'}${x(a).toFixed(1)} ${y(b).toFixed(2)}`)
+            .join(' ');
+          const [a, b] = p.at(-1);
+          if (!i)
+            html += `<path d="${path} L${x(a)} ${bottom} L${x(p[0][0])} ${bottom} Z" fill="url(#fill${id})"/>`;
+          html += `<path d="${path}" stroke="${palette[i]}" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+          if (!live && p.length < 45)
+            for (const [a, b] of p)
+              html += `<circle cx="${x(a)}" cy="${y(b)}" r="3" fill="${palette[i]}"/>`;
+          html += `<circle cx="${x(a)}" cy="${y(b)}" r="7" fill="${palette[i]}" opacity=".14"/><circle cx="${x(a)}" cy="${y(b)}" r="4.4" fill="${palette[i]}" stroke="white" stroke-width="1.8"/>`;
+        });
+        container.innerHTML = html + `<g class="cursor"></g></svg><div class="tip"></div>`;
+        const cursor = container.querySelector('.cursor'),
+          tip = container.querySelector('.tip');
+        const track = (clientX) => {
+          const px = clientX - container.getBoundingClientRect().left;
+          const nearest = xs.reduce((a, b) => (Math.abs(x(b) - px) < Math.abs(x(a) - px) ? b : a));
+          let content = `<b>${live ? '' : 'Atualização '}${xLabel(nearest)}</b>`;
+          let guide = `<path d="M${x(nearest)} ${top}V${bottom}" stroke="#8290a9" stroke-dasharray="3 3"/>`;
+          series.forEach((s, i) => {
+            const p = s.points.find((v) => v[0] === nearest);
+            if (!p) return;
+            guide += `<circle cx="${x(nearest)}" cy="${y(p[1])}" r="4" stroke="white" stroke-width="1.8" fill="${palette[i]}"/>`;
+            content += `<div>${s.label} · ${percent ? pct(p[1]) : fmt(p[1], Number.isInteger(p[1]) ? 0 : 3)}</div>`;
+          });
+          cursor.innerHTML = guide;
+          tip.innerHTML = content;
+          tip.classList.add('active');
+          tip.style.top = top + 'px';
+          tip.style.left = Math.max(0, Math.min(w - tip.offsetWidth, x(nearest) + 12)) + 'px';
+        };
+        container.onpointermove = (e) => {
+          container._pointer = e.clientX;
+          track(e.clientX);
+        };
+        container.onpointerleave = () => {
+          container._pointer = null;
+          cursor.replaceChildren();
+          tip.classList.remove('active');
+        };
+        if (container._pointer) track(container._pointer);
+      }
+      function drawMap() {
+        const cities = data.live.cities || [];
+        if (!cities.length) return;
+        const city = cities.find((c) => c.slot === selected) || cities[0];
+        selected = city.slot;
+        if ($('city').options.length !== cities.length) {
+          $('city').replaceChildren(...cities.map((c) => new Option('Cidade ' + pair(c.slot), c.slot)));
+        }
+        $('city').value = String(selected);
+        const root = $('network'),
+          w = root.clientWidth,
+          h = root.clientHeight;
+        const xs = city.stations.map((s) => s.x),
+          ys = city.stations.map((s) => s.y);
+        const cx = (Math.max(...xs) + Math.min(...xs)) / 2,
+          cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+        const scale = Math.min(
+          (w - 84) / Math.max(100, Math.max(...xs) - Math.min(...xs)),
+          (h - 82) / Math.max(100, Math.max(...ys) - Math.min(...ys)),
+        );
+        const place = (o) => [w / 2 + (o.x - cx) * scale, h / 2 - 10 - (o.y - cy) * scale];
+        const stations = new Map(city.stations.map((s) => [s.id, place(s)]));
+        const rail = ['#ee4c52', '#efb020', '#2a80df', '#0a9f80', '#904bc3', '#ee782d', '#7a8095'];
+        let paths = '',
+          stops = '',
+          trains = '';
+        const used = new Map();
+        for (const route of city.lines) {
+          const ids = [...route.stops];
+          if (route.closed) ids.push(ids[0]);
+          for (let i = 1; i < ids.length; i++) {
+            const p = stations.get(ids[i - 1]),
+              q = stations.get(ids[i]);
+            if (!p || !q) continue;
+            const key = [ids[i - 1], ids[i]].sort().join('-'),
+              seen = used.get(key) || 0;
+            used.set(key, seen + 1);
+            const [a, b] = ids[i - 1] < ids[i] ? [p, q] : [q, p];
+            const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+            const move = seen ? Math.ceil(seen / 2) * (seen % 2 ? 1 : -1) * 10 : 0;
+            const dx = ((b[1] - a[1]) / len) * move,
+              dy = ((a[0] - b[0]) / len) * move;
+            paths += `<path d="M${a[0]} ${a[1]}Q${(a[0] + b[0]) / 2 + dx} ${(a[1] + b[1]) / 2 + dy} ${b[0]} ${b[1]}" stroke="${rail[route.index % 7]}" stroke-width="5.3" stroke-linecap="round" fill="none"/>`;
+          }
+        }
+        const size = city.stations.length > 18 ? 5 : 8;
+        for (const s of city.stations) {
+          const [sx, sy] = place(s),
+            shape = String(s.shape).toLowerCase();
+          const glyph =
+            {
+              circle: '<circle r="8"/>',
+              square: '<rect x="-7.7" y="-7.7" width="15.4" height="15.4" rx="1"/>',
+              triangle: '<path d="M0-9L9 7H-9Z"/>',
+              diamond: '<path d="M0-9L9 0 0 9-9 0Z"/>',
+              cross: '<path d="M-3-9H3V-3H9V3H3V9H-3V3H-9V-3H-3Z"/>',
+              pentagon: '<path d="M0-9L9-3 5 8H-5L-9-3Z"/>',
+              star: '<path d="M0-10L3-3 10-3 5 2 6 9 0 6-6 9-5 2-10-3-3-3Z"/>',
+              wedge: '<path d="M-9-6H9L4 7H-4Z"/>',
+              egg: '<path d="M0-10C6-10 8 0 8 2A8 8 0 0 1-8 2C-8 0-6-10 0-10Z"/>',
+              gem: '<path d="M-9-2L-5-7H5L9-2 0 9Z"/>',
+            }[shape] || '<circle r="8"/>';
+          stops += `<g transform="translate(${sx},${sy}) scale(${size / 8})"><title>Estação ${Number(s.id)} · pressão ${pct(s.pressure)}</title>${s.pressure > 0.01 ? `<circle r="13" fill="none" stroke="#ed6056" stroke-width="3" stroke-dasharray="${82 * s.pressure} 83" transform="rotate(-90)"/>` : ''}<g fill="white" stroke="#162741" stroke-linejoin="round" stroke-width="2.8">${glyph}</g></g>`;
+        }
+        for (const t of city.trains) {
+          const [tx, ty] = place(t);
+          trains += `<circle cx="${tx}" cy="${ty}" r="4.7" fill="${rail[t.line % 7]}" stroke="white" stroke-width="1.8"><title>Trem da linha ${Number(t.line) + 1}</title></circle>`;
+        }
+        root.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Diagrama da cidade ${selected}">${paths}${stops}${trains}</svg><small>Semana ${1 + Math.floor(city.ticks / 8400)} · Dia ${1 + (Math.floor(city.ticks / 1200) % 7)}</small>`;
+        text('stations', fmt(city.stations.length));
+        text('trains', fmt(city.trains.length));
+        text('waiting', fmt(city.waiting));
+        document
+          .querySelectorAll('#cities tr')
+          .forEach((tr) => tr.classList.toggle('selected', +tr.dataset.id === selected));
+      }
+      function cityTable(cities) {
+        text('active', cities.filter((c) => !c.terminal).length + ' em jogo');
+        const focused = document.activeElement.closest('#cities tr')?.dataset.id;
+        $('cities').innerHTML = cities
+          .map((c) => {
+            const v = Math.min(100, Math.max(0, c.pressure * 100));
+            return `<tr data-id="${c.slot}" class="${c.terminal ? 'done' : ''}"><td><button aria-label="Ver cidade ${c.slot}"><span class="swatch" style="--color:${palette[(c.slot - 1) % palette.length]}"></span>Cidade ${pair(c.slot)}</button></td><td>${1 + Math.floor(c.ticks / 8400)}</td><td><b>${fmt(c.score)}</b></td><td>${fmt(c.decisions)}</td><td>${fmt(c.trains.length)}</td><td>${fmt(c.waiting)}</td><td><div class="meter"><div class="track"><div style="width:${v}%;background:${v >= 75 ? '#eb5551' : v >= 50 ? '#e69821' : '#19aa94'}"></div></div><span>${fmt(v)}%</span></div></td><td>${c.terminal ? 'Encerrada' : 'Em jogo'}</td></tr>`;
+          })
+          .join('');
+        if (focused)
+          $('cities').querySelector(`tr[data-id="${focused}"] button`)?.focus({ preventScroll: true });
+      }
+
+      function drawCharts() {
+        if (!data) return;
+        chart('curve', 'liveLegend', liveSeries(), liveKey === 'pressure');
+        chart('trend', 'learnLegend', learnedSeries(), ['moves', 'ring'].includes($('metric').value));
+      }
+      function tick() {
+        if (!data) return;
+        const { live: l, now, running } = data;
+        const current = now + (Date.now() - lastSync) / 1000;
+        const stale = running && current - l.time > 120;
+        const state = offline
+          ? 'Desconectado'
+          : stale
+            ? 'Sem atualização'
+            : running
+              ? 'Ao vivo'
+              : l.status === 'completed'
+                ? 'Concluído'
+                : l.status === 'stopped'
+                  ? 'Interrompido'
+                  : data.error
+                    ? 'Falhou'
+                    : 'Aguardando';
+        text('state', state);
+        $('state').classList.toggle('off', !running || stale || offline);
+        const warn = offline
+          ? 'Não foi possível acessar o servidor local. Mostrando os últimos dados recebidos.'
+          : data.error ||
+            (stale ? 'O processo está ativo, mas não publicou dados nos últimos dois minutos.' : '');
+        text('banner', warn);
+        $('banner').hidden = !warn;
+        if (l.started)
+          text('elapsed', duration(Math.max(0, (running && !offline ? current : l.time) - l.started)));
+      }
+      function show() {
+        const { live: l, protocol: p, updates: u, validation: v, checkpoints: files } = data;
+        tick();
+        if (!l.started || !p.config) return;
+        const c = p.config || {},
+          cities = l.cities || [],
+          last = u.at(-1) || {},
+          test = v.at(-1) || {};
+        const budget = c.decisions || c.iterations;
+        const progress = c.decisions ? l.decisions : l.update;
+        text('updated', 'Atualizado às ' + clock(l.time));
+        text('model', c.search ? 'Transformer · Fase 4' : 'Transformer');
+        text('algorithm', c.search ? 'Busca Gumbel AlphaZero' : 'PPO');
+        text(
+          'source',
+          p.weights === 'random PyTorch initialization'
+            ? 'Pesos aleatórios'
+            : p.resumed_at_update != null
+              ? 'Treino retomado'
+              : 'Pesos carregados',
+        );
+        $('progress').innerHTML =
+          `${c.decisions ? 'Decisões' : 'Atualização'} ${fmt(progress)} <span>/ ${fmt(budget)}</span>`;
+        $('bar').style.width = Math.min(100, Math.max(1, (progress / budget) * 100)) + '%';
+        const phases = {
+          initializing: 'Iniciando',
+          collecting: 'Coleta de partidas',
+          learning: 'Otimização · época ' + (l.epoch || 1),
+          validation: 'Validação',
+          saving: 'Salvando',
+        };
+        text('phase', data.running ? phases[l.phase] || 'Treinando' : $('state').textContent);
+        text('delivered', fmt(l.delivered));
+        text('mean', fmt(l.mean, 2) + ' por cidade');
+        text('decisions', fmt(l.decisions));
+        text('throughput', fmt(l.throughput, 2) + ' decisões/s no lote');
+        text('simulations', fmt(l.simulations));
+        text('budget', c.search ? fmt(c.search_simulations) + ' por decisão' : 'Busca desativada');
+        text('started', 'Início em ' + stamp(l.started));
+        if (!selected && cities.length)
+          selected = cities.reduce((best, c) => (c.lines.length > best.lines.length ? c : best)).slot;
+        cityTable(cities);
+        drawMap();
+        drawCharts();
+        text(
+          'learnSub',
+          u.length
+            ? 'Resultados de treino e validação por atualização concluída'
+            : 'Coletando o primeiro lote. A referência abaixo foi medida antes do treino.',
+        );
+        text('learnFoot', 'Eixo horizontal · atualização');
+        text('learnCount', fmt(u.length) + ' ' + (u.length === 1 ? 'concluída' : 'concluídas'));
+        text('devMode', c.eval_search ? 'Com busca' : 'Sem busca');
+        list('devResults', [
+          ['Partidas por avaliação', fmt(c.dev_count)],
+          ['Média inicial', fmt(v.find((r) => r.update === 0)?.mean, 2)],
+          ['Última média', fmt(test.mean, 2)],
+          ['Melhor média', v.length ? fmt(Math.max(...v.map((r) => r.mean)), 2) : '—'],
+          ['Última avaliação', test.update === 0 ? 'Antes do treino' : 'Atualização ' + fmt(test.update)],
+          [
+            'Próxima avaliação',
+            l.status === 'completed'
+              ? '—'
+              : 'Atualização ' +
+                fmt(
+                  Math.min(
+                    ...[1, 3, (Math.floor(test.update / c.dev_every) + 1) * c.dev_every].filter(
+                      (x) => x > test.update,
+                    ),
+                  ),
+                ),
+          ],
+        ]);
+        text(
+          'runName',
+          String(c.output || '')
+            .split('/')
+            .slice(-2)
+            .join('/') +
+            '  ·  PID ' +
+            l.pid,
+        );
+        list('architecture', [
+          ['Parâmetros', fmt(p.params)],
+          ['Dimensão', fmt(c.width)],
+          ['Blocos de atenção', fmt(c.depth)],
+          [
+            'Dispositivo do encoder',
+            { cpu: 'CPU', mps: 'Metal · MPS', cuda: 'CUDA' }[c.encoder_device] || 'CPU',
+          ],
+          ['Minilote', fmt(c.mini)],
+          ['Épocas por atualização', fmt(c.epochs)],
+        ]);
+        list('search', [
+          ['Planos candidatos', fmt(p.search?.candidates)],
+          ['Simulações por decisão', fmt(p.search?.simulations)],
+          ['Horizonte', fmt(p.search?.seconds) + ' s'],
+          ['Workers Rust', fmt(c.workers)],
+          ['Futuros por crise', fmt(c.branches)],
+          [
+            'Ramificação de crises',
+            !c.branches
+              ? 'Desativada'
+              : l.crisis_active
+                ? 'Ativa'
+                : c.iterations
+                  ? 'A partir da atualização ' + fmt(Math.ceil(c.iterations * c.branch_start) + 1)
+                  : 'A partir de ' + pct(c.branch_start),
+          ],
+        ]);
+        list(
+          'files',
+          files
+            .map((f) => [f.name, stamp(f.mtime) + ' · ' + fmt(f.size / 1048576, 1) + ' MB'])
+            .concat([
+              ['Última atualização salva', u.length ? fmt(last.update) : 'Estado inicial'],
+              [
+                'Recuperação do treino',
+                files.some((f) => f.name === 'training.pt') ? 'Disponível' : 'Aguardando',
+              ],
+            ]),
+        );
+      }
+      async function refresh() {
+        if (busy) return;
+        busy = true;
+        try {
+          const res = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+          if (!res.ok) throw new Error(res.status);
+          const current = await res.json();
+          const changed =
+            offline ||
+            !data ||
+            data.live.time !== current.live.time ||
+            current.running !== data.running ||
+            data.updates.length !== current.updates.length ||
+            data.validation.length !== current.validation.length;
+          lastSync = Date.now();
+          offline = false;
+          data = current;
+          if (changed) show();
+          else tick();
+        } catch (err) {
+          offline = true;
+          console.error(err);
+          if (data) tick();
+          else {
+            text('state', 'Desconectado');
+            $('state').classList.add('off');
+            text('banner', 'Servidor indisponível. Tentando reconectar…');
+            $('banner').hidden = false;
+          }
+        } finally {
+          busy = false;
+        }
+      }
+      $('export').onclick = () => {
+        if (!data) return;
+        const cols = [
+          'tipo',
+          'atualizacao',
+          'horario',
+          'decisoes',
+          'simulacoes',
+          'entregas',
+          'media_lote',
+          'melhor_cidade',
+          'decisoes_s',
+          'pressao_max',
+          'media_treino',
+          'media_validacao',
+          'perda_total',
+          'perda_politica',
+          'perda_valor',
+          'variacao_atencao',
+          'taxa_recusas_mover',
+          'tempo_em_anel',
+          'crises',
+        ];
+        const rows = data.history.map((r) => [
+          'coleta',
+          r.update,
+          new Date(r.time * 1000).toISOString(),
+          r.decisions,
+          r.simulations,
+          r.delivered,
+          r.mean,
+          r.best,
+          r.throughput,
+          r.pressure,
+        ]);
+        const dev = new Map(data.validation.map((d) => [d.update, d.mean]));
+        if (dev.has(0))
+          rows.unshift(['referencia', 0, null, 0, 0, null, null, null, null, null, null, dev.get(0)]);
+        data.updates.forEach((r) =>
+          rows.push([
+            'treino',
+            r.update,
+            null,
+            r.main_decisions_total,
+            r.search_totals?.simulations,
+            null,
+            null,
+            null,
+            null,
+            null,
+            r.train_mean,
+            r.dev_mean ?? dev.get(r.update),
+            r.loss,
+            r.search_policy_loss,
+            r.search_value_loss,
+            r.attention_weight_change,
+            r.move_refusal_rate,
+            r.ring_time_fraction,
+            r.crisis_roots,
+          ]),
+        );
+        const csv = [cols, ...rows]
+          .map((row) =>
+            Array.from({ length: cols.length }, (_, i) =>
+              num(row[i]) ? String(row[i]).replace('.', ',') : (row[i] ?? ''),
+            ).join(';'),
+          )
+          .join('\r\n');
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8;' }));
+        link.download = 'londres-treino-' + data.live.pid + '.csv';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+      };
+      $('city').onchange = (e) => {
+        selected = Number(e.target.value);
+        drawMap();
+      };
+      $('cities').onclick = (e) => {
+        const tr = e.target.closest('tr');
+        if (!tr) return;
+        selected = +tr.dataset.id;
+        drawMap();
+        if ($('network').getBoundingClientRect().top < 90) $('network').scrollIntoView({ block: 'center' });
+      };
+      $('segments').onclick = (e) => {
+        if (!e.target.dataset.key) return;
+        liveKey = e.target.dataset.key;
+        for (const button of $('segments').children)
+          button.setAttribute('aria-pressed', button.dataset.key === liveKey);
+        drawCharts();
+      };
+      $('metric').onchange = drawCharts;
+      $('refresh').onclick = () => {
+        $('refresh').classList.add('spin');
+        setTimeout(() => $('refresh').classList.remove('spin'), 560);
+        refresh();
+      };
+      window.addEventListener('resize', () => {
+        if (data) {
+          drawCharts();
+          drawMap();
+        }
+      });
+      function activeNav() {
+        const bottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
+        const target = bottom
+          ? '#execution'
+          : $('learn').getBoundingClientRect().top < 145
+            ? '#learn'
+            : '#overview';
+        for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', a.hash === target);
+      }
+      window.addEventListener('scroll', activeNav, { passive: true });
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) refresh();
+      });
+      activeNav();
+      refresh();
+      setInterval(tick, 1000);
+      setInterval(() => {
+        if (!document.hidden) refresh();
+      }, 3000);
+    </script>
+  </body>
+</html>
