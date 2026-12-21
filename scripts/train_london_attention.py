@@ -26,7 +26,8 @@ from minimetro_agent.learning.london_branches import (
     branch_policy_weights,
     branch_roots,
 )
-from minimetro_agent.learning.london_curriculum import PrefixArchive, replay_prefixes
+from minimetro_agent.learning.london_collection import london_collection, use_async_collection
+from minimetro_agent.learning.london_curriculum import PrefixArchive
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
 from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
 from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
@@ -58,7 +59,6 @@ from minimetro_agent.policy.london_control_actions import (
     control_ticks,
 )
 from minimetro_agent.policy.london_controls import VALUE_BINS, LondonControlAttention
-from minimetro_agent.policy.london_critic import PHYSICS_WIDTH
 from minimetro_agent.policy.london_editor import LondonEditorAttention
 from minimetro_agent.policy.london_endgame import LondonEndgameAttention
 from minimetro_agent.policy.london_links import LondonLinkAttention
@@ -80,40 +80,42 @@ def atomic_json(p, v):
 def play(
     net, seeds, c, training, extras=None, starts=None, forecast_targets=None, *, compact=False
 ):
-    batch = native_module().SimBatch([int(s) for s in seeds], c.workers, "London")
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
-    obs = batch.observe_objects(controls=True) if controls else batch.observe_objects()
-    active = list(range(len(obs)))
-    H = [getattr(net, "new_history", History)() for _ in obs]
     if starts and not training:
         raise ValueError("frozen evaluation must start from fresh cities")
-    obs = replay_prefixes(
-        batch, obs, H, starts, c.interval, net.remember_prefix if controls else None
-    )
-    phi = batch.training_potentials() if training and controls else None
-    first = [(o["tick"], o["score"]) for o in obs]
-    seq = [[] for _ in obs]
-    result = [None] * len(obs)
-    counts = [Counter() for _ in obs]
-    waypoints = [Counter() for _ in obs]
-    metrics = [ControlMetrics() for _ in obs] if controls else []
-    bad = [0] * len(obs)
-    cached = {i: frame(o, H[i]) for i, o in enumerate(obs)}
-    temp = getattr(c, "eval_temperature", 0.0) or 0.0
-    late_from = getattr(c, "endgame_score", 0)
-    switches = [None for _ in obs]
-    streams = (
-        [np.random.default_rng(getattr(c, "policy_rng", 362983)) for _ in seeds]
-        if (not training or late_from) and temp
-        else None
-    )
-    decision = 0
-    restore_training = not training and net.training
-    if restore_training:
-        net.eval()
-    try:
-        while active:
+    H = [getattr(net, "new_history", History)() for _ in seeds]
+    with london_collection(
+        seeds,
+        c.workers,
+        asynchronous=use_async_collection(len(seeds), c.workers),
+        controls=controls,
+        training=training,
+        graph=graph,
+    ) as pool:
+        obs = pool.observe(H, starts, c.interval, net.remember_prefix if controls else None)
+        first = [(o["tick"], o["score"]) for o in obs]
+        seq = [[] for _ in obs]
+        result = [None] * len(obs)
+        counts = [Counter() for _ in obs]
+        waypoints = [Counter() for _ in obs]
+        metrics = [ControlMetrics() for _ in obs] if controls else []
+        bad = [0] * len(obs)
+        cached = {i: frame(o, H[i]) for i, o in enumerate(obs)}
+        temp = getattr(c, "eval_temperature", 0.0) or 0.0
+        late_from = getattr(c, "endgame_score", 0)
+        switches = [None for _ in obs]
+        streams = (
+            [np.random.default_rng(getattr(c, "policy_rng", 362983)) for _ in seeds]
+            if (not training or late_from) and temp
+            else None
+        )
+        decision = 0
+
+        def decide(active, physics, group):
+            nonlocal decision
+            batch = group.batch
+            prob = val = active_heads = None
             fs = [cached[i] for i in active]
             if training and c.branches and decision % c.branch_every == 0:
                 roots = branch_roots(active, fs, getattr(c, "branch_min_score", 0))
@@ -131,12 +133,6 @@ def play(
                     )
                     extras.extend(expanded)
             decision += 1
-            physics = None
-            if training and graph:
-                states = batch.training_entities(packed=True)
-                physics = [
-                    np.frombuffer(states[i], np.float32).reshape(-1, PHYSICS_WIDTH) for i in active
-                ]
             u = np.asarray([streams[i].random(6) for i in active]) if streams else None
             if training and late_from:
                 act, prob, val = net.training_decisions(fs, u, temp, c.train_temperature)
@@ -156,101 +152,104 @@ def play(
                 val = value_estimates(val)
             acts = act.tolist()
             plans = [to_plan(obs[i], a) for i, a in zip(active, acts)]
-            if controls:
-                ticks = [control_ticks(a) for a in acts]
-                res = batch.step_active(active, plans, ticks, controls=True, events=True)
-            else:
-                ticks = [c.interval] * len(active)
-                res = batch.step_active(active, plans, ticks)
-            assert res["indices"] == active
-            next_phi = batch.training_potentials() if phi is not None else None
-            keep = []
-            for j, (i, f, a, p) in enumerate(zip(active, fs, acts, plans)):
-                n = res["observations"][j]
-                ok = res["outcomes"][j]["accepted"]
-                elapsed = res["executed_ticks"][j]
-                assert (
-                    n["tick"] < 1_000_000
-                    and (elapsed or ticks[j] == 0 or n["upgrade_offers"] or n["terminal"])
-                    and not res["truncated"][j]
-                )
-                assert n["score"] - obs[i]["score"] == res["rewards"][j]
-                counts[i][a[0]] += 1
-                bad[i] += int(not ok)
-                if controls:
-                    metrics[i].record(obs[i], p, ok, n)
-                if len(a) == 7 and a[0] in (1, 2) and a[2] != a[3] and f.ns >= 3:
-                    waypoints[i]["available"] += 1
-                    if a[6]:
-                        waypoints[i]["proposed"] += 1
-                        waypoints[i]["accepted"] += int(ok)
-                H[i].observe(obs[i]["tick"], p, ok)
-                nf = frame(n, H[i])
-                if late_from and switches[i] is None and f.public["score"] >= late_from:
-                    switches[i] = [f.public["tick"], f.public["score"]]
-                if training and (not late_from or f.public["score"] >= late_from):
-                    discount = (
-                        discounts(elapsed, n["terminal"])
-                        if controls
-                        else (c.gamma ** (elapsed / c.interval) if not n["terminal"] else 0.0)
-                    )
-                    before, after = (
-                        (phi[i], next_phi[i])
-                        if phi is not None and next_phi is not None
-                        else (potential(f), potential(nf))
-                    )
-                    reward = (res["rewards"][j] + c.shaping * (discount * after - before)) / c.scale
-                    value = val[j].numpy() if controls else val[j].item()
-                    sample = (
-                        ControlSample(
-                            prob[j].numpy().copy(), physics[j], active_heads[j].numpy().copy()
-                        )
-                        if physics is not None
-                        else prob[j].item()
-                    )
-                    snapshot = control_replay_frame(f, a) if compact and graph else f
-                    step = (snapshot, a, sample, value, reward, discount)
-                    seq[i].append((*step, elapsed) if controls else step)
-                obs[i] = n
-                cached[i] = nf
-                if n["terminal"]:
-                    if training and forecast_targets is not None:
-                        forecast_targets.update(future_peak_pressures([z[0] for z in seq[i]], nf))
-                    result[i] = dict(
-                        seed=int(seeds[i]),
-                        start_tick=first[i][0],
-                        start_score=first[i][1],
-                        continuation_deliveries=n["score"] - first[i][1],
-                        score=n["score"],
-                        ticks=n["tick"],
-                        terminal=True,
-                        decisions=sum(counts[i].values()),
-                        refusals=bad[i],
-                        families=dict(counts[i]),
-                        **({"controls": metrics[i].report()} if controls else {}),
-                        **(
-                            {"independent_orders": sum(n for t, n in counts[i].items() if t >= 13)}
-                            if getattr(c, "mixed_controls", False)
-                            else {}
-                        ),
-                        **(
-                            {
-                                "endgame_entry_tick_score": switches[i],
-                                "endgame_gradient_steps": len(seq[i]),
-                            }
-                            if late_from
-                            else {}
-                        ),
-                        **({"optional_station": dict(waypoints[i])} if waypoints[i] else {}),
-                    )
-                else:
-                    keep.append(i)
-            phi = next_phi
-            active = keep
-    finally:
+            ticks = [control_ticks(a) for a in acts] if controls else [c.interval] * len(active)
+            return plans, ticks, (fs, acts, plans, ticks, prob, val, physics, active_heads)
+
+        restore_training = not training and net.training
         if restore_training:
-            net.train()
-        batch.close()
+            net.eval()
+        try:
+            for active, payload, res, phi, next_phi in pool.steps(decide):
+                fs, acts, plans, ticks, prob, val, physics, active_heads = payload
+                for j, (i, f, a, p) in enumerate(zip(active, fs, acts, plans)):
+                    n = res["observations"][j]
+                    ok = res["outcomes"][j]["accepted"]
+                    elapsed = res["executed_ticks"][j]
+                    assert (
+                        n["tick"] < 1_000_000
+                        and (elapsed or ticks[j] == 0 or n["upgrade_offers"] or n["terminal"])
+                        and not res["truncated"][j]
+                    )
+                    assert n["score"] - obs[i]["score"] == res["rewards"][j]
+                    counts[i][a[0]] += 1
+                    bad[i] += int(not ok)
+                    if controls:
+                        metrics[i].record(obs[i], p, ok, n)
+                    if len(a) == 7 and a[0] in (1, 2) and a[2] != a[3] and f.ns >= 3:
+                        waypoints[i]["available"] += 1
+                        if a[6]:
+                            waypoints[i]["proposed"] += 1
+                            waypoints[i]["accepted"] += int(ok)
+                    H[i].observe(obs[i]["tick"], p, ok)
+                    nf = frame(n, H[i])
+                    if late_from and switches[i] is None and f.public["score"] >= late_from:
+                        switches[i] = [f.public["tick"], f.public["score"]]
+                    if training and (not late_from or f.public["score"] >= late_from):
+                        discount = (
+                            discounts(elapsed, n["terminal"])
+                            if controls
+                            else (c.gamma ** (elapsed / c.interval) if not n["terminal"] else 0.0)
+                        )
+                        before, after = (
+                            (phi[i], next_phi[i])
+                            if phi is not None and next_phi is not None
+                            else (potential(f), potential(nf))
+                        )
+                        reward = (
+                            res["rewards"][j] + c.shaping * (discount * after - before)
+                        ) / c.scale
+                        value = val[j].numpy() if controls else val[j].item()
+                        sample = (
+                            ControlSample(
+                                prob[j].numpy().copy(), physics[j], active_heads[j].numpy().copy()
+                            )
+                            if physics is not None
+                            else prob[j].item()
+                        )
+                        snapshot = control_replay_frame(f, a) if compact and graph else f
+                        step = (snapshot, a, sample, value, reward, discount)
+                        seq[i].append((*step, elapsed) if controls else step)
+                    obs[i] = n
+                    cached[i] = nf
+                    if n["terminal"]:
+                        if training and forecast_targets is not None:
+                            forecast_targets.update(
+                                future_peak_pressures([z[0] for z in seq[i]], nf)
+                            )
+                        result[i] = dict(
+                            seed=int(seeds[i]),
+                            start_tick=first[i][0],
+                            start_score=first[i][1],
+                            continuation_deliveries=n["score"] - first[i][1],
+                            score=n["score"],
+                            ticks=n["tick"],
+                            terminal=True,
+                            decisions=sum(counts[i].values()),
+                            refusals=bad[i],
+                            families=dict(counts[i]),
+                            **({"controls": metrics[i].report()} if controls else {}),
+                            **(
+                                {
+                                    "independent_orders": sum(
+                                        n for t, n in counts[i].items() if t >= 13
+                                    )
+                                }
+                                if getattr(c, "mixed_controls", False)
+                                else {}
+                            ),
+                            **(
+                                {
+                                    "endgame_entry_tick_score": switches[i],
+                                    "endgame_gradient_steps": len(seq[i]),
+                                }
+                                if late_from
+                                else {}
+                            ),
+                            **({"optional_station": dict(waypoints[i])} if waypoints[i] else {}),
+                        )
+        finally:
+            if restore_training:
+                net.train()
     return seq, result
 
 
