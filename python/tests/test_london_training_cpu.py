@@ -153,3 +153,22 @@ def test_control_buckets_keep_entity_memory_outputs_and_gradients():
     assert sum(b * n * n for b, n in sizes) < len(frames) * raw.shape[1] ** 2
     for (name, p), q in zip(net.named_parameters(), dense.parameters(), strict=True):
         torch.testing.assert_close(p.grad, q.grad, rtol=2e-4, atol=2e-6, msg=name)
+
+
+def test_minibatch_rail_projection_preserves_per_head_outputs_and_gradients():
+    from minimetro_agent.policy.london_graph import RailAttention
+
+    torch.manual_seed(559)
+    for src, dst in ((48, 8), (8, 48)):
+        x = torch.randn(64, 12, 4, src, requires_grad=True).transpose(1, 2)
+        basis = torch.randn(4, src, dst, requires_grad=True)
+        expected = x @ basis
+        actual = RailAttention._project_heads(x, basis)
+        torch.testing.assert_close(actual, expected, rtol=2e-5, atol=1e-5)
+        grad = torch.randn_like(actual)
+        torch.testing.assert_close(
+            torch.autograd.grad(actual, (x, basis), grad),
+            torch.autograd.grad(expected, (x, basis), grad),
+            rtol=1e-4,
+            atol=1e-4,
+        )

@@ -59,6 +59,13 @@ class RailAttention(nn.Module):
         for w in (self.in_proj_weight, self.key_basis, self.value_basis):
             nn.init.xavier_uniform_(w)
 
+    @staticmethod
+    def _project_heads(x, basis):
+        if torch.is_grad_enabled() and x.device.type == "cpu":
+            # One matrix per head across the minibatch, without broadcasting the basis.
+            return torch.einsum("bhid,hdr->bhir", x, basis)
+        return x @ basis
+
     def forward(self, x, padding, relations):
         batch, n, width = x.shape
         qkv = F.linear(x, self.in_proj_weight, self.in_proj_bias).view(
@@ -67,10 +74,14 @@ class RailAttention(nn.Module):
         q, k, v = qkv.permute(2, 0, 3, 1, 4).unbind(0)
         edge_k, edge_v, bias = self.edges(relations).split((self.rank, self.rank, self.heads), -1)
         score = q @ k.transpose(-1, -2)
-        score = score + torch.einsum("bhir,bijr->bhij", q @ self.key_basis, edge_k)
+        score = score + torch.einsum(
+            "bhir,bijr->bhij", self._project_heads(q, self.key_basis), edge_k
+        )
         score = (score + bias.permute(0, 3, 1, 2)) / math.sqrt(self.head_dim)
         weights = (score + padding[:, None, None, :]).softmax(-1)
-        message = torch.einsum("bhij,bijr->bhir", weights, edge_v) @ self.value_basis
+        message = self._project_heads(
+            torch.einsum("bhij,bijr->bhir", weights, edge_v), self.value_basis
+        )
         out = (weights @ v + message).transpose(1, 2).reshape(batch, n, width)
         return self.out_proj(out)
 
