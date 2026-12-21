@@ -62,6 +62,7 @@ def test_forked_control_tokens_replay_with_independent_histories_and_update_ppo(
     for f, _, _ in group.roots:
         assert f.edits_left == 3
         np.testing.assert_array_equal(f.x, root.x)
+        assert f.memory[0] is history.memory[0]
         assert f.memory[-1].hidden is not None
     assert len({id(f.memory[-1]) for f, _, _ in group.roots}) == 8
     episode = [(*group.roots[0], group.values[0], np.ones(2), np.zeros(2), 0)]
