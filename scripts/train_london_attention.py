@@ -524,7 +524,7 @@ def main():
     ap.add_argument(
         "--ppo-mps-encoder",
         action="store_true",
-        help="use Apple Metal for full spatial PPO minibatches; keep collection, Adam and evaluation on CPU",
+        help="use Metal for attention and recurrent replay in full PPO minibatches. Collection, AdamW and evaluation stay on CPU",
     )
     extra = ap.add_mutually_exclusive_group()
     extra.add_argument("--temporal", action="store_true")

@@ -42,11 +42,12 @@ def benchmark(checkpoint, repeats):
 
     actor = model()
     torch.manual_seed(3977)
-    games, records = play(actor, [850199, 850198], config, True)
+    games, records = play(actor, [850199, 850198], config, True, compact=True)
     if not all(r["terminal"] for r in records) or min(map(len, games)) < 64:
         raise ValueError("expected two complete games with at least 64 decisions each")
     # Both natural endings last 64 decisions. Terminal GAE uses exactly the original suffix.
     batch = [episode[-64:] for episode in games]
+    del games
     order = ("cpu", "mps")
     samples = {device: [] for device in order}
     warmup = {}
