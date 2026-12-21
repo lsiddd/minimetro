@@ -343,3 +343,57 @@ fn seeded_grid_networks_keep_every_lane_finite_and_simple() {
         }
     }
 }
+
+#[test]
+fn incremental_edits_match_rebuilt_geometry_with_reversals_and_partial_overlaps() {
+    use crate::game::{
+        network::Line,
+        terrain::{RouteEdits, valid_route_tunnel_count},
+    };
+    let stations: Vec<_> = (1..=12).map(Entity::from_bits).collect();
+    let positions: HashMap<_, _> = stations
+        .iter()
+        .enumerate()
+        .map(|(i, &station)| {
+            (
+                station,
+                Vec2::new((i % 4) as f32 * 90. - 135., (i / 4) as f32 * 80. - 80.),
+            )
+        })
+        .collect();
+    let mut network = Network::default();
+    for (line, indices) in
+        network
+            .lines
+            .iter_mut()
+            .zip([[0, 3, 7, 11, 9], [3, 2, 1, 4, 8], [11, 3, 0, 8, 9]])
+    {
+        line.stops = indices.map(|i| stations[i]).to_vec();
+    }
+    // An asymmetric predicate checks that path direction is part of the cache key.
+    let wet = |p: &TrackPath| p.points()[0].y < 0. || p.points().iter().any(|p| p.x > 128.);
+    let mut batch = RouteEdits::new(&network, &positions, wet).unwrap();
+    for n in 0..256 {
+        let index = n % 3;
+        let mut stops = network.lines[index].stops.clone();
+        stops.remove(n % 5);
+        let extra = stations[(n / 3) % 12];
+        if !stops.contains(&extra) {
+            stops.insert((n / 5) % 5, extra);
+        }
+        if n % 2 == 0 {
+            stops.reverse();
+        }
+        let line = Line {
+            stops,
+            closed: n % 4 < 2,
+        };
+        let mut proposed = network.clone();
+        proposed.lines[index] = line.clone();
+        assert_eq!(
+            batch.tunnel_count(index, &line),
+            valid_route_tunnel_count(&proposed, index, &positions, wet),
+            "edit {n}"
+        );
+    }
+}

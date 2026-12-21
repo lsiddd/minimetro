@@ -1,4 +1,5 @@
 //! Geometric corridor discovery and memoized lane geometry, including partial overlaps.
+pub(crate) mod edits;
 mod lane_cache;
 use crate::game::{
     geometry::{TrackPath, route_points},

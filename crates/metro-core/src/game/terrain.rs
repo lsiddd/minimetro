@@ -2,6 +2,7 @@
 mod allocation_cache;
 mod intersections;
 mod path_cache;
+pub use crate::game::corridors::edits::RouteEdits;
 use crate::game::{
     geometry::TrackPath,
     modes::GameMode,

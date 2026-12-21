@@ -6,7 +6,7 @@ use crate::game::{
     maps::CityMap,
     modes::GameMode,
     network::{Line, Network},
-    terrain::{Terrain, TunnelQuery, active_tunnel_count, valid_route_tunnel_count},
+    terrain::{RouteEdits, Terrain, TunnelQuery, active_tunnel_count, valid_route_tunnel_count},
     tracks::{connects, path_for},
 };
 use bevy::prelude::*;
@@ -372,6 +372,36 @@ impl PublicRoutePreview {
             }
         }
         Some(line)
+    }
+
+    /// Reuse geometry across independent alternatives on a single public frame.
+    pub fn line_validator(&self) -> impl FnMut(usize, &[u64], bool) -> bool + '_ {
+        let network = &self.view.base;
+        let mut batch = if self.view.complete && self.view.ids.len() <= 64 {
+            RouteEdits::new(network, &self.view.positions, |path| {
+                path_crosses_water(self.city, path)
+            })
+        } else {
+            None
+        };
+        move |index, stops, closed| {
+            let Some(batch) = &mut batch else {
+                return self.allows_line(index, stops, closed);
+            };
+            let Some(line) = self.view.route(stops, closed) else {
+                return false;
+            };
+            if validate_line_edit(network, index, &line, self.mode).is_err() {
+                return false;
+            }
+            let retained = self.retained_crossings(network, index, &line);
+            let budget = *self
+                .displayed_budget
+                .get_or_init(|| self.free_tunnels.saturating_add(self.tunnels(network)));
+            batch
+                .tunnel_count(index, &line)
+                .is_some_and(|total| total + retained <= budget)
+        }
     }
 
     /// A single edit. Unknown incident coordinates leave geometric feasibility open.

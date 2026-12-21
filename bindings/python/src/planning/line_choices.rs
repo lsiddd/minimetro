@@ -16,11 +16,11 @@ static MASKS: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
 const CACHE_SLOTS: usize = 128;
 
 fn validate(preview: &PublicRoutePreview, edits: &[LineEdit]) -> Vec<bool> {
-    let allowed = |(index, stops, closed): &LineEdit| preview.allows_line(*index, stops, *closed);
-    if edits.len() < 12 {
-        return edits.iter().map(allowed).collect();
-    }
-    edits.par_iter().with_min_len(3).map(allowed).collect()
+    let mut check = preview.line_validator();
+    edits
+        .iter()
+        .map(|(i, stops, closed)| check(*i, stops, *closed))
+        .collect()
 }
 
 fn city_mask((source, edits): (serde_json::Value, Vec<LineEdit>)) -> Result<Vec<bool>, String> {
