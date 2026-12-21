@@ -8,6 +8,7 @@ import random
 import time
 from collections import Counter
 from contextlib import closing, nullcontext
+from itertools import count
 from pathlib import Path
 
 import numpy as np
@@ -294,7 +295,16 @@ def play(
 
 
 def update(
-    net, opt, eps, c, rng, extras=(), forecast_targets=None, grouped_advantages=None, iteration=1
+    net,
+    opt,
+    eps,
+    c,
+    rng,
+    extras=(),
+    forecast_targets=None,
+    grouped_advantages=None,
+    iteration=1,
+    previous_decisions=0,
 ):
     flat = []
     aa = []
@@ -307,7 +317,12 @@ def update(
             flat.append((f, a, p))
             aa.append(adv)
             targets.append(ret)
-    alpha = short_weight(iteration, c.iterations) if controls else None
+    alpha = None
+    if controls:
+        if getattr(c, "decisions", None):
+            alpha = short_weight(previous_decisions + 1, c.decisions + 1)
+        else:
+            alpha = short_weight(iteration, c.iterations)
     if graph:
         active_heads = torch.from_numpy(np.stack([item[2].active for item in flat]))
         aa = mix_control_advantages(aa, active_heads, alpha)
@@ -558,14 +573,20 @@ def main():
         "--resume",
         type=Path,
         metavar="TRAINING_PT",
-        help="continue in a new directory with inherited settings; --iterations is the total target",
+        help="continue in a new directory with the saved settings and a total training target",
+    )
+    limit = ap.add_mutually_exclusive_group()
+    limit.add_argument("--iterations", type=int, help="total PPO updates (default 220)")
+    limit.add_argument(
+        "--decisions",
+        type=int,
+        help="finish the first complete batch reaching this many main decisions, excluding crisis futures",
     )
     for key, value in dict(
         seed=701339,
         width=None,
         heads=4,
         depth=None,
-        iterations=220,
         games=8,
         workers=4,
         interval=100,
@@ -681,6 +702,17 @@ def main():
         c = ap.parse_args()
     if default_controls:
         c.controls = True
+    if c.decisions is not None:
+        if c.iterations is not None or c.decisions < 1 or not c.controls or c.eval:
+            ap.error("--decisions requires a positive control training target without --iterations")
+    elif c.iterations is None:
+        c.iterations = 220
+    elif c.iterations < 1:
+        ap.error("--iterations must be positive")
+    if not 1 <= c.workers <= 256 or min(c.mini, c.epochs, c.dev_every) < 1:
+        ap.error(
+            "expected 1..256 workers and positive minibatch size, epochs and development interval"
+        )
     if c.width is None:
         c.width = 192 if c.controls else 64
     if c.depth is None:
@@ -975,6 +1007,8 @@ def main():
     opt = torch.optim.AdamW(groups, lr=c.lr, weight_decay=1e-4)
     best = resume["best_mean"] if resume else -1
     start = resume["policy"]["iteration"] if resume else 0
+    main_decisions = resume["main_decisions"] if resume else 0
+    branch_decisions = resume["branch_decisions"] if resume else 0
     st = time.monotonic()
     save("initial.pt", start)
     accelerator = None
@@ -1001,19 +1035,37 @@ def main():
         print("resumed_update", start, "best_development", best, flush=True)
     else:
         print("initial_development", test(0), flush=True)
+
+    def save_training(k):
+        write_training_state(
+            d,
+            c,
+            policy_checkpoint(k),
+            opt,
+            rng,
+            best,
+            root_cursor,
+            runtime,
+            main_decisions=main_decisions,
+            branch_decisions=branch_decisions,
+        )
+
     if c.save_training_state:
-        write_training_state(d, c, policy_checkpoint(start), opt, rng, best, root_cursor, runtime)
+        save_training(start)
     root_context = nullcontext()
     if c.endgame_reuses:
         from minimetro_agent.learning.london_endgame_roots import grouped_root_batches
 
         root_context = closing(grouped_root_batches(net, c, rng, resume=root_cursor))
     with root_context as root_batches:
-        for k in range(start + 1, c.iterations + 1):
-            extras = []
-            crisis_active = bool(
-                c.controls and c.branches and (k - 1) / c.iterations >= c.branch_start
+        for k in count(start + 1):
+            completed, target = (
+                (main_decisions, c.decisions) if c.decisions else (k - 1, c.iterations)
             )
+            if completed >= target:
+                break
+            extras = []
+            crisis_active = bool(c.controls and c.branches and completed / target >= c.branch_start)
             ft = {} if c.forecast else None
             root_metrics = {}
             if root_batches is not None:
@@ -1062,15 +1114,20 @@ def main():
                         forecast_targets=ft,
                         grouped_advantages=grouped,
                         iteration=k,
+                        previous_decisions=main_decisions,
                     )
             if c.controls:
                 metrics["crisis_active"] = crisis_active
                 metrics.setdefault("crisis_roots", 0)
                 metrics.setdefault("branch_decisions", 0)
+            main_decisions += sum(row["decisions"] for row in rows)
+            branch_decisions += metrics.get("branch_decisions", 0)
             del eps, extras, ft
             score = float(np.mean([e["score"] for e in rows if e["start_tick"] == 0]))
             doc = dict(
                 update=k,
+                main_decisions_total=main_decisions,
+                branch_decisions_total=branch_decisions,
                 training_episodes=rows,
                 train_mean=score,
                 **metrics,
@@ -1089,11 +1146,10 @@ def main():
                         seeds=[row["seed"] for row in rows[:: c.group_size]],
                         completed=completed,
                     )
-                write_training_state(
-                    d, c, policy_checkpoint(k), opt, rng, best, root_cursor, runtime
-                )
+                save_training(k)
             print(
-                f"update={k} train={score:.1f} dev={doc.get('dev_mean')} best_dev={best:.1f} samples={metrics['samples']} dAttn={metrics['attention_weight_change']:.4f} qkv={metrics['policy_gradient_qkv']} wall={time.monotonic() - st:.0f}s",
+                f"update={k} main_decisions={main_decisions} branch_decisions={branch_decisions} "
+                f"train={score:.1f} dev={doc.get('dev_mean')} best_dev={best:.1f} samples={metrics['samples']} dAttn={metrics['attention_weight_change']:.4f} qkv={metrics['policy_gradient_qkv']} wall={time.monotonic() - st:.0f}s",
                 flush=True,
             )
 

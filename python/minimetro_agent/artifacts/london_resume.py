@@ -29,18 +29,32 @@ def read_training_state(path):
 
 def check_resume_settings(config, state):
     settings = training_settings(config)
+    budget = "decisions" if state["settings"].get("decisions") is not None else "iterations"
     changes = sorted(
-        name
-        for name in settings
-        if name != "iterations" and settings[name] != state["settings"][name]
+        name for name in settings if name != budget and settings[name] != state["settings"][name]
     )
     if changes:
         raise ValueError(f"resume changes training settings: {', '.join(changes)}")
-    if settings["iterations"] <= state["policy"]["iteration"]:
+    if budget == "decisions":
+        if settings[budget] <= state["main_decisions"]:
+            raise ValueError("--decisions must exceed the saved main decision count")
+    elif settings["iterations"] <= state["policy"]["iteration"]:
         raise ValueError("--iterations must exceed the saved update number")
 
 
-def write_training_state(directory, config, policy, optimizer, rng, best, root_cursor, runtime):
+def write_training_state(
+    directory,
+    config,
+    policy,
+    optimizer,
+    rng,
+    best,
+    root_cursor,
+    runtime,
+    *,
+    main_decisions=0,
+    branch_decisions=0,
+):
     state = dict(
         format=FORMAT,
         settings=training_settings(config),
@@ -53,6 +67,8 @@ def write_training_state(directory, config, policy, optimizer, rng, best, root_c
         best_mean=best,
         best_policy=(directory / "best.pt").read_bytes(),
         root_cursor=root_cursor,
+        main_decisions=main_decisions,
+        branch_decisions=branch_decisions,
         runtime=runtime,
     )
     with atomic_writer(directory / "training.pt", replace=True) as stream:

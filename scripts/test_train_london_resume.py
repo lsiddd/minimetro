@@ -67,3 +67,15 @@ def test_deployment_checkpoint_cannot_be_used_as_optimizer_state(tmp_path):
     torch.save(dict(architecture="london_attention_v1", iteration=3), p)
     with pytest.raises(ValueError, match="training.pt"):
         read_training_state(p)
+
+
+def test_decision_budget_counts_only_main_actions_and_resumes_in_the_same_unit():
+    config = SimpleNamespace(iterations=None, decisions=1000)
+    state = dict(settings=vars(config).copy(), main_decisions=1050, branch_decisions=800)
+    with pytest.raises(ValueError, match="--decisions"):
+        check_resume_settings(config, state)
+    config.decisions = 1500
+    check_resume_settings(config, state)
+    config.iterations, config.decisions = 5, None
+    with pytest.raises(ValueError, match="iterations"):
+        check_resume_settings(config, state)
