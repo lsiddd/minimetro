@@ -10,6 +10,7 @@ import torch
 from torch import nn
 from torch.distributions import Categorical
 
+from minimetro_agent.contracts import Action
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.features.graph import SHAPES
 
@@ -50,7 +51,7 @@ class History:
         self.refused = not ok
         actions = plan["actions"]
         if actions and actions[0]["type"] != "wait":
-            edit = next((c for c in actions if c["type"] == "set_line"), {})
+            edit: Action = next((c for c in actions if c["type"] == "set_line"), {})
             slot = next(
                 (c for c in actions if c["type"] in ("deploy_train_at", "move_train_to")),
                 actions[-1],
