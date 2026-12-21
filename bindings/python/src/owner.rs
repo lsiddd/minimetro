@@ -12,7 +12,7 @@ use metro_sim::{
 use std::{
     collections::HashMap,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender},
     },
@@ -26,6 +26,7 @@ pub enum BatchData {
     Critic(Vec<Vec<CriticRow>>),
     Steps(Vec<(usize, StepResult, CommandOutcome)>),
     Tokens(Vec<u64>),
+    TrainingRoot(Arc<ExactCheckpoint>),
     InvalidScenario(String),
     Empty,
 }
@@ -36,6 +37,8 @@ pub enum Operation {
     TrainingPotentials,
     TrainingEntities,
     Step(Vec<(usize, ActionPlan, u64)>, bool, bool),
+    TrainingRoot(Option<usize>),
+    ForkTraining(Arc<ExactCheckpoint>, Vec<u64>),
     StageScenario(Vec<PublicObservation>, Vec<u64>),
     FinishScenario { commit: bool },
     Checkpoint,
@@ -102,6 +105,17 @@ impl Partition {
                     .map(|slot| slot.simulator.training_potential())
                     .collect(),
             )),
+            Operation::TrainingRoot(None) => Ok(BatchData::Empty),
+            Operation::TrainingRoot(Some(index)) => Ok(BatchData::TrainingRoot(Arc::new(
+                self.slots[index].simulator.exact_checkpoint(),
+            ))),
+            Operation::ForkTraining(root, seeds) => {
+                self.slots = seeds
+                    .into_iter()
+                    .map(|seed| Slot::new(Simulator::fork_training(&root, seed)))
+                    .collect();
+                Ok(BatchData::Empty)
+            }
             Operation::Observe(false) => Ok(self.observations()),
             Operation::Observe(true) => Ok(BatchData::Observations(
                 self.slots

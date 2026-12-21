@@ -24,36 +24,40 @@ struct SimBatch {
     checkpoints: Mutex<Option<Vec<HashSet<u64>>>>,
 }
 impl SimBatch {
+    fn spawn(size: usize, workers: usize, city: CityMap) -> Result<Self, String> {
+        if !(1..=256).contains(&size) || !(1..=256).contains(&workers) {
+            return Err("batch requires 1..256 seeds and workers".into());
+        }
+        let count = workers.min(size);
+        let mut batch = Self {
+            owners: Vec::new(),
+            ranges: Vec::new(),
+            size,
+            city,
+            checkpoints: Mutex::new(Some(vec![HashSet::new(); size])),
+        };
+        let mut offset = 0;
+        for index in 0..count {
+            let width = size / count + usize::from(index < size % count);
+            batch.owners.push(Owner::spawn()?);
+            batch.ranges.push(offset..offset + width);
+            offset += width;
+        }
+        Ok(batch)
+    }
     fn create(
         seeds: Vec<u64>,
         workers: usize,
         city: CityMap,
         observations: Option<Vec<PublicObservation>>,
     ) -> Result<Self, String> {
-        if seeds.is_empty() || seeds.len() > 256 || workers == 0 || workers > 256 {
-            return Err("batch requires 1..256 seeds and workers".into());
-        }
         if observations
             .as_ref()
             .is_some_and(|values| values.len() != 1 && values.len() != seeds.len())
         {
             return Err("provide one observation or one per seed".into());
         }
-        let count = workers.min(seeds.len());
-        let mut batch = Self {
-            owners: Vec::new(),
-            ranges: Vec::new(),
-            size: seeds.len(),
-            city,
-            checkpoints: Mutex::new(Some(vec![HashSet::new(); seeds.len()])),
-        };
-        let mut offset = 0;
-        for index in 0..count {
-            let size = seeds.len() / count + usize::from(index < seeds.len() % count);
-            batch.owners.push(Owner::spawn()?);
-            batch.ranges.push(offset..offset + size);
-            offset += size;
-        }
+        let batch = Self::spawn(seeds.len(), workers, city)?;
         if let Some(values) = observations {
             batch.replace_scenarios(&values, &seeds)?;
         } else {
@@ -234,6 +238,51 @@ impl SimBatch {
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("invalid city: {e}")))?;
         py.detach(|| Self::create(seeds, workers, city, None))
             .map_err(PyRuntimeError::new_err)
+    }
+    fn fork_training(
+        &self,
+        py: Python<'_>,
+        slot: usize,
+        seeds: Vec<u64>,
+        workers: usize,
+    ) -> PyResult<Self> {
+        if slot >= self.size
+            || !(2..=256).contains(&seeds.len())
+            || seeds.iter().collect::<HashSet<_>>().len() != seeds.len()
+        {
+            return Err(PyRuntimeError::new_err(
+                "training forks require a valid slot and 2..256 distinct seeds",
+            ));
+        }
+        py.detach(|| -> Result<Self, String> {
+            let batch = Self::spawn(seeds.len(), workers, self.city)?;
+            let operations = self
+                .ranges
+                .iter()
+                .map(|range| {
+                    Operation::TrainingRoot(range.contains(&slot).then(|| slot - range.start))
+                })
+                .collect();
+            let root = self
+                .dispatch(operations)?
+                .into_iter()
+                .find_map(|reply| match reply {
+                    BatchData::TrainingRoot(root) => Some(root),
+                    _ => None,
+                })
+                .ok_or("missing training root")?;
+            batch.dispatch(
+                batch
+                    .ranges
+                    .iter()
+                    .map(|range| {
+                        Operation::ForkTraining(root.clone(), seeds[range.clone()].to_vec())
+                    })
+                    .collect(),
+            )?;
+            Ok(batch)
+        })
+        .map_err(PyRuntimeError::new_err)
     }
     /// Packed output is one immutable native-endian f32 matrix per city, in slot order.
     #[pyo3(signature=(*,packed=false))]
@@ -497,7 +546,7 @@ fn minimetro_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(public_plan_costs, module)?)?;
     module.add_function(wrap_pyfunction!(public_structure_compatible, module)?)?;
-    module.add("API_VERSION", 6)?;
+    module.add("API_VERSION", 7)?;
     module.add("RULES_VERSION", metro_sim::game::RULES_VERSION)?;
     Ok(())
 }
