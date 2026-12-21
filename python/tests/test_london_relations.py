@@ -113,6 +113,18 @@ def test_public_kinematics_transfers_route_order_and_gaps():
     assert empty[0, 2, 6] and empty[0, 1, 7]
 
 
+def test_line_distances_distinguish_loops_and_gaps_while_reusing_station_shapes():
+    from minimetro_agent.policy.london_relations import _stop_features
+
+    glyphs = (2, 4, 4, 7)
+    line = _stop_features(glyphs, False)
+    loop = _stop_features(glyphs, True)
+    gap = _stop_features((2, None, 4, 7), False)
+    assert line[0, 8] == pytest.approx(3 / 12) and loop[0, 8] == pytest.approx(1 / 12)
+    assert gap[0, 8] == -1 and gap[2, 8] == pytest.approx(1 / 12)
+    assert _stop_features(glyphs, False) is line and not line.flags.writeable
+
+
 def test_packed_track_batches_match_single_city_buffers_and_legs_in_order():
     native = native_module()
     points = [(100, 0), (40, 0), (75, 60), (300, 10)]

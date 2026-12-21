@@ -3,7 +3,7 @@
 import zlib
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, lru_cache
 from threading import Lock
 
 import numpy as np
@@ -14,6 +14,8 @@ from minimetro_agent.engine.native import native_module
 
 from .london_attention import IDX, LondonAttention
 from .london_links import _segments
+
+_TRANSFER_BINS = np.eye(4, dtype=np.float32)
 
 
 def public_relations(frames, raw, *, topologies=None):
@@ -97,6 +99,30 @@ class LondonRelationAttention(LondonAttention):
         return z + self.relation_gate.tanh() * extra, raw
 
 
+@lru_cache(maxsize=512)
+def _stop_features(glyphs, closed):
+    """Distances to each visible shape depend only on this line's ordered stops."""
+    count = len(glyphs)
+    result = np.full((count, 11), -1, np.float32)
+    for i, glyph in enumerate(glyphs):
+        if glyph is None:
+            continue
+        result[i, 0] = (i + 1) / count
+        distances = result[i, 1:]
+        for direction in (-1, 1):
+            for d in range(count):
+                k = i + direction * d
+                if not closed and not 0 <= k < count:
+                    break
+                shape = glyphs[k % count]
+                if shape is None:
+                    break
+                if distances[shape] < 0 or d / 12 < distances[shape]:
+                    distances[shape] = d / 12
+    result.flags.writeable = False
+    return result
+
+
 def _rail_features(points, shapes, routes, *, tracks=None):
     if tracks is None:
         tracks = native_module().public_london_tracks_batch([(points, routes)])[0]
@@ -110,33 +136,18 @@ def _rail_features(points, shapes, routes, *, tracks=None):
         data[:n, :n, 0] = direct / 10
         data[:n, :n, 1] = tunnel
         data[:n, :n, 2] = np.maximum(0, travel) / 60
-        data[:n, :n, 3:7] = np.eye(4)[np.where(changes < 0, 3, changes.clip(0, 2)).astype(int)]
+        # The native unreachable marker (-1) indexes the last bin.
+        data[:n, :n, 3:7] = _TRANSFER_BINS[changes.clip(-1, 2).astype(int)]
     times = {}
     for line, a, b, normal, fast, crosses in legs:
         times[line, a, b] = times[line, b, a] = (normal, fast)
         data[a, b, 7 + line] = data[b, a, 7 + line] = 1
         data[a, b, 25:27] = data[b, a, 25:27] = normal / 10, crosses
     for line, (stops, closed, _) in enumerate(routes):
-        count = len(stops)
-        for i, a in enumerate(stops):
-            if a is None:
-                continue
-            fields = data[n + line, a]
-            fields[14] = (i + 1) / count
-            distances = fields[15:25]
-            distances.fill(-1)
-            for direction in (-1, 1):
-                for d in range(count):
-                    k = i + direction * d
-                    if not closed and not 0 <= k < count:
-                        break
-                    b = stops[k % count]
-                    if b is None:
-                        break
-                    glyph = shapes[b]
-                    if distances[glyph] < 0 or d / 12 < distances[glyph]:
-                        distances[glyph] = d / 12
-            data[a, n + line] = fields
+        glyphs = tuple(None if stop is None else shapes[stop] for stop in stops)
+        for a, fields in zip(stops, _stop_features(glyphs, closed), strict=True):
+            if a is not None:
+                data[n + line, a, 14:25] = data[a, n + line, 14:25] = fields
     data.flags.writeable = False
     return data, times
 
