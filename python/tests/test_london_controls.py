@@ -56,7 +56,7 @@ def test_independent_controls_are_accepted_and_fleet_actions_keep_the_route():
         step(action(C.EXTEND, src=1, dst=2))
         route = copy.deepcopy(o["lines"][0])
         assert route["stops"] == ids
-        assert step(action(C.DEPLOY, src=0, dst=1))["type"] == "deploy_train_at"
+        assert step(action(C.ALLOCATE, src=0, dst=1))["type"] == "deploy_train_at"
         assert o["lines"][0] == route and len(o["trains"]) == 2
         recipient, donor = o["trains"]
         assert step(action(C.ATTACH, train=1)) == {
@@ -76,7 +76,7 @@ def test_independent_controls_are_accepted_and_fleet_actions_keep_the_route():
                 break
             step(action(C.WAIT))
         assert [t["carriages"] for t in o["trains"]] == [1, 0]
-        step(action(C.DEPLOY, src=1, dst=2))
+        step(action(C.ALLOCATE, src=1, dst=2))
         assert o["stock"]["locomotives"] == 0
         assert step(action(C.OPEN, line=1, src=0, dst=1))["type"] == "set_line"
         assert not any(t["line"] == 1 for t in o["trains"]) and o["lines"][1]["stops"] == ids[:2]
@@ -94,6 +94,7 @@ def test_internal_edits_include_the_closing_segment_and_preserve_nonparticipants
     f = frame(o, History())
     table = control_catalog(f)
     assert not any(table[:, 0] == C.EXTEND)
+    assert not any(table[:, 0] == C.CLOSE)
     last = action(C.INSERT, src=2, dst=3)
     assert contains(table, last)
     assert control_plan(o, last)["actions"] == [
@@ -147,7 +148,7 @@ def test_action_probabilities_replay_exactly_for_small_city_and_weekly_offers():
         assert int(fast[0][0, 0]) == C.UPGRADE
         assert control_plan(offer, fast[0][0])["actions"][0]["type"] == "choose_upgrade"
     with pytest.raises(ValueError, match="unsupported stored operand"):
-        model.decide([f], [action(C.DEPLOY)])
+        model.decide([f], [action(C.ALLOCATE)])
 
 
 def test_donor_receiver_and_carriage_index_are_distinct_trainable_operands():
@@ -175,7 +176,7 @@ def test_donor_receiver_and_carriage_index_are_distinct_trainable_operands():
     assert control_plan(o, a)["actions"] == [
         {"type": "move_carriage", "train": 89, "target": 91, "index": 2}
     ]
-    assert control_plan(o, action(C.MOVE, src=1, dst=0, train=2))["actions"] == [
+    assert control_plan(o, action(C.ALLOCATE, src=1, dst=0, train=3))["actions"] == [
         {"type": "move_train_to", "train": 91, "line": 0, "from": 1, "to": 2, "fraction": 1.0}
     ]
     for invalid in (
@@ -210,13 +211,32 @@ def test_mask_matches_engine_for_every_directed_move_and_pending_transfer():
         t = o["trains"][0]["service"]
         assert t["transferable"] and t["speed"] > 0 and 0 < t["progress"] < 1
         table = control_catalog(frame(o, History()))
-        moves = [action(C.MOVE, src=x, dst=y) for x, y in edges]
+        moves = [action(C.ALLOCATE, src=x, dst=y, train=1) for x, y in edges]
         result = b.step_active(indices, [control_plan(o, a) for a in moves], [0] * 4, controls=True)
         legal = [contains(table, a) for a in moves]
         assert any(legal) and not all(legal)
         assert legal == [out["accepted"] for out in result["outcomes"]]
         pending = result["observations"][legal.index(True)]
         assert not pending["trains"][0]["service"]["transferable"]
-        assert not any(control_catalog(frame(pending, History()))[:, 0] == C.MOVE)
+        remaining = control_catalog(frame(pending, History()))
+        assert not any(contains(remaining, m) for m in moves)
     finally:
         b.close()
+
+
+def test_allocation_chooses_geometry_before_line_then_stock_or_train():
+    o = initial()
+    for line in o["lines"][:2]:
+        line.update(stops=[1, 2, 3], closed=False)
+    o["trains"] = [dict(id=31, line=1, x=2, y=1, angle=0, carriages=0, passengers=[[]])]
+    f = frame(o, History())
+    net = LondonControlAttention(16, 4, 1)
+    options = [action(C.ALLOCATE, src=0, dst=1, train=t) for t in (0, 1)]
+    acts, p, _, _ = net.decide([f, f], options)
+    assert acts.tolist() == options
+    (-p[0]).backward()
+    assert net.stock_query.weight.grad.norm() > 0
+    assert [control_plan(o, row)["actions"][0]["type"] for row in acts] == [
+        "deploy_train_at",
+        "move_train_to",
+    ]

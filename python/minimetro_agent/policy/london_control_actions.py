@@ -12,27 +12,25 @@ from .london_attention import OFFERS, plan_key
 class Control(IntEnum):
     WAIT = 13
     OPEN = 14
-    DEPLOY = 15
-    MOVE = 16
-    EXTEND = 17
-    INSERT = 18
-    REMOVE = 19
-    LOOP = 20
-    ATTACH = 21
-    CARRIAGE = 22
-    RECALL = 23
-    INTERCHANGE = 24
-    UPGRADE = 25
-    CLOSE = 26
+    ALLOCATE = 15
+    EXTEND = 16
+    INSERT = 17
+    REMOVE = 18
+    LOOP = 19
+    ATTACH = 20
+    CARRIAGE = 21
+    RECALL = 22
+    INTERCHANGE = 23
+    UPGRADE = 24
+    CLOSE = 25
 
 
 FIRST_CONTROL = int(Control.WAIT)
 ROUTE = {Control.OPEN, Control.EXTEND, Control.INSERT, Control.REMOVE, Control.LOOP, Control.CLOSE}
-WITH_LINE = ROUTE | {Control.DEPLOY, Control.MOVE, Control.ATTACH, Control.RECALL}
+WITH_LINE = ROUTE | {Control.ALLOCATE, Control.ATTACH, Control.RECALL}
 WITH_SOURCE = {
     Control.OPEN,
-    Control.DEPLOY,
-    Control.MOVE,
+    Control.ALLOCATE,
     Control.EXTEND,
     Control.INSERT,
     Control.REMOVE,
@@ -65,8 +63,8 @@ def control_plan(o, action):
         else:
             stops, closed = [], False
         cmd = dict(type="set_line", line=line, stops=stops, closed=closed)
-    elif op in (Control.DEPLOY, Control.MOVE):
-        kind = "deploy_train_at" if op == Control.DEPLOY else "move_train_to"
+    elif op == Control.ALLOCATE:
+        kind = "deploy_train_at" if train == 0 else "move_train_to"
         cmd = {
             "type": kind,
             "line": line,
@@ -74,8 +72,8 @@ def control_plan(o, action):
             "from": stations[dst]["id"],
             "fraction": 1.0,
         }
-        if op == Control.MOVE:
-            cmd["train"] = trains[train]["id"]
+        if train:
+            cmd["train"] = trains[train - 1]["id"]
     elif op == Control.CARRIAGE:
         cmd = dict(
             type="move_carriage", train=trains[src]["id"], target=trains[dst]["id"], index=aux
@@ -140,7 +138,8 @@ def _actions(f):
             yield a(C.LOOP, line)
             for src in route.visible:
                 yield a(C.REMOVE, line, src)
-        yield a(C.CLOSE, line)
+        else:
+            yield a(C.CLOSE, line)
         resident = [t for t in eligible if f.sources[t] == line]
         if resident:
             yield a(C.RECALL, line)
@@ -151,14 +150,14 @@ def _actions(f):
         for _, src, dst in route.segments(closed):
             for x, y in ((src, dst), (dst, src)):
                 if f.locomotives and room:
-                    yield a(C.DEPLOY, line, x, y)
+                    yield a(C.ALLOCATE, line, x, y)
                 for t in eligible:
                     if f.sources[t] == line:
                         if [ids[y], ids[x]] in services[t].get("excluded", ()):
                             continue
                     elif not room:
                         continue
-                    yield a(C.MOVE, line, x, y, t)
+                    yield a(C.ALLOCATE, line, x, y, t + 1)
     for src in eligible:
         donor = f.public["trains"][src]
         for index in range(1, donor["carriages"] + 1):
@@ -169,7 +168,7 @@ def _actions(f):
 
 def control_catalog(f, geometry=False):
     """Structural support from public data, cached across PPO passes of the same frame."""
-    key = ("independent-controls-v1", geometry)
+    key = ("london-controls", geometry)
     if key in f.legal:
         return f.legal[key]
     actions = list(_actions(f))

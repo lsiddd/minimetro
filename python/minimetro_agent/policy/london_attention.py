@@ -669,7 +669,7 @@ def to_plan(o, a):
         from .london_train_drop import drop_plan
 
         return drop_plan(o, a)
-    if 13 <= kind <= 26:
+    if 13 <= kind <= 25:
         from .london_control_actions import control_plan
 
         return control_plan(o, a)

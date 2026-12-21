@@ -30,6 +30,7 @@ class LondonControlAttention(LondonLinkAttention):
         self.config["controls"] = True
         self.family = nn.Linear(width, len(Control))
         self.kinds = nn.Embedding(len(Control), width)
+        self.stock_query = nn.Linear(width, 1)
         self.carriage_features = nn.Linear(12, width)
         self.carriage_query = nn.Linear(width, width, bias=False)
 
@@ -39,9 +40,9 @@ class LondonControlAttention(LondonLinkAttention):
         count = weights["family.bias"].shape[0]
         if count == 8:
             # wait, stock, move, extend, pivot, carriage, interchange and weekly offer
-            source = [0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 2, 6, 7, 4]
+            source = [0, 1, 1, 3, 3, 4, 4, 5, 5, 2, 6, 7, 4]
         elif count == 13:
-            source = [0, 1, 8, 9, 3, 10, 12, 11, 5, 5, 2, 6, 7, 4]
+            source = [0, 1, 8, 3, 10, 12, 11, 5, 5, 2, 6, 7, 4]
         else:
             raise ValueError(
                 "expected an eight-family attention policy or its thirteen-family editor"
@@ -58,7 +59,7 @@ class LondonControlAttention(LondonLinkAttention):
                     w = w - w.new_tensor([math.log(source.count(s)) for s in source])
             elif k in weights:
                 w = weights[k]
-            elif k.startswith("carriage_") or (k.startswith("edge_") and not has_edges):
+            elif k.startswith(("carriage_", "stock_")) or (k.startswith("edge_") and not has_edges):
                 w = torch.zeros_like(v) if k == "edge_gate" else v
             else:
                 raise ValueError(f"missing parent weight {k}")
@@ -186,7 +187,16 @@ class LondonControlAttention(LondonLinkAttention):
             ),
             -1,
         )
-        draw(pointer(3, trains, ctx) + self.vehicle(vehicle).squeeze(-1), 4)
+        vehicle_scores = pointer(3, trains, ctx) + self.vehicle(vehicle).squeeze(-1)
+        # Only allocation has an extra source. Zero is stock, 1..n identify live trains.
+        draw(
+            torch.where(
+                uses({Control.ALLOCATE}),
+                torch.cat((self.stock_query(ctx), vehicle_scores), dim=1),
+                torch.nn.functional.pad(vehicle_scores, (0, 1)),
+            ),
+            4,
+        )
         offers = self.offer(g)
         if is_carriage.any():
             n_aux = max(len(OFFERS), 1 + max(int(t[:, 5].max()) for t in current))
