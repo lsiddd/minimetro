@@ -135,23 +135,29 @@ impl Simulator {
 
     fn run_ticks(
         world: &mut World,
-        first: &mut Schedule,
+        messages: &mut MessageRegistry,
         fixed_update: &mut Schedule,
         post_update: &mut Schedule,
         count: u64,
         mut events: Option<events::Window>,
     ) {
         let audit = world.contains_resource::<super::audit::ServiceAudit>();
-        world.resource_mut::<Time<Virtual>>().set_relative_speed(1.);
-        debug_assert_eq!(world.resource::<Time<Fixed>>().timestep(), TICK_DURATION);
-        for _ in 0..count {
-            // First advances both host clocks and rotates the message buffers.
-            first.run(world);
+        let mut last_update = world.change_tick();
+        for i in 0..count {
+            if i != 0 {
+                world
+                    .resource_mut::<Time<Real>>()
+                    .update_with_duration(TICK_DURATION);
+                world
+                    .resource_mut::<Time<Virtual>>()
+                    .advance_by(TICK_DURATION);
+                messages.run_updates(world, last_update);
+                last_update = world.change_tick();
+            }
             let mut fixed = world.resource_mut::<Time<Fixed>>();
             fixed.advance_by(TICK_DURATION);
             *world.resource_mut::<Time>() = fixed.as_generic();
             fixed_update.run(world);
-            world.resource_mut::<MessageRegistry>().should_update = ShouldUpdateMessages::Ready;
             *world.resource_mut::<Time>() = world.resource::<Time<Virtual>>().as_generic();
             // Plans commit synchronously. Transfers and statistics already run in
             // FixedUpdate. PostUpdate keeps records and stock usage up to date.
@@ -192,13 +198,18 @@ impl Simulator {
         let before = world.resource::<PassengerStats>().delivered;
         if limit > 0 && !Self::stopped(world) {
             let events = interruptible.then(|| events::Window::new(world));
-            // Acquire each schedule once for the entire interval.
-            world.schedule_scope(First, |world, first| {
+            world.resource_mut::<Time<Virtual>>().set_relative_speed(1.);
+            debug_assert_eq!(world.resource::<Time<Fixed>>().timestep(), TICK_DURATION);
+            // First consumes the initial Bevy clock and message signals. Every
+            // later frame in this interval runs at exactly one fixed timestep.
+            world.run_schedule(First);
+            world.resource_scope(|world, mut messages: Mut<MessageRegistry>| {
                 world.schedule_scope(FixedUpdate, |world, fixed| {
                     world.schedule_scope(PostUpdate, |world, post| {
-                        Self::run_ticks(world, first, fixed, post, limit, events);
+                        Self::run_ticks(world, &mut messages, fixed, post, limit, events);
                     });
                 });
+                messages.should_update = ShouldUpdateMessages::Ready;
             });
         }
         let reward = world
@@ -404,7 +415,8 @@ mod tests {
                 commands::sync_object_ids(world);
             }
             let tick = reference.tick();
-            let uncached = crate::application::agent::observe_world(reference.app.world_mut(), tick);
+            let uncached =
+                crate::application::agent::observe_world(reference.app.world_mut(), tick);
             assert_eq!(actual.observation, uncached);
             compare(&mut fast, &mut reference);
         }
