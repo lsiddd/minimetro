@@ -162,6 +162,12 @@ impl Plugin for StatisticsPlugin {
             );
     }
 }
+/// Take the same sample as the frame schedule when starting a headless session.
+pub fn sample_session(world: &mut World) {
+    use bevy::ecs::system::RunSystemOnce;
+    world.run_system_once(sample).expect("session resources");
+}
+
 fn sample(
     clock: Res<GameClock>,
     stats: Res<PassengerStats>,

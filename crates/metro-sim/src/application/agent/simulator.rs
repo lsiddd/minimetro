@@ -81,6 +81,30 @@ impl Simulator {
         Self::with_map_mode(seed, CityMap::London, GameMode::Normal)
     }
     pub fn with_map_mode(seed: u64, map: CityMap, mode: GameMode) -> Self {
+        let start = SessionStart { seed, map, mode };
+        let mut app = Self::session_app(start);
+        let world = app.world_mut();
+        // At time zero only NewGame is queued. Run the same startup and reset
+        // systems (including both station allocations) without building the
+        // editor, fleet command and fixed-loop schedules for every hypothesis.
+        use bevy::ecs::system::RunSystemOnce;
+        world
+            .resource_mut::<bevy::app::MainScheduleOrder>()
+            .startup_labels
+            .clear();
+        world.run_schedule(StateTransition);
+        world
+            .run_system_once(crate::game::stations::initial_stations)
+            .expect("station resources");
+        world.run_schedule(First);
+        crate::application::session::dispatch(world);
+        world.flush();
+        crate::game::statistics::sample_session(world);
+        world.run_schedule(PostUpdate);
+        world.clear_trackers();
+        Self::initialized(start, app)
+    }
+    fn session_app(SessionStart { seed, map, mode }: SessionStart) -> App {
         let mut app = crate::build_seeded_headless_app(seed);
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
             .init_resource::<HeadlessState>()
@@ -95,14 +119,16 @@ impl Simulator {
         app.world_mut().resource_mut::<MapSelection>().selected = map;
         app.world_mut().resource_mut::<ModeSelection>().selected = mode;
         app.world_mut().write_message(SessionAction::NewGame);
-        app.update();
+        app
+    }
+    fn initialized(start: SessionStart, mut app: App) -> Self {
         Self::commit_state(app.world_mut());
         commands::sync_object_ids(app.world_mut());
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
         // Every restored world starts after the same initialization.
         app.world_mut().resource_mut::<HeadlessState>().entities = EntityHistory::default();
         Self {
-            start: SessionStart { seed, map, mode },
+            start,
             observation_cache: ObservationCache::new(app.world_mut()),
             decision_window: None,
             transit: None,
@@ -460,43 +486,94 @@ mod tests {
         assert_eq!(result.executed_ticks, 60);
         assert!((simulator.app.world().resource::<GameClock>().elapsed - 1.).abs() < 0.00001);
     }
+    fn compare(a: &mut Simulator, b: &mut Simulator) {
+        use crate::game::{
+            fleet::FleetUsage, interchanges::InterchangeUsage, records::Records,
+            terrain::TunnelUsage,
+        };
+        let (left, right) = (a.app.world(), b.app.world());
+        assert_eq!(
+            left.resource::<TunnelUsage>(),
+            right.resource::<TunnelUsage>()
+        );
+        assert_eq!(
+            left.resource::<FleetUsage>(),
+            right.resource::<FleetUsage>()
+        );
+        assert_eq!(
+            left.resource::<InterchangeUsage>(),
+            right.resource::<InterchangeUsage>()
+        );
+        assert_eq!(left.resource::<Records>(), right.resource::<Records>());
+        let x = a.exact_checkpoint();
+        let y = b.exact_checkpoint();
+        assert_eq!(x.tick, y.tick);
+        assert_eq!(x.state, y.state);
+        assert_eq!(x.result, y.result);
+        assert_eq!(x.real.elapsed(), y.real.elapsed());
+        assert_eq!(x.virtual_time.elapsed(), y.virtual_time.elapsed());
+        assert_eq!(x.fixed.elapsed(), y.fixed.elapsed());
+        assert_eq!(x.fixed.overstep(), y.fixed.overstep());
+        assert_eq!(x.generic.elapsed(), y.generic.elapsed());
+        assert_eq!(
+            serde_json::to_value(x.snapshot).unwrap(),
+            serde_json::to_value(y.snapshot).unwrap()
+        );
+    }
+
+    #[test]
+    fn session_bootstrap_matches_the_full_first_frame() {
+        fn messages<M: Message + Copy>(world: &World) -> Vec<M> {
+            let messages = world.resource::<Messages<M>>();
+            messages.get_cursor().read(messages).copied().collect()
+        }
+        fn assert_session(fast: &mut Simulator, reference: &mut Simulator) {
+            assert_eq!(fast.observe(), reference.observe());
+            compare(fast, reference);
+            let (a, b) = (fast.app.world_mut(), reference.app.world_mut());
+            assert_eq!(
+                a.resource::<MessageRegistry>().should_update,
+                b.resource::<MessageRegistry>().should_update
+            );
+            assert_eq!(messages::<SessionAction>(a), messages::<SessionAction>(b));
+            assert_eq!(
+                messages::<StateTransitionEvent<GameState>>(a),
+                messages::<StateTransitionEvent<GameState>>(b)
+            );
+            let ids = |world: &mut World| {
+                world
+                    .query_filtered::<Entity, With<commands::ObjectId>>()
+                    .iter(world)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(ids(a), ids(b));
+        }
+        for map in CityMap::ALL {
+            for mode in [
+                GameMode::Normal,
+                GameMode::Extreme,
+                GameMode::Creative,
+                GameMode::Endless,
+            ] {
+                let seed = map.index() as u64 + 41;
+                let start = SessionStart { seed, map, mode };
+                let mut app = Simulator::session_app(start);
+                app.update();
+                let mut reference = Simulator::initialized(start, app);
+                let mut fast = Simulator::with_map_mode(seed, map, mode);
+                assert_session(&mut fast, &mut reference);
+                for sim in [&mut fast, &mut reference] {
+                    connect(sim);
+                    sim.app.update();
+                    commands::sync_object_ids(sim.app.world_mut());
+                    sim.advance_ticks(3);
+                }
+                assert_session(&mut fast, &mut reference);
+            }
+        }
+    }
     #[test]
     fn fixed_advances_match_bevy_frames_including_hidden_checkpoint_state() {
-        fn compare(a: &mut Simulator, b: &mut Simulator) {
-            use crate::game::{
-                fleet::FleetUsage, interchanges::InterchangeUsage, records::Records,
-                terrain::TunnelUsage,
-            };
-            let (left, right) = (a.app.world(), b.app.world());
-            assert_eq!(
-                left.resource::<TunnelUsage>(),
-                right.resource::<TunnelUsage>()
-            );
-            assert_eq!(
-                left.resource::<FleetUsage>(),
-                right.resource::<FleetUsage>()
-            );
-            assert_eq!(
-                left.resource::<InterchangeUsage>(),
-                right.resource::<InterchangeUsage>()
-            );
-            assert_eq!(left.resource::<Records>(), right.resource::<Records>());
-            let x = a.exact_checkpoint();
-            let y = b.exact_checkpoint();
-            assert_eq!(x.tick, y.tick);
-            assert_eq!(x.state, y.state);
-            assert_eq!(x.result, y.result);
-            assert_eq!(x.real.elapsed(), y.real.elapsed());
-            assert_eq!(x.virtual_time.elapsed(), y.virtual_time.elapsed());
-            assert_eq!(x.fixed.elapsed(), y.fixed.elapsed());
-            assert_eq!(x.fixed.overstep(), y.fixed.overstep());
-            assert_eq!(x.generic.elapsed(), y.generic.elapsed());
-            assert_eq!(
-                serde_json::to_value(x.snapshot).unwrap(),
-                serde_json::to_value(y.snapshot).unwrap()
-            );
-        }
-
         let mut fast = Simulator::new(42);
         let mut reference = Simulator::new(42);
         for sim in [&mut fast, &mut reference] {

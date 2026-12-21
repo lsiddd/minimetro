@@ -154,7 +154,7 @@ impl Plugin for SessionPlugin {
     }
 }
 
-fn dispatch(world: &mut World) {
+pub(super) fn dispatch(world: &mut World) {
     let actions = world.resource_scope(|world, mut cursor: Mut<Requests>| {
         cursor
             .0
