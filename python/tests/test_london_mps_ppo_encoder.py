@@ -1,4 +1,5 @@
 import copy
+from functools import partial
 
 import numpy as np
 import pytest
@@ -210,3 +211,30 @@ def test_mixed_precision_is_limited_to_the_transformer(device):
     grad = actor.blocks[0].attention.in_proj_weight.grad
     assert grad.dtype == torch.float32 and grad.device.type == "cpu"
     assert torch.isfinite(grad).all() and grad.norm() > 0
+
+
+def test_compiled_encoder_refreshes_parameters_and_supports_two_backward_passes(monkeypatch):
+    from torch._functorch import config
+
+    # Exercise AOT autograd on CI hosts without requiring a system C++ compiler.
+    monkeypatch.setattr(torch, "compile", partial(torch.compile, backend="aot_eager"))
+    original = getattr(config, "donated_buffer", None)
+    torch.manual_seed(9)
+    actor = LondonControlAttention(16, 4, 1)
+    fs = cities()
+    encoder = PpoEncoder(actor, device="cpu", batch_size=len(fs), compile=True)
+    opt = torch.optim.AdamW(actor.parameters(), lr=0.01)
+    for _ in range(2):
+        expected = actor.encode(fs)[0].detach()
+        with encoder.updates():
+            opt.zero_grad(set_to_none=True)
+            z, _ = actor.encode(fs)
+            torch.testing.assert_close(z, expected)
+            objective = z[:, 0, 0].sum()
+            qkv = actor.blocks[0].attention.in_proj_weight
+            probe = torch.autograd.grad(objective, qkv, retain_graph=True)[0]
+            objective.backward()
+            torch.testing.assert_close(qkv.grad, probe)
+            opt.step()
+        assert getattr(config, "donated_buffer", None) == original
+        assert actor.update_encoder is None

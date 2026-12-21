@@ -45,7 +45,7 @@ class _SpatialStack(nn.Module):
 class PpoEncoder:
     """The shared CPU optimizer always owns its original Parameter objects and Adam moments."""
 
-    def __init__(self, actor, *, device="mps", batch_size=128, bf16=False):
+    def __init__(self, actor, *, device="mps", batch_size=128, bf16=False, compile=False):
         if type(batch_size) is not int or batch_size < 1:
             raise ValueError("expected a positive PPO minibatch size")
         self.batch_size = batch_size
@@ -76,6 +76,9 @@ class PpoEncoder:
         self.sizes = [p.numel() for _, p in self.weights]
         # A separately owned stateless module prevents transient replacement of the public actor.
         self.prototype = copy.deepcopy(source).to("meta").train()
+        self.compiled = compile
+        if compile:
+            self.prototype.compile(dynamic=True)
 
     def encode(self, fs):
         # Keep a partial final minibatch on CPU to avoid compiling a one-off graph.
@@ -110,6 +113,15 @@ class PpoEncoder:
         device_inputs = tuple(x.to(self.device, non_blocking=True) for x in features)
         return functional_call(self.prototype, self._parameters(), device_inputs, strict=True)
 
+    def _backward_context(self):
+        if self.compiled:
+            from torch._functorch import config
+
+            # PPO probes QKV gradients with retain_graph=True before the loss backward.
+            if hasattr(config, "donated_buffer"):
+                return config.patch(donated_buffer=False)
+        return nullcontext()
+
     @contextmanager
     def updates(self):
         # Install only in the synchronous PPO update. Frozen evaluation and no-grad sampling
@@ -117,7 +129,8 @@ class PpoEncoder:
         previous = self.actor.update_encoder
         self.actor.update_encoder = self.encode
         try:
-            yield
+            with self._backward_context():
+                yield
         finally:
             self.actor.update_encoder = previous
 
