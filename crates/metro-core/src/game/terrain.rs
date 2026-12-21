@@ -201,6 +201,10 @@ pub struct Terrain {
     pub river: Option<River>,
 }
 impl Terrain {
+    pub(crate) fn same_geometry(&self, other: &Self) -> bool {
+        allocation_cache::same_terrain(self, other)
+    }
+
     pub fn river_map() -> Self {
         Self {
             river: Some(River::default()),
