@@ -119,7 +119,7 @@ pub(crate) fn path_for(
 
 /// An immutable layout resolved once for a batch of geometry queries. The position
 /// source must describe the same snapshot for the lifetime of this handle.
-pub(crate) struct TrackLayout<P> {
+pub struct TrackLayout<P> {
     layout: Arc<Layout>,
     position: P,
 }

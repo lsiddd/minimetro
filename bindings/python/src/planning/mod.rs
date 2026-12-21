@@ -255,7 +255,7 @@ pub fn public_london_tracks_batch(
     let graphs = py
         .detach(move || {
             let compute = |(points, routes)| london_tracks(points, routes);
-            if requests.len() < 2 {
+            if requests.len() < 2 || rayon::current_num_threads() == 1 {
                 requests
                     .into_iter()
                     .map(compute)

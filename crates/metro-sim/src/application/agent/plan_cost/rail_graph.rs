@@ -1,7 +1,8 @@
-use super::{CityMap, Network, TrackPath, path_crosses_water, path_for, public_tunnel_query};
-use crate::game::{motion::TrainMotion, network::MAX_LINES};
-use bevy::prelude::*;
+use super::{CityMap, Network, TrackPath, path_crosses_water, public_tunnel_query};
+use crate::game::{motion::TrainMotion, network::MAX_LINES, tracks::TrackLayout};
+use bevy::{platform::collections::HashMap, prelude::*};
 use std::{
+    cell::RefCell,
     collections::VecDeque,
     sync::{Arc, Mutex},
 };
@@ -12,6 +13,7 @@ pub type RailGraph = (Vec<Vec<[f32; 4]>>, Vec<Leg>);
 
 type DirectTracks = Arc<[[f32; 2]]>;
 type DirectCache = VecDeque<(Vec<[u32; 2]>, DirectTracks)>;
+type SegmentCache = HashMap<[[u32; 2]; 2], [f32; 2]>;
 
 // Paused edits change routes without moving stations. Cache the exact directed
 // matrix for each layout instead of locking the shared path cache for every pair.
@@ -30,19 +32,30 @@ fn direct_tracks(positions: &[Vec2]) -> DirectTracks {
     let regular = TrainMotion::default();
     let query = public_tunnel_query(CityMap::London);
     let mut tracks = Vec::with_capacity(positions.len().pow(2));
-    for (i, &start) in positions.iter().enumerate() {
-        for (j, &end) in positions.iter().enumerate() {
-            tracks.push(if i == j {
-                [0.; 2]
-            } else {
-                let path = TrackPath::between(start, end);
-                [
-                    regular.approach_seconds(path.length()),
-                    f32::from(query.needs_tunnel(&path)),
-                ]
-            });
+    // Sibling rollouts can add different stations to the same visible map.
+    // Reuse only exact directed pairs, including the order of rounded corners.
+    thread_local! { static SEGMENTS: RefCell<SegmentCache> = RefCell::default(); }
+    SEGMENTS.with_borrow_mut(|segments| {
+        for (i, &start) in positions.iter().enumerate() {
+            for (j, &end) in positions.iter().enumerate() {
+                if i == j {
+                    tracks.push([0.; 2]);
+                    continue;
+                }
+                if segments.len() >= 4096 {
+                    segments.clear();
+                }
+                let track = segments.entry([key[i], key[j]]).or_insert_with(|| {
+                    let path = TrackPath::between(start, end);
+                    [
+                        regular.approach_seconds(path.length()),
+                        f32::from(query.needs_tunnel(&path)),
+                    ]
+                });
+                tracks.push(*track);
+            }
         }
-    }
+    });
     let tracks = DirectTracks::from(tracks);
     if positions.len() <= 64 {
         let mut entries = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -85,10 +98,10 @@ pub fn london_tracks(points: Vec<[f32; 2]>, routes: Vec<Route>) -> Result<RailGr
     let mut legs = Vec::new();
     let mut links = vec![Vec::new(); n];
     let index = |e: Entity| e.to_bits() as usize - 1;
+    let layout = TrackLayout::new(&network, |id| positions.get(index(id)).copied());
     for (line, route) in network.lines.iter().enumerate() {
         for (a, b) in route.connections() {
-            let Some(path) = path_for(&network, line, a, b, |id| positions.get(index(id)).copied())
-            else {
+            let Some(path) = layout.curve(line, a, b) else {
                 continue;
             };
             let seconds = regular.approach_seconds(path.length());
@@ -103,10 +116,13 @@ pub fn london_tracks(points: Vec<[f32; 2]>, routes: Vec<Route>) -> Result<RailGr
         }
     }
     let direct = direct_tracks(&positions);
+    let unreachable = (f32::INFINITY, usize::MAX);
+    let mut best = vec![[unreachable; MAX_LINES]; n];
+    let mut queue = VecDeque::with_capacity(n);
     let matrix = (0..n)
         .map(|i| {
-            let mut best = vec![[(f32::INFINITY, usize::MAX); MAX_LINES]; n];
-            let mut queue = VecDeque::from([(i, None, 0.0_f32, 0_usize)]);
+            best.as_flattened_mut().fill(unreachable);
+            queue.push_back((i, None, 0.0_f32, 0_usize));
             while let Some((at, previous, elapsed, changes)) = queue.pop_front() {
                 for &(to, line, duration) in &links[at] {
                     let cost = (

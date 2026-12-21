@@ -1,5 +1,5 @@
 //! Shared track geometry for every consumer, including partially overlapping corridors.
-pub(crate) use crate::game::corridors::TrackLayout;
+pub use crate::game::corridors::TrackLayout;
 use crate::game::{
     geometry::TrackPath,
     network::{Line, Network},
