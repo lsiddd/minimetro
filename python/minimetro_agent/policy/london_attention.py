@@ -287,7 +287,7 @@ class EntityEncoder(nn.Module):
         # reduce padding. All rows stay in the original optimizer mini-batch
         # and regain their original order ahead of the command and value heads.
         if self.training and torch.is_grad_enabled() and len(fs) >= 64:
-            groups = {}
+            groups: dict[int, list[int]] = {}
             for i, f in enumerate(fs):
                 groups.setdefault((len(f.x) - 1) // 8, []).append(i)
             if len(groups) > 1:
