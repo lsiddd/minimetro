@@ -1,6 +1,5 @@
 """Counterfactual training at public London pressure peaks."""
 
-import copy
 from contextlib import closing
 from dataclasses import dataclass
 
@@ -80,11 +79,7 @@ def crisis_rollouts(net, batch, slot, root, history, config, week, seeds, *, com
         obs = forks.observe_objects(controls=True)
         if any(o != root.public for o in obs):
             raise RuntimeError("a training fork changed its public crisis state")
-        # Confirmed GRU steps are read-only. Each frame builds its own pending step.
-        histories = [
-            copy.deepcopy(history, {id(history.memory): history.memory, id(history.pending): None})
-            for _ in obs
-        ]
+        histories = [history.fork() for _ in obs]
         active = list(range(count))
         phi = forks.training_potentials()
         weight = np.ones((count, 2))

@@ -1,5 +1,6 @@
 """Time and rail context in the unused fields of the existing 52-wide entity tokens."""
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from .london_attention import IDX, Frame, History
@@ -22,6 +23,13 @@ class ControlHistory(History):
     pending: EntityStep | None = None
     edit_tick: int = -1
     edits: int = 0
+
+    def fork(self):
+        """Share encoded GRU steps. A future commits or replaces its pending step independently."""
+        shared = {id(self.memory): self.memory}
+        if self.pending is not None and self.pending.hidden is not None:
+            shared[id(self.pending)] = self.pending
+        return deepcopy(self, shared)
 
     def observe(self, tick, plan, ok):
         super().observe(tick, plan, ok)
