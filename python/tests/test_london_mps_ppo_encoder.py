@@ -138,3 +138,32 @@ def test_control_actor_combines_metal_tokens_with_cpu_rail_features_and_gradient
         actual = step(metal)
     for left, right in zip(expected, actual):
         torch.testing.assert_close(left, right, rtol=2e-4, atol=2e-5)
+
+
+def test_metal_replays_feedback_and_truncated_history_from_the_cpu_rollout():
+    torch.manual_seed(881)
+    actor = LondonControlAttention(16, 4, 1)
+    history = actor.new_history()
+    city = cities()[0].public
+    fs = []
+    for k in range(10):
+        f = frame(dict(city, tick=k * 25), history)
+        actor.remember_prefix(f)
+        history.observe(25 * k, {"actions": [{"type": "wait"}]}, True)
+        fs.append(f)
+    batch = [fs[2], fs[9]]
+    previous = fs[1].memory[-1].hidden.copy()
+
+    def run():
+        z, _ = actor.encode(batch)
+        loss = (z * torch.arange(z.size(-1))).mean()
+        return z, *torch.autograd.grad(
+            loss, (actor.memory.cell.weight_hh, actor.input.encoders[1][0].weight)
+        )
+
+    reference = run()
+    with MpsPpoEncoder(actor, batch_size=len(batch)).updates():
+        got = run()
+    for cpu, gpu in zip(reference, got, strict=True):
+        torch.testing.assert_close(cpu, gpu, rtol=2e-4, atol=2e-5)
+    np.testing.assert_array_equal(previous, fs[1].memory[-1].hidden)
