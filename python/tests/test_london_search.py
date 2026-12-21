@@ -77,6 +77,33 @@ def test_interior_nodes_require_matching_public_traffic_and_command_feedback():
     assert edge.child(False, {"revision": 7, "stations": [{"queue": []}]}) is not node
 
 
+def test_revisiting_public_features_preserves_local_memory_and_sensor_history():
+    from minimetro_agent.policy.london_control_state import ControlHistory
+    from minimetro_agent.policy.london_search import _Edge
+
+    with closing(native_module().SimBatch([47])) as batch:
+        public = batch.observe_objects(controls=True)[0]
+    left, right = ControlHistory(), ControlHistory()
+    for value, history in enumerate((left, right)):
+        initial = frame(public, history)
+        history.pending.hidden = np.full((len(initial.x), 16), value, np.float32)
+        history.observe(0, {"actions": [{"type": "wait"}]}, True)
+    later = dict(public, tick=25)
+    expected = right.fork()
+    reference = frame(later, expected)
+    node = _Edge().child(False, later)
+    first = node.read(later, left)
+    left.pending.hidden = np.ones_like(first.memory[-2].hidden)
+    left.current.clear()
+    second = node.read(later, right)
+    assert second.x is first.x
+    np.testing.assert_array_equal(second.x, reference.x)
+    assert right.current == expected.current and right.previous == expected.previous
+    assert right.current_tick == 25 and right.previous_tick == 0
+    assert second.memory[-1] is right.pending and right.pending.hidden is None
+    assert second.memory[-2].hidden.all() and not first.memory[-2].hidden.any()
+
+
 def test_one_visit_per_candidate_evaluates_only_the_leaf_critic():
     actor = LondonControlAttention(16, 4, 1, True)
     with closing(native_module().SimBatch([47])) as batch:

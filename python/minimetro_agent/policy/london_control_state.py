@@ -67,14 +67,24 @@ class ControlHistory(History):
         elif plan["actions"][0]["type"] not in ("wait", "choose_upgrade"):
             self.edits += 1
 
+    def _enter_tick(self, tick):
+        if tick != self.current_tick:
+            self.previous_tick, self.current_tick = self.current_tick, tick
+            self.previous, self.current = self.current, {}
+
+    def revisit(self, f: Frame, current: dict):
+        """Reuse public features along an identical path with branch-local GRU state."""
+        self._enter_tick(f.public["tick"])
+        self.current = current.copy()
+        self.pending = replace(f.memory[-1], hidden=None)
+        return replace(f, memory=(*self.memory, self.pending))
+
     def enrich(self, f: Frame):
         o = f.public
         tick = o["tick"]
         f.edits_left = max(0, MAX_EDITS - self.edits) if self.edit_tick == tick else MAX_EDITS
         f.x[0, 42] = f.edits_left / MAX_EDITS
-        if tick != self.current_tick:
-            self.previous_tick, self.current_tick = self.current_tick, tick
-            self.previous, self.current = self.current, {}
+        self._enter_tick(tick)
         seconds = (tick - self.previous_tick) / 60
 
         def slope(key, value):

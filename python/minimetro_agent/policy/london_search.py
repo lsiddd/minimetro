@@ -79,6 +79,15 @@ class _Node:
 
     def __init__(self):
         self.edges: dict[tuple, _Edge] = defaultdict(_Edge)
+        self.features = None
+
+    def read(self, observation, history):
+        if self.features is None:
+            f = frame(observation, history)
+            if f.memory:
+                self.features = f, history.current.copy()
+            return f
+        return history.revisit(*self.features)
 
     def needs_prior(self, proposed):
         return len(self.edges) > 1 or (len(self.edges) == 1 and proposed not in self.edges)
@@ -149,8 +158,13 @@ class _Search:
             else:
                 work = [i for i in active if not tail or observations[i]["upgrade_offers"]]
                 if work:
-                    fs = [frame(observations[i], histories[i]) for i in work]
                     nodes = [edges[i].child(histories[i].refused, observations[i]) for i in work]
+                    # Tail waits don't have tree edges, so their feedback may differ
+                    # even if they reach the same mandatory weekly choice.
+                    fs = [
+                        (frame if tail else node.read)(observations[i], histories[i])
+                        for i, node in zip(work, nodes, strict=True)
+                    ]
                     (proposals,) = self.model.decide(
                         fs,
                         uniforms=self.rng.random((len(fs), 6)),
