@@ -318,9 +318,11 @@ mod tests {
         simulator.advance_ticks(137);
         let checkpoint = simulator.exact_checkpoint();
         let before = simulator.observe();
+        let critic = simulator.training_entities();
         let expected = simulator.advance_ticks(900).observation;
         simulator.restore(&checkpoint);
         assert_eq!(simulator.observe(), before);
+        assert_eq!(simulator.training_entities(), critic);
         assert_eq!(simulator.advance_ticks(900).observation, expected);
     }
     #[test]

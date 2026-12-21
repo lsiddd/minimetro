@@ -24,6 +24,7 @@ impl Simulator {
             Has<Interchange>,
         )>();
         let mut trains = world.query::<(
+            Entity,
             &Train,
             &TrainMotion,
             &RailLeg,
@@ -32,8 +33,13 @@ impl Simulator {
             Has<PendingTransfer>,
         )>();
         let network = world.resource::<Network>();
-        let mut rows = Vec::new();
-        for (entity, station, queue, pressure, interchange) in stations.iter(world) {
+        // Exact restoration replays entity IDs, but Bevy may rebuild archetypes in another order.
+        let mut stations = stations.iter(world).collect::<Vec<_>>();
+        let mut trains = trains.iter(world).collect::<Vec<_>>();
+        stations.sort_unstable_by_key(|(id, ..)| id.to_bits());
+        trains.sort_unstable_by_key(|(id, ..)| id.to_bits());
+        let mut rows = Vec::with_capacity(stations.len() + trains.len());
+        for (entity, station, queue, pressure, interchange) in stations {
             let mut x = [0.; 48];
             x[0] = 1.;
             x[2] = station.position.x / 550.;
@@ -55,7 +61,7 @@ impl Simulator {
             x[35] = f32::from(interchange);
             rows.push(x);
         }
-        for (train, motion, leg, onboard, retiring, pending) in trains.iter(world) {
+        for (_, train, motion, leg, onboard, retiring, pending) in trains {
             let mut x = [0.; 48];
             x[1] = 1.;
             let (pos, _) = leg.path.sample(train.distance);
