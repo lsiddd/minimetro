@@ -90,3 +90,39 @@ def test_compact_replay_preserves_masks_and_gradients_across_rollout_batches():
     actions[1][0] = C.ADVANCE
     with pytest.raises(ValueError, match="sampled actions"):
         actor.decide(compact, actions, return_tokens=True)
+
+
+def test_route_masks_share_geometry_but_track_tunnels_stations_and_occupied_rails(monkeypatch):
+    from copy import deepcopy
+
+    native = native_module()
+    batch = native.SimBatch([883721])
+    try:
+        city = batch.observe_objects(controls=True)[0]
+    finally:
+        batch.close()
+    city["lines"][0]["stops"] = [s["id"] for s in city["stations"][:2]]
+    city["trains"] = [dict(id=72, line=0, x=21, y=39, angle=0, carriages=0, passengers=[[]])]
+    counts = []
+    original = native.public_line_choices
+
+    def count(requests):
+        counts.append(len(requests))
+        return original(requests)
+
+    monkeypatch.setattr(native, "public_line_choices", count)
+    first, same = control_catalogs([frame(city, History()), frame(deepcopy(city), History())], True)
+    np.testing.assert_array_equal(first, same)
+    city["score"] += 2
+    city["stations"][0]["pressure"] = 0.125
+    control_catalogs([frame(city, History())], True)
+    assert counts == [1]
+    city["trains"][0]["x"] += 1
+    control_catalogs([frame(city, History())], True)
+    city["stock"]["tunnels"] += 1
+    control_catalogs([frame(city, History())], True)
+    city["stations"][1]["y"] -= 1
+    control_catalogs([frame(city, History())], True)
+    city["lines"][0]["stops"].reverse()
+    control_catalogs([frame(city, History())], True)
+    assert counts == [1] * 5

@@ -1,7 +1,9 @@
 """Individual London v6 player inputs, represented by six learned operands."""
 
+from collections import OrderedDict
 from enum import IntEnum
 from functools import lru_cache
+from threading import local
 
 import numpy as np
 
@@ -247,21 +249,64 @@ def _store_catalog(f, key, actions, routes, allowed=None):
     f.legal[key] = live
 
 
+_route_masks = local()
+
+
+def _geometry_key(o):
+    # PublicRoutePreview reads geometry, tunnel stock and visible train positions.
+    # Proposal order depends on the order of the visible stations and lines.
+    lines = o["lines"]
+    if (
+        len(o["stations"]) > 40
+        or len(o["trains"]) > 32
+        or len(lines) > 7
+        or any(len(line["stops"]) > 40 for line in lines)
+    ):
+        return id(o)
+    return (
+        o["map"],
+        o["mode"],
+        o["stock"]["tunnels"],
+        o["stock"]["unlocked_lines"],
+        tuple((s["id"], s["x"], s["y"]) for s in o["stations"]),
+        tuple((r["index"], tuple(r["stops"]), r["closed"]) for r in lines),
+        tuple((t["line"], t["x"], t["y"]) for t in o["trains"]),
+    )
+
+
 def control_catalogs(frames, geometry=False):
     key = ("london-controls", geometry)
     missing = {id(f): f for f in frames if key not in f.legal}
-    pending, requests = [], []
+    if not hasattr(_route_masks, "cache"):
+        _route_masks.cache = OrderedDict()
+    cache = _route_masks.cache
+    pending: dict = {}
     for f in missing.values():
         actions, routes = _actions(f)
-        if routes and geometry:
-            requests.append((f.public, [edit for _, _, edits, _ in routes for edit in edits]))
-            pending.append((f, actions, routes))
-        else:
+        if not routes or not geometry:
             _store_catalog(f, key, actions, routes)
-    if requests:
+            continue
+        shape = _geometry_key(f.public)
+        if shape in cache:
+            cache.move_to_end(shape)
+            _store_catalog(f, key, actions, routes, cache[shape])
+        else:
+            pending.setdefault(shape, []).append((f, actions, routes))
+    if pending:
+        requests = []
+        for group in pending.values():
+            f, _, routes = group[0]
+            requests.append((f.public, [edit for _, _, edits, _ in routes for edit in edits]))
         masks = native_module().public_line_choices(requests)
-        for (f, actions, routes), allowed in zip(pending, masks, strict=True):
-            _store_catalog(f, key, actions, routes, allowed)
+        for (shape, group), allowed in zip(pending.items(), masks, strict=True):
+            mask = np.asarray(allowed, bool)
+            mask.flags.writeable = False
+            if isinstance(shape, tuple):
+                cache[shape] = mask
+                if len(cache) > 128:
+                    cache.popitem(last=False)
+            for f, actions, routes in group:
+                _store_catalog(f, key, actions, routes, mask)
     return [f.legal[key] for f in frames]
 
 
