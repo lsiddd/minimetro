@@ -351,9 +351,34 @@ class LondonAttention(EntityEncoder):
         behavior_temperature=1.0,
         actions_only=False,
         return_forecast=False,
-        _encoded=None,
     ):
-        z, raw = self.encode(fs) if _encoded is None else _encoded
+        return self._decide_encoded(
+            fs,
+            *self.encode(fs),
+            actions=actions,
+            greedy=greedy,
+            uniforms=uniforms,
+            temperature=temperature,
+            behavior_temperature=behavior_temperature,
+            actions_only=actions_only,
+            return_forecast=return_forecast,
+        )
+
+    def _decide_encoded(
+        self,
+        fs,
+        z,
+        raw,
+        *,
+        actions,
+        greedy,
+        uniforms,
+        temperature,
+        behavior_temperature,
+        actions_only,
+        return_forecast=False,
+    ):
+        """Decode spatial actions using the same encoding as any additional heads."""
         pressure = None
         if hasattr(self, "pressure_head"):
             pressure = self.pressure_head(z).squeeze(-1)

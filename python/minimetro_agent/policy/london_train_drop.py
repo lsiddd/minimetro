@@ -74,15 +74,16 @@ class LondonTrainDropAttention(LondonAttention):
             base[alternate, 0] = torch.where(base[alternate, 0] == DROP_STOCK, STOCK, MOVE)
             base[alternate, 5] = 0
         z, raw = self.encode(fs)
-        result = super().decide(
+        result = super()._decide_encoded(
             fs,
+            z,
+            raw,
             actions=base,
             greedy=greedy,
             uniforms=uniforms,
             temperature=temperature,
             behavior_temperature=behavior_temperature,
             actions_only=actions_only,
-            _encoded=(z, raw),
         )
         chosen = result[0].clone()
         kind, _, source, destination, vehicle, _ = chosen.T

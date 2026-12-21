@@ -121,7 +121,7 @@ class LondonMixedControlAttention(LondonAttention):
                 result = self.controls.decide(group, **kwargs)
             else:
                 # The gate has already encoded these cities with the incumbent encoder.
-                result = super().decide(group, **kwargs, _encoded=(z[ix], raw[ix]))
+                result = super()._decide_encoded(group, z[ix], raw[ix], **kwargs)
             parts.append(result)
             indices.append(ix)
         original_order = torch.cat(indices).argsort()

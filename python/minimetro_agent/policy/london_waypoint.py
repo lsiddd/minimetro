@@ -40,16 +40,17 @@ class LondonWaypointAttention(LondonAttention):
         fixed = None if actions is None else torch.as_tensor(actions, dtype=torch.long)
         if fixed is not None and fixed.shape != (len(fs), 7):
             raise ValueError("expected a seven-operand waypoint action")
-        out = super().decide(
+        out = super()._decide_encoded(
             fs,
-            None if fixed is None else fixed[:, :6],
+            z,
+            raw,
+            actions=None if fixed is None else fixed[:, :6],
             greedy=greedy,
             uniforms=uniforms,
             temperature=temperature,
             behavior_temperature=behavior_temperature,
             actions_only=actions_only,
             return_forecast=return_forecast,
-            _encoded=(z, raw),
         )
         base = out[0]
         kind, line, src, dst = base[:, :4].T

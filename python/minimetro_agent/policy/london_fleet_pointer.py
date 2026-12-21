@@ -144,15 +144,16 @@ class LondonFleetPointer(LondonAttention):
                     behavior_temperature,
                 )
             else:
-                out = super().decide(
+                out = super()._decide_encoded(
                     frames,
-                    order,
+                    z[ix],
+                    raw[ix],
+                    actions=order,
                     greedy=greedy,
                     uniforms=u,
                     temperature=temperature,
                     behavior_temperature=behavior_temperature,
                     actions_only=actions_only,
-                    _encoded=(z[ix], raw[ix]),
                 )
                 a = out[0]
                 if not actions_only:
