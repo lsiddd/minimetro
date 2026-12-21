@@ -1,5 +1,6 @@
 from contextlib import closing
 
+import numpy as np
 import pytest
 import torch
 from minimetro_agent.engine.native import native_module
@@ -34,3 +35,97 @@ def test_shared_encoding_preserves_distillation_probabilities_and_gradients(monk
         model.decide([f], encoded=encoded)
     with pytest.raises(ValueError, match="replayed control"):
         model.decide([f], actions[:1], encoded=encoded)
+
+
+def test_candidate_beam_encodes_once_and_matches_full_autoregressive_support(monkeypatch):
+    torch.manual_seed(54)
+    model = LondonControlAttention(16, 4, 1, legality=True)
+    o = initial()
+    o["lines"][0].update(stops=[1, 2], closed=False)
+    o["trains"] = [
+        dict(
+            id=89 + k,
+            line=0,
+            x=2,
+            y=3,
+            angle=0,
+            carriages=c,
+            passengers=[[]] + [["Circle"]] * c,
+            shinkansen=False,
+        )
+        for k, c in enumerate((2, 1, 0))
+    ]
+    o["stock"].update(carriages=2, interchanges=2)
+    f = frame(o, model.new_history())
+    catalog = control_catalog(f, True)
+    calls = []
+    encode = model.encode
+
+    def traced(fs):
+        calls.append(len(fs))
+        return encode(fs)
+
+    rng = torch.get_rng_state()
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "encode", traced)
+        patch.setattr(model.critic, "forward", lambda *_: pytest.fail("used the private critic"))
+        actions, logp, scores = model.gumbel_candidates(
+            f, 16, np.random.default_rng(63), temperature=0.47
+        )
+    assert calls == [1] and f.memory[-1].hidden is not None
+    assert torch.equal(torch.get_rng_state(), rng)
+    assert actions.shape == (16, 6) and actions.dtype == np.int64
+    assert len(set(map(tuple, actions))) == len(actions)
+    assert np.all(np.diff(scores) < 0)
+    replay = model.decide([f] * len(actions), actions, behavior_temperature=0.47)
+    np.testing.assert_allclose(logp, replay[1].detach().numpy(), atol=2e-6)
+
+    full, logp, scores = model.gumbel_candidates(f, 100, np.random.default_rng(1))
+    assert set(map(tuple, full)) == set(map(tuple, catalog))
+    assert len(full) == len(catalog)
+    assert np.exp(logp).sum() == pytest.approx(1.0)
+    assert np.all(np.diff(scores) < 0)
+    replay = model.decide([f] * len(full), full)
+    np.testing.assert_allclose(logp, replay[1].detach().numpy(), atol=2e-6)
+
+
+def test_gumbel_handles_forced_and_weekly_choices_and_reproduces_scores():
+    model = LondonControlAttention(16, 4, 1, legality=True)
+    obs = initial()
+    for offers in (["Carriage", "Interchange"], ["Line"]):
+        f = frame(dict(obs, upgrade_offers=offers), model.new_history())
+        first = model.gumbel_candidates(f, 16, np.random.default_rng(156))
+        again = model.gumbel_candidates(f, 16, np.random.default_rng(156))
+        for actual, expected in zip(first, again, strict=True):
+            np.testing.assert_array_equal(actual, expected)
+        actions, logp, scores = first
+        assert len(actions) == len(offers)
+        assert np.exp(logp).sum() == pytest.approx(1.0)
+        assert np.isfinite(scores).all()
+    with pytest.raises(ValueError, match="candidate"):
+        model.gumbel_candidates(f, 0, np.random.default_rng(0))
+    with pytest.raises(ValueError, match="temperature"):
+        model.gumbel_candidates(f, 1, np.random.default_rng(0), temperature=float("inf"))
+
+
+def test_beam_conditions_on_prefix_maxima_before_pruning_competing_families():
+    from minimetro_agent.policy.london_gumbel_beam import GumbelBeam
+
+    class Draws:
+        times = iter(([2, 5], [8, 7, 11, 2]))
+
+        def gumbel(self, loc):
+            return -np.log(next(self.times))
+
+    beam = GumbelBeam(2, Draws())
+    catalog = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
+    _, remaining, owners = beam.expand(
+        torch.zeros(1, 2), np.ones((1, 2), bool), catalog, None, 0, 0
+    )
+    _, remaining, owners = beam.expand(
+        torch.zeros(2, 2), np.ones((2, 2), bool), remaining, owners, 1, 0
+    )
+    # The conditioned arrival times are [3, 2, 14, 5], so both leaves of prefix 0 survive.
+    np.testing.assert_array_equal(remaining[owners.argsort()], [[0, 1], [0, 0]])
+    np.testing.assert_allclose(beam.scores, -np.log([2, 3]))
+    np.testing.assert_allclose(beam.logp, np.log([0.25, 0.25]))

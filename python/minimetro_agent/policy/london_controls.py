@@ -25,6 +25,7 @@ from .london_control_actions import (
 from .london_control_state import ControlHistory
 from .london_critic import ControlCritic
 from .london_graph import EntityInputs, RailBlock, graph_batch
+from .london_gumbel_beam import GumbelBeam
 from .london_links import LondonLinkAttention
 from .london_memory import EntityMemory
 from .london_relations import prepare_rail_features
@@ -162,6 +163,15 @@ class LondonControlAttention(LondonLinkAttention):
             x = block(x, mask, relations)
         return self.norm(x), raw
 
+    @torch.inference_mode()
+    def gumbel_candidates(self, f, k, rng, *, temperature=1.0):
+        """Return top-k controls, their full policy log probabilities and perturbed scores."""
+        if not 0 < temperature < math.inf:
+            raise ValueError("expected a finite positive sampling temperature")
+        beam = GumbelBeam(k, rng)
+        (actions,) = self.decide([f], behavior_temperature=temperature, _beam=beam)
+        return actions.numpy(), beam.logp, beam.scores
+
     def decide(
         self,
         fs,
@@ -177,6 +187,7 @@ class LondonControlAttention(LondonLinkAttention):
         compact=False,
         *,
         encoded=None,
+        _beam=None,
     ):
         if not fs or return_forecast or not behavior_temperature > 0 or not temperature > 0:
             raise ValueError("expected public frames, positive temperatures and no forecast")
@@ -215,7 +226,7 @@ class LondonControlAttention(LondonLinkAttention):
         entropy = z.new_zeros(len(fs))
 
         def draw(logits, col, offset=0):
-            nonlocal current, owners, logp, entropy
+            nonlocal current, owners, logp, entropy, rows
             if replay is None:
                 available = np.zeros(logits.shape, bool)
                 available[0 if owners is None else owners, current[:, col] - offset] = True
@@ -223,6 +234,14 @@ class LondonControlAttention(LondonLinkAttention):
                     recorded[col] = available
             else:
                 available = replay[:, col, : logits.shape[1]]
+            if _beam is not None:
+                a, current, owners = _beam.expand(
+                    logits.double() / behavior_temperature, available, current, owners, col, offset
+                )
+                rows = torch.arange(len(a))
+                out[:] = _beam.gather(*out)
+                out[col] = a + offset
+                return a
             mask = torch.from_numpy(available)
             if fixed is not None:
                 a = fixed[:, col] - offset
@@ -273,11 +292,15 @@ class LondonControlAttention(LondonLinkAttention):
             return (self.k[i](nodes) * self.q[i](ctx)[:, None]).sum(-1) / math.sqrt(z.size(-1))
 
         def uses(kinds):
-            return torch.tensor([c in kinds for c in selected])[:, None]
+            families = selected if _beam is None else out[0].tolist()
+            return torch.tensor([c in kinds for c in families])[:, None]
 
         def entities(offset, width):
             ix = (offset[:, None] + torch.arange(width)[None]).clamp_max(z.shape[1] - 1)
-            return z[rows[:, None], ix], raw[rows[:, None], ix]
+            if _beam is not None:
+                ix = ix.expand(len(rows), -1)
+            batch = rows[:, None] if _beam is None else 0
+            return z[batch, ix], raw[batch, ix]
 
         def advance(i, ctx, nodes, chosen, enabled):
             token = nodes[rows, chosen] * enabled
@@ -299,6 +322,8 @@ class LondonControlAttention(LondonLinkAttention):
         count_s = torch.tensor([f.ns for f in fs])
         count_l = torch.tensor([f.nl for f in fs])
         n = max(1, max(max(f.nt, f.ns) for f in fs))
+        if _beam is not None:
+            g = g.expand(len(rows), -1)
         ctx = self.ctx[0](torch.cat((g, self.kinds(kinds)), -1))
         # Moving a carriage uses train tokens on both ends. Other pairs use station tokens.
         is_carriage = uses({Control.CARRIAGE})
@@ -308,6 +333,10 @@ class LondonControlAttention(LondonLinkAttention):
         src = draw(pointer(1, operands, ctx), 2)
         if actions_only and len(current) == 1:
             return (torch.tensor(current, dtype=torch.long),)
+        if _beam is not None:
+            ctx, operands, features, is_carriage = _beam.gather(
+                ctx, operands, features, is_carriage
+            )
         ctx = advance(1, ctx, operands, src, uses(WITH_SOURCE))
         origin = features[rows, src][:, None]
         scores = pointer(2, operands, ctx)
@@ -334,11 +363,16 @@ class LondonControlAttention(LondonLinkAttention):
         dst = draw(scores, 3)
         if actions_only and len(current) == 1:
             return (torch.tensor(current, dtype=torch.long),)
+        if _beam is not None:
+            ctx, operands, features, origin = _beam.gather(ctx, operands, features, origin)
         ctx = advance(2, ctx, operands, dst, uses(WITH_DESTINATION))
         lines, _ = entities(1 + count_s, int(count_l.max()))
         line = draw(pointer(0, lines, ctx), 1)
         if actions_only and len(current) == 1:
             return (torch.tensor(current, dtype=torch.long),)
+        if _beam is not None:
+            ctx, features, origin, lines = _beam.gather(ctx, features, origin, lines)
+            dst = out[3]
         ctx = advance(3, ctx, lines, line, uses(WITH_LINE))
         trains, tr = entities(train_offset, max(1, max(f.nt for f in fs)))
         same = tr.gather(2, (34 + line)[:, None, None].expand(-1, tr.size(1), 1)).squeeze(-1)
@@ -362,15 +396,20 @@ class LondonControlAttention(LondonLinkAttention):
             ),
             4,
         )
+        if _beam is not None:
+            (ctx,) = _beam.gather(ctx)
+            src = out[2]
+            is_carriage = uses({Control.CARRIAGE})
+            g = z[:, 0].expand(len(rows), -1)
         if actions_only and not is_carriage.any():
             return (torch.stack(out, dim=1),)
         offers = torch.where(uses({Control.ADVANCE}), durations(), self.offer(g))
         if is_carriage.any():
             aux = current[:, 5] if replay is None else replay[:, 5].nonzero()[1]
             n_aux = max(len(OFFERS), 1 + int(aux.max()))
-            car = np.zeros((len(fs), n_aux, 12), np.float32)
+            car = np.zeros((len(rows), n_aux, 12), np.float32)
             for i in is_carriage[:, 0].nonzero().flatten().tolist():
-                donor = fs[i].public["trains"][int(src[i])]
+                donor = fs[0 if _beam is not None else i].public["trains"][int(src[i])]
                 for j, passengers in enumerate(donor["passengers"][1:], 1):
                     car[i, j, 0:2] = (j / donor["carriages"], len(passengers) / 6)
                     for shape in passengers:
@@ -384,7 +423,7 @@ class LondonControlAttention(LondonLinkAttention):
         result = torch.stack(out, dim=1)
         if compact:
             retain_control_masks(fs, self.legality, result, recorded)
-        if actions_only:
+        if actions_only or _beam is not None:
             return (result,)
         if return_tokens:
             prefixes = self.critic(raw, critic_state, fs, result)
