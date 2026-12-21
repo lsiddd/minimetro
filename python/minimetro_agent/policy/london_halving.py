@@ -14,6 +14,14 @@ class HalvingResult:
     q: np.ndarray
 
 
+def q_improvement(q, visits, short_weight=0.5):
+    """Use the same value scale at the root and at interior search nodes."""
+    mixed = short_weight * q[:, 0] + (1 - short_weight) * q[:, 1]
+    # A one-unit floor avoids amplifying noise between near-tied actions.
+    scaled = (mixed - mixed.max()) / max(1.0, np.ptp(mixed))
+    return (50 + visits.max()) * 0.1 * scaled
+
+
 def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.5):
     """Rank by the original perturbed log probabilities plus two-horizon rollout values."""
     logp = np.asarray(logp, dtype=np.float64)
@@ -51,10 +59,7 @@ def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.
         remaining -= count
 
         q = totals / visits[:, None]
-        mixed = short_weight * q[:, 0] + (1 - short_weight) * q[:, 1]
-        # Gumbel MuZero's visit scaling with a one-unit floor for near-tied returns.
-        scaled = (mixed - mixed.max()) / max(1.0, np.ptp(mixed))
-        improvement = (50 + visits.max()) * 0.1 * scaled
+        improvement = q_improvement(q, visits, short_weight)
         ranking = np.argsort(-(scores + improvement)[active], kind="stable")
         active = active[ranking[: (size + 1) // 2]]
         if remaining == 0:
