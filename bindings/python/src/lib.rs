@@ -10,7 +10,10 @@ use metro_sim::{
 use owner::{BatchData, Operation, Owner};
 use pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyBytes};
 
-use std::{collections::HashSet, sync::Mutex};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 
 const MAX_SLOTS: usize = 256;
 const MAX_CHECKPOINTS: usize = 64;
@@ -21,11 +24,17 @@ struct SimBatch {
     ranges: Vec<std::ops::Range<usize>>,
     size: usize,
     city: CityMap,
+    public_fork: bool,
     // Serializes whole-batch operations. None denotes a closed batch.
     checkpoints: Mutex<Option<Vec<HashSet<u64>>>>,
 }
 impl SimBatch {
-    fn spawn(size: usize, workers: usize, city: CityMap) -> Result<Self, String> {
+    fn spawn(
+        size: usize,
+        workers: usize,
+        city: CityMap,
+        public_fork: bool,
+    ) -> Result<Self, String> {
         if !(1..=MAX_SLOTS).contains(&size) || !(1..=256).contains(&workers) {
             return Err("batch requires 1..256 seeds and workers".into());
         }
@@ -35,12 +44,13 @@ impl SimBatch {
             ranges: Vec::new(),
             size,
             city,
+            public_fork,
             checkpoints: Mutex::new(Some(vec![HashSet::new(); size])),
         };
         let mut offset = 0;
         for index in 0..count {
             let width = size / count + usize::from(index < size % count);
-            batch.owners.push(Owner::spawn()?);
+            batch.owners.push(Owner::spawn(public_fork)?);
             batch.ranges.push(offset..offset + width);
             offset += width;
         }
@@ -58,7 +68,7 @@ impl SimBatch {
         {
             return Err("provide one observation or one per seed".into());
         }
-        let batch = Self::spawn(seeds.len(), workers, city)?;
+        let batch = Self::spawn(seeds.len(), workers, city, false)?;
         if let Some(values) = observations {
             batch.replace_scenarios(&values, &seeds)?;
         } else {
@@ -260,7 +270,7 @@ impl SimBatch {
             ));
         }
         py.detach(|| -> Result<Self, String> {
-            let batch = Self::spawn(seeds.len(), workers, self.city)?;
+            let batch = Self::spawn(seeds.len(), workers, self.city, false)?;
             let operations = self
                 .ranges
                 .iter()
@@ -498,6 +508,12 @@ impl SimBatch {
                 .checkpoints
                 .lock()
                 .unwrap_or_else(|lock| lock.into_inner());
+            if self.public_fork && state.is_some() {
+                let clear = self.owners.iter().map(|_| Operation::Clear).collect();
+                if self.exchange(clear, &mut state).is_ok() {
+                    Owner::park_all(&self.owners);
+                }
+            }
             *state = None;
             Owner::shutdown_all(&self.owners);
         });
@@ -526,8 +542,20 @@ fn fork_public_belief(
 ) -> PyResult<SimBatch> {
     let root: PublicObservation = serde_json::from_value(objects::extract(observation)?)
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-    py.detach(move || SimBatch::create(seeds, workers, root.map, Some(vec![root])))
-        .map_err(PyRuntimeError::new_err)
+    py.detach(move || -> Result<SimBatch, String> {
+        let batch = SimBatch::spawn(seeds.len(), workers, root.map, true)?;
+        let root = Arc::new(root);
+        // No previous batch is exposed here. Failure can discard every partition
+        // directly, so only replacement of live scenarios needs staging.
+        let operations = batch
+            .ranges
+            .iter()
+            .map(|range| Operation::ForkPublic(root.clone(), seeds[range.clone()].to_vec()))
+            .collect();
+        batch.dispatch(operations)?;
+        Ok(batch)
+    })
+    .map_err(PyRuntimeError::new_err)
 }
 
 #[pyfunction]

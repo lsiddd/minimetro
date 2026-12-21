@@ -36,6 +36,27 @@ def test_public_beliefs_reject_invalid_batch_and_incompatible_rules():
         forks(dict(root, rules_version=0), [1])
 
 
+def test_reused_search_owners_discard_worlds_and_checkpoint_tokens():
+    native = native_module()
+    with closing(native.fork_public_belief(initial(), [7, 8, 9, 10], 2)) as old:
+        tokens = old.checkpoint()
+        old.step_active([1, 3], [plan(), plan()], [360, 1200], controls=True)
+
+    root, seeds = initial(91), [11, 9, 11]
+    with (
+        closing(native.fork_public_belief(root, seeds, 2)) as reused,
+        closing(native.SimBatch.scenario_from_objects([root], seeds, 2)) as fresh,
+    ):
+        old.close()
+        with pytest.raises(RuntimeError, match="closed"):
+            old.observe_objects()
+        with pytest.raises(RuntimeError, match="unknown checkpoint"):
+            reused.restore_objects(tokens[:3])
+        assert reused.observe_objects(controls=True) == fresh.observe_objects(controls=True)
+        args = ([0, 1, 2], [plan()] * 3, [900] * 3)
+        assert reused.step_active(*args, controls=True) == fresh.step_active(*args, controls=True)
+
+
 def test_rounded_clock_before_week_boundary_does_not_skip_the_upgrade():
     forks = native_module().fork_public_belief
     root = dict(initial(), tick=8399, elapsed_seconds=140.0, score=78)

@@ -10,6 +10,7 @@ use metro_sim::{
     },
 };
 use std::{
+    cell::RefCell,
     collections::HashMap,
     sync::{
         Arc, Mutex,
@@ -44,6 +45,8 @@ pub enum Operation {
     },
     TrainingRoot(Option<usize>),
     ForkTraining(Arc<ExactCheckpoint>, Vec<u64>),
+    ForkPublic(Arc<PublicObservation>, Vec<u64>),
+    Clear,
     StageScenario(Vec<PublicObservation>, Vec<u64>),
     FinishScenario {
         commit: bool,
@@ -118,6 +121,19 @@ impl Partition {
                     .into_iter()
                     .map(|seed| Slot::new(Simulator::fork_training(&root, seed)))
                     .collect();
+                Ok(BatchData::Empty)
+            }
+            Operation::ForkPublic(root, seeds) => {
+                for seed in seeds {
+                    self.slots
+                        .push(Slot::new(ScenarioFactory::from_public(&root, seed)?));
+                }
+                Ok(BatchData::Empty)
+            }
+            Operation::Clear => {
+                self.slots.clear();
+                self.checkpoints.clear();
+                self.staged = None;
                 Ok(BatchData::Empty)
             }
             Operation::Observe(false) => Ok(self.observations()),
@@ -243,71 +259,99 @@ fn serve(receiver: Receiver<Operation>, replies: Sender<Reply>) {
     }
 }
 
-pub struct Owner {
-    sender: Mutex<Option<Sender<Operation>>>,
-    replies: Mutex<Receiver<Reply>>,
-    owner: Mutex<Option<JoinHandle<()>>>,
+// A search actor runs several rounds with different batch widths. Reuse its
+// threads and thread-local geometry caches only after every world is dropped.
+const MAX_IDLE: usize = 8;
+thread_local! {
+    static IDLE: RefCell<Vec<Worker>> = const { RefCell::new(Vec::new()) };
 }
-impl Owner {
-    pub fn spawn() -> Result<Self, String> {
+
+struct Worker {
+    sender: Sender<Operation>,
+    replies: Receiver<Reply>,
+    thread: JoinHandle<()>,
+    pid: u32,
+}
+
+impl Worker {
+    fn spawn() -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel();
         let (reply, replies) = mpsc::channel();
-        let owner = std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("minimetro-sim-owner".into())
             .spawn(move || serve(receiver, reply))
             .map_err(|error| format!("start simulator owner thread: {error}"))?;
         Ok(Self {
-            sender: Mutex::new(Some(sender)),
-            replies: Mutex::new(replies),
-            owner: Mutex::new(Some(owner)),
+            sender,
+            replies,
+            thread,
+            pid: std::process::id(),
         })
     }
+}
+
+pub struct Owner(Mutex<Option<Worker>>);
+
+impl Owner {
+    pub fn spawn(public_fork: bool) -> Result<Self, String> {
+        if public_fork
+            && let Some(worker) = IDLE.with_borrow_mut(Vec::pop)
+            && worker.pid == std::process::id()
+        {
+            return Ok(Self(Mutex::new(Some(worker))));
+        }
+        Ok(Self(Mutex::new(Some(Worker::spawn()?))))
+    }
     pub fn enqueue(&self, operation: Operation) -> Result<&Self, String> {
-        self.sender
+        self.0
             .lock()
             .map_err(|_| "simulator owner lock poisoned")?
             .as_ref()
             .ok_or("simulator batch is closed")?
+            .sender
             .send(operation)
             .map_err(|_| "simulator worker stopped")?;
         Ok(self)
     }
     pub fn receive(&self) -> Reply {
-        self.replies
+        self.0
             .lock()
             .map_err(|_| "simulator reply lock poisoned")?
+            .as_ref()
+            .ok_or("simulator batch is closed")?
+            .replies
             .recv()
             .map_err(|_| "simulator owner stopped")?
     }
-    pub fn shutdown_all(owners: &[Self]) {
-        // Let every partition drop its Bevy worlds before waiting on any one thread.
-        for owner in owners {
-            owner.disconnect();
-        }
-        for owner in owners {
-            owner.join();
-        }
-    }
-    fn disconnect(&self) {
-        self.sender
-            .lock()
-            .unwrap_or_else(|lock| lock.into_inner())
-            .take();
-    }
-    fn join(&self) {
-        if let Some(owner) = self
-            .owner
+    fn take(&self) -> Option<Worker> {
+        self.0
             .lock()
             .unwrap_or_else(|lock| lock.into_inner())
             .take()
-        {
-            let _ = owner.join();
+    }
+    pub fn park_all(owners: &[Self]) {
+        IDLE.with_borrow_mut(|idle| {
+            let remaining = MAX_IDLE - idle.len();
+            idle.extend(owners.iter().take(remaining).filter_map(Self::take));
+        });
+    }
+    pub fn shutdown_all(owners: &[Self]) {
+        // Disconnect all partitions before waiting on any one thread.
+        let threads: Vec<_> = owners
+            .iter()
+            .filter_map(Self::take)
+            .map(|worker| worker.thread)
+            .collect();
+        for thread in threads {
+            let _ = thread.join();
         }
     }
 }
 impl Drop for Owner {
     fn drop(&mut self) {
-        self.disconnect();
-        self.join();
+        if let Some(worker) = self.take() {
+            drop(worker.sender);
+            let _ = worker.thread.join();
+        }
     }
 }
