@@ -119,24 +119,18 @@ impl SimBatch {
         operations: Vec<Operation>,
         state: &mut Option<Vec<HashSet<u64>>>,
     ) -> Result<Vec<BatchData>, String> {
-        // Enqueue every partition before waiting; always drain siblings on error.
+        // The batch lock permits one outstanding reply per owner. Always drain
+        // sibling replies on error before another exchange can use the channels.
         let replies = self
             .owners
             .iter()
             .zip(operations)
             .map(|(owner, op)| owner.enqueue(op))
             .collect::<Vec<_>>();
-        let mut values = Vec::new();
+        let mut values = Vec::with_capacity(replies.len());
         let mut error = None;
         for reply in replies {
-            match reply
-                .and_then(|receiver| {
-                    receiver
-                        .recv()
-                        .map_err(|_| "simulator owner stopped".to_owned())
-                })
-                .and_then(|result| result)
-            {
+            match reply.and_then(Owner::receive) {
                 Ok(value) => values.push(value),
                 Err(value) => {
                     error.get_or_insert(value);

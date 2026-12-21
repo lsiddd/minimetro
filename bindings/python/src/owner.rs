@@ -45,11 +45,6 @@ pub enum Operation {
     Restore(Vec<u64>),
     Release(Vec<u64>),
 }
-struct Request {
-    operation: Operation,
-    reply: Sender<Reply>,
-}
-
 struct Slot {
     simulator: Simulator,
     observation: Option<PublicObservation>,
@@ -203,15 +198,17 @@ impl Partition {
     }
 }
 
-fn serve(receiver: Receiver<Request>) {
+fn serve(receiver: Receiver<Operation>, replies: Sender<Reply>) {
     let mut partition = Partition::default();
-    for request in receiver {
+    for operation in receiver {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            partition.execute(request.operation)
+            partition.execute(operation)
         }));
         match result {
             Ok(reply) => {
-                let _ = request.reply.send(reply);
+                if replies.send(reply).is_err() {
+                    break;
+                }
             }
             Err(panic) => {
                 let message = panic
@@ -219,7 +216,7 @@ fn serve(receiver: Receiver<Request>) {
                     .cloned()
                     .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_else(|| "simulator panic".into());
-                let _ = request.reply.send(Err(message));
+                let _ = replies.send(Err(message));
                 // A panic may have interrupted a world mutation.
                 break;
             }
@@ -228,31 +225,40 @@ fn serve(receiver: Receiver<Request>) {
 }
 
 pub struct Owner {
-    sender: Mutex<Option<Sender<Request>>>,
+    sender: Mutex<Option<Sender<Operation>>>,
+    replies: Mutex<Receiver<Reply>>,
     owner: Mutex<Option<JoinHandle<()>>>,
 }
 impl Owner {
     pub fn spawn() -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel();
+        let (reply, replies) = mpsc::channel();
         let owner = std::thread::Builder::new()
             .name("minimetro-sim-owner".into())
-            .spawn(move || serve(receiver))
+            .spawn(move || serve(receiver, reply))
             .map_err(|error| format!("start simulator owner thread: {error}"))?;
         Ok(Self {
             sender: Mutex::new(Some(sender)),
+            replies: Mutex::new(replies),
             owner: Mutex::new(Some(owner)),
         })
     }
-    pub fn enqueue(&self, operation: Operation) -> Result<mpsc::Receiver<Reply>, String> {
-        let (reply, receiver) = mpsc::channel();
+    pub fn enqueue(&self, operation: Operation) -> Result<&Self, String> {
         self.sender
             .lock()
             .map_err(|_| "simulator owner lock poisoned")?
             .as_ref()
             .ok_or("simulator batch is closed")?
-            .send(Request { operation, reply })
+            .send(operation)
             .map_err(|_| "simulator worker stopped")?;
-        Ok(receiver)
+        Ok(self)
+    }
+    pub fn receive(&self) -> Reply {
+        self.replies
+            .lock()
+            .map_err(|_| "simulator reply lock poisoned")?
+            .recv()
+            .map_err(|_| "simulator owner stopped")?
     }
     pub fn shutdown(&self) {
         self.sender
