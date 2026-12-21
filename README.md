@@ -19,14 +19,43 @@ uv sync --python 3.11 --frozen
 cargo run --locked -- --agent-model models/london-attention-swa160-mask65-v6.pt --agent-city London
 ```
 
-To train a new Transformer from random weights with PPO, use a fresh run directory.
-The agent learns from passenger deliveries. Evaluation reports the raw score at
-game over. The following commands train and play a development checkpoint.
+New London Transformer runs use the existing 52-feature encoder and rail-segment
+attention. The policy chooses stations before the line and locomotive. It can
+edit a route, place stock or move an existing train without replacing the route.
+After up to four edits at one simulated instant it advances 25, 75 or 200 ticks.
+Weekly offers, station births, completed boarding, empty trains and critical
+pressure crossings can end an advance early. A refused command ends the edit
+budget until the next advance.
+
+To train from random weights with PPO, use a fresh run directory. To initialize
+the shared weights from the certified policy, append
+`--load models/london-attention-swa160-mask65-v6.pt` to the training command.
+Loading that checkpoint for play or evaluation retains its original behavior.
 
 ```sh
 uv sync --python 3.11 --frozen
-uv run --no-sync python scripts/train_london_attention.py artifacts/agents/london-attention --legality
+uv run --no-sync python scripts/train_london_attention.py artifacts/agents/london-attention
 cargo run --locked -- --agent-model artifacts/agents/london-attention/best.pt --agent-city London
+```
+
+PPO uses two HL-Gauss value heads with 101 symlog bins and simulated half-lives
+of 90 and 600 seconds. The short-term share of the normalized advantage falls
+linearly from 70% to 15% over training. The simulator supplies a training-only
+potential with 0.50 per rider and 0.22, 0.14 or 0.06 per waiting passenger for
+trips with zero, one or at least two transfers on staffed lines, respectively.
+The overcrowding penalty is
+`sum((overcrowding_seconds / 47)^2)`. Each head uses its own elapsed-time
+discount for the potential difference. Evaluation counts raw deliveries.
+
+Each development report includes move refusals, weekly choices and the median
+time a line keeps at least three stops, including time up to game over. The
+separate two-stop interval ends at the next accepted edit on that line. A
+missing interval or refusal rate is recorded as `null`. To verify a frozen
+episode independently, run
+
+```sh
+cargo build --locked --release -p metro-sim --example london_audit
+uv run --no-sync python scripts/audit_london_attention.py artifacts/agents/london-attention/best.pt artifacts/agents/london-audit --seeds 850001
 ```
 
 Training and model selection exclude the certification seeds (890001–890032)
