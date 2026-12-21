@@ -137,7 +137,9 @@ impl Partition {
                     } else {
                         slot.simulator.advance_ticks(ticks)
                     };
-                    slot.observation = Some(result.observation.clone());
+                    // Stepping already returns the snapshot. Rebuild the plain view
+                    // lazily only if the caller explicitly observes this slot again.
+                    slot.observation = None;
                     if controls {
                         slot.simulator.add_controls(&mut result.observation);
                     }

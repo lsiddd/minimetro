@@ -103,3 +103,19 @@ def test_concurrent_steps_keep_cached_idle_slots_at_the_latest_native_ticks():
         idle = batch.step([plan(), plan()], 0)["observations"]
         assert [row["tick"] for row in idle] == [600, 600]
         assert idle == batch.observe()
+
+
+def test_observe_after_active_step_refreshes_only_the_changed_slot_and_separates_controls():
+    from contextlib import closing
+
+    with closing(native_module().SimBatch([24, 92], 2)) as batch:
+        before = batch.observe_objects()
+        result = batch.step_active([1], [plan()], [75], controls=True)
+        controls = batch.observe_objects(controls=True)
+        assert controls[1] == result["observations"][0]
+        plain = batch.observe_objects()
+        assert plain[0] == before[0]
+        assert plain[1]["tick"] == controls[1]["tick"] == 75
+        assert "room" in controls[1]["lines"][0]
+        assert "room" not in plain[1]["lines"][0]
+        assert plain == batch.observe_objects()
