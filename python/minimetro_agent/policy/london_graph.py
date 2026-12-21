@@ -46,6 +46,7 @@ class EntityInputs(nn.Module):
     def __init__(self, width):
         super().__init__()
         self.width = width
+        self._fields = tuple(torch.tensor(fields, dtype=torch.long) for fields in self.columns)
         self.encoders = nn.ModuleList(
             nn.Sequential(
                 nn.Linear(len(fields), width), nn.SiLU(), nn.Linear(width, width), nn.RMSNorm(width)
@@ -56,13 +57,11 @@ class EntityInputs(nn.Module):
     def forward(self, x):
         flat = x.flatten(0, -2)
         indices, groups = [], []
-        for kind, (fields, encoder) in enumerate(zip(self.columns, self.encoders)):
+        for kind, (fields, encoder) in enumerate(zip(self._fields, self.encoders)):
             ids = flat[:, kind].nonzero().flatten()
             if ids.numel():
                 indices.append(ids)
-                features = flat.index_select(0, ids).index_select(
-                    1, flat.new_tensor(fields, dtype=torch.long)
-                )
+                features = flat.index_select(0, ids).index_select(1, fields.to(flat.device))
                 groups.append(encoder(features))
         result = x.new_zeros((len(flat), self.width))
         if groups:
