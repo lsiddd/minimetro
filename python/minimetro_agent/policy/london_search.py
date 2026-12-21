@@ -1,7 +1,7 @@
 """Planning from the London player's observations, with independent simulated worlds."""
 
-import json
 import math
+from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass, field
 
@@ -55,23 +55,33 @@ class SearchResult:
         return self.actions[self.tree.selected]
 
 
-@dataclass
+@dataclass(slots=True)
 class _Edge:
     proposals: int = 0
     visits: int = 0
     total: np.ndarray = field(default_factory=lambda: np.zeros(2))
-    children: dict = field(default_factory=dict)
+    children: list = field(default_factory=list)
+
+    def child(self, refused, observation):
+        # Most edges see just one sensor reading. Compare immutable public snapshots
+        # on revisits only. A structural revision alone would miss changes in traffic.
+        for previous_refusal, snapshot, node in self.children:
+            if previous_refusal == refused and snapshot == observation:
+                return node
+        node = _Node()
+        self.children.append((refused, observation, node))
+        return node
 
 
 class _Node:
     """Use the empirical prior of controls drawn with replacement at an interior node."""
 
     def __init__(self):
-        self.edges: dict[tuple, _Edge] = {}
+        self.edges: dict[tuple, _Edge] = defaultdict(_Edge)
 
     def choose(self, proposal, prior_value):
         proposed = tuple(proposal)
-        self.edges.setdefault(proposed, _Edge()).proposals += 1
+        self.edges[proposed].proposals += 1
         if len(self.edges) == 1:
             return proposed, self.edges[proposed]
         edges = list(self.edges.values())
@@ -126,11 +136,7 @@ class _Search:
                     )
                     values = value_estimates(logits).numpy()
                     for i, proposal, value in zip(work, acts.tolist(), values, strict=True):
-                        key = (
-                            histories[i].refused,
-                            json.dumps(observations[i], separators=(",", ":")),
-                        )
-                        node = edges[i].children.setdefault(key, _Node())
+                        node = edges[i].child(histories[i].refused, observations[i])
                         actions[i], edges[i] = node.choose(proposal, value)
             commands, ticks = [], []
             for i in active:

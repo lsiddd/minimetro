@@ -64,3 +64,14 @@ def test_public_search_services_weekly_offers_during_the_rollout():
 def test_search_limits(settings):
     with pytest.raises(ValueError):
         SearchConfig(**settings)
+
+
+def test_interior_nodes_require_matching_public_traffic_and_command_feedback():
+    from minimetro_agent.policy.london_search import _Edge
+
+    edge = _Edge()
+    snapshot = {"revision": 7, "stations": [{"queue": ["Circle"]}]}
+    node = edge.child(False, snapshot)
+    assert edge.child(False, {"revision": 7, "stations": [{"queue": ["Circle"]}]}) is node
+    assert edge.child(True, snapshot) is not node
+    assert edge.child(False, {"revision": 7, "stations": [{"queue": []}]}) is not node
