@@ -49,8 +49,7 @@ impl Service {
             speed: motion.speed,
             vehicle: motion.definition(),
             full: onboard.passengers.len() >= onboard.capacity,
-            unload_destinations: Shape::ALL
-                .map(|shape| onboard.passengers.iter().any(|p| p.destination == shape)),
+            unload_destinations: onboard.destinations(),
             load: onboard.passengers.len(),
         }
     }

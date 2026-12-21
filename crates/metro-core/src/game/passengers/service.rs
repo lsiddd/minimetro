@@ -246,11 +246,7 @@ fn operation_for_unit(
         return Some(PendingService { index, ..pending });
     }
     if let Some(index) = queue.passengers.iter().position(|p| {
-        let index = Shape::ALL
-            .iter()
-            .position(|shape| *shape == p.destination)
-            .unwrap();
-        stop.boarding[index] > 0 && journeys.can_reach(service, p.destination)
+        stop.boarding[p.destination as usize] > 0 && journeys.can_reach(service, p.destination)
     }) {
         return Some(pending(
             ServicePhase::Boarding,
@@ -325,11 +321,8 @@ fn remaining_work(
                 if p.destination == shape {
                     return false;
                 }
-                let index = Shape::ALL
-                    .iter()
-                    .position(|shape| *shape == p.destination)
-                    .unwrap();
-                (stop.boarding[index] > 0 && journeys.can_reach(service, p.destination))
+                (stop.boarding[p.destination as usize] > 0
+                    && journeys.can_reach(service, p.destination))
                     || journeys.board(service, p.destination)
             })
             .take(seats)
@@ -466,7 +459,12 @@ pub(super) fn service_trains(
     let holds = crate::game::departure::holds_with_releases(
         &frame,
         &network,
-        |id| stations.get(id).ok().map(|(_, station, _)| station.position),
+        |id| {
+            stations
+                .get(id)
+                .ok()
+                .map(|(_, station, _)| station.position)
+        },
         |id| trains.get(id).map_or(0., |(_, t, ..)| t.dwell),
         |id| trains.get(id).map_or(0., |(_, _, _, _, m, ..)| m.speed),
         |id| {
@@ -632,11 +630,7 @@ pub(super) fn service_trains(
                         break;
                     }
                     if p.destination == op.destination || journeys.board(service, p.destination) {
-                        let index = Shape::ALL
-                            .iter()
-                            .position(|shape| *shape == p.destination)
-                            .unwrap();
-                        stop.boarding[index] += 1;
+                        stop.boarding[p.destination as usize] += 1;
                         seats -= 1;
                     }
                 }
@@ -791,10 +785,7 @@ pub(super) fn service_trains(
                         .unwrap()
                 }));
                 onboard.passengers.push(p);
-                let index = Shape::ALL
-                    .iter()
-                    .position(|shape| *shape == p.destination)
-                    .unwrap();
+                let index = p.destination as usize;
                 stop.boarding[index] = stop.boarding[index].saturating_sub(1);
                 if !stop.first_pickup_recorded {
                     demand.record_first_pickup(station_id);
@@ -829,8 +820,7 @@ pub(super) fn service_trains(
         if let Some(s) = services.iter_mut().find(|s| s.entity == id) {
             s.full = onboard.passengers.len() >= onboard.capacity;
             s.load = onboard.passengers.len();
-            s.unload_destinations =
-                Shape::ALL.map(|shape| onboard.passengers.iter().any(|p| p.destination == shape));
+            s.unload_destinations = onboard.destinations();
             journeys.refresh_services(&services);
         }
         let current = services

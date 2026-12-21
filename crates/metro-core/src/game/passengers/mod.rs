@@ -179,6 +179,14 @@ impl Default for Onboard {
 }
 
 impl Onboard {
+    pub(crate) fn destinations(&self) -> [bool; 10] {
+        let mut destinations = [false; 10];
+        for passenger in &self.passengers {
+            destinations[passenger.destination as usize] = true;
+        }
+        destinations
+    }
+
     pub fn unit_count(&self) -> usize {
         self.capacity / TRAIN_CAPACITY
     }
@@ -457,6 +465,17 @@ impl StationQueue {
 #[cfg(test)]
 mod onboard_units_tests {
     use super::*;
+
+    #[test]
+    fn destination_mask_uses_the_same_shape_order_as_boarding() {
+        for destination in Shape::ALL {
+            let onboard = Onboard {
+                passengers: vec![Passenger::new(destination); 3],
+                capacity: TRAIN_CAPACITY,
+            };
+            assert_eq!(onboard.destinations(), Shape::ALL.map(|s| s == destination));
+        }
+    }
 
     #[test]
     fn unseated_passengers_fill_railcars_in_order() {
