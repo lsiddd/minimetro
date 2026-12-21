@@ -4,6 +4,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+# Quadrature in log time for an exponential clock of rate one.
+_TIMES = np.exp(np.arange(-24, 5, 0.25))
+_DENSITY = _TIMES * np.exp(-_TIMES)
+
 
 @dataclass(frozen=True)
 class HalvingResult:
@@ -22,6 +26,22 @@ def q_improvement(q, visits, short_weight=0.5):
     return (50 + visits.max()) * 0.1 * scaled
 
 
+def sample_log_prior(logp):
+    """Log weights for being drawn first, conditional on the unordered Gumbel top-k."""
+    p = np.exp(logp)
+    outside = 1 - p.sum()
+    if outside <= 1e-7 or len(p) == 1:
+        return logp
+    # Given first draw i, every other sampled clock must beat the first outside
+    # clock T. Integrate p_i * product_{j != i}(1 - exp(-p_j T)) over T.
+    # Divide by product(p) to keep extremely rare samples representable.
+    t = _TIMES[:, None] / outside
+    factors = np.broadcast_to(t, (len(t), len(p))).copy()
+    np.divide(-np.expm1(-t * p), p, out=factors, where=p > 0)
+    weights = (_DENSITY * factors.prod(axis=1)) @ (1 / factors)
+    return np.log(weights)
+
+
 def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.5):
     """Rank by the original perturbed log probabilities plus two-horizon rollout values."""
     logp = np.asarray(logp, dtype=np.float64)
@@ -32,6 +52,7 @@ def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.
         or not 1 <= n <= 16
         or scores.shape != logp.shape
         or not np.isfinite(logp).all()
+        or (logp > 1e-6).any()
         or not np.isfinite(scores).all()
     ):
         raise ValueError("expected scores for 1..16 sampled London controls")
@@ -65,7 +86,7 @@ def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.
         if remaining == 0:
             break
 
-    target = logp + improvement
+    target = sample_log_prior(logp) + improvement
     policy = np.exp(target - target.max())
     policy /= policy.sum()
     return HalvingResult(int(active[0]), policy, policy @ q, visits, q)

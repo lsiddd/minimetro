@@ -1,3 +1,5 @@
+from itertools import permutations
+
 import numpy as np
 import pytest
 from minimetro_agent.policy.london_halving import sequential_halving
@@ -65,6 +67,29 @@ def test_both_horizons_affect_ranking_and_only_the_tree_policy_weights_the_value
     np.testing.assert_allclose(short.policy, long.policy[::-1])
     np.testing.assert_allclose(short.value, long.value[::-1])
     assert short.value[0] > short.value[1]
+
+
+def test_distillation_corrects_for_the_probability_of_sampling_the_candidate_set():
+    # Sum all draw orders for this unordered subset, leaving 9% outside it.
+    p = np.array([0.62, 0.18, 0.1, 0.01])
+    first = np.zeros(4)
+    for order in permutations(range(4)):
+        mass = 1
+        probability = 1
+        for i in order:
+            probability *= p[i] / mass
+            mass -= p[i]
+        first[order[0]] += probability
+    for priority in (np.arange(4), -np.arange(4)):
+        result = sequential_halving(np.log(p), priority, 4, lambda ids: np.zeros((len(ids), 2)))
+        assert result.selected == priority.argmax()
+        np.testing.assert_allclose(result.policy, first / first.sum(), atol=1e-10)
+
+
+def test_distillation_stays_finite_when_the_policy_assigns_negligible_mass_to_every_draw():
+    logp = np.linspace(-1000, -80, 16)
+    result = sequential_halving(logp, logp, 16, lambda ids: np.zeros((len(ids), 2)))
+    np.testing.assert_allclose(result.policy, np.full(16, 1 / 16))
 
 
 def test_bad_inputs_fail_before_rolling_out_and_invalid_returns_are_rejected():
