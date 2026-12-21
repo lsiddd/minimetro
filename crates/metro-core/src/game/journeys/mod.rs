@@ -95,7 +95,7 @@ pub(crate) struct Journeys {
     lines: [Line; 7],
     interchanges: HashSet<Entity>,
     lengths: HashMap<(usize, Entity, Entity), f32>,
-    best: HashMap<(Entity, Shape), f32>,
+    best: HashMap<(Entity, Option<Entity>, u32), [Option<f32>; 10]>,
     decisions: HashMap<(Entity, Shape), bool>,
     search: SearchScratch,
     visits: HashMap<(Entity, Entity, i8), (usize, f32)>,
@@ -154,6 +154,7 @@ impl JourneyCache {
 struct SearchScratch {
     frontier: BinaryHeap<Reverse<(u32, Entity, Option<Entity>)>>,
     distances: HashMap<(Entity, Option<Entity>), f32>,
+    arrivals: [Option<f32>; 10],
 }
 impl Journeys {
     pub fn build(
@@ -313,9 +314,11 @@ impl Journeys {
         let SearchScratch {
             frontier,
             distances,
+            arrivals,
         } = &mut self.search;
         frontier.clear();
         distances.clear();
+        arrivals.fill(None);
         frontier.push(Reverse((ready.to_bits(), station, aboard)));
         while let Some(Reverse((time, station, aboard))) = frontier.pop() {
             let time = f32::from_bits(time);
@@ -326,8 +329,11 @@ impl Journeys {
                 continue;
             }
             distances.insert((station, aboard), time);
-            if self.shapes.get(&station) == Some(&destination) {
-                return time;
+            if let Some(&shape) = self.shapes.get(&station) {
+                arrivals[shape as usize].get_or_insert(time);
+                if shape == destination {
+                    return time;
+                }
             }
             for ride in self.rides.get(&station).into_iter().flatten() {
                 let continuing = aboard == Some(ride.train);
@@ -350,7 +356,31 @@ impl Journeys {
                 }
             }
         }
+        for cost in arrivals {
+            cost.get_or_insert(f32::INFINITY);
+        }
         f32::INFINITY
+    }
+    /// A search also resolves every shape it reached before its target. Once the
+    /// frontier is empty, all remaining destinations are known to be unreachable.
+    fn cost(
+        &mut self,
+        station: Entity,
+        aboard: Option<Entity>,
+        ready: f32,
+        destination: Shape,
+    ) -> f32 {
+        let key = (station, aboard, ready.to_bits());
+        if let Some(cost) = self
+            .best
+            .get(&key)
+            .and_then(|row| row[destination as usize])
+        {
+            return cost;
+        }
+        let cost = self.earliest(station, aboard, ready, destination);
+        self.best.insert(key, self.search.arrivals);
+        cost
     }
     fn offers_departure(&self, service: Service) -> bool {
         service.active_link
@@ -367,15 +397,9 @@ impl Journeys {
         if let Some(decision) = self.decisions.get(&(service.entity, destination)) {
             return *decision;
         }
-        let best = if let Some(cost) = self.best.get(&(service.from, destination)) {
-            *cost
-        } else {
-            let cost = self.earliest(service.from, None, 0., destination);
-            self.best.insert((service.from, destination), cost);
-            cost
-        };
+        let best = self.cost(service.from, None, 0., destination);
         let arrival = service.dwell + service.travel_time(service.length, service.speed);
-        let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
+        let riding = self.cost(service.to, Some(service.entity), arrival, destination);
         let decision = riding.is_finite() && riding <= best + 0.02;
         self.decisions
             .insert((service.entity, destination), decision);
@@ -389,7 +413,7 @@ impl Journeys {
             return false;
         }
         let arrival = service.dwell + service.travel_time(service.length, service.speed);
-        self.earliest(service.to, Some(service.entity), arrival, destination)
+        self.cost(service.to, Some(service.entity), arrival, destination)
             .is_finite()
     }
 

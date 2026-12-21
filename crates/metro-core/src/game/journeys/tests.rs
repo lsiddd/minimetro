@@ -337,6 +337,28 @@ fn dense_fixture() -> (Network, Vec<(Entity, Shape, Vec2)>, Vec<Service>) {
 }
 
 #[test]
+fn arrival_cache_matches_individual_searches_across_times_trains_and_destination_orders() {
+    let (network, map, services) = dense_fixture();
+    let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &services);
+    for service in services.iter().take(4) {
+        for aboard in [None, Some(service.entity)] {
+            for ready in [0.0, 11.25] {
+                for destination in Shape::ALL.into_iter().rev().chain(Shape::ALL) {
+                    let exact = journeys.earliest(service.from, aboard, ready, destination);
+                    assert_eq!(
+                        journeys.cost(service.from, aboard, ready, destination),
+                        exact
+                    );
+                }
+            }
+        }
+    }
+    assert!(!journeys.best.is_empty());
+    journeys.refresh_services(&[]);
+    assert!(journeys.best.is_empty());
+}
+
+#[test]
 fn dense_network_forecasts_reuse_decisions_for_identical_waiting_destinations() {
     let (network, map, services) = dense_fixture();
     let mut journeys = Journeys::build(&network, &map, &HashSet::new(), &services);
