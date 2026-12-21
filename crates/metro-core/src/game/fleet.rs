@@ -292,7 +292,6 @@ pub(super) fn update_usage(
     fleet: Res<Fleet>,
     network: Res<Network>,
     vehicles: Query<(
-        Entity,
         &Train,
         &RollingStock,
         Option<&crate::game::transfers::PendingTransfer>,
@@ -301,25 +300,19 @@ pub(super) fn update_usage(
     pending: Query<&crate::game::transfers::PendingTransfer>,
     held: Res<StockReservations>,
 ) {
+    let mut line_load = crate::game::allocation::LineLoad::default();
+    let mut locomotives = held.locomotives;
+    let mut carriages = held.carriages;
+    for (train, stock, transfer) in &vehicles {
+        line_load.count_train(&network, train, transfer.copied());
+        locomotives += 1;
+        carriages += stock.carriages;
+    }
     let updated = FleetUsage {
-        line_load: crate::game::allocation::LineLoad::collect(
-            &network,
-            vehicles
-                .iter()
-                .map(|(entity, train, _, pending)| (entity, train, pending.copied())),
-            None,
-        ),
+        line_load,
         pending_transfers: pending.iter().count(),
-        locomotives_free: fleet
-            .locomotives
-            .saturating_sub(vehicles.iter().count() + held.locomotives),
-        carriages_free: fleet.carriages.saturating_sub(
-            vehicles
-                .iter()
-                .map(|(_, _, s, _)| s.carriages)
-                .sum::<usize>()
-                + held.carriages,
-        ),
+        locomotives_free: fleet.locomotives.saturating_sub(locomotives),
+        carriages_free: fleet.carriages.saturating_sub(carriages),
     };
     if *usage != updated {
         *usage = updated;

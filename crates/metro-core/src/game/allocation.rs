@@ -18,14 +18,27 @@ impl LineLoad {
     ) -> Self {
         let mut load = Self::default();
         for (entity, train, pending) in vehicles {
-            let current = train.route(network).map(|_| train.line);
-            let incoming = pending
-                .filter(|_| Some(entity) != ignore_reservation)
-                .and_then(|p| p.reserved_line(network));
-            load.count_vehicle(current, incoming);
+            load.count_train(
+                network,
+                train,
+                pending.filter(|_| Some(entity) != ignore_reservation),
+            );
         }
         load
     }
+
+    /// Count both occupied and reserved slots, returning the line in service.
+    pub(crate) fn count_train(
+        &mut self,
+        network: &Network,
+        train: &Train,
+        pending: Option<PendingTransfer>,
+    ) -> Option<usize> {
+        let current = train.route(network).map(|_| train.line);
+        self.count_vehicle(current, pending.and_then(|p| p.reserved_line(network)));
+        current
+    }
+
     pub(crate) fn count_vehicle(&mut self, current: Option<usize>, incoming: Option<usize>) {
         if let Some(line) = current {
             self.reserve(line);

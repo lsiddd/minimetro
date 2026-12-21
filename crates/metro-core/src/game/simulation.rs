@@ -101,16 +101,16 @@ fn assign_locomotives(
     fleet: Res<Fleet>,
     mut trains: Query<(Entity, &mut TrainMotion), With<Train>>,
 ) {
-    let used = trains
-        .iter()
-        .filter(|(_, m)| m.shinkansen == Some(true))
-        .count();
+    let mut used = 0;
+    let mut unassigned = Vec::new();
+    for (id, motion) in &trains {
+        match motion.shinkansen {
+            Some(true) => used += 1,
+            None => unassigned.push(id),
+            Some(false) => {}
+        }
+    }
     let mut available = fleet.shinkansens.saturating_sub(used);
-    let mut unassigned = trains
-        .iter()
-        .filter(|(_, m)| m.shinkansen.is_none())
-        .map(|(e, _)| e)
-        .collect::<Vec<_>>();
     unassigned.sort_by_key(|e| e.to_bits());
     for id in unassigned {
         let (_, mut motion) = trains.get_mut(id).unwrap();
@@ -164,11 +164,7 @@ fn sync_trains(
     mut commands: Commands,
     network: Res<Network>,
     stations: Query<&Station>,
-    trains: Query<(
-        Entity,
-        &Train,
-        Option<&crate::game::transfers::PendingTransfer>,
-    )>,
+    trains: Query<(&Train, Option<&crate::game::transfers::PendingTransfer>)>,
     mut arrivals: MessageWriter<TrainArrived>,
     stock: (
         ResMut<Fleet>,
@@ -181,23 +177,21 @@ fn sync_trains(
     let mode = mode
         .as_ref()
         .map_or(crate::game::modes::GameMode::Normal, |mode| mode.active);
-    let mut load = crate::game::allocation::LineLoad::collect(
-        &network,
-        trains
-            .iter()
-            .map(|(entity, train, pending)| (entity, train, pending.copied())),
-        None,
-    );
-    let mut used = trains.iter().count() + held.as_ref().map_or(0, |d| d.locomotives);
+    let mut load = crate::game::allocation::LineLoad::default();
+    let mut serviced = [false; crate::game::network::MAX_LINES];
+    let mut used = held.as_ref().map_or(0, |d| d.locomotives);
+    for (train, pending) in &trains {
+        used += 1;
+        if let Some(line) = load.count_train(&network, train, pending.copied()) {
+            serviced[line] = true;
+        }
+    }
     for (index, line) in network.lines.iter().enumerate().take(network.unlocked) {
         if line.stops.len() < 2 {
             fleet.serviced.remove(&index);
             continue;
         }
-        if trains
-            .iter()
-            .any(|(_, t, _)| t.line == index && t.route(&network).is_some())
-        {
+        if serviced[index] {
             fleet.serviced.insert(index, network.generations[index]);
             continue;
         }
