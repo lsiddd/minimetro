@@ -10,7 +10,7 @@ import torch
 from minimetro_agent.artifacts.atomic import atomic_bytes, atomic_writer
 
 FORMAT = "london_ppo_training_v1"
-RUN_ARGUMENTS = {"output", "resume", "save_training_state", "load", "eval"}
+RUN_ARGUMENTS = {"output", "resume", "live", "save_training_state", "load", "eval"}
 
 
 def training_settings(config):

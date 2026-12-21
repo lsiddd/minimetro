@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from minimetro_agent.artifacts.london_live import LondonLive
 from minimetro_agent.artifacts.london_resume import (
     check_resume_settings,
     read_training_state,
@@ -117,6 +118,7 @@ def play(
     compact=False,
     crisis_iteration=None,
     search_iteration=0,
+    live=None,
 ):
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
@@ -356,6 +358,8 @@ def play(
                             ),
                             **({"optional_station": dict(waypoints[i])} if waypoints[i] else {}),
                         )
+                if live:
+                    live.observe(obs, counts, search_stats, bad, metrics, final=all(result))
         finally:
             if restore_training:
                 net.train()
@@ -373,6 +377,7 @@ def update(
     grouped_advantages=None,
     iteration=1,
     previous_decisions=0,
+    live=None,
 ):
     flat = []
     aa = []
@@ -608,6 +613,13 @@ def update(
                         (active_mean(divergence, enabled) if graph else divergence.mean()).item()
                     )
                 losses.append(float(loss.detach()))
+                if live:
+                    live.optimizing(
+                        epoch + 1,
+                        start // c.mini + 1,
+                        (len(order) + c.mini - 1) // c.mini,
+                        losses[-1],
+                    )
         if e:
             kls.append(float(np.mean(e)))
             if kls[-1] > 0.042:
@@ -678,6 +690,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("output", type=Path)
     ap.add_argument("--eval", type=str)
+    ap.add_argument(
+        "--live", action="store_true", help="publish London dashboard observations during training"
+    )
     ap.add_argument("--load", type=Path)
     ap.add_argument(
         "--save-training-state",
@@ -864,6 +879,8 @@ def main():
         c = ap.parse_args()
     if default_controls:
         c.controls = True
+    if c.live and (not c.controls or c.eval):
+        ap.error("--live requires London control training")
     if c.eval_search is None:
         c.eval_search = c.search
     if c.search or c.eval_search:
@@ -1260,7 +1277,7 @@ def main():
         from minimetro_agent.learning.london_endgame_roots import grouped_root_batches
 
         root_context = closing(grouped_root_batches(net, c, rng, resume=root_cursor))
-    with root_context as root_batches:
+    with root_context as root_batches, LondonLive(d) if c.live else nullcontext() as live:
         for k in count(start + 1):
             completed, target = (
                 (main_decisions, c.decisions) if c.decisions else (k - 1, c.iterations)
@@ -1269,6 +1286,10 @@ def main():
                 break
             extras = []
             crisis_active = bool(c.controls and c.branches and completed / target >= c.branch_start)
+            if live:
+                live.begin(
+                    k, main_decisions, search_totals["simulations"], branch_decisions, crisis_active
+                )
             ft = {} if c.forecast else None
             root_metrics = {}
             if root_batches is not None:
@@ -1292,6 +1313,7 @@ def main():
                         compact=archive is None,
                         crisis_iteration=k if crisis_active else None,
                         search_iteration=k,
+                        live=live,
                     )
                 if archive:
                     for i, seed in enumerate(seeds):
@@ -1308,6 +1330,8 @@ def main():
                     no_reached_late_game=True,
                 )
             else:
+                if live:
+                    live.phase("learning")
                 with accelerator.updates() if accelerator else nullcontext():
                     metrics = update(
                         net,
@@ -1320,6 +1344,7 @@ def main():
                         grouped_advantages=grouped,
                         iteration=k,
                         previous_decisions=main_decisions,
+                        live=live,
                     )
             if c.controls:
                 metrics["crisis_active"] = crisis_active
@@ -1344,7 +1369,11 @@ def main():
                 **control_summary(rows),
             )
             if k in (1, 3) or k % c.dev_every == 0:
+                if live:
+                    live.phase("validation")
                 doc["dev_mean"] = test(k)
+            if live:
+                live.phase("saving")
             save("last.pt", k)
             atomic_json(d / f"update-{k:04}.json", doc)
             if c.save_training_state:
