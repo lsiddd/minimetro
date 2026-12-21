@@ -33,10 +33,13 @@ from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_
 from minimetro_agent.learning.london_returns import (
     HALF_LIVES,
     ControlSample,
+    active_mean,
+    control_gae,
     discounts,
     episode_gae,
     hl_gauss_loss,
     mix_advantages,
+    mix_control_advantages,
     short_weight,
     value_estimates,
 )
@@ -129,11 +132,15 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                 u = np.asarray([streams[i].random(6) for i in active]) if streams else None
                 if training and late_from:
                     act, prob, val = net.training_decisions(fs, u, temp, c.train_temperature)
-                elif training:
-                    extra = {"critic_state": physics} if graph else {}
-                    act, prob, val, _ = net.decide(
-                        fs, behavior_temperature=c.train_temperature, **extra
+                elif training and graph:
+                    act, prob, val, _, active_heads = net.decide(
+                        fs,
+                        behavior_temperature=c.train_temperature,
+                        critic_state=physics,
+                        return_tokens=True,
                     )
+                elif training:
+                    act, prob, val, _ = net.decide(fs, behavior_temperature=c.train_temperature)
                 else:
                     if controls and net.legality and len(fs) > 1:
                         control_catalogs(fs, geometry=True)
@@ -187,8 +194,13 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                     )
                     reward = (res["rewards"][j] + c.shaping * (discount * after - before)) / c.scale
                     value = val[j].numpy() if controls else val[j].item()
-                    logp = prob[j].item()
-                    sample = ControlSample(logp, physics[j]) if physics is not None else logp
+                    sample = (
+                        ControlSample(
+                            prob[j].numpy().copy(), physics[j], active_heads[j].numpy().copy()
+                        )
+                        if physics is not None
+                        else prob[j].item()
+                    )
                     step = (f, a, sample, value, reward, discount)
                     seq[i].append((*step, elapsed) if controls else step)
                 obs[i] = n
@@ -240,13 +252,20 @@ def update(
     targets = []
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
+    gae = control_gae if graph else episode_gae
     for ep in eps:
-        for f, a, p, adv, ret in episode_gae(ep, c.lam):
+        for f, a, p, adv, ret in gae(ep, c.lam):
             flat.append((f, a, p))
             aa.append(adv)
             targets.append(ret)
     alpha = short_weight(iteration, c.iterations) if controls else None
-    aa = mix_advantages(aa, alpha)
+    if graph:
+        if extras:
+            raise ValueError("fixed-interval branch samples lack conditional control values")
+        active_heads = torch.from_numpy(np.stack([item[2].active for item in flat]))
+        aa = mix_control_advantages(aa, active_heads, alpha)
+    else:
+        aa = mix_advantages(aa, alpha)
     main_samples = len(flat)
     group_report = {}
     if grouped_advantages is not None:
@@ -254,6 +273,8 @@ def update(
         per_action = torch.from_numpy(
             np.repeat(centered.clip(-3, 3), [len(ep) for ep in eps])
         ).float()
+        if graph:
+            per_action = per_action[:, None] * active_heads
         aa = (1 - c.terminal_weight) * aa + c.terminal_weight * per_action
         group_report = {
             "raw_group_advantages": grouped_advantages.tolist(),
@@ -296,8 +317,16 @@ def update(
             fs = [flat[i][0] for i in ix]
             actions = [flat[i][1] for i in ix]
             samples = [flat[i][2] for i in ix]
-            old = torch.tensor([s.logp for s in samples] if graph else samples)
-            extra = {"critic_state": [s.physics for s in samples]} if graph else {}
+            old = (
+                torch.from_numpy(np.stack([s.logp for s in samples]))
+                if graph
+                else torch.tensor(samples)
+            )
+            extra = (
+                {"critic_state": [s.physics for s in samples], "return_tokens": True}
+                if graph
+                else {}
+            )
             prediction = net.decide(
                 fs,
                 actions,
@@ -309,9 +338,18 @@ def update(
             ratio = (lp - old).exp()
             adv = aa[ix]
             clipped = torch.minimum(adv * ratio, adv * ratio.clamp(1 - c.clip, 1 + c.clip))
-            objective = (
-                -(clipped * pg_weights[ix]).mean() if pg_weights is not None else -clipped.mean()
-            )
+            if graph:
+                enabled = active_heads[ix]
+                if not torch.equal(prediction[4], enabled):
+                    raise RuntimeError("PPO replay changed the control masks")
+                objective = -active_mean(clipped, enabled)
+                ent = active_mean(ent, enabled)
+            else:
+                objective = (
+                    -(clipped * pg_weights[ix]).mean()
+                    if pg_weights is not None
+                    else -clipped.mean()
+                )
             if pg_att is None:
                 q, k, values = torch.autograd.grad(objective, W, retain_graph=True)[0].chunk(3)
                 pg_att = [float(y.norm().detach()) for y in (q, k, values)]
@@ -341,9 +379,14 @@ def update(
                     "gate": float(gate.norm()),
                     "qkv": [float(m.norm()) for m in projections.chunk(3)],
                 }
-            value_loss = (
-                hl_gauss_loss(v, targets[ix]) if controls else F.smooth_l1_loss(v, targets[ix])
-            )
+            if graph:
+                value_mask = enabled.clone()
+                value_mask[:, 0] = True
+                value_loss = hl_gauss_loss(v[value_mask], targets[ix][value_mask])
+            else:
+                value_loss = (
+                    hl_gauss_loss(v, targets[ix]) if controls else F.smooth_l1_loss(v, targets[ix])
+                )
             loss = objective + 0.45 * value_loss - c.entropy * ent.mean()
             if forecast_targets is not None:
                 aux = forecast_loss(prediction[4], fs, forecast_targets)
@@ -371,7 +414,8 @@ def update(
                 torch.nn.utils.clip_grad_norm_(params, 0.65, error_if_nonfinite=True)
             opt.step()
             with torch.no_grad():
-                e.append(((ratio - 1) - (lp - old)).mean().item())
+                divergence = (ratio - 1) - (lp - old)
+                e.append((active_mean(divergence, enabled) if graph else divergence.mean()).item())
                 losses.append(float(loss.detach()))
         kls.append(float(np.mean(e)))
         if kls[-1] > 0.042:
@@ -380,6 +424,19 @@ def update(
         samples=len(flat),
         **group_report,
         **({"short_advantage_weight": alpha} if controls else {}),
+        **(
+            {
+                "active_controls_by_head": dict(
+                    zip(
+                        ("family", "source", "destination", "line", "vehicle", "auxiliary"),
+                        active_heads.sum(0).tolist(),
+                        strict=True,
+                    )
+                )
+            }
+            if graph
+            else {}
+        ),
         main_samples=main_samples,
         branch_samples=len(extras),
         **(

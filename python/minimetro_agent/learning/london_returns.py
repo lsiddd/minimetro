@@ -15,8 +15,9 @@ TRACE_TICKS = 65
 
 @dataclass
 class ControlSample:
-    logp: float
+    logp: np.ndarray
     physics: np.ndarray
+    active: np.ndarray
 
 
 def discounts(ticks, terminal):
@@ -73,3 +74,38 @@ def hl_gauss_targets(target):
 def hl_gauss_loss(logits, target):
     """Gaussian mass integrated over each bin, normalized on the finite support."""
     return -(hl_gauss_targets(target) * logits.log_softmax(-1)).sum(-1).mean()
+
+
+def control_gae(episode, lam):
+    future = np.zeros(2)
+    next_value = np.zeros(2)
+    reverse = []
+    for frame, action, sample, values, reward, discount, ticks in reversed(episode):
+        target = reward + discount * (next_value + lam ** (ticks / TRACE_TICKS) * future)
+        advantages = np.zeros_like(values, dtype=np.float64)
+        returns = np.zeros_like(advantages)
+        for k in reversed(range(len(values))):
+            returns[k] = target
+            advantages[k] = target - values[k]
+            if sample.active[k]:
+                target = values[k] + lam * advantages[k]
+        future = advantages[0]
+        next_value = values[0]
+        reverse.append((frame, action, sample, advantages, returns))
+    return reversed(reverse)
+
+
+def mix_control_advantages(advantages, active, alpha):
+    a = torch.as_tensor(np.asarray(advantages), dtype=torch.float32)
+    valid = active.unsqueeze(-1)
+    count = valid.sum(0).clamp_min(1)
+    mean = (a * valid).sum(0) / count
+    var = ((a - mean).square() * valid).sum(0) / count
+    normalized = torch.where(count > 1, (a - mean) / var.sqrt().clamp_min(1e-5), a)
+    return (alpha * normalized[..., 0] + (1 - alpha) * normalized[..., 1]) * active
+
+
+def active_mean(values, active):
+    counts = active.sum(1)
+    means = (values * active).sum(1) / counts.clamp_min(1)
+    return means.sum() / (counts > 0).sum().clamp_min(1)
