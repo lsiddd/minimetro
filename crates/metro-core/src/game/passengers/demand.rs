@@ -346,6 +346,21 @@ impl StationAgenda {
     }
 }
 impl PassengerDemand {
+    /// Valid after the London calendar has observed the current topology.
+    pub(crate) fn next_london_event(&self) -> f64 {
+        self.calendar
+            .agendas
+            .iter()
+            .map(|agenda| {
+                let day = (f64::from(agenda.day) + 1.) * crate::game::state::DAY_SECONDS;
+                agenda
+                    .pending
+                    .first()
+                    .map_or(day, |birth| day.min(birth.at))
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
     pub(crate) fn reseed_training(
         &mut self,
         seed: u64,

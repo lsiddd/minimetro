@@ -9,7 +9,7 @@ use crate::{
         modes::{GameMode, ModeSelection},
         passengers::PassengerStats,
         progression::WeeklyProgress,
-        simulation::RailLeg,
+        simulation::{RailLeg, Transit},
         state::{GameResult, GameState},
         stations::Station,
         terrain::TunnelUsage,
@@ -74,6 +74,7 @@ pub struct Simulator {
     pub(crate) app: App,
     pub(super) observation_cache: ObservationCache,
     decision_window: Option<events::Window>,
+    transit: Option<Transit>,
 }
 impl Simulator {
     pub fn new(seed: u64) -> Self {
@@ -104,6 +105,7 @@ impl Simulator {
             start: SessionStart { seed, map, mode },
             observation_cache: ObservationCache::new(app.world_mut()),
             decision_window: None,
+            transit: None,
             app,
         }
     }
@@ -153,12 +155,15 @@ impl Simulator {
         post_update: &mut Schedule,
         count: u64,
         mut events: Option<&mut events::Window>,
+        transit: &mut Option<Transit>,
     ) {
         let audit = world.contains_resource::<super::audit::ServiceAudit>();
         let mut geometry = world.query_filtered::<(), Or<(Changed<RailLeg>, Changed<Station>)>>();
         let mut delivered = world.resource::<PassengerStats>().delivered;
         let mut last_update = world.change_tick();
-        for i in 0..count {
+        let mut i = 0;
+        let mut next_attempt = 0;
+        while i < count {
             if i != 0 {
                 world
                     .resource_mut::<Time<Real>>()
@@ -209,6 +214,30 @@ impl Simulator {
             if interrupted {
                 break;
             }
+            i += 1;
+            if !audit && events.is_none() && i >= next_attempt && count - i >= 8 {
+                let available = (count - i - 1).min(256) as u32;
+                let steps = transit
+                    .get_or_insert_with(|| Transit::new(world))
+                    .run(world, available);
+                if steps == 0 {
+                    next_attempt = i + 8;
+                } else {
+                    let duration = TICK_DURATION * steps;
+                    world
+                        .resource_mut::<Time<Real>>()
+                        .update_with_duration(duration);
+                    world.resource_mut::<Time<Virtual>>().advance_by(duration);
+                    world.resource_mut::<Time<Fixed>>().advance_by(duration);
+                    world.resource_mut::<HeadlessState>().tick += u64::from(steps);
+                    // No messages were emitted in transit. The next full tick
+                    // performs the second swap of Bevy's two message buffers.
+                    messages.run_updates(world, last_update);
+                    last_update = world.change_tick();
+                    world.clear_trackers();
+                    i += u64::from(steps);
+                }
+            }
         }
     }
 
@@ -241,7 +270,15 @@ impl Simulator {
             world.resource_scope(|world, mut messages: Mut<MessageRegistry>| {
                 world.schedule_scope(FixedUpdate, |world, fixed| {
                     world.schedule_scope(PostUpdate, |world, post| {
-                        Self::run_ticks(world, &mut messages, fixed, post, limit, events);
+                        Self::run_ticks(
+                            world,
+                            &mut messages,
+                            fixed,
+                            post,
+                            limit,
+                            events,
+                            &mut self.transit,
+                        );
                     });
                 });
                 messages.should_update = ShouldUpdateMessages::Ready;
@@ -476,6 +513,41 @@ mod tests {
                 crate::application::agent::observe_world(reference.app.world_mut(), tick);
             assert_eq!(actual.observation, uncached);
             compare(&mut fast, &mut reference);
+        }
+    }
+
+    #[test]
+    fn transit_windows_match_event_ticks_through_traffic_and_day_changes() {
+        let mut fast = Simulator::new(6501241);
+        let mut reference = Simulator::new(6501241);
+        for sim in [&mut fast, &mut reference] {
+            connect(sim);
+            sim.advance_ticks(1);
+            for fraction in [0.2, 0.8] {
+                let outcome = sim.apply_plan(&ActionPlan {
+                    actions: vec![GameCommand::DeployTrainAt {
+                        line: 0,
+                        from: 2,
+                        to: 3,
+                        fraction,
+                    }],
+                });
+                assert!(outcome.accepted, "{:?}", outcome.reason);
+            }
+        }
+        for amount in [47, 111, 301, 921, 1200, 1200, 1200] {
+            let actual = fast.advance_ticks(amount);
+            let mut left = amount;
+            while left > 0 {
+                let step = reference.advance_until_event(left);
+                assert_ne!(step.executed_ticks, 0);
+                left -= step.executed_ticks;
+            }
+            assert_eq!(actual.observation, reference.observe());
+            assert_eq!(
+                serde_json::to_value(fast.exact_checkpoint().snapshot).unwrap(),
+                serde_json::to_value(reference.exact_checkpoint().snapshot).unwrap()
+            );
         }
     }
 

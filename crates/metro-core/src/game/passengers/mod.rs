@@ -74,6 +74,12 @@ impl Default for StationQueue {
     }
 }
 impl StationQueue {
+    pub(crate) fn begin_waiting(&mut self) {
+        for passenger in &mut self.passengers {
+            passenger.waiting_since.get_or_insert(self.wait_clock);
+        }
+    }
+
     pub fn overcrowded(&self) -> bool {
         self.passengers.len() > self.capacity
     }
@@ -263,7 +269,7 @@ pub struct PassengerDemand {
     random: Random,
     #[serde(with = "crate::game::serialization::demand_clocks")]
     pub(crate) clocks: HashMap<(Entity, Shape), f32>,
-    elapsed: f64,
+    pub(crate) elapsed: f64,
     pub(crate) calendar: demand::DemandCalendar,
 }
 impl PassengerDemand {
@@ -398,9 +404,7 @@ fn wait_on_platforms(time: Res<Time<Fixed>>, mut queues: Query<&mut StationQueue
         let changed = queue.is_changed();
         let queue = queue.bypass_change_detection();
         if changed {
-            for passenger in &mut queue.passengers {
-                passenger.waiting_since.get_or_insert(queue.wait_clock);
-            }
+            queue.begin_waiting();
         }
         queue.wait_clock += time.delta_secs_f64();
     }

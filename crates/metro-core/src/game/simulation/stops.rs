@@ -22,6 +22,65 @@ type Vehicles<'w, 's> = Query<
     ),
 >;
 
+#[derive(Clone, Copy)]
+pub(super) enum StopPlan {
+    Stop,
+    Pass,
+    Forecast(Entity, i8),
+}
+
+impl StopPlan {
+    pub(super) fn for_leg(
+        network: &Network,
+        train: &Train,
+        leg: &RailLeg,
+        onboard: &Onboard,
+        withdrawing: bool,
+        platform: impl FnOnce() -> Option<(crate::game::stations::Shape, bool)>,
+    ) -> Self {
+        let mut direction = train.direction;
+        let Some(next) = train
+            .route(network)
+            .and_then(|line| next_stop(line, leg.to, &mut direction))
+        else {
+            return Self::Stop;
+        };
+        if direction != train.direction || withdrawing {
+            return Self::Stop;
+        }
+        let Some((shape, waiting)) = platform() else {
+            return Self::Stop;
+        };
+        if waiting || onboard.passengers.iter().any(|p| p.destination == shape) {
+            Self::Stop
+        } else if onboard.passengers.is_empty() {
+            Self::Pass
+        } else {
+            Self::Forecast(next, direction)
+        }
+    }
+
+    pub(super) fn local(self, motion: &TrainMotion, remaining: f32, dt: f32) -> Option<bool> {
+        let step = motion.max_speed() * dt;
+        if motion.stop_at_next
+            && remaining <= motion.definition().braking_distance(motion.speed) + step + 0.001
+        {
+            return Some(true);
+        }
+        match self {
+            Self::Stop => Some(true),
+            Self::Pass => Some(false),
+            // Do not solve transfers until braking from maximum speed becomes relevant.
+            Self::Forecast(..)
+                if remaining > motion.definition().braking_distance(motion.max_speed()) + step =>
+            {
+                Some(false)
+            }
+            Self::Forecast(..) => None,
+        }
+    }
+}
+
 pub(super) fn plan_stops(
     network: Res<Network>,
     time: Res<Time<Fixed>>,
@@ -34,51 +93,25 @@ pub(super) fn plan_stops(
     // snapshot until at least one approaching train needs a journey decision.
     let mut candidates = Vec::new();
     for (id, train, leg, onboard, mut motion, retiring, transfer) in &mut vehicles {
-        let mut direction = train.direction;
-        let next = train
-            .route(&network)
-            .and_then(|line| next_stop(line, leg.to, &mut direction));
+        let plan = StopPlan::for_leg(
+            &network,
+            train,
+            leg,
+            onboard,
+            retiring.is_some() || transfer.is_some(),
+            || {
+                stations
+                    .get(leg.to)
+                    .ok()
+                    .map(|(_, station, queue)| (station.shape, !queue.passengers.is_empty()))
+            },
+        );
         let remaining = (leg.path.length() - train.distance).max(0.);
-        let committed = motion.stop_at_next
-            && remaining
-                <= motion.definition().braking_distance(motion.speed)
-                    + motion.max_speed() * time.delta_secs()
-                    + 0.001;
-        if next.is_none()
-            || direction != train.direction
-            || retiring.is_some()
-            || transfer.is_some()
-            || committed
-        {
-            motion.stop_at_next = true;
-            continue;
+        if let Some(stop) = plan.local(&motion, remaining, time.delta_secs()) {
+            motion.stop_at_next = stop;
+        } else if let StopPlan::Forecast(next, direction) = plan {
+            candidates.push((id, next, direction));
         }
-        let Ok((_, station, queue)) = stations.get(leg.to) else {
-            motion.stop_at_next = true;
-            continue;
-        };
-        let delivering = onboard
-            .passengers
-            .iter()
-            .any(|p| p.destination == station.shape);
-        if delivering || !queue.passengers.is_empty() {
-            motion.stop_at_next = true;
-            continue;
-        }
-        if onboard.passengers.is_empty() && queue.passengers.is_empty() {
-            motion.stop_at_next = false;
-            continue;
-        }
-        // Do not solve future transfers while the train is still far away.
-        // At this distance there is time to brake even from maximum speed.
-        if remaining
-            > motion.definition().braking_distance(motion.max_speed())
-                + motion.max_speed() * time.delta_secs()
-        {
-            motion.stop_at_next = false;
-            continue;
-        }
-        candidates.push((id, next.unwrap(), direction));
     }
     if candidates.is_empty() {
         return;

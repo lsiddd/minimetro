@@ -272,6 +272,19 @@ impl GrowthScheduler {
         }
         self.next_start += f64::from(duration) / 24. * DAY_SECONDS + self.cooldown;
     }
+    pub(crate) fn advance_before_event(&mut self, delta: f64) -> bool {
+        let next = self.elapsed + delta;
+        if self
+            .pending
+            .front()
+            .map_or(self.next_start <= next, |(at, _)| *at <= next + 1e-9)
+        {
+            return false;
+        }
+        self.elapsed = next;
+        true
+    }
+
     pub(crate) fn elapsed(&self) -> f64 {
         self.elapsed
     }

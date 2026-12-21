@@ -65,7 +65,7 @@ pub struct Station {
 #[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CityGenerator {
     random: Random,
-    growth: GrowthScheduler,
+    pub(crate) growth: GrowthScheduler,
     square_spawns: u32,
 }
 

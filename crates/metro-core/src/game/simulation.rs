@@ -10,7 +10,9 @@ use crate::game::{
 use bevy::prelude::*;
 
 mod stops;
+mod transit;
 pub use crate::game::motion::TrainMotion;
+pub use transit::Transit;
 pub const TRAIN_SPEED: f32 = crate::game::motion::MAX_SPEED;
 pub const STATION_DWELL: f32 = crate::game::passengers::DEPARTURE_DELAY_SECONDS;
 
@@ -70,10 +72,17 @@ pub enum SimulationSet {
     Move,
 }
 
+#[derive(Resource, Default)]
+struct VehicleTraffic {
+    lengths: RouteLengths,
+    frame: TrafficFrame,
+}
+
 pub struct SimulationPlugin;
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Fleet>()
+            .init_resource::<VehicleTraffic>()
             .add_message::<TrainArrived>()
             .insert_resource(Time::<Fixed>::from_hz(60.0))
             .configure_sets(
@@ -235,6 +244,92 @@ type MovingVehicles<'w, 's> = Query<
     ),
 >;
 
+struct LegAdvance {
+    distance: f32,
+    speed: f32,
+    elapsed: f32,
+    reached_boundary: bool,
+    blocked: bool,
+}
+
+fn advance_leg(
+    train: &Train,
+    leg: &RailLeg,
+    motion: &TrainMotion,
+    available: f32,
+    remaining: f32,
+) -> LegAdvance {
+    let leg_remaining = (leg.path.length() - train.distance).max(0.);
+    let blocked = available + 0.00001 < leg_remaining;
+    // A queue can start beyond a station we will pass. Brake across
+    // that boundary instead of discovering the obstacle one leg late.
+    let limit = if motion.stop_at_next {
+        leg_remaining.min(available)
+    } else {
+        available
+    };
+    let profile = crate::game::motion::Profile::with_vehicle(
+        if limit.is_finite() {
+            limit
+        } else {
+            leg_remaining
+        },
+        motion.speed,
+        limit.is_finite(),
+        motion.definition(),
+    );
+    let boundary = leg_remaining.min(limit);
+    let until_boundary = profile.time_to_distance(boundary);
+    let advance = profile.advance(remaining.min(until_boundary));
+    // The last increment can round the f32 coordinate to the endpoint
+    // a few microseconds before the analytic profile ends. Complete the
+    // boundary in this same tick so platform service never sees the old
+    // leg at its terminal. The correction is bounded by coordinate ULP.
+    let reached_boundary = until_boundary <= remaining
+        || (boundary == leg_remaining && train.distance + advance.distance >= leg.path.length());
+    let distance = if reached_boundary {
+        boundary
+    } else {
+        advance.distance
+    };
+    let speed = if reached_boundary && (blocked || motion.stop_at_next) {
+        0.
+    } else {
+        advance.speed
+    };
+    LegAdvance {
+        distance,
+        speed,
+        elapsed: advance.elapsed,
+        reached_boundary,
+        blocked,
+    }
+}
+
+fn record_travel(
+    travelled: f32,
+    train: &Train,
+    leg: &RailLeg,
+    (transform, trail, stock): (&mut Transform, &mut TrainTrail, &RollingStock),
+    onboard: &mut Onboard,
+    stats: Option<&mut crate::game::passengers::PassengerStats>,
+) {
+    let (position, angle) = leg.path.sample(train.distance);
+    transform.translation = position.extend(4.0);
+    transform.rotation = Quat::from_rotation_z(angle);
+    trail.record_for_carriages(travelled, position, angle, stock.carriages);
+    if travelled > 0. {
+        if !onboard.passengers.is_empty() {
+            for passenger in &mut onboard.passengers {
+                passenger.distance += travelled as f64;
+            }
+        }
+        if let Some(stats) = stats {
+            stats.train_distance += travelled as f64;
+        }
+    }
+}
+
 fn move_trains(
     mut commands: Commands,
     context: (
@@ -246,10 +341,13 @@ fn move_trains(
     mut trains: MovingVehicles,
     mut arrivals: MessageWriter<TrainArrived>,
     facilities: Query<(), With<crate::game::interchanges::Interchange>>,
-    mut traffic: Local<(RouteLengths, TrafficFrame)>,
+    mut traffic: ResMut<VehicleTraffic>,
 ) {
     let (time, network, mut stats) = context;
-    let (lengths, traffic) = &mut *traffic;
+    let VehicleTraffic {
+        lengths,
+        frame: traffic,
+    } = &mut *traffic;
     if network.is_changed() || stations.iter().any(|station| station.is_changed()) {
         lengths.clear();
     }
@@ -325,48 +423,17 @@ fn move_trains(
                 motion.stop_at_next = true;
             }
             let available = (allowance - travelled).max(0.);
-            let leg_remaining = (leg.path.length() - train.distance).max(0.);
-            let blocked = available + 0.00001 < leg_remaining;
-            // A queue can start beyond a station we will pass. Brake across
-            // that boundary instead of discovering the obstacle one leg late.
-            let limit = if motion.stop_at_next {
-                leg_remaining.min(available)
-            } else {
-                available
-            };
-            let profile = crate::game::motion::Profile::with_vehicle(
-                if limit.is_finite() {
-                    limit
-                } else {
-                    leg_remaining
-                },
-                motion.speed,
-                limit.is_finite(),
-                motion.definition(),
-            );
-            let boundary = leg_remaining.min(limit);
-            let until_boundary = profile.time_to_distance(boundary);
-            let advance = profile.advance(remaining.min(until_boundary));
-            // The last increment can round the f32 coordinate to the endpoint
-            // a few microseconds before the analytic profile ends. Complete the
-            // boundary in this same tick so platform service never sees the old
-            // leg at its terminal. The correction is bounded by coordinate ULP.
-            let reached_boundary = until_boundary <= remaining
-                || (boundary == leg_remaining
-                    && train.distance + advance.distance >= leg.path.length());
-            let distance = if reached_boundary {
-                boundary
-            } else {
-                advance.distance
-            };
-            motion.speed = if reached_boundary && (blocked || motion.stop_at_next) {
-                0.
-            } else {
-                advance.speed
-            };
+            let LegAdvance {
+                distance,
+                speed,
+                elapsed,
+                reached_boundary,
+                blocked,
+            } = advance_leg(&train, &leg, &motion, available, remaining);
+            motion.speed = speed;
             train.distance += distance;
             travelled += distance;
-            remaining -= advance.elapsed;
+            remaining -= elapsed;
             if !reached_boundary || blocked {
                 break;
             }
@@ -423,20 +490,14 @@ fn move_trains(
                 break;
             }
         }
-        let (position, angle) = leg.path.sample(train.distance);
-        transform.translation = position.extend(4.0);
-        transform.rotation = Quat::from_rotation_z(angle);
-        trail.record_for_carriages(travelled, position, angle, stock.carriages);
-        if travelled > 0. {
-            if !onboard.passengers.is_empty() {
-                for passenger in &mut onboard.bypass_change_detection().passengers {
-                    passenger.distance += travelled as f64;
-                }
-            }
-            if let Some(stats) = stats.as_deref_mut() {
-                stats.train_distance += travelled as f64;
-            }
-        }
+        record_travel(
+            travelled,
+            &train,
+            &leg,
+            (&mut transform, &mut trail, stock),
+            onboard.bypass_change_detection(),
+            stats.as_deref_mut(),
+        );
     }
 }
 
@@ -450,6 +511,7 @@ mod tests {
     fn fixture(closed: bool) -> (App, [Entity; 3]) {
         let mut app = App::new();
         app.init_resource::<Fleet>()
+            .init_resource::<VehicleTraffic>()
             .init_resource::<Network>()
             .add_message::<TrainArrived>()
             .init_resource::<Time<Fixed>>();
