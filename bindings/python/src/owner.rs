@@ -1,7 +1,7 @@
 //! Each owner creates, mutates and drops its Bevy worlds on one Rust thread.
 use metro_sim::{
     application::agent::{
-        ExactCheckpoint, PublicObservation, ScenarioFactory, Simulator, StepResult,
+        CriticRow, ExactCheckpoint, PublicObservation, ScenarioFactory, Simulator, StepResult,
     },
     game::{
         commands::{ActionPlan, CommandOutcome},
@@ -23,6 +23,7 @@ static NEXT_CHECKPOINT: AtomicU64 = AtomicU64::new(1);
 pub enum BatchData {
     Observations(Vec<PublicObservation>),
     Potentials(Vec<f64>),
+    Critic(Vec<Vec<CriticRow>>),
     Steps(Vec<(usize, StepResult, CommandOutcome)>),
     Tokens(Vec<u64>),
     InvalidScenario(String),
@@ -33,6 +34,7 @@ pub enum Operation {
     Reset(Vec<u64>, CityMap),
     Observe(bool),
     TrainingPotentials,
+    TrainingEntities,
     Step(Vec<(usize, ActionPlan, u64)>, bool, bool),
     StageScenario(Vec<PublicObservation>, Vec<u64>),
     FinishScenario { commit: bool },
@@ -88,6 +90,12 @@ impl Partition {
                 self.checkpoints.clear();
                 Ok(self.observations())
             }
+            Operation::TrainingEntities => Ok(BatchData::Critic(
+                self.slots
+                    .iter_mut()
+                    .map(|slot| slot.simulator.training_entities())
+                    .collect(),
+            )),
             Operation::TrainingPotentials => Ok(BatchData::Potentials(
                 self.slots
                     .iter_mut()

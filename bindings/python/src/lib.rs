@@ -4,7 +4,7 @@ mod objects;
 mod owner;
 mod planning;
 use metro_sim::{
-    application::agent::PublicObservation,
+    application::agent::{CriticRow, PublicObservation},
     game::{commands::ActionPlan, maps::CityMap},
 };
 use owner::{BatchData, Operation, Owner};
@@ -235,6 +235,26 @@ impl SimBatch {
         py.detach(|| Self::create(seeds, workers, city, None))
             .map_err(PyRuntimeError::new_err)
     }
+    fn training_entities(&self, py: Python<'_>) -> PyResult<Vec<Vec<CriticRow>>> {
+        let parts = py
+            .detach(|| {
+                self.dispatch(
+                    self.owners
+                        .iter()
+                        .map(|_| Operation::TrainingEntities)
+                        .collect(),
+                )
+            })
+            .map_err(PyRuntimeError::new_err)?;
+        let mut rows = Vec::with_capacity(self.size);
+        for part in parts {
+            if let BatchData::Critic(values) = part {
+                rows.extend(values);
+            }
+        }
+        Ok(rows)
+    }
+
     /// Reward feedback only. No counters or hidden passengers enter the observation.
     fn training_potentials(&self, py: Python<'_>) -> PyResult<Vec<f64>> {
         let parts = py
