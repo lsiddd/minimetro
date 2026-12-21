@@ -212,6 +212,9 @@ impl Terrain {
     pub fn needs_tunnel(&self, path: &TrackPath) -> bool {
         self.river.as_ref().is_some_and(|r| r.intersects(path))
     }
+    pub fn cached_needs_tunnel(&self, path: &TrackPath) -> bool {
+        path_cache::with_crossings(self, |crosses| crosses(path))
+    }
 }
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TunnelBudget {

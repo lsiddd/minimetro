@@ -107,7 +107,8 @@ pub fn add_controls(world: &mut World, observation: &mut PublicObservation) {
             speed: motion.speed,
             placement_pending: motion.placement_departure_pending,
             retired_track,
-            holds_tunnel: retired_track && world.resource::<Terrain>().needs_tunnel(&leg.path),
+            holds_tunnel: retired_track
+                && world.resource::<Terrain>().cached_needs_tunnel(&leg.path),
             active,
             transferable,
             from: visible(leg.from),

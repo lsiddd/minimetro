@@ -125,7 +125,7 @@ impl TunnelAllocationCache {
                 .map_or_else(
                     // Redrawing a route may clear this per-train list while the
                     // occupied physical rail still has exactly the same geometry.
-                    || super::path_cache::with_crossings(terrain, |crosses| crosses(path)),
+                    || terrain.cached_needs_tunnel(path),
                     |entry| entry.crosses,
                 );
             next.push(OccupiedTunnel {
