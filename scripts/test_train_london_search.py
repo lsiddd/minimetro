@@ -50,3 +50,38 @@ def test_search_imitation_and_private_crisis_ppo_use_separate_samples(crisis):
         assert stats["branch_pg_share"] == 0.25
     else:
         assert stats["approx_kl"] == []
+
+
+def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monkeypatch):
+    from minimetro_agent.learning import london_collection
+    from train_london_attention import play
+
+    actor = LondonControlAttention(16, 4, 1, True)
+    config = settings()
+    config.branches = 0
+    config.search = True
+    config.search_simulations = 16
+    config.search_seconds = 20
+    config.policy_rng = 452
+    config.interval = 25
+    original = london_collection._Collection.steps
+
+    def one_decision(pool, decide):
+        assert not pool.potentials and not pool.physics
+        for active, payload, result, phi, after in original(pool, decide):
+            for obs in result["observations"]:
+                obs["terminal"] = True
+            yield active, payload, result, phi, after
+            return
+
+    monkeypatch.setattr(london_collection._Collection, "steps", one_decision)
+    eps, rows = play(actor, [41112, 57910], config, True, compact=True, search_iteration=9)
+    for ep, row in zip(eps, rows, strict=True):
+        assert row["decisions"] == len(ep) == 1
+        assert row["search"]["simulations"] == 16
+        assert row["search"]["simulated_ticks"] == 16 * 20 * 60
+        _, action, result = ep[0]
+        assert action == result.action.tolist()
+    opt = torch.optim.AdamW(actor.parameters(), lr=1e-4)
+    stats = update(actor, opt, eps, config, np.random.default_rng(8))
+    assert stats["main_samples"] == 2 and stats["search_simulations"] == 32

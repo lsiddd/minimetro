@@ -105,7 +105,7 @@ class _Collection:
 
 
 @contextmanager
-def london_collection(seeds, workers, *, asynchronous, controls, training, graph):
+def london_collection(seeds, workers, *, asynchronous, controls, training, graph, search=False):
     seeds = [int(seed) for seed in seeds]
     size = len(seeds)
     if not 1 <= size <= 256 or not 1 <= workers <= 256:
@@ -126,4 +126,4 @@ def london_collection(seeds, workers, *, asynchronous, controls, training, graph
         if len(groups) > 1:
             executor = ThreadPoolExecutor(max_workers=len(groups), thread_name_prefix="london-step")
             stack.callback(executor.shutdown, wait=True, cancel_futures=True)
-        yield _Collection(groups, executor, controls, training, graph)
+        yield _Collection(groups, executor, controls, training and not search, graph)

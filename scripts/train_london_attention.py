@@ -1,4 +1,4 @@
-"""Train the London Transformer on event-driven control decisions with on-policy PPO."""
+"""Train the London Transformer on event-driven control decisions with PPO and public search self-play."""
 
 import argparse
 import hashlib
@@ -8,6 +8,7 @@ import random
 import time
 from collections import Counter
 from contextlib import closing, nullcontext
+from dataclasses import asdict
 from itertools import count
 from pathlib import Path
 
@@ -76,9 +77,25 @@ from minimetro_agent.policy.london_links import LondonLinkAttention
 from minimetro_agent.policy.london_mixed_controls import LondonMixedControlAttention
 from minimetro_agent.policy.london_pressure import LondonPressureAttention
 from minimetro_agent.policy.london_relations import LondonRelationAttention
+from minimetro_agent.policy.london_search import (
+    CANDIDATES,
+    SearchConfig,
+    public_search_rng,
+    search_control,
+)
 from minimetro_agent.policy.london_temporal import LondonTemporalAttention
 from minimetro_agent.policy.london_waypoint import LondonWaypointAttention
 from torch.nn import functional as F
+
+
+def search_settings(c):
+    return SearchConfig(
+        simulations=c.search_simulations,
+        seconds=c.search_seconds,
+        workers=c.workers,
+        scale=c.scale,
+        shaping=c.shaping,
+    )
 
 
 def atomic_json(p, v):
@@ -99,9 +116,14 @@ def play(
     *,
     compact=False,
     crisis_iteration=None,
+    search_iteration=0,
 ):
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
+    if training:
+        search = search_settings(c) if getattr(c, "search", False) else None
+    else:
+        search = getattr(net, "evaluation_search", None)
     if starts and not training:
         raise ValueError("frozen evaluation must start from fresh cities")
     H = [getattr(net, "new_history", History)() for _ in seeds]
@@ -112,6 +134,7 @@ def play(
         controls=controls,
         training=training,
         graph=graph,
+        search=search is not None,
     ) as pool:
         obs = pool.observe(H, starts, c.interval, net.remember_prefix if controls else None)
         first = [(o["tick"], o["score"]) for o in obs]
@@ -132,6 +155,7 @@ def play(
         )
         decision = 0
         crisis_weeks = [None] * len(obs)
+        search_stats = [Counter() for _ in obs]
 
         def decide(active, physics, group):
             nonlocal decision
@@ -176,7 +200,31 @@ def play(
                     extras.extend(expanded)
             decision += 1
             u = np.asarray([streams[i].random(6) for i in active]) if streams else None
-            if training and late_from:
+            if search:
+                prob = []
+                for i, f in zip(active, fs, strict=True):
+                    step = counts[i].total()
+                    stream = (
+                        np.random.default_rng([c.policy_rng, 0x53454C46, search_iteration, i, step])
+                        if training
+                        else public_search_rng(c.policy_rng, step)
+                    )
+                    choice = search_control(
+                        net,
+                        f,
+                        H[i],
+                        stream,
+                        search,
+                        temperature=c.train_temperature if training else temp or 1.0,
+                    )
+                    prob.append(choice)
+                    search_stats[i].update(
+                        simulations=int(choice.tree.visits.sum()),
+                        simulated_ticks=choice.simulated_ticks,
+                        decisions=choice.decisions,
+                    )
+                act = np.stack([r.action for r in prob])
+            elif training and late_from:
                 act, prob, val = net.training_decisions(fs, u, temp, c.train_temperature)
             elif training and graph:
                 act, prob, val, _, active_heads = net.decide(
@@ -190,7 +238,7 @@ def play(
                 act, prob, val, _ = net.decide(fs, behavior_temperature=c.train_temperature)
             else:
                 act = frozen_decisions(net, fs, u, temp, actions_only=True)[0]
-            if training and controls:
+            if training and controls and not search:
                 val = value_estimates(val)
             acts = act.tolist()
             plans = [to_plan(obs[i], a) for i, a in zip(active, acts)]
@@ -226,7 +274,9 @@ def play(
                     nf = frame(n, H[i])
                     if late_from and switches[i] is None and f.public["score"] >= late_from:
                         switches[i] = [f.public["tick"], f.public["score"]]
-                    if training and (not late_from or f.public["score"] >= late_from):
+                    if training and search:
+                        seq[i].append((f, a, prob[j]))
+                    elif training and (not late_from or f.public["score"] >= late_from):
                         discount = (
                             discounts(elapsed, n["terminal"])
                             if controls
@@ -269,6 +319,7 @@ def play(
                             decisions=sum(counts[i].values()),
                             refusals=bad[i],
                             families=dict(counts[i]),
+                            **({"search": dict(search_stats[i])} if search else {}),
                             **({"controls": metrics[i].report()} if controls else {}),
                             **(
                                 {
@@ -702,6 +753,22 @@ def main():
     ap.add_argument("--terminal-weight", type=float, default=0.0)
     ap.add_argument("--policy-rng", type=int)
     ap.add_argument(
+        "--search",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="play and distill public Gumbel search on every control decision",
+    )
+    ap.add_argument(
+        "--eval-search",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="use public planning for development and saved inference (defaults to --search)",
+    )
+    ap.add_argument("--search-simulations", type=int, default=32, help="16..32 futures per control")
+    ap.add_argument(
+        "--search-seconds", type=int, default=20, help="20..40 seconds simulated per future"
+    )
+    ap.add_argument(
         "--branches", type=int, help="independent futures per crisis (default 8, 0 disables)"
     )
     ap.add_argument(
@@ -764,6 +831,16 @@ def main():
                 "endgame_score",
                 "forecast",
             )
+        if c.eval and state.get("evaluation_search") is not None:
+            saved_search = SearchConfig(**state["evaluation_search"])
+            ap.set_defaults(
+                search=True,
+                search_simulations=saved_search.simulations,
+                search_seconds=saved_search.seconds,
+                workers=saved_search.workers,
+                scale=saved_search.scale,
+                shaping=saved_search.shaping,
+            )
         ap.set_defaults(
             interval=state["interval"],
             **{k: state["config"][k] for k in keys if k in state["config"]},
@@ -771,6 +848,17 @@ def main():
         c = ap.parse_args()
     if default_controls:
         c.controls = True
+    if c.eval_search is None:
+        c.eval_search = c.search
+    if c.search or c.eval_search:
+        if not c.controls or (c.eval and state and state["config"].get("control_version") != 2):
+            ap.error("public search requires London graph controls")
+        if c.search and c.terminal_weight:
+            ap.error("terminal advantage mixing requires main decisions sampled by PPO")
+        try:
+            search_settings(c)
+        except ValueError as exc:
+            ap.error(str(exc))
     if c.ppo_mps_encoder and c.encoder_device not in (None, "mps"):
         ap.error("--ppo-mps-encoder conflicts with --encoder-device")
     c.encoder_device = c.encoder_device or ("mps" if c.ppo_mps_encoder else "cpu")
@@ -945,6 +1033,8 @@ def main():
         c.policy_rng = 362983
     assert np.isfinite(c.eval_temperature) and c.eval_temperature >= 0
 
+    net.evaluation_search = search_settings(c) if c.eval_search else None
+
     def policy_checkpoint(k):
         return dict(
             model=net.state_dict(),
@@ -955,6 +1045,7 @@ def main():
             iteration=k,
             evaluation_temperature=c.eval_temperature,
             evaluation_rng=c.policy_rng,
+            **({"evaluation_search": asdict(net.evaluation_search)} if c.eval_search else {}),
         )
 
     def save(name, k):
@@ -989,7 +1080,18 @@ def main():
         + ", natural overcrowding, raw passengers",
         shaping="potential difference on publicly reachable and onboard passengers, terminal potential zero",
     )
+    if c.eval_search:
+        protocol["evaluation"] = "public Gumbel search, fixed per-decision stream, raw passengers"
     if c.controls:
+        if c.search or c.eval_search:
+            protocol["search"] = dict(
+                **asdict(search_settings(c)),
+                candidates=CANDIDATES,
+                followup_controls=MAX_EDITS,
+                self_play=c.search and not c.eval,
+                inference=c.eval_search,
+                bootstrap="public two-horizon critic",
+            )
         protocol.update(
             clock=dict(max_edits=MAX_EDITS, advance_ticks=ADVANCE_TICKS, interrupt_on_events=True),
             critic=dict(
@@ -1171,6 +1273,7 @@ def main():
                         forecast_targets=ft,
                         compact=archive is None,
                         crisis_iteration=k if crisis_active else None,
+                        search_iteration=k,
                     )
                 if archive:
                     for i, seed in enumerate(seeds):
