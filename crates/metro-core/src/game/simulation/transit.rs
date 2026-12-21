@@ -80,10 +80,7 @@ fn advance(
     stops.clear();
     traffic.0.clear();
     for (entity, train, leg, _, _, stock, riders, motion, stop) in &trains {
-        if motion.placement_departure_pending
-            || motion.shinkansen.is_none()
-            || train.route(&network).is_none()
-        {
+        if motion.shinkansen.is_none() {
             return 0;
         }
         let withdrawing = withdrawals.contains(entity);
@@ -95,6 +92,8 @@ fn advance(
             // and transfer are all impossible until the next birth or arrival.
             if stop.station != Some(leg.from)
                 || stop.phase != ServicePhase::Departing
+                || train.route(&network).is_none()
+                || motion.placement_departure_pending
                 || withdrawing
                 || train.distance != 0.
                 || motion.speed != 0.
@@ -110,9 +109,8 @@ fn advance(
             {
                 return 0;
             }
-        } else if train.dwell != 0.
-            || train.distance <= 0.001
-            || train.distance >= leg.path.length()
+        } else if !motion.placement_departure_pending
+            && (train.dwell != 0. || train.distance <= 0.001 || train.distance >= leg.path.length())
         {
             return 0;
         }
@@ -197,6 +195,13 @@ fn advance(
                 |id| stations.get(id).ok().map(|(s, _, _)| s.position),
                 motion.definition().braking_distance(motion.speed) + motion.max_speed() * dt,
             );
+            if motion.placement_departure_pending {
+                if train.dwell + 1e-6 < dt {
+                    break 'ticks;
+                }
+                pending.push((stop, None));
+                continue;
+            }
             if service.station.is_some() {
                 if service.remaining - dt <= 0.00001 {
                     break 'ticks;
@@ -214,7 +219,11 @@ fn advance(
                 allowance,
                 dt,
             );
-            if advance.reached_boundary || train.distance + advance.distance >= leg.path.length() {
+            // A blocked train can exhaust its clearance without leaving the leg.
+            // Even on a retired rail, only crossing its endpoint needs a full tick.
+            if (advance.reached_boundary && !advance.blocked)
+                || train.distance + advance.distance >= leg.path.length()
+            {
                 break 'ticks;
             }
             pending.push((stop, Some(advance)));
@@ -240,8 +249,12 @@ fn advance(
             ) = vehicle;
             motion.stop_at_next = stop;
             let Some(step) = step else {
-                service.remaining -= dt;
-                train.dwell = service.remaining;
+                if motion.placement_departure_pending {
+                    train.dwell = (train.dwell - dt).max(0.);
+                } else {
+                    service.remaining -= dt;
+                    train.dwell = service.remaining;
+                }
                 continue;
             };
             motion.speed = step.speed;

@@ -579,6 +579,49 @@ mod tests {
     }
 
     #[test]
+    fn transit_matches_single_ticks_during_placement_and_line_retirement() {
+        let mut fast = Simulator::new(42);
+        let mut reference = Simulator::new(42);
+        for sim in [&mut fast, &mut reference] {
+            connect(sim);
+            sim.advance_ticks(200);
+            let outcome = sim.apply_plan(&ActionPlan {
+                actions: vec![GameCommand::DeployTrainAt {
+                    line: 0,
+                    from: 2,
+                    to: 3,
+                    fraction: 0.45,
+                }],
+            });
+            assert!(outcome.accepted, "{:?}", outcome.reason);
+        }
+        for amount in [16, 59, 80, 600] {
+            if amount == 80 {
+                for sim in [&mut fast, &mut reference] {
+                    let outcome = sim.apply_plan(&ActionPlan {
+                        actions: vec![GameCommand::SetLine {
+                            line: 0,
+                            stops: vec![],
+                            closed: false,
+                        }],
+                    });
+                    assert!(outcome.accepted);
+                }
+            }
+            let actual = fast.advance_ticks(amount);
+            for _ in 0..amount {
+                reference.advance_ticks(1);
+            }
+            assert_eq!(actual.observation, reference.observe());
+            assert_eq!(
+                serde_json::to_value(fast.exact_checkpoint().snapshot).unwrap(),
+                serde_json::to_value(reference.exact_checkpoint().snapshot).unwrap()
+            );
+        }
+        assert!(fast.observe().trains.is_empty());
+    }
+
+    #[test]
     fn an_in_memory_checkpoint_replays_a_moving_simulation_exactly() {
         let mut simulator = Simulator::new(42);
         connect(&mut simulator);
