@@ -83,7 +83,9 @@ fn assert_reversed_pointer_drop(directed_fraction: f32) {
         })
         .unwrap();
     assert!(forward_path.points().len() > 3);
-    let cursor = forward_path.sample(forward_path.length() * (1. - directed_fraction)).0;
+    let cursor = forward_path
+        .sample(forward_path.length() * (1. - directed_fraction))
+        .0;
     let (distance, _) = forward_path.project(cursor);
     // Shift in vehicle_input::rail reverses the canonical traversal.
     world.write_message(VehicleCommand::Deploy(RailPlacement {
