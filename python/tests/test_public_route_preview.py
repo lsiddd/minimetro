@@ -52,3 +52,27 @@ def test_compact_line_preview_matches_complete_commands_in_original_order():
             assert [i for i, allowed in enumerate(mask) if allowed] == [
                 i for i in expected if i < len(batch)
             ]
+
+
+def test_cached_mask_tracks_tunnel_occupancy_budget_and_proposal_order():
+    with NativeBatch([42]) as game:
+        o = game.observe()[0]
+    o["map"] = "Procedural"
+    o["stock"]["tunnels"] = 0
+    for i, (station, xy) in enumerate(
+        zip(o["stations"], [(-200, -300), (-200, 300), (200, -300)]), 1
+    ):
+        station.update(id=i, x=xy[0], y=xy[1])
+    o["lines"][0]["stops"] = [1, 2]
+    o["trains"] = [dict(id=20, line=0, x=-200, y=0, angle=0, carriages=0, passengers=[[]])]
+    changes = [(0, [2, 3], False), (0, [2, 1], False)]
+    validate = native_module().public_line_choices
+    assert validate(o, changes) == [False, True]
+    assert validate(o, changes[::-1]) == [True, False]
+    o["stock"]["tunnels"] = 1
+    assert validate(o, changes) == [True, True]
+    o["stock"]["tunnels"] = 0
+    o["trains"][0]["x"] = 350
+    assert validate(o, changes) == [True, True]
+    o["trains"][0]["x"] = -200
+    assert validate(o, changes) == [False, True]

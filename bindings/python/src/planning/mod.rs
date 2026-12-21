@@ -229,29 +229,8 @@ pub fn plan_catalog(
     Ok(crate::objects::convert(py, result)?.unbind())
 }
 
-type LineEdit = (usize, Vec<u64>, bool);
-
-#[pyfunction]
-pub fn public_line_choices(
-    py: Python<'_>,
-    observation: &Bound<'_, PyAny>,
-    edits: Vec<LineEdit>,
-) -> PyResult<Vec<bool>> {
-    use metro_sim::application::agent::plan_cost::PublicRoutePreview;
-    let source = crate::objects::extract(observation)?;
-    py.detach(move || -> Result<_, String> {
-        let view = serde_json::from_value(source).map_err(|e| e.to_string())?;
-        let preview = PublicRoutePreview::with_visible_occupied_tracks(&view)?;
-        let allowed =
-            |(index, stops, closed): &LineEdit| preview.allows_line(*index, stops, *closed);
-        if edits.len() < 12 {
-            return Ok(edits.iter().map(allowed).collect());
-        }
-        use rayon::prelude::*;
-        Ok(edits.par_iter().with_min_len(3).map(allowed).collect())
-    })
-    .map_err(PyValueError::new_err)
-}
+mod line_choices;
+pub use line_choices::public_line_choices;
 
 /// Indices of plans passing the quantized public route preview, preserving
 /// caller priority. A bounded result can stop at the first playable proposal.

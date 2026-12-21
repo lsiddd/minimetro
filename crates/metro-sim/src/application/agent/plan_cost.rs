@@ -175,7 +175,43 @@ pub struct PublicRoutePreview {
     mode: GameMode,
 }
 
+#[derive(PartialEq, Eq)]
+pub struct RouteMaskKey {
+    city: CityMap,
+    mode: GameMode,
+    unlocked: usize,
+    tunnels: usize,
+    lines: [Line; crate::game::network::MAX_LINES],
+    stations: HashMap<u64, (Entity, Option<[u32; 2]>)>,
+    occupied: Vec<(usize, Entity, Entity)>,
+}
+
 impl PublicRoutePreview {
+    pub fn mask_key(&self) -> RouteMaskKey {
+        let stations = self
+            .view
+            .ids
+            .iter()
+            .map(|(&id, &e)| {
+                let point = self
+                    .view
+                    .positions
+                    .get(&e)
+                    .map(|p| [p.x.to_bits(), p.y.to_bits()]);
+                (id, (e, point))
+            })
+            .collect();
+        RouteMaskKey {
+            city: self.city,
+            mode: self.mode,
+            unlocked: self.view.base.unlocked,
+            tunnels: self.free_tunnels,
+            lines: self.view.base.lines.clone(),
+            stations,
+            occupied: self.occupied_crossings.clone(),
+        }
+    }
+
     pub fn new(observation: &PublicObservation) -> Result<Self, String> {
         if observation.stations.len() > 4096 {
             return Err("public geometry request exceeds its budget".into());
