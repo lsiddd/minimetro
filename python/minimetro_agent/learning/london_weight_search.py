@@ -36,7 +36,7 @@ def trajectory_directions(parent, reference):
     """Joint changes actually made by PPO, grouped so related weights can move together."""
     if set(parent) != set(reference) or any(parent[k].shape != reference[k].shape for k in parent):
         raise ValueError("a PPO trajectory needs matching network parameters")
-    grouped = {}
+    grouped: dict[str, dict[str, torch.Tensor]] = {}
     for name, value in parent.items():
         parts = name.split(".")
         if parts[0] == "value":
