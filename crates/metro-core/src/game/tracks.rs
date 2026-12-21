@@ -67,8 +67,38 @@ pub(crate) fn valid_line_geometry(
 /// Inclusive segment intersection on two rendered polylines. Callers omit
 /// comparisons between track legs with a common station.
 pub fn paths_cross(left: &TrackPath, right: &TrackPath) -> bool {
-    for ab in left.points().windows(2) {
+    let mut points = left.points();
+    // Four consecutive segments share endpoints. Keep the scalar predicate's
+    // subtraction order and inclusive bounds for both line parameters.
+    while let [a, b, c, d, e, ..] = points {
+        let x = Vec4::new(a.x, b.x, c.x, d.x);
+        let y = Vec4::new(a.y, b.y, c.y, d.y);
+        let ux = Vec4::new(b.x, c.x, d.x, e.x) - x;
+        let uy = Vec4::new(b.y, c.y, d.y, e.y) - y;
         for cd in right.points().windows(2) {
+            let v = cd[1] - cd[0];
+            let denominator = ux * v.y - uy * v.x;
+            let valid = denominator.abs().cmpge(Vec4::splat(0.00001));
+            if !valid.any() {
+                continue;
+            }
+            let dx = Vec4::splat(cd[0].x) - x;
+            let dy = Vec4::splat(cd[0].y) - y;
+            let t = (dx * v.y - dy * v.x) / denominator;
+            let q = (dx * uy - dy * ux) / denominator;
+            let inside = |p: Vec4| p.cmpge(Vec4::ZERO) & p.cmple(Vec4::ONE);
+            if (valid & inside(t) & inside(q)).any() {
+                return true;
+            }
+        }
+        points = &points[4..];
+    }
+    crosses_tail(points, right.points())
+}
+
+fn crosses_tail(left: &[Vec2], right: &[Vec2]) -> bool {
+    for ab in left.windows(2) {
+        for cd in right.windows(2) {
             let u = ab[1] - ab[0];
             let v = cd[1] - cd[0];
             let denominator = u.perp_dot(v);
@@ -89,6 +119,36 @@ pub fn paths_cross(left: &TrackPath, right: &TrackPath) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grouped_intersections_match_scalar_endpoints_parallel_legs_and_tails() {
+        let points = [
+            Vec2::new(-5., 2.),
+            Vec2::new(-3., 2.),
+            Vec2::new(-2., 1.),
+            Vec2::new(-1., 1.),
+            Vec2::ZERO,
+            Vec2::new(1., 1.),
+            Vec2::new(3., 1.),
+            Vec2::new(4., 2.),
+            Vec2::new(6., 2.),
+        ];
+        for n in 1..=points.len() {
+            let path = TrackPath::from_points(points[..n].to_vec());
+            for start in points {
+                for delta in [Vec2::X, Vec2::Y, Vec2::ONE, Vec2::new(4., 0.000004)] {
+                    for offset in [Vec2::ZERO, -delta, -delta * 0.5, Vec2::splat(12.)] {
+                        let a = start + offset;
+                        let other = TrackPath::from_points(vec![a, a + delta]);
+                        assert_eq!(
+                            paths_cross(&path, &other),
+                            crosses_tail(path.points(), other.points())
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn geometry_requires_an_existing_line_and_positions_for_each_stop() {
         let network = Network::default();
