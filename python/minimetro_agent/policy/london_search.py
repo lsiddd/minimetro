@@ -14,6 +14,7 @@ from minimetro_agent.engine.native import native_module
 
 from .london_attention import frame
 from .london_control_actions import MAX_EDITS, control_plan, control_ticks
+from .london_control_state import ControlHistory
 from .london_halving import HalvingResult, q_improvement, sequential_halving
 from .london_values import discounts, value_estimates
 
@@ -93,17 +94,28 @@ class _Node:
         return list(self.edges)[index], edges[index]
 
 
+@dataclass
+class SearchRoot:
+    observation: dict
+    history: ControlHistory
+    actions: np.ndarray
+    logp: np.ndarray
+    scores: np.ndarray
+    rng: np.random.Generator
+    temperature: float
+
+
 class _Search:
-    def __init__(self, model, root, history, actions, rng, config, temperature):
+    def __init__(self, model, root, config):
         self.model = model
-        self.observation = public_observation(root.public, copy=False)
-        self.history = history
-        self.actions = actions
-        self.rng = rng
+        self.observation = root.observation
+        self.history = root.history
+        self.actions = root.actions
+        self.rng = root.rng
         self.config = config
-        self.temperature = temperature
+        self.temperature = root.temperature
         self.deadline = self.observation["tick"] + config.seconds * 60
-        self.roots = [_Edge() for _ in actions]
+        self.roots = [_Edge() for _ in self.actions]
         self.simulated_ticks = self.decisions = 0
 
     def evaluate(self, indices):
@@ -207,12 +219,31 @@ def public_search_rng(seed, decision):
 
 
 @torch.inference_mode()
-def search_control(model, root, history, rng, config, *, temperature=1.0, compact=False):
+def prepare_search(model, root, history, rng, *, temperature, compact):
+    """Record the root's recurrent state and replay masks in the owning episode."""
     if model.config.get("control_version") != 2 or root.public["terminal"]:
         raise ValueError("planning requires a live London graph control policy")
     actions, logp, scores = model.gumbel_candidates(
         root, CANDIDATES, rng, temperature=temperature, compact=compact
     )
-    search = _Search(model, root, history, actions, rng, config, temperature)
-    tree = sequential_halving(logp, scores, config.simulations, search.evaluate)
-    return SearchResult(actions, tree, search.simulated_ticks, search.decisions)
+    return SearchRoot(
+        public_observation(root.public, copy=False),
+        history,
+        actions,
+        logp,
+        scores,
+        rng,
+        temperature,
+    )
+
+
+@torch.inference_mode()
+def evaluate_search(model, root, config):
+    search = _Search(model, root, config)
+    tree = sequential_halving(root.logp, root.scores, config.simulations, search.evaluate)
+    return SearchResult(root.actions, tree, search.simulated_ticks, search.decisions)
+
+
+def search_control(model, root, history, rng, config, *, temperature=1.0, compact=False):
+    prepared = prepare_search(model, root, history, rng, temperature=temperature, compact=compact)
+    return evaluate_search(model, prepared, config)

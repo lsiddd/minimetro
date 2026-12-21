@@ -58,6 +58,7 @@ from minimetro_agent.learning.london_returns import (
     short_weight,
     value_estimates,
 )
+from minimetro_agent.learning.london_search_pool import search_batch, search_workers
 from minimetro_agent.policy.london_attention import (
     History,
     LondonAttention,
@@ -82,7 +83,6 @@ from minimetro_agent.policy.london_search import (
     CANDIDATES,
     SearchConfig,
     public_search_rng,
-    search_control,
 )
 from minimetro_agent.policy.london_temporal import LondonTemporalAttention
 from minimetro_agent.policy.london_waypoint import LondonWaypointAttention
@@ -129,15 +129,18 @@ def play(
     if starts and not training:
         raise ValueError("frozen evaluation must start from fresh cities")
     H = [getattr(net, "new_history", History)() for _ in seeds]
-    with london_collection(
-        seeds,
-        c.workers,
-        asynchronous=use_async_collection(len(seeds), c.workers),
-        controls=controls,
-        training=training,
-        graph=graph,
-        search=search is not None,
-    ) as pool:
+    with (
+        london_collection(
+            seeds,
+            c.workers,
+            asynchronous=use_async_collection(len(seeds), c.workers),
+            controls=controls,
+            training=training,
+            graph=graph,
+            search=search is not None,
+        ) as pool,
+        search_workers(net, search, len(seeds)) as planners,
+    ):
         obs = pool.observe(H, starts, c.interval, net.remember_prefix if controls else None)
         first = [(o["tick"], o["score"]) for o in obs]
         seq = [[] for _ in obs]
@@ -204,7 +207,7 @@ def play(
             decision += 1
             u = np.asarray([streams[i].random(6) for i in active]) if streams else None
             if search:
-                prob = []
+                requests = []
                 for i, f in zip(active, fs, strict=True):
                     step = counts[i].total()
                     stream = (
@@ -212,15 +215,17 @@ def play(
                         if training
                         else public_search_rng(c.policy_rng, step)
                     )
-                    choice = search_control(
-                        net,
-                        f,
-                        H[i],
-                        stream,
-                        search,
-                        temperature=c.train_temperature if training else temp or 1.0,
-                        compact=training and compact,
-                    )
+                    requests.append((f, H[i], stream))
+                choices = search_batch(
+                    net,
+                    requests,
+                    search,
+                    planners,
+                    temperature=c.train_temperature if training else temp or 1.0,
+                    compact=training and compact,
+                )
+                prob = []
+                for i, choice in zip(active, choices, strict=True):
                     prob.append(choice)
                     search_stats[i].update(
                         simulations=int(choice.tree.visits.sum()),
