@@ -1,7 +1,6 @@
 //! Exact fixed-step controller for collectors and evaluation, without devices or sleeps.
-use super::observation::{PublicObservation, observe_world_cached};
+use super::observation::{ObservationCache, PublicObservation, observe_world_cached};
 use crate::game::snapshot::Snapshot;
-use crate::game::terrain::TunnelAllocationCache;
 use crate::{
     application::session::SessionAction,
     game::{
@@ -70,7 +69,7 @@ pub struct StepResult {
 pub struct Simulator {
     start: SessionStart,
     pub(crate) app: App,
-    observation_cache: TunnelAllocationCache,
+    pub(super) observation_cache: ObservationCache,
 }
 impl Simulator {
     pub fn new(seed: u64) -> Self {
@@ -99,8 +98,8 @@ impl Simulator {
         app.world_mut().resource_mut::<HeadlessState>().entities = EntityHistory::default();
         Self {
             start: SessionStart { seed, map, mode },
+            observation_cache: ObservationCache::new(app.world_mut()),
             app,
-            observation_cache: TunnelAllocationCache::default(),
         }
     }
     fn tick(&self) -> u64 {
@@ -404,7 +403,9 @@ mod tests {
                 world.run_schedule(StateTransition);
                 commands::sync_object_ids(world);
             }
-            assert_eq!(actual.observation, reference.observe());
+            let tick = reference.tick();
+            let uncached = crate::application::agent::observe_world(reference.app.world_mut(), tick);
+            assert_eq!(actual.observation, uncached);
             compare(&mut fast, &mut reference);
         }
     }

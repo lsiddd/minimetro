@@ -18,7 +18,7 @@ use crate::game::{
     passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue, TRAIN_CAPACITY},
     progression::{Upgrade, WEEK_SECONDS, WEEKLY_GRACE_SECONDS, WeeklyProgress},
     random::Random,
-    simulation::{RailLeg, Train},
+    simulation::Train,
     state::{GameClock, GameResult, GameState, Overcrowding},
     stations::{CityGenerator, Shape, Station},
     terrain::{Terrain, TunnelBudget},
@@ -147,24 +147,7 @@ impl ScenarioFactory {
                 .map(|line| (line.index, generations[line.index]))
                 .collect(),
         });
-        let positions = world
-            .query::<(Entity, &Station)>()
-            .iter(world)
-            .map(|(id, s)| (id, s.position))
-            .collect();
-        let occupied = world
-            .query::<(&Train, &RailLeg)>()
-            .iter(world)
-            .map(|(t, l)| (t.line, l.from, l.to, l.path.clone()))
-            .collect::<Vec<_>>();
-        let used_tunnels = crate::game::terrain::allocations(
-            world.resource::<Terrain>(),
-            world.resource::<Network>(),
-            None,
-            &positions,
-            &occupied,
-        )
-        .len();
+        let used_tunnels = simulator.observation_cache.used_tunnels(world);
         world.insert_resource(TunnelBudget {
             total: total_stock(observation.stock.tunnels, used_tunnels)?,
         });

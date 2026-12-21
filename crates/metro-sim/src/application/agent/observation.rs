@@ -17,23 +17,67 @@ use crate::game::{
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-fn used_tunnels(world: &mut World, cache: &mut TunnelAllocationCache) -> usize {
-    let positions = world
-        .query::<(Entity, &Station)>()
-        .iter(world)
-        .map(|(entity, station)| (entity, station.position))
-        .collect();
-    let occupied = world
-        .query::<(&Train, &RailLeg)>()
-        .iter(world)
-        .map(|(train, leg)| (train.line, leg.from, leg.to, leg.path.clone()))
-        .collect::<Vec<_>>();
-    cache.used(
-        world.resource::<Terrain>(),
-        world.resource::<Network>(),
-        &positions,
-        &occupied,
-    )
+type StationData = (
+    &'static ObjectId,
+    &'static Station,
+    &'static StationQueue,
+    &'static Overcrowding,
+    Has<Interchange>,
+);
+type TrainData = (
+    &'static ObjectId,
+    &'static Train,
+    &'static Transform,
+    &'static RollingStock,
+    &'static Onboard,
+    &'static TrainTrail,
+    &'static crate::game::motion::TrainMotion,
+);
+
+pub(super) struct ObservationCache {
+    stations: QueryState<StationData>,
+    trains: QueryState<TrainData>,
+    positions: QueryState<(Entity, &'static Station)>,
+    occupied: QueryState<(&'static Train, &'static RailLeg)>,
+    locomotives: QueryState<(), With<Train>>,
+    carriages: QueryState<&'static RollingStock>,
+    interchanges: QueryState<(), With<Interchange>>,
+    motion: QueryState<&'static crate::game::motion::TrainMotion>,
+    tunnels: TunnelAllocationCache,
+}
+impl ObservationCache {
+    pub(super) fn new(world: &mut World) -> Self {
+        Self {
+            stations: world.query(),
+            trains: world.query(),
+            positions: world.query(),
+            occupied: world.query(),
+            locomotives: world.query_filtered(),
+            carriages: world.query(),
+            interchanges: world.query_filtered(),
+            motion: world.query(),
+            tunnels: TunnelAllocationCache::default(),
+        }
+    }
+
+    pub(super) fn used_tunnels(&mut self, world: &World) -> usize {
+        let positions = self
+            .positions
+            .iter(world)
+            .map(|(entity, station)| (entity, station.position))
+            .collect();
+        let occupied = self
+            .occupied
+            .iter(world)
+            .map(|(train, leg)| (train.line, leg.from, leg.to, leg.path.clone()))
+            .collect::<Vec<_>>();
+        self.tunnels.used(
+            world.resource::<Terrain>(),
+            world.resource::<Network>(),
+            &positions,
+            &occupied,
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -205,14 +249,15 @@ fn in_view(point: Vec2, scale: f32, viewport: PublicViewport) -> bool {
 /// Subpixel reveal animation and arbitrary glyph/glyph overlap are not modeled.
 /// No random phase, pending event, passenger age or train control flag is read.
 pub fn observe_world(world: &mut World, tick: u64) -> PublicObservation {
-    observe_world_cached(world, tick, &mut TunnelAllocationCache::default())
+    let mut cache = ObservationCache::new(world);
+    observe_world_cached(world, tick, &mut cache)
 }
 
 /// Keep the memo outside the World so observing cannot consume an ECS entity ID.
 pub(super) fn observe_world_cached(
     world: &mut World,
     tick: u64,
-    tunnels: &mut TunnelAllocationCache,
+    cache: &mut ObservationCache,
 ) -> PublicObservation {
     sync_object_ids(world);
     let map = world.resource::<MapSelection>().active;
@@ -231,14 +276,8 @@ pub(super) fn observe_world_cached(
         });
     let state = *world.resource::<State<GameState>>().get();
     let scale = view_scale(map, mode, elapsed);
-    let mut stations = world
-        .query::<(
-            &ObjectId,
-            &Station,
-            &StationQueue,
-            &Overcrowding,
-            Has<Interchange>,
-        )>()
+    let mut stations = cache
+        .stations
         .iter(world)
         .filter(|(_, station, _, _, _)| in_view(station.position, scale, viewport))
         .map(|(id, station, queue, pressure, interchange)| {
@@ -275,11 +314,6 @@ pub(super) fn observe_world_cached(
         })
         .collect::<Vec<_>>();
     stations.sort_by_key(|s| s.id);
-    let known = world
-        .query::<(Entity, &ObjectId)>()
-        .iter(world)
-        .map(|(entity, id)| (entity, id.0))
-        .collect::<std::collections::HashMap<_, _>>();
     let network = world.resource::<Network>();
     let lines = network
         .lines
@@ -292,7 +326,7 @@ pub(super) fn observe_world_cached(
             stops: line
                 .stops
                 .iter()
-                .filter_map(|id| known.get(id).copied())
+                .filter_map(|id| world.get::<ObjectId>(*id).map(|id| id.0))
                 .collect(),
             closed: line.closed,
         })
@@ -315,16 +349,8 @@ pub(super) fn observe_world_cached(
             )
         })
         .collect::<Vec<_>>();
-    let mut trains = world
-        .query::<(
-            &ObjectId,
-            &Train,
-            &Transform,
-            &RollingStock,
-            &Onboard,
-            &TrainTrail,
-            &crate::game::motion::TrainMotion,
-        )>()
+    let mut trains = cache
+        .trains
         .iter(world)
         .filter(|(_, _, pose, _, _, _, _)| in_view(pose.translation.truncate(), scale, viewport))
         .map(|(id, train, pose, stock, onboard, trail, motion)| {
@@ -369,16 +395,16 @@ pub(super) fn observe_world_cached(
         })
         .collect::<Vec<_>>();
     trains.sort_by_key(|t| t.id);
-    let used_trains = world.query::<&Train>().iter(world).count();
-    let used_carriages = world
-        .query::<&RollingStock>()
+    let used_trains = cache.locomotives.iter(world).count();
+    let used_carriages = cache
+        .carriages
         .iter(world)
         .map(|s| s.carriages)
         .sum::<usize>();
-    let installed = world.query::<&Interchange>().iter(world).count();
-    let used_tunnels = used_tunnels(world, tunnels);
-    let used_shinkansens = world
-        .query::<&crate::game::motion::TrainMotion>()
+    let installed = cache.interchanges.iter(world).count();
+    let used_tunnels = cache.used_tunnels(world);
+    let used_shinkansens = cache
+        .motion
         .iter(world)
         .filter(|m| m.shinkansen == Some(true))
         .count();
