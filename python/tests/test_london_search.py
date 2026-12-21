@@ -95,3 +95,36 @@ def test_one_visit_per_candidate_evaluates_only_the_leaf_critic():
     finally:
         handle.remove()
     assert sizes == [16]
+
+
+@pytest.mark.parametrize("competing", [False, True])
+def test_interior_priors_are_needed_only_when_proposals_compete(monkeypatch, competing):
+    from minimetro_agent.policy.london_control_actions import Control
+    from minimetro_agent.policy.london_search import SearchRoot, evaluate_search
+
+    actor = LondonControlAttention(16, 4, 1, True)
+    with closing(native_module().SimBatch([47])) as batch:
+        public = batch.observe_objects(controls=True)[0]
+    root = SearchRoot(
+        public,
+        actor.new_history(),
+        np.array([[Control.OPEN, 0, 0, 1, 0, 0]]),
+        np.zeros(1),
+        np.zeros(1),
+        np.random.default_rng(6),
+        1.0,
+    )
+
+    def propose(frames, **kwargs):
+        assert kwargs["actions_only"]
+        actions = torch.zeros(len(frames), 6, dtype=torch.long)
+        actions[:, 0] = Control.ADVANCE
+        if competing and frames[0].public["tick"] == 0:
+            actions[-1, 5] = 1
+        return (actions,)
+
+    monkeypatch.setattr(actor, "decide", propose)
+    sizes = []
+    actor.critic.register_forward_hook(lambda _, args, output: sizes.append(len(output)))
+    evaluate_search(actor, root, SearchConfig(simulations=16, workers=1))
+    assert sizes == ([16, 16] if competing else [16])

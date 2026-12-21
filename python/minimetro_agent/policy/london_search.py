@@ -80,8 +80,10 @@ class _Node:
     def __init__(self):
         self.edges: dict[tuple, _Edge] = defaultdict(_Edge)
 
-    def choose(self, proposal, prior_value):
-        proposed = tuple(proposal)
+    def needs_prior(self, proposed):
+        return len(self.edges) > 1 or (len(self.edges) == 1 and proposed not in self.edges)
+
+    def choose(self, proposed, prior_value):
         self.edges[proposed].proposals += 1
         if len(self.edges) == 1:
             return proposed, self.edges[proposed]
@@ -124,6 +126,11 @@ class _Search:
         with closing(native_module().fork_public_belief(self.observation, seeds, workers)) as batch:
             return self._simulate(batch, indices)
 
+    def _values(self, frames):
+        raw = pad_sequence([torch.from_numpy(f.x) for f in frames], batch_first=True)
+        state = self.model.critic(raw, None, frames)
+        return value_estimates(self.model.value(state)).numpy()
+
     def _simulate(self, batch, indices):
         active = list(range(len(indices)))
         observations = [self.observation] * len(indices)
@@ -144,19 +151,21 @@ class _Search:
                 if work:
                     fs = [frame(observations[i], histories[i]) for i in work]
                     nodes = [edges[i].child(histories[i].refused, observations[i]) for i in work]
-                    # New, distinct nodes have just one proposal each. A repeated
-                    # node in this same batch can already need its value prior.
-                    fresh = not any(n.edges for n in nodes) and len(set(nodes)) == len(nodes)
-                    output = self.model.decide(
+                    (proposals,) = self.model.decide(
                         fs,
                         uniforms=self.rng.random((len(fs), 6)),
                         temperature=self.temperature,
-                        actions_only=fresh,
+                        actions_only=True,
                     )
-                    values = [None] * len(fs) if fresh else value_estimates(output[2]).numpy()
-                    for i, node, proposal, value in zip(
-                        work, nodes, output[0].tolist(), values, strict=True
+                    values = None
+                    for j, (i, node, proposal) in enumerate(
+                        zip(work, nodes, map(tuple, proposals.tolist()), strict=True)
                     ):
+                        # Only competing proposals need a prior. Keep the full batch
+                        # shape for identical critic rounding, including repeated nodes.
+                        if values is None and node.needs_prior(proposal):
+                            values = self._values(fs)
+                        value = None if values is None else values[j]
                         actions[i], edges[i] = node.choose(proposal, value)
             commands, ticks = [], []
             for i in active:
@@ -201,9 +210,7 @@ class _Search:
         live = [i for i, obs in enumerate(observations) if not obs["terminal"]]
         if live:
             fs = [frame(observations[i], histories[i]) for i in live]
-            raw = pad_sequence([torch.from_numpy(f.x) for f in fs], batch_first=True)
-            state = self.model.critic(raw, None, fs)
-            estimates[live] = value_estimates(self.model.value(state)).numpy()
+            estimates[live] = self._values(fs)
         for i, path in enumerate(paths):
             for edge, reward, gamma in reversed(path):
                 estimates[i] = reward + gamma * estimates[i]
