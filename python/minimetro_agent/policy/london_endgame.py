@@ -30,24 +30,39 @@ class LondonEndgameAttention(LondonAttention):
             for late in (False, True)
         ]
 
-    def decide(self, fs, actions=None, **kw):
+    def decide(
+        self,
+        fs,
+        actions=None,
+        greedy=False,
+        uniforms=None,
+        temperature=1.0,
+        behavior_temperature=1.0,
+        actions_only=False,
+        return_forecast=False,
+    ):
+        options = dict(
+            greedy=greedy,
+            temperature=temperature,
+            behavior_temperature=behavior_temperature,
+            actions_only=actions_only,
+            return_forecast=return_forecast,
+        )
         early, late = self.phases(fs)
         if not early:
-            return super().decide(fs, actions, **kw)
+            return super().decide(fs, actions, uniforms=uniforms, **options)
         if not late:
-            return self.opening.decide(fs, actions, **kw)
+            return self.opening.decide(fs, actions, uniforms=uniforms, **options)
         # Frozen evaluation uses one city per forward. This path also supports
         # regular callers with mixed cities and preserves the original batch order.
         out = []
         for ix, method in ((early, self.opening.decide), (late, super().decide)):
-            opts = kw.copy()
-            if opts.get("uniforms") is not None:
-                opts["uniforms"] = opts["uniforms"][ix]
             out.append(
                 method(
                     [fs[i] for i in ix],
                     None if actions is None else torch.as_tensor(actions)[ix],
-                    **opts,
+                    uniforms=None if uniforms is None else uniforms[ix],
+                    **options,
                 )
             )
         order = torch.tensor(early + late).argsort()

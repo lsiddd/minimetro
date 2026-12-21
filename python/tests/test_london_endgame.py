@@ -54,6 +54,22 @@ def test_opening_identical_and_late_gradient_does_not_update_it():
             torch.testing.assert_close(x, y[i : i + 1], atol=1e-5, rtol=1e-5)
 
 
+def test_positional_decision_options_follow_each_city_across_the_score_threshold():
+    torch.manual_seed(128)
+    early, late, later = frames()
+    cities = [late, early, later]
+    net = LondonAttentionConfig(width=16, heads=2, depth=1, endgame_score=700).model().eval()
+    uniforms = np.random.default_rng(52).random((len(cities), 6))
+    batch = net.decide(cities, None, False, uniforms, 0.3, 0.8, False, False)
+    for i, city in enumerate(cities):
+        actor = net.opening if city is early else net
+        single = actor.decide(
+            [city], uniforms=uniforms[i : i + 1], temperature=0.3, behavior_temperature=0.8
+        )
+        for actual, expected in zip(batch, single, strict=True):
+            torch.testing.assert_close(actual[i : i + 1], expected)
+
+
 def test_real_collector_only_backpropagates_after_public_score_threshold():
     import importlib.util
 
