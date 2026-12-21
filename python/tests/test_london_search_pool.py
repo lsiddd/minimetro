@@ -75,6 +75,17 @@ def test_reused_workers_read_updated_critic_weights_before_the_next_collection()
         np.testing.assert_array_equal(expected.tree.q, result.tree.q)
 
 
+def test_stdin_entry_point_keeps_search_in_process(monkeypatch):
+    import sys
+
+    main = sys.modules["__main__"]
+    monkeypatch.setattr(main, "__spec__", None)
+    monkeypatch.setattr(main, "__file__", "<stdin>", raising=False)
+    actor = LondonControlAttention(16, 4, 1, True)
+    with search_workers(actor, SearchConfig(workers=4), 2) as pool:
+        assert pool is None
+
+
 def test_active_cities_share_workers_without_changing_the_current_search_budget(monkeypatch):
     from concurrent.futures import Future
     from types import SimpleNamespace

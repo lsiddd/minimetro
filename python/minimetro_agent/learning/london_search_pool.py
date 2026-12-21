@@ -2,6 +2,7 @@
 
 import multiprocessing as mp
 import os
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
@@ -34,6 +35,15 @@ class _Workers:
     snapshot: torch.nn.Module
 
 
+def _can_spawn():
+    if mp.current_process().daemon:
+        return False
+    # Python reopens the entry script under spawn. Stdin has no file to reopen.
+    main = sys.modules["__main__"]
+    path = getattr(main, "__file__", None)
+    return path is None or main.__spec__ is not None or os.path.isfile(path)
+
+
 @contextmanager
 def search_workers(model, config, games, *, reuse=None):
     processes = min(4, games, config.workers // 2) if config else 0
@@ -42,7 +52,7 @@ def search_workers(model, config, games, *, reuse=None):
     if (
         processes < 2
         or model.update_encoder is not None
-        or mp.current_process().daemon
+        or not _can_spawn()
         or any(m._forward_hooks or m._forward_pre_hooks for m in model.modules())
     ):
         yield None
