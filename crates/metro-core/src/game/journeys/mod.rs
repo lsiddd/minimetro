@@ -189,9 +189,9 @@ pub(crate) struct Journeys {
     lines: [Line; 7],
     interchanges: HashSet<Entity>,
     lengths: HashMap<(usize, Entity, Entity), f32>,
-    best: HashMap<(Entity, Option<Entity>, u32), [Option<f32>; 10]>,
+    slots: usize,
+    searches: [SearchScratch; 2],
     decisions: EntityHashMap<[Option<bool>; 10]>,
-    search: SearchScratch,
     routes: Vec<ForecastRoute>,
     visits: HashMap<(Entity, Entity, i8), usize>,
     forecast: Vec<(Entity, Ride)>,
@@ -245,14 +245,100 @@ impl JourneyCache {
 
 type SearchEntry = Reverse<(u32, Entity, Option<Entity>, usize)>;
 
-/// One search workspace per snapshot, reused for all present and future choices.
+/// Only resume a frontier within the same immutable timetable.
 /// Train identity is part of the state because staying aboard avoids transfer risk.
 #[derive(Default)]
 struct SearchScratch {
+    origin: Option<(Entity, Option<Entity>, u32)>,
     frontier: BinaryHeap<SearchEntry>,
     distances: Vec<f32>,
     arrivals: [Option<f32>; 10],
 }
+
+impl SearchScratch {
+    fn start(&mut self, slots: usize, (station, aboard): (Entity, Option<Entity>), ready: f32) {
+        self.origin = Some((station, aboard, ready.to_bits()));
+        self.frontier.clear();
+        self.frontier
+            .push(Reverse((ready.to_bits(), station, aboard, 0)));
+        self.distances.clear();
+        self.distances.resize(slots, f32::INFINITY);
+        self.distances[0] = ready;
+        self.arrivals.fill(None);
+    }
+
+    fn until(
+        &mut self,
+        origin: (Entity, Option<Entity>),
+        destination: Shape,
+        shapes: &EntityHashMap<Shape>,
+        rides: &EntityHashMap<Vec<Ride>>,
+    ) -> f32 {
+        let Self {
+            frontier,
+            distances,
+            arrivals,
+            ..
+        } = self;
+        if let Some(cost) = arrivals[destination as usize] {
+            return cost;
+        }
+        while let Some(&Reverse((time, station, aboard, slot))) = frontier.peek() {
+            let time = f32::from_bits(time);
+            if distances[slot] < time {
+                frontier.pop();
+                continue;
+            }
+            if let Some(&shape) = shapes.get(&station) {
+                arrivals[shape as usize].get_or_insert(time);
+                if shape == destination {
+                    return time;
+                }
+            }
+            // The target stays at the head so another destination can
+            // continue from it in the original order, including equal ETAs.
+            frontier.pop();
+            for ride in rides.get(&station).into_iter().flatten() {
+                let continuing = aboard == Some(ride.train);
+                // Future transfers need a safety margin; staying aboard has no connection risk.
+                let ready = time
+                    + if aboard.is_some() && !continuing {
+                        time * 0.1
+                    } else {
+                        0.
+                    };
+                if let Some(departure) = ride.departure_after(ready, continuing) {
+                    let arrival = departure + ride.travel;
+                    if !arrival.is_finite() {
+                        continue;
+                    }
+                    // Returning to the initial train and station must compare
+                    // against the original ready time, including on loops.
+                    let slot = if origin == (ride.to, Some(ride.train)) {
+                        0
+                    } else {
+                        ride.arrival_slot
+                    };
+                    let best = &mut distances[slot];
+                    if arrival < *best {
+                        *best = arrival;
+                        frontier.push(Reverse((
+                            arrival.to_bits(),
+                            ride.to,
+                            Some(ride.train),
+                            slot,
+                        )));
+                    }
+                }
+            }
+        }
+        for cost in arrivals {
+            cost.get_or_insert(f32::INFINITY);
+        }
+        f32::INFINITY
+    }
+}
+
 impl Journeys {
     pub fn build(
         network: &Network,
@@ -289,9 +375,9 @@ impl Journeys {
             lines: network.lines.clone(),
             interchanges: interchanges.clone(),
             lengths,
-            best: HashMap::new(),
+            slots: 0,
+            searches: Default::default(),
             decisions: EntityHashMap::new(),
-            search: SearchScratch::default(),
             routes: Vec::new(),
             visits: HashMap::new(),
             forecast: Vec::new(),
@@ -307,7 +393,9 @@ impl Journeys {
         for rides in self.rides.values_mut() {
             rides.clear();
         }
-        self.best.clear();
+        for search in &mut self.searches {
+            search.origin = None;
+        }
         self.decisions.clear();
         self.routes
             .resize_with(services.len(), ForecastRoute::default);
@@ -391,8 +479,10 @@ impl Journeys {
                 self.rides.entry(from).or_default().push(ride);
             }
         }
-        self.search.distances.resize(slots, f32::INFINITY);
+        self.slots = slots;
     }
+
+    #[cfg(test)]
     fn earliest(
         &mut self,
         station: Entity,
@@ -400,69 +490,12 @@ impl Journeys {
         ready: f32,
         destination: Shape,
     ) -> f32 {
-        let SearchScratch {
-            frontier,
-            distances,
-            arrivals,
-        } = &mut self.search;
-        frontier.clear();
-        distances.fill(f32::INFINITY);
-        arrivals.fill(None);
-        distances[0] = ready;
         let origin = (station, aboard);
-        frontier.push(Reverse((ready.to_bits(), station, aboard, 0)));
-        while let Some(Reverse((time, station, aboard, slot))) = frontier.pop() {
-            let time = f32::from_bits(time);
-            if distances[slot] < time {
-                continue;
-            }
-            if let Some(&shape) = self.shapes.get(&station) {
-                arrivals[shape as usize].get_or_insert(time);
-                if shape == destination {
-                    return time;
-                }
-            }
-            for ride in self.rides.get(&station).into_iter().flatten() {
-                let continuing = aboard == Some(ride.train);
-                // Future transfers need a safety margin; staying aboard has no connection risk.
-                let ready = time
-                    + if aboard.is_some() && !continuing {
-                        time * 0.1
-                    } else {
-                        0.
-                    };
-                if let Some(departure) = ride.departure_after(ready, continuing) {
-                    let arrival = departure + ride.travel;
-                    if !arrival.is_finite() {
-                        continue;
-                    }
-                    // Returning to the initial train and station must compare
-                    // against the original ready time, including on loops.
-                    let slot = if origin == (ride.to, Some(ride.train)) {
-                        0
-                    } else {
-                        ride.arrival_slot
-                    };
-                    let best = &mut distances[slot];
-                    if arrival < *best {
-                        *best = arrival;
-                        frontier.push(Reverse((
-                            arrival.to_bits(),
-                            ride.to,
-                            Some(ride.train),
-                            slot,
-                        )));
-                    }
-                }
-            }
-        }
-        for cost in arrivals {
-            cost.get_or_insert(f32::INFINITY);
-        }
-        f32::INFINITY
+        let mut fresh = SearchScratch::default();
+        fresh.start(self.slots, origin, ready);
+        fresh.until(origin, destination, &self.shapes, &self.rides)
     }
-    /// A search also resolves every shape it reached before its target. Once the
-    /// frontier is empty, all remaining destinations are known to be unreachable.
+
     fn cost(
         &mut self,
         station: Entity,
@@ -470,18 +503,17 @@ impl Journeys {
         ready: f32,
         destination: Shape,
     ) -> f32 {
-        let key = (station, aboard, ready.to_bits());
-        if let Some(cost) = self
-            .best
-            .get(&key)
-            .and_then(|row| row[destination as usize])
-        {
-            return cost;
+        let origin = (station, aboard);
+        // Boarding compares riding this train with waiting at its origin.
+        // Keep those two frontiers independent and bound storage even for a
+        // large number of trains, stations and prospective arrival times.
+        let search = &mut self.searches[usize::from(aboard.is_some())];
+        if search.origin != Some((station, aboard, ready.to_bits())) {
+            search.start(self.slots, origin, ready);
         }
-        let cost = self.earliest(station, aboard, ready, destination);
-        self.best.insert(key, self.search.arrivals);
-        cost
+        search.until(origin, destination, &self.shapes, &self.rides)
     }
+
     fn offers_departure(&self, service: Service) -> bool {
         service.active_link
             && service.dwell.is_finite()
@@ -521,14 +553,14 @@ impl Journeys {
             .is_finite()
     }
 
-    /// Evaluate a prospective platform visit without polluting present-time caches.
+    /// The precise ready time distinguishes a prospective visit from the current departure.
     pub fn would_board(&mut self, service: Service, ready: f32, destination: Shape) -> bool {
         if !self.offers_departure(service) {
             return false;
         }
         let arrival = service.dwell + service.travel_time(service.length, 0.);
-        let riding = self.earliest(service.to, Some(service.entity), arrival, destination);
-        riding.is_finite() && riding <= self.earliest(service.from, None, ready, destination) + 0.02
+        let riding = self.cost(service.to, Some(service.entity), arrival, destination);
+        riding.is_finite() && riding <= self.cost(service.from, None, ready, destination) + 0.02
     }
 }
 

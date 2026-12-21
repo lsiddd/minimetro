@@ -245,10 +245,7 @@ fn timetable<const N: usize>(
         }
         journeys.rides.insert(from, departures);
     }
-    journeys
-        .search
-        .distances
-        .resize(slots.len() + 1, f32::INFINITY);
+    journeys.slots = slots.len() + 1;
     journeys
 }
 
@@ -397,7 +394,7 @@ fn arrival_slots_identify_train_and_station_independently_of_direction() {
     for ride in journeys.rides.values().flatten() {
         let key = (ride.to, ride.train);
         let slot = ride.arrival_slot;
-        assert!((1..journeys.search.distances.len()).contains(&slot));
+        assert!((1..journeys.slots).contains(&slot));
         assert_eq!(*by_stop.entry(key).or_insert(slot), slot);
         assert_eq!(*by_slot.entry(slot).or_insert(key), key);
     }
@@ -421,9 +418,9 @@ fn arrival_cache_matches_individual_searches_across_times_trains_and_destination
             }
         }
     }
-    assert!(!journeys.best.is_empty());
+    assert!(journeys.searches.iter().all(|s| s.origin.is_some()));
     journeys.refresh_services(&[]);
-    assert!(journeys.best.is_empty());
+    assert!(journeys.searches.iter().all(|s| s.origin.is_none()));
 }
 
 #[test]
