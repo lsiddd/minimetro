@@ -187,6 +187,7 @@ class LondonControlAttention(LondonLinkAttention):
         compact=False,
         *,
         encoded=None,
+        encoded_rows=None,
         logp_only=False,
         _beam=None,
     ):
@@ -208,13 +209,28 @@ class LondonControlAttention(LondonLinkAttention):
         if fixed is not None and fixed.shape != (len(fs), 6):
             raise ValueError("expected six control operands")
         replay = replay_control_masks(fs, self.legality, fixed)
+        if encoded_rows is not None and (
+            encoded is None
+            or not logp_only
+            or encoded_rows.shape != (len(fs),)
+            or encoded_rows.dtype != torch.long
+            or encoded_rows.min() < 0
+            or encoded_rows.max() >= len(encoded[0])
+        ):
+            raise ValueError("expected a valid root index per search candidate")
         if encoded is None:
             z, raw = self.encode(fs)
         else:
             z, raw = encoded
-            if fixed is None or z.shape[:2] != raw.shape[:2] or len(z) != len(fs):
+            if (
+                fixed is None
+                or z.shape[:2] != raw.shape[:2]
+                or (encoded_rows is None and len(z) != len(fs))
+            ):
                 raise ValueError("expected one shared encoding per replayed control")
         rows = torch.arange(len(fs))
+        state_rows = rows if encoded_rows is None else encoded_rows
+        g = z[:, 0] if encoded_rows is None else z[encoded_rows, 0]
         recorded: dict[int, np.ndarray] = {}
         if replay is None:
             catalogs = control_catalogs(fs, self.legality)
@@ -226,7 +242,7 @@ class LondonControlAttention(LondonLinkAttention):
         out = [torch.zeros_like(rows) if actions_only else rows] * 6
         token_logp, token_entropy, token_active = [], [], []
         # A minibatch of forced choices has an exactly zero policy gradient.
-        logp = z[:, 0, 0] * 0.0 if logp_only else z.new_zeros(len(fs))
+        logp = g[:, 0] * 0.0 if logp_only else z.new_zeros(len(fs))
         entropy = z.new_zeros(len(fs))
 
         def draw(logits, col, offset=0):
@@ -305,7 +321,7 @@ class LondonControlAttention(LondonLinkAttention):
             ix = (offset[:, None] + torch.arange(width)[None]).clamp_max(z.shape[1] - 1)
             if _beam is not None:
                 ix = ix.expand(len(rows), -1)
-            batch = rows[:, None] if _beam is None else 0
+            batch = state_rows[:, None] if _beam is None else 0
             return z[batch, ix], raw[batch, ix]
 
         def advance(i, ctx, nodes, chosen, enabled):
@@ -317,7 +333,6 @@ class LondonControlAttention(LondonLinkAttention):
                 self.advance_head(g), (0, len(OFFERS) - len(ADVANCE_TICKS))
             )
 
-        g = z[:, 0]
         kinds = draw(self.family(g), 0, FIRST_CONTROL)
         selected = [Control(k) for k in out[0].tolist()]
         if actions_only and all(c in (Control.ADVANCE, Control.UPGRADE) for c in selected):

@@ -18,7 +18,8 @@ def search_losses(model, samples, temperature):
         [frames[i] for i in owner.tolist()],
         actions,
         behavior_temperature=temperature,
-        encoded=(z[owner], raw[owner]),
+        encoded=(z, raw),
+        encoded_rows=owner,
         logp_only=True,
     )
     # The root critic must also work from a public observation at planning time.

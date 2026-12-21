@@ -149,3 +149,23 @@ def test_beam_conditions_on_prefix_maxima_before_pruning_competing_families():
     np.testing.assert_array_equal(remaining[owners.argsort()], [[0, 1], [0, 0]])
     np.testing.assert_allclose(beam.scores, -np.log([2, 3]))
     np.testing.assert_allclose(beam.logp, np.log([0.25, 0.25]))
+
+
+def test_indexed_search_candidates_match_expanded_inputs_and_gradients():
+    torch.manual_seed(900)
+    model = LondonControlAttention(16, 4, 1, legality=True)
+    city = initial()
+    other = dict(city, upgrade_offers=["Line", "Interchange"])
+    roots = [frame(o, model.new_history()) for o in (city, other)]
+    owner = torch.tensor([1, 0, 1, 0, 0])
+    frames = [roots[i] for i in owner]
+    actions = np.stack([control_catalog(f, True)[-1] for f in frames])
+    z, raw = model.encode(roots)
+    (full,) = model.decide(frames, actions, encoded=(z[owner], raw[owner]), logp_only=True)
+    (indexed,) = model.decide(frames, actions, encoded=(z, raw), encoded_rows=owner, logp_only=True)
+    torch.testing.assert_close(full, indexed)
+    torch.testing.assert_close(
+        torch.autograd.grad(full.sum(), z)[0], torch.autograd.grad(indexed.sum(), z)[0]
+    )
+    with pytest.raises(ValueError, match="root index"):
+        model.decide(frames, actions, encoded=(z, raw), encoded_rows=owner - 1, logp_only=True)
