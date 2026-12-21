@@ -84,39 +84,55 @@ fn assert_conserved(app: &mut App) {
     );
 }
 
-#[test]
-fn direct_boarding_and_unloading_timers_match_every_fixed_tick() {
+fn direct_service_fixture(destinations: &[Shape]) -> (App, Entity, Entity) {
     use crate::game::{
         maps::{CityMap, GrowthProfile, MapSelection},
         progression::WeeklyProgress,
-        simulation::Transit,
         stations::CityGenerator,
     };
-    let make = || {
-        let (mut app, ids) = fixture();
-        app.init_resource::<WeeklyProgress>()
-            .insert_resource(MapSelection {
-                selected: CityMap::London,
-                active: CityMap::London,
-            })
-            .init_resource::<CityGenerator>();
-        app.world_mut()
-            .resource_mut::<CityGenerator>()
-            .growth
-            .tick_for_city(1., GrowthProfile::London);
-        app.world_mut().resource_mut::<PassengerDemand>().enabled = true;
-        app.world_mut().resource_mut::<Network>().lines[0].stops = ids[..2].to_vec();
-        enqueue(&mut app, ids[0], &[Shape::Triangle; 3]);
-        run(&mut app, 2);
-        let world = app.world_mut();
-        let train = world
-            .query_filtered::<Entity, With<Train>>()
-            .single(world)
-            .unwrap();
-        (app, train, ids[0])
-    };
-    let (mut fast, id, origin) = make();
-    let (mut reference, ..) = make();
+    let (mut app, ids) = fixture();
+    app.init_resource::<WeeklyProgress>()
+        .insert_resource(MapSelection {
+            selected: CityMap::London,
+            active: CityMap::London,
+        })
+        .init_resource::<CityGenerator>();
+    app.world_mut()
+        .resource_mut::<CityGenerator>()
+        .growth
+        .tick_for_city(1., GrowthProfile::London);
+    app.world_mut().resource_mut::<PassengerDemand>().enabled = true;
+    app.world_mut().resource_mut::<Network>().lines[0].stops = ids[..2].to_vec();
+    enqueue(&mut app, ids[0], destinations);
+    run(&mut app, 2);
+    let world = app.world_mut();
+    let train = world
+        .query_filtered::<Entity, With<Train>>()
+        .single(world)
+        .unwrap();
+    (app, train, ids[0])
+}
+
+#[test]
+fn overcrowded_boarding_keeps_the_pressure_clock_frozen() {
+    use crate::game::{simulation::Transit, state::Overcrowding};
+
+    let (mut app, id, origin) = direct_service_fixture(&[Shape::Triangle; STATION_CAPACITY + 1]);
+    let world = app.world_mut();
+    assert!(world.get::<PassengerStop>(id).unwrap().relieving_queue());
+    world.get_mut::<Overcrowding>(origin).unwrap().seconds = 12.;
+    let mut transit = Transit::new(world);
+    assert_eq!(transit.run(world, 10, None), 0);
+    world.run_schedule(FixedUpdate);
+    assert_eq!(world.get::<Overcrowding>(origin).unwrap().seconds, 12.);
+}
+
+#[test]
+fn direct_boarding_and_unloading_timers_match_every_fixed_tick() {
+    use crate::game::simulation::Transit;
+
+    let (mut fast, id, origin) = direct_service_fixture(&[Shape::Triangle; 3]);
+    let (mut reference, ..) = direct_service_fixture(&[Shape::Triangle; 3]);
     let mut transit = Transit::new(fast.world_mut());
     for phase in [ServicePhase::Boarding, ServicePhase::Unloading] {
         for _ in 0..600 {

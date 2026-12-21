@@ -82,6 +82,8 @@ fn fixed_work(
     let op = stop.pending?;
     if seats == 0
         || stop.phase != ServicePhase::Boarding
+        // Active boarding freezes an overcrowded platform's pressure clock.
+        || queue.overcrowded()
         || op.phase != stop.phase
         || stop.boarding[op.destination as usize] == 0
         || next()? != op.destination
@@ -189,6 +191,7 @@ fn advance(
                 if !train.serves_leg(&network, leg)
                     || !train.dwell.is_finite()
                     || !leg.path.length().is_finite()
+                    || leg.path.length() <= 0.
                 {
                     return None;
                 }
