@@ -62,6 +62,14 @@ impl RouteLengths {
 #[derive(Default)]
 pub struct TrafficFrame(pub Vec<VehiclePosition>);
 impl TrafficFrame {
+    pub(crate) fn shares_lane(&self) -> bool {
+        self.0.iter().enumerate().any(|(i, train)| {
+            self.0[..i]
+                .iter()
+                .any(|other| other.line == train.line && other.direction == train.direction)
+        })
+    }
+
     /// Freeze occupancy for one fixed tick so entity iteration order cannot cause overtaking.
     pub fn allowance(
         &self,

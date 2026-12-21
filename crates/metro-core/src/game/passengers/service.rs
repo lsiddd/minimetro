@@ -485,51 +485,57 @@ pub(super) fn service_trains(
             ));
         }
     }
-    let holds = crate::game::departure::holds_with_releases(
-        frame,
-        &network,
-        |id| {
-            stations
-                .get(id)
-                .ok()
-                .map(|(_, station, _)| station.position)
-        },
-        |id| trains.get(id).map_or(0., |(_, t, ..)| t.dwell),
-        |id| trains.get(id).map_or(0., |(_, _, _, _, m, ..)| m.speed),
-        |id| {
-            trains.get(id).map_or(
-                crate::game::motion::VehicleKind::Locomotive.definition(),
-                |(_, _, _, _, m, ..)| m.definition(),
-            )
-        },
-        (
-            |_| DEPARTURE_DELAY_SECONDS,
+    if frame.shares_lane() {
+        let holds = crate::game::departure::holds_with_releases(
+            frame,
+            &network,
             |id| {
-                let (_, t, leg, onboard, motion, _, stop, retiring, transfer) =
-                    trains.get(id).ok()?;
-                let leaves_line = match transfer {
-                    Some(PendingTransfer::Locomotive(None, _, _)) => true,
-                    Some(PendingTransfer::Locomotive(Some(target), _, _)) => target.line != t.line,
-                    _ => false,
-                };
-                if retiring.is_none() && !leaves_line && t.route(&network).is_some() {
-                    return None;
-                }
-                Some(withdrawal_release_time(
-                    t,
-                    leg,
-                    onboard,
-                    motion,
-                    stop,
-                    parallel,
-                    |station| facilities.contains(station),
-                ))
+                stations
+                    .get(id)
+                    .ok()
+                    .map(|(_, station, _)| station.position)
             },
-        ),
-    );
-    for service in services.iter_mut() {
-        if let Some(&hold) = holds.get(&service.entity) {
-            service.dwell = hold;
+            |id| trains.get(id).map_or(0., |(_, t, ..)| t.dwell),
+            |id| trains.get(id).map_or(0., |(_, _, _, _, m, ..)| m.speed),
+            |id| {
+                trains.get(id).map_or(
+                    crate::game::motion::VehicleKind::Locomotive.definition(),
+                    |(_, _, _, _, m, ..)| m.definition(),
+                )
+            },
+            (
+                |_| DEPARTURE_DELAY_SECONDS,
+                |id| {
+                    let (_, t, leg, onboard, motion, _, stop, retiring, transfer) =
+                        trains.get(id).ok()?;
+                    let leaves_line = match transfer {
+                        Some(PendingTransfer::Locomotive(None, _, _)) => true,
+                        Some(PendingTransfer::Locomotive(Some(target), _, _)) => target.line != t.line,
+                        _ => false,
+                    };
+                    if retiring.is_none() && !leaves_line && t.route(&network).is_some() {
+                        return None;
+                    }
+                    Some(withdrawal_release_time(
+                        t,
+                        leg,
+                        onboard,
+                        motion,
+                        stop,
+                        parallel,
+                        |station| facilities.contains(station),
+                    ))
+                },
+            ),
+        );
+        for service in services.iter_mut() {
+            if let Some(&hold) = holds.get(&service.entity) {
+                service.dwell = hold;
+            }
+        }
+    } else {
+        for service in services.iter_mut() {
+            service.dwell = service.dwell.max(0.);
         }
     }
     services.sort_by_key(|service| service.entity.to_bits());
