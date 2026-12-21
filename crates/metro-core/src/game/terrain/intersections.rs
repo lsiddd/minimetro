@@ -71,10 +71,9 @@ impl RibbonTriangles {
     fn contains(&self, p: Vec2) -> bool {
         let x = Vec4::splat(p.x);
         let y = Vec4::splat(p.y);
-        let [a, b, c] = self
-            .sides
-            .each_ref()
-            .map(|s| s.dx * (y - s.y) - s.dy * (x - s.x));
+        let side = |s: &BankBatch| s.dx * (y - s.y) - s.dy * (x - s.x);
+        let [ab, bc, ca] = &self.sides;
+        let (a, b, c) = (side(ab), side(bc), side(ca));
         let epsilon = Vec4::splat(0.0001);
         let positive = a.cmpge(-epsilon) & b.cmpge(-epsilon) & c.cmpge(-epsilon);
         let negative = a.cmple(epsilon) & b.cmple(epsilon) & c.cmple(epsilon);
