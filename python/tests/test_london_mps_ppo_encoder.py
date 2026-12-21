@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 from minimetro_agent.engine.native import native_module
-from minimetro_agent.learning.london_mps_encoder import MpsPpoEncoder
+from minimetro_agent.learning.london_mps_encoder import MpsPpoEncoder, PpoEncoder
 from minimetro_agent.policy.london_attention import (
     History,
     LondonAttention,
@@ -13,9 +13,12 @@ from minimetro_agent.policy.london_attention import (
 )
 from minimetro_agent.policy.london_controls import LondonControlAttention
 
-pytestmark = pytest.mark.skipif(
-    not torch.backends.mps.is_available(), reason="requires Apple Metal"
-)
+requires_mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason="requires Metal")
+devices = ["cpu"]
+if torch.backends.mps.is_available():
+    devices.append("mps")
+if torch.cuda.is_available():
+    devices.append("cuda")
 
 
 def cities():
@@ -32,6 +35,7 @@ def cities():
     return [frame(original, History()), frame(large, History())]
 
 
+@requires_mps
 def test_cpu_master_keeps_its_adam_state_and_ppo_gradient_matches_after_offload():
     torch.manual_seed(8171)
     f = cities()
@@ -84,6 +88,7 @@ def test_cpu_master_keeps_its_adam_state_and_ppo_gradient_matches_after_offload(
             torch.testing.assert_close(value, mo.state[q][slot], rtol=2e-4, atol=1e-6)
 
 
+@requires_mps
 def test_partial_updates_and_frozen_or_stochastic_rollouts_always_use_the_cpu(monkeypatch):
     torch.manual_seed(46)
     n = LondonAttention(16, 4, 1)
@@ -117,6 +122,7 @@ def test_partial_updates_and_frozen_or_stochastic_rollouts_always_use_the_cpu(mo
     assert n.update_encoder is None
 
 
+@requires_mps
 def test_control_actor_combines_metal_tokens_with_cpu_rail_features_and_gradients():
     torch.manual_seed(726)
     cpu = LondonControlAttention(16, 4, 1)
@@ -140,7 +146,8 @@ def test_control_actor_combines_metal_tokens_with_cpu_rail_features_and_gradient
         torch.testing.assert_close(left, right, rtol=2e-4, atol=2e-5)
 
 
-def test_metal_replays_feedback_and_truncated_history_from_the_cpu_rollout():
+@pytest.mark.parametrize("device", devices)
+def test_encoder_replays_feedback_and_truncated_history_from_the_cpu_rollout(device):
     torch.manual_seed(881)
     actor = LondonControlAttention(16, 4, 1)
     history = actor.new_history()
@@ -162,8 +169,17 @@ def test_metal_replays_feedback_and_truncated_history_from_the_cpu_rollout():
         )
 
     reference = run()
-    with MpsPpoEncoder(actor, batch_size=len(batch)).updates():
+    with PpoEncoder(actor, device=device, batch_size=len(batch)).updates():
         got = run()
     for cpu, gpu in zip(reference, got, strict=True):
         torch.testing.assert_close(cpu, gpu, rtol=2e-4, atol=2e-5)
     np.testing.assert_array_equal(previous, fs[1].memory[-1].hidden)
+
+
+def test_encoder_rejects_unsupported_or_missing_devices():
+    actor = LondonControlAttention(16, 4, 1)
+    with pytest.raises(ValueError, match="device"):
+        PpoEncoder(actor, device="invalid")
+    for device in {"mps", "cuda"} - set(devices):
+        with pytest.raises(ValueError, match="unavailable"):
+            PpoEncoder(actor, device=device)

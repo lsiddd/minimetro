@@ -36,20 +36,22 @@ class _SpatialStack(nn.Module):
         return self.norm(z)
 
 
-class MpsPpoEncoder:
+class PpoEncoder:
     """The shared CPU optimizer always owns its original Parameter objects and Adam moments."""
 
-    def __init__(self, actor, *, batch_size=128):
+    def __init__(self, actor, *, device="mps", batch_size=128):
         if type(batch_size) is not int or batch_size < 1:
             raise ValueError("expected a positive PPO minibatch size")
         self.batch_size = batch_size
-        if (
-            type(actor) not in (LondonAttention, LondonControlAttention)
-            or not torch.backends.mps.is_available()
-        ):
-            raise ValueError(
-                "MPS PPO encoder requires the spatial London actor on a Mac with Metal"
-            )
+        if type(actor) not in (LondonAttention, LondonControlAttention):
+            raise ValueError("expected a spatial London actor")
+        if device not in ("cpu", "cuda", "mps"):
+            raise ValueError("PPO encoder device must be cpu, cuda or mps")
+        if device == "cuda" and not torch.cuda.is_available():
+            raise ValueError("CUDA is unavailable for the PPO encoder")
+        if device == "mps" and not torch.backends.mps.is_available():
+            raise ValueError("Apple Metal (MPS) is unavailable for the PPO encoder")
+        self.device = torch.device(device)
         if any(p.device.type != "cpu" or p.dtype != torch.float32 for p in actor.parameters()):
             raise ValueError("expected float32 CPU master parameters")
         self.actor = actor
@@ -62,7 +64,7 @@ class MpsPpoEncoder:
         self.prototype = copy.deepcopy(source).to("meta").train()
 
     def encode(self, fs):
-        # A partial final minibatch stays on CPU to avoid compiling a one-off Metal graph.
+        # Keep a partial final minibatch on CPU to avoid compiling a one-off graph.
         if len(fs) != self.batch_size or not (self.actor.training and torch.is_grad_enabled()):
             return self.actor.encode_cpu(fs)
         if self.actor.config.get("control_version"):
@@ -78,16 +80,21 @@ class MpsPpoEncoder:
         raw = torch.from_numpy(data)
         return self._encode(raw, torch.from_numpy(padding)), raw
 
-    def _encode(self, *features):
-        device_inputs = tuple(x.to("mps", non_blocking=True) for x in features)
-        # One differentiable CPU → MPS copy of all current weights. Backward splits a single
-        # return gradient among the original CPU Parameters, including in torch.autograd.grad.
-        packed = torch.cat([p.reshape(-1) for _, p in self.weights]).to("mps", non_blocking=True)
-        inputs = {
+    def _parameters(self):
+        if self.device.type == "cpu":
+            return dict(self.weights)
+        # One differentiable transfer per update keeps gradients on the CPU master weights.
+        packed = torch.cat([p.reshape(-1) for _, p in self.weights]).to(
+            self.device, non_blocking=True
+        )
+        return {
             name: part.view(p.shape)
             for (name, p), part in zip(self.weights, packed.split(self.sizes))
         }
-        return functional_call(self.prototype, inputs, device_inputs, strict=True)
+
+    def _encode(self, *features):
+        device_inputs = tuple(x.to(self.device, non_blocking=True) for x in features)
+        return functional_call(self.prototype, self._parameters(), device_inputs, strict=True)
 
     @contextmanager
     def updates(self):
@@ -99,3 +106,6 @@ class MpsPpoEncoder:
             yield
         finally:
             self.actor.update_encoder = previous
+
+
+MpsPpoEncoder = PpoEncoder
