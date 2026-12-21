@@ -31,6 +31,7 @@ class LondonControlAttention(LondonLinkAttention):
     def __init__(self, width=64, heads=4, depth=2, legality=False):
         super().__init__(width, heads, depth, legality)
         self.config["controls"] = True
+        self.value[2] = nn.Linear(width, 2)
         self.family = nn.Linear(width, len(Control))
         self.kinds = nn.Embedding(len(Control), width)
         self.advance_head = nn.Linear(width, len(ADVANCE_TICKS))
@@ -61,6 +62,8 @@ class LondonControlAttention(LondonLinkAttention):
                 w = weights[k][source]
                 if k == "family.bias":
                     w = w - w.new_tensor([math.log(source.count(s)) for s in source])
+            elif k.startswith("value.2."):
+                w = weights[k].expand_as(v)
             elif k in weights:
                 w = weights[k]
             elif k.startswith(("carriage_", "stock_", "advance_")) or (
@@ -224,4 +227,4 @@ class LondonControlAttention(LondonLinkAttention):
             offers = torch.where(is_carriage, choices / math.sqrt(z.size(-1)), offers)
         draw(offers, 5)
         result = torch.stack(out, dim=1)
-        return (result,) if actions_only else (result, logp, self.value(g).squeeze(-1), entropy)
+        return (result,) if actions_only else (result, logp, self.value(g), entropy)

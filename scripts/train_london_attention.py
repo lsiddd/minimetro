@@ -29,6 +29,12 @@ from minimetro_agent.learning.london_branches import (
 from minimetro_agent.learning.london_curriculum import PrefixArchive, replay_prefixes
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
 from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
+from minimetro_agent.learning.london_returns import (
+    discounts,
+    episode_gae,
+    mix_advantages,
+    short_weight,
+)
 from minimetro_agent.policy.london_attention import (
     History,
     LondonAttention,
@@ -139,17 +145,23 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                         waypoints[i]["accepted"] += int(ok)
                 H[i].observe(obs[i]["tick"], p, ok)
                 nf = frame(n, H[i])
-                discount = c.gamma ** (elapsed / c.interval) if not n["terminal"] else 0.0
                 if late_from and switches[i] is None and f.public["score"] >= late_from:
                     switches[i] = [f.public["tick"], f.public["score"]]
                 if training and (not late_from or f.public["score"] >= late_from):
+                    discount = (
+                        discounts(elapsed, n["terminal"])
+                        if controls
+                        else (c.gamma ** (elapsed / c.interval) if not n["terminal"] else 0.0)
+                    )
                     before, after = (
                         (phi[i], next_phi[i])
                         if phi is not None and next_phi is not None
                         else (potential(f), potential(nf))
                     )
                     reward = (res["rewards"][j] + c.shaping * (discount * after - before)) / c.scale
-                    seq[i].append((f, a, prob[j].item(), val[j].item(), reward, discount))
+                    value = val[j].numpy() if controls else val[j].item()
+                    step = (f, a, prob[j].item(), value, reward, discount)
+                    seq[i].append((*step, elapsed) if controls else step)
                 obs[i] = n
                 cached[i] = nf
                 if n["terminal"]:
@@ -190,23 +202,20 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
     return seq, result
 
 
-def update(net, opt, eps, c, rng, extras=(), forecast_targets=None, grouped_advantages=None):
+def update(
+    net, opt, eps, c, rng, extras=(), forecast_targets=None, grouped_advantages=None, iteration=1
+):
     flat = []
     aa = []
     targets = []
+    controls = isinstance(net, LondonControlAttention)
     for ep in eps:
-        nxt_v = acc = 0.0
-        reverse = []
-        for f, a, p, v, r, disc in reversed(ep):
-            acc = r + disc * nxt_v - v + disc * c.lam * acc
-            nxt_v = v
-            reverse.append((f, a, p, acc, acc + v))
-        for f, a, p, adv, ret in reversed(reverse):
+        for f, a, p, adv, ret in episode_gae(ep, c.lam):
             flat.append((f, a, p))
             aa.append(adv)
             targets.append(ret)
-    aa = torch.tensor(aa, dtype=torch.float)
-    aa = (aa - aa.mean()) / aa.std(unbiased=False).clamp_min(0.00001)
+    alpha = short_weight(iteration, c.iterations) if controls else None
+    aa = mix_advantages(aa, alpha)
     main_samples = len(flat)
     group_report = {}
     if grouped_advantages is not None:
@@ -226,7 +235,7 @@ def update(net, opt, eps, c, rng, extras=(), forecast_targets=None, grouped_adva
         for f, a, p, _, target in extras:
             flat.append((f, a, p))
             targets.append(target)
-    targets = torch.tensor(targets, dtype=torch.float)
+    targets = torch.as_tensor(np.asarray(targets), dtype=torch.float)
     pg_weights = branch_policy_weights(
         main_samples, len(extras), getattr(c, "branch_policy_share", 0.0)
     )
@@ -327,6 +336,7 @@ def update(net, opt, eps, c, rng, extras=(), forecast_targets=None, grouped_adva
     return dict(
         samples=len(flat),
         **group_report,
+        **({"short_advantage_weight": alpha} if controls else {}),
         main_samples=main_samples,
         branch_samples=len(extras),
         **(
@@ -744,6 +754,7 @@ def main():
                         extras,
                         forecast_targets=ft,
                         grouped_advantages=grouped,
+                        iteration=k,
                     )
             score = float(np.mean([e["score"] for e in rows if e["start_tick"] == 0]))
             doc = dict(
