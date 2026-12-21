@@ -99,14 +99,18 @@ impl ScenarioFactory {
         let mut network = Network::default();
         network.unlocked = observation.stock.unlocked_lines;
         for line in &observation.lines {
-            network.lines[line.index] = Line {
+            let route = Line {
                 stops: line.stops.iter().map(|id| ids[id]).collect(),
                 closed: line.closed,
             };
+            // New links start above revision zero, reserved for visibly retired rails.
+            if !network.replace_line(line.index, route, observation.mode) {
+                return Err("invalid public line".into());
+            }
         }
         world.insert_resource(network);
         for train in &observation.trains {
-            trains::restore(world, train, &mut random)?;
+            trains::restore(world, train, observation, &ids, &mut random)?;
         }
         let used_trains = observation.trains.len();
         let carriages = observation
@@ -384,6 +388,14 @@ fn validate(obs: &PublicObservation) -> Result<Option<[Upgrade; 2]>, String> {
             || !t.angle.is_finite()
             || t.carriages.checked_add(1) != Some(t.passengers.len())
             || t.passengers.iter().any(|unit| unit.len() > TRAIN_CAPACITY)
+            || t.service.as_ref().is_some_and(|service| {
+                !(0. ..=1.).contains(&service.progress)
+                    || !(0. ..=crate::game::motion::VehicleKind::Shinkansen
+                        .definition()
+                        .max_speed)
+                        .contains(&service.speed)
+                    || service.from.is_some() && service.from == service.to
+            })
         {
             return fail();
         }

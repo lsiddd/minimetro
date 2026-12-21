@@ -114,7 +114,7 @@ impl Network {
         self.lines[index] = line;
     }
 
-    pub(crate) fn link_revision(&self, index: usize, a: Entity, b: Entity) -> Option<u64> {
+    pub fn link_revision(&self, index: usize, a: Entity, b: Entity) -> Option<u64> {
         // Imported initial layouts have revision zero until their first edit.
         self.lines
             .get(index)?

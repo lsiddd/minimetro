@@ -130,7 +130,7 @@ pub(crate) struct PlacedTrain {
 }
 /// London passenger scheduling as traced in ADR 0004. The creation pulse is
 /// recorded without lookahead. Activation can occur much later for a transfer.
-fn london_departure_tick(order: u64, active: u64) -> u64 {
+pub fn london_departure_tick(order: u64, active: u64) -> u64 {
     const PULSE: u64 = 25;
     const LOOKAHEAD: u64 = 9;
     let first = order / PULSE + 1;

@@ -54,3 +54,54 @@ def test_rounded_clock_before_week_boundary_does_not_skip_the_upgrade():
     with closing(forks(dict(root, terminal=True), [104])) as worlds:
         result = worlds.step_active([0], [plan()], [25], controls=True)
         assert result["executed_ticks"] == [0] and result["observations"][0]["terminal"]
+
+
+def step(batch, command, ticks):
+    result = batch.step_active([0], [plan([command])], [ticks], controls=True)
+    assert result["outcomes"][0]["accepted"]
+    return result["observations"][0]
+
+
+def assert_public_rail(root):
+    with closing(native_module().fork_public_belief(root, [979, 42], 2)) as batch:
+        for obs in batch.observe_objects(controls=True):
+            assert obs["stock"] == root["stock"] and obs["lines"] == root["lines"]
+            assert obs["stations"] == root["stations"]
+            for vehicle, source in zip(obs["trains"], root["trains"], strict=True):
+                assert vehicle["id"] == source["id"]
+                actual = vehicle["service"]
+                # Rail lengths inferred from rounded station positions can differ by a pixel.
+                for key, expected in source["service"].items():
+                    if key == "eta":
+                        assert actual[key] == pytest.approx(expected, abs=0.05)
+                    elif key == "progress":
+                        assert actual[key] == pytest.approx(expected)
+                    else:
+                        assert actual[key] == expected
+
+
+def test_beliefs_keep_visible_leg_speed_exclusions_and_retired_rails():
+    with closing(native_module().SimBatch([6501241], 1, "London")) as batch:
+        line = dict(type="set_line", line=0, closed=False)
+        active = step(batch, dict(line, stops=[1, 2, 3]), 90)
+        assert active["trains"][0]["service"]["speed"] > 0
+        assert_public_rail(active)
+        retired = step(batch, dict(line, stops=[1, 3]), 0)
+        assert retired["trains"][0]["service"]["retired_track"]
+        assert_public_rail(retired)
+        closed = step(batch, dict(line, stops=[]), 0)
+        assert not closed["trains"][0]["service"]["active"]
+        assert_public_rail(closed)
+
+
+def test_pending_deployment_keeps_its_public_departure_pulse():
+    with closing(native_module().SimBatch([6501241], 1, "London")) as batch:
+        step(batch, dict(type="set_line", line=0, closed=False, stops=[1, 2, 3]), 19)
+        deploy = {"type": "deploy_train_at", "line": 0, "from": 2, "to": 3, "fraction": 0.5}
+        root = step(batch, deploy, 0)
+        assert root["trains"][-1]["service"]["placement_pending"]
+        assert_public_rail(root)
+        with closing(native_module().fork_public_belief(root, [22])) as hypothesis:
+            for ticks, pending in [(6, True), (1, False)]:
+                observed = step(hypothesis, dict(type="wait"), ticks)
+                assert observed["trains"][-1]["service"]["placement_pending"] is pending

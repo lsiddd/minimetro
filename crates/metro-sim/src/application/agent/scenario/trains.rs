@@ -1,5 +1,5 @@
 //! Infer a train's hidden rail and motion from its public pose and visible seats.
-use super::super::PublicTrain;
+use super::super::{PublicObservation, PublicTrain};
 use crate::game::{
     commands::ObjectId,
     fleet::{RollingStock, TrainTrail},
@@ -7,10 +7,12 @@ use crate::game::{
     network::Network,
     passengers::{Onboard, Passenger, TRAIN_CAPACITY},
     random::Random,
-    simulation::{RailLeg, Train},
+    simulation::{RailLeg, RetiringTrain, Train},
     stations::Station,
+    transfers::{PendingTransfer, RailPlacement, london_departure_tick},
 };
 use bevy::prelude::*;
+use std::collections::HashMap;
 
 fn infer_leg(
     world: &mut World,
@@ -58,13 +60,67 @@ fn infer_leg(
         .ok_or_else(|| "could not infer a rail for observed train".into())
 }
 
+fn public_leg(
+    world: &mut World,
+    train: &PublicTrain,
+    ids: &HashMap<u64, Entity>,
+    point: Vec2,
+) -> Result<(RailLeg, f32, i8), String> {
+    let Some(service) = &train.service else {
+        return infer_leg(world, train, point);
+    };
+    let (Some(from), Some(to)) = (service.from, service.to) else {
+        return infer_leg(world, train, point);
+    };
+    let public_destination = to;
+    let from = *ids.get(&from).ok_or("unknown public rail origin")?;
+    let to = *ids.get(&to).ok_or("unknown public rail destination")?;
+    let network = world.resource::<Network>();
+    let path = crate::game::tracks::path_for(network, train.line, from, to, |id| {
+        world.get::<Station>(id).map(|s| s.position)
+    })
+    .ok_or("invalid public rail")?;
+    let distance = service.progress * path.length();
+    let placement = RailPlacement {
+        line: train.line,
+        from,
+        to,
+        distance,
+    };
+    let direction = service.excluded.iter().find_map(|&(a, b)| {
+        if a != public_destination {
+            return None;
+        }
+        RailPlacement {
+            from: to,
+            to: *ids.get(&b)?,
+            ..placement
+        }
+        .direction(network)
+    });
+    // At open termini the reflected drop also appears in the exclusion mask.
+    let direction = placement.direction(network).or(direction).unwrap_or(1);
+    Ok((RailLeg { from, to, path }, distance, direction))
+}
+
 pub(super) fn restore(
     world: &mut World,
     train: &PublicTrain,
+    observation: &PublicObservation,
+    ids: &HashMap<u64, Entity>,
     random: &mut Random,
 ) -> Result<(), String> {
     let point = Vec2::new(train.x, train.y);
-    let (leg, distance, direction) = infer_leg(world, train, point)?;
+    let (leg, distance, direction) = public_leg(world, train, ids, point)?;
+    let service = train.service.as_ref();
+    let network = world.resource::<Network>();
+    let track_revision = if service.is_some_and(|s| s.retired_track) {
+        0
+    } else {
+        network
+            .link_revision(train.line, leg.from, leg.to)
+            .unwrap_or_default()
+    };
     let at_station = distance < 1. || leg.path.length() - distance < 1.;
     let mut trail = TrainTrail::default();
     trail.record(0., point, train.angle);
@@ -73,27 +129,38 @@ pub(super) fn restore(
     } else {
         VehicleKind::Locomotive
     };
-    world.spawn((
-        ObjectId(train.id),
-        Train {
-            track_revision: 0,
-            line: train.line,
-            distance,
-            direction,
-            dwell: if at_station {
-                random.unit() * crate::game::simulation::STATION_DWELL
-            } else {
-                0.
-            },
-        },
-        TrainMotion {
-            speed: if at_station {
+    let placement = service.is_some_and(|s| s.placement_pending);
+    let speed = service.map_or_else(
+        || {
+            if at_station {
                 0.
             } else {
                 random.unit() * kind.definition().max_speed
-            },
+            }
+        },
+        |s| s.speed,
+    );
+    let dwell = if placement {
+        let tick = observation.tick;
+        (london_departure_tick(tick.saturating_sub(1), tick) - tick) as f32 / 60.
+    } else if at_station && speed == 0. {
+        random.unit() * crate::game::simulation::STATION_DWELL
+    } else {
+        0.
+    };
+    let mut vehicle = world.spawn((
+        ObjectId(train.id),
+        Train {
+            track_revision,
+            line: train.line,
+            distance,
+            direction,
+            dwell,
+        },
+        TrainMotion {
+            speed,
             stop_at_next: false,
-            placement_departure_pending: false,
+            placement_departure_pending: placement,
             shinkansen: Some(train.shinkansen),
             kind: None,
         },
@@ -119,5 +186,18 @@ pub(super) fn restore(
         trail,
         Transform::from_xyz(train.x, train.y, 4.).with_rotation(Quat::from_rotation_z(train.angle)),
     ));
+    if let Some(service) = service {
+        if !service.active {
+            vehicle.insert(RetiringTrain { redeploy: false });
+        } else if !service.transferable && observation.mode != crate::game::modes::GameMode::Extreme
+        {
+            // The public sensor exposes a pending order but censors its target.
+            vehicle.insert(PendingTransfer::Locomotive(
+                None,
+                track_revision,
+                observation.tick,
+            ));
+        }
+    }
     Ok(())
 }
