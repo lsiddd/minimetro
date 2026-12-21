@@ -52,7 +52,8 @@ def build_model(config):
 
 def model_config(value):
     if value.get("architecture_version") == 15:
-        return LondonAttentionConfig(**value)
+        # Original spatial checkpoints predate explicit controls.
+        return LondonAttentionConfig(**{"controls": False, **value})
     if value.get("architecture_version") in DISPATCH_WIDTHS:
         return DispatchConfig(**value)
     if value.get("architecture_version") == 10:

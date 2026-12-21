@@ -1,4 +1,4 @@
-"""On-policy PPO for a randomly initialized attention actor in the corrected London simulator."""
+"""Train the London Transformer on event-driven control decisions with on-policy PPO."""
 
 import argparse
 import hashlib
@@ -30,6 +30,7 @@ from minimetro_agent.learning.london_curriculum import PrefixArchive, replay_pre
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
 from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
 from minimetro_agent.learning.london_returns import (
+    HALF_LIVES,
     discounts,
     episode_gae,
     hl_gauss_loss,
@@ -45,8 +46,8 @@ from minimetro_agent.policy.london_attention import (
     potential,
     to_plan,
 )
-from minimetro_agent.policy.london_control_actions import control_ticks
-from minimetro_agent.policy.london_controls import LondonControlAttention
+from minimetro_agent.policy.london_control_actions import ADVANCE_TICKS, MAX_EDITS, control_ticks
+from minimetro_agent.policy.london_controls import VALUE_BINS, LondonControlAttention
 from minimetro_agent.policy.london_editor import LondonEditorAttention
 from minimetro_agent.policy.london_endgame import LondonEndgameAttention
 from minimetro_agent.policy.london_links import LondonLinkAttention
@@ -426,7 +427,7 @@ def main():
     extra.add_argument("--temporal", action="store_true")
     extra.add_argument("--links", action="store_true")
     extra.add_argument("--edits", action="store_true")
-    extra.add_argument("--controls", action="store_true")
+    extra.add_argument("--controls", action="store_true", help=argparse.SUPPRESS)
     extra.add_argument("--mixed-controls", action="store_true")
     extra.add_argument("--forecast", action="store_true")
     extra.add_argument("--relations", action="store_true")
@@ -463,6 +464,53 @@ def main():
             ap.error("stored training options differ from those supported by this trainer")
         ap.set_defaults(**resume["settings"])
         c = ap.parse_args()
+    state = torch.load(c.load, map_location="cpu", weights_only=True) if c.load else None
+    if state:
+        # A frozen evaluation must recover its original architecture and clock.
+        keys = ("width", "heads", "depth", "legality")
+        if c.eval:
+            keys += (
+                "controls",
+                "links",
+                "edits",
+                "mixed_controls",
+                "temporal",
+                "relations",
+                "waypoint",
+                "train_drop",
+                "endgame_score",
+                "forecast",
+            )
+        ap.set_defaults(
+            interval=state["interval"],
+            **{k: state["config"][k] for k in keys if k in state["config"]},
+        )
+        c = ap.parse_args()
+    if (
+        not resume
+        and not c.eval
+        and not any(
+            (
+                c.temporal,
+                c.links,
+                c.edits,
+                c.mixed_controls,
+                c.forecast,
+                c.relations,
+                c.waypoint,
+                c.train_drop,
+                c.endgame_score,
+                c.branches,
+            )
+        )
+    ):
+        c.controls = True
+    if c.controls:
+        if c.branches:
+            ap.error("the historical fixed-interval branching collector cannot replay paused edits")
+        if not resume and not (state and state["config"].get("controls")):
+            c.legality = True
+            c.interval = min(ADVANCE_TICKS)
     if c.save_training_state is None:
         c.save_training_state = not (c.eval or c.prefix_fraction)
     c.links = c.links or c.edits or c.controls
@@ -536,8 +584,7 @@ def main():
         assert resume["policy"]["config"] == net.config
         net.load_state_dict(resume["policy"]["model"])
     elif c.load:
-        state = torch.load(c.load, map_location="cpu", weights_only=True)
-        assert state["rules"] == 6 and state["interval"] == c.interval
+        assert state["rules"] == 6 and (c.controls or state["interval"] == c.interval)
         if c.endgame_score and not state["config"].get("endgame_score"):
             assert state["config"] == {k: v for k, v in net.config.items() if k != "endgame_score"}
             net.transfer_spatial_weights(state["model"])
@@ -557,8 +604,12 @@ def main():
             assert state["config"] == {k: v for k, v in net.config.items() if k != "mixed_controls"}
             net.transfer_parent(state["model"])
         elif c.controls and not state["config"].get("controls"):
-            src = {k: v for k, v in state["config"].items() if k not in ("links", "edits")}
-            assert src == {k: v for k, v in net.config.items() if k not in ("controls", "links")}
+            src = {
+                k: v for k, v in state["config"].items() if k not in ("links", "edits", "legality")
+            }
+            assert src == {
+                k: v for k, v in net.config.items() if k not in ("controls", "links", "legality")
+            }
             net.transfer_parent(state["model"])
         elif c.edits and not state["config"].get("edits"):
             assert state["config"] == {
@@ -634,6 +685,17 @@ def main():
         + ", natural overcrowding, raw passengers",
         shaping="potential difference on publicly reachable and onboard passengers, terminal potential zero",
     )
+    if c.controls:
+        protocol.update(
+            clock=dict(max_edits=MAX_EDITS, advance_ticks=ADVANCE_TICKS, interrupt_on_events=True),
+            critic=dict(
+                loss="HL-Gauss",
+                symlog_bins=VALUE_BINS,
+                half_lives_seconds=HALF_LIVES,
+                short_advantage_weight=[0.7, 0.15],
+            ),
+            shaping="discounted change in onboard, staffed transfer and pressure potential, zero at terminal",
+        )
     runtime = runtime_versions(protocol)
     if resume:
         if resume["runtime"] != runtime:
@@ -680,7 +742,15 @@ def main():
         if c.mixed_controls:
             adaptation = ("controls.", "control_gate.")
         if c.controls:
-            adaptation = (prefix, "family.", "kinds.", "carriage_features.", "carriage_query.")
+            adaptation = (
+                prefix,
+                "family.",
+                "kinds.",
+                "carriage_",
+                "advance_head.",
+                "stock_query.",
+                "value.2.",
+            )
         base = [p for n, p in net.named_parameters() if not n.startswith(adaptation)]
         module = [p for n, p in net.named_parameters() if n.startswith(adaptation)]
         groups = [dict(params=base, lr=c.lr), dict(params=module, lr=c.adapter_lr or c.lr)]

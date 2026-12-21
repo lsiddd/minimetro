@@ -9,6 +9,7 @@ from torch import nn
 from torch.func import functional_call
 
 from minimetro_agent.policy.london_attention import D, LondonAttention
+from minimetro_agent.policy.london_controls import LondonControlAttention
 
 
 class _SpatialStack(nn.Module):
@@ -32,7 +33,10 @@ class MpsPpoEncoder:
         if type(batch_size) is not int or batch_size < 1:
             raise ValueError("expected a positive PPO minibatch size")
         self.batch_size = batch_size
-        if type(actor) is not LondonAttention or not torch.backends.mps.is_available():
+        if (
+            type(actor) not in (LondonAttention, LondonControlAttention)
+            or not torch.backends.mps.is_available()
+        ):
             raise ValueError(
                 "MPS PPO encoder requires the spatial London actor on a Mac with Metal"
             )

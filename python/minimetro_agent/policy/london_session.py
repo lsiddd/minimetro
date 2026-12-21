@@ -22,7 +22,7 @@ class LondonAttentionConfig:
     temporal: bool = False
     links: bool = False
     edits: bool = False
-    controls: bool = False
+    controls: bool | None = None
     mixed_controls: bool = False
     move_acceptance: bool = False
     fleet_pointer: bool = False
@@ -33,6 +33,26 @@ class LondonAttentionConfig:
     endgame_score: int = 0
 
     def __post_init__(self):
+        if self.controls is None:
+            default = not any(
+                (
+                    self.links,
+                    self.edits,
+                    self.temporal,
+                    self.forecast,
+                    self.relations,
+                    self.waypoint,
+                    self.train_drop,
+                    self.endgame_score,
+                    self.mixed_controls,
+                    self.fleet_pointer,
+                    self.move_acceptance,
+                )
+            )
+            object.__setattr__(self, "controls", default)
+            if default:
+                object.__setattr__(self, "links", True)
+                object.__setattr__(self, "legality", True)
         if (
             self.architecture_version != 15
             or any(type(k) is not int or k < 1 for k in (self.width, self.heads, self.depth))

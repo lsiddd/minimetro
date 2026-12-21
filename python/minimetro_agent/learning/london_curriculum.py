@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from minimetro_agent.policy.london_attention import to_plan
+from minimetro_agent.policy.london_control_actions import control_ticks
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,11 @@ class PrefixArchive:
             steps.append(
                 dict(
                     plan=to_plan(snapshot.public, action),
+                    **(
+                        {"advance": control_ticks(action)}
+                        if snapshot.edits_left is not None
+                        else {}
+                    ),
                     accepted=not bool(nxt.x[0, 41]),
                     tick=o["tick"],
                     score=o["score"],
@@ -86,7 +92,13 @@ def replay_prefixes(batch, obs, histories, starts, interval):
     for k in range(max((len(t) for t in transcripts.values()), default=0)):
         active = [i for i, t in transcripts.items() if k < len(t)]
         orders = [transcripts[i][k] for i in active]
-        result = batch.step_active(active, [r["plan"] for r in orders], [interval] * len(active))
+        timed = "advance" in orders[0]
+        result = batch.step_active(
+            active,
+            [r["plan"] for r in orders],
+            [r.get("advance", interval) for r in orders],
+            **({"events": True, "controls": True} if timed else {}),
+        )
         for j, (i, expected) in enumerate(zip(active, orders)):
             n = result["observations"][j]
             ok = result["outcomes"][j]["accepted"]

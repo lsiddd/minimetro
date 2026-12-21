@@ -337,3 +337,17 @@ def test_session_executes_edits_without_a_hold_and_caps_advance_at_episode_limit
             o = n
     finally:
         b.close()
+
+
+def test_fresh_config_uses_controls_and_legacy_spatial_weights_remain_loadable():
+    from minimetro_agent.policy.loading import model_config
+    from minimetro_agent.policy.london_session import LondonAttentionConfig
+
+    net = LondonAttentionConfig(width=16, heads=4, depth=1).model()
+    assert isinstance(net, LondonControlAttention) and net.legality
+    old = model_config(dict(architecture_version=15, width=16, heads=4, depth=1)).model()
+    assert type(old) is LondonAttention
+    net.transfer_parent(old.state_dict())
+    again = model_config({"architecture_version": 15, **net.config}).model()
+    again.load_state_dict(net.state_dict())
+    assert again.config == net.config
