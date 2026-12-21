@@ -6,7 +6,7 @@ use crate::game::{
     maps::CityMap,
     modes::GameMode,
     network::{Line, Network},
-    terrain::{RouteEdits, Terrain, TunnelQuery, active_tunnel_count, valid_route_tunnel_count},
+    terrain::{RouteEdits, active_tunnel_count, public_tunnel_query, valid_route_tunnel_count},
     tracks::{connects, path_for},
 };
 use bevy::prelude::*;
@@ -17,16 +17,8 @@ use std::{
     sync::{LazyLock, Mutex, OnceLock, RwLock},
 };
 
-fn public_tunnel_query(city: CityMap) -> &'static TunnelQuery<'static> {
-    static TERRAINS: LazyLock<[Terrain; CityMap::COUNT]> =
-        LazyLock::new(|| CityMap::ALL.map(CityMap::terrain));
-    static QUERIES: [OnceLock<TunnelQuery<'static>>; CityMap::COUNT] =
-        [const { OnceLock::new() }; CityMap::COUNT];
-    QUERIES[city.index()].get_or_init(|| TunnelQuery::indexed(&TERRAINS[city.index()]))
-}
-
-/// The public terrains above are immutable. Cache only their exact intersection
-/// with a directed polyline. Nearby parallel lanes may share both end stations.
+/// Cache only the exact intersection between an immutable public terrain
+/// and a directed polyline. Nearby parallel lanes may share both end stations.
 type PathCrossings = bevy::platform::collections::HashMap<Vec<[u32; 2]>, bool>;
 
 #[derive(Default)]

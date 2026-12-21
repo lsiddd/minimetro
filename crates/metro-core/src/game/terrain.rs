@@ -14,6 +14,7 @@ use crate::game::{
 pub use allocation_cache::TunnelAllocationCache;
 use bevy::{ecs::system::SystemParam, prelude::*};
 pub use intersections::TunnelQuery;
+pub use path_cache::public_tunnel_query;
 use std::{borrow::Cow, collections::HashMap};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

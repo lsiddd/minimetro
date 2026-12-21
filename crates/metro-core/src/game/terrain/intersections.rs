@@ -8,7 +8,8 @@ const PARALLEL_EPSILON: f32 = 0.00001;
 const SIDE_EPSILON: f32 = 0.0001;
 const CELL: i32 = 32;
 const RADIUS: i32 = 32;
-const SHORT_SEGMENT: f32 = 2.5;
+// Include samples of parallel (8 units) and partially shared lanes (6 units).
+const SHORT_SEGMENT: f32 = 10.;
 const BANK_LIMIT: f32 = 8192.;
 const DIAGONAL_TOLERANCE: f32 = 1. / 8192.;
 const DIRECTIONS: usize = 4;
@@ -58,7 +59,7 @@ impl BankBatch {
 
     fn may_intersect(&self, min: Vec2, max: Vec2) -> bool {
         // The numerator of t is side(start). Bound |denominator| for the short
-        // segments of a rounded bend. Division retains the test's rounding at 1.
+        // segments of a sampled lane. Division retains the test's rounding at 1.
         let (low, high) = self.side_range(min, max);
         let span = Vec4::splat(SHORT_SEGMENT);
         let bound = span * self.dy.abs() + span * self.dx.abs();

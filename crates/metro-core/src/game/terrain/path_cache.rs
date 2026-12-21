@@ -1,11 +1,26 @@
 //! Consecutive route edits share most physical paths, including occupied rails.
 //! Reuse only the geometric predicate. Train ownership and allocations stay live.
 use super::{Terrain, TunnelQuery, allocation_cache::same_terrain};
-use crate::game::geometry::TrackPath;
-use std::{cell::RefCell, collections::HashMap};
+use crate::game::{geometry::TrackPath, maps::CityMap};
+use bevy::platform::collections::HashMap;
+use std::{cell::RefCell, sync::OnceLock};
+
+fn map_terrain(city: CityMap) -> &'static Terrain {
+    static MAPS: [OnceLock<Terrain>; CityMap::COUNT] = [const { OnceLock::new() }; CityMap::COUNT];
+    MAPS[city.index()].get_or_init(|| city.terrain())
+}
+
+pub fn public_tunnel_query(city: CityMap) -> &'static TunnelQuery<'static> {
+    static QUERIES: [OnceLock<TunnelQuery<'static>>; CityMap::COUNT] =
+        [const { OnceLock::new() }; CityMap::COUNT];
+    QUERIES[city.index()].get_or_init(|| TunnelQuery::indexed(map_terrain(city)))
+}
+
 #[derive(Default)]
 struct PathCache {
     terrain: Option<Terrain>,
+    indexed: Option<&'static TunnelQuery<'static>>,
+    bits: Vec<[u32; 2]>,
     entries: HashMap<Vec<[u32; 2]>, bool>,
 }
 thread_local! { static CACHE: RefCell<PathCache> = RefCell::default(); }
@@ -19,20 +34,25 @@ pub(super) fn with_crossings<T>(
             .as_ref()
             .is_some_and(|t| same_terrain(t, terrain))
         {
+            cache.indexed = same_terrain(terrain, map_terrain(CityMap::London))
+                .then(|| public_tunnel_query(CityMap::London));
             cache.terrain = Some(terrain.clone());
             cache.entries.clear();
         }
         let mut query = None;
-        let mut bits = Vec::new();
+        let bits = &mut cache.bits;
         visit(&mut |path| {
             bits.clear();
             bits.extend(path.points().iter().map(|p| [p.x.to_bits(), p.y.to_bits()]));
-            if let Some(&v) = cache.entries.get(&bits) {
+            if let Some(&v) = cache.entries.get(bits.as_slice()) {
                 return v;
             }
-            let v = query
-                .get_or_insert_with(|| TunnelQuery::new(terrain))
-                .needs_tunnel(path);
+            let v = match cache.indexed {
+                Some(indexed) => indexed.needs_tunnel(path),
+                None => query
+                    .get_or_insert_with(|| TunnelQuery::new(terrain))
+                    .needs_tunnel(path),
+            };
             if cache.entries.len() >= 4096 {
                 cache.entries.clear();
             }
