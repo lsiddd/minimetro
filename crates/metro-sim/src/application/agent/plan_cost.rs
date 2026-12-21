@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    sync::{LazyLock, Mutex, OnceLock},
+    sync::{LazyLock, Mutex, OnceLock, RwLock},
 };
 
 fn public_tunnel_query(city: CityMap) -> &'static TunnelQuery<'static> {
@@ -27,31 +27,43 @@ fn public_tunnel_query(city: CityMap) -> &'static TunnelQuery<'static> {
 
 /// The public terrains above are immutable. Cache only their exact intersection
 /// with a directed polyline. Nearby parallel lanes may share both end stations.
+type PathCrossings = HashMap<Vec<[u32; 2]>, bool>;
+
 #[derive(Default)]
 struct PublicPathCrossings {
-    city: Option<CityMap>,
-    paths: HashMap<Vec<[u32; 2]>, bool>,
+    paths: PathCrossings,
     scratch: Vec<[u32; 2]>,
 }
 
 impl PublicPathCrossings {
     fn crosses(&mut self, city: CityMap, path: &TrackPath) -> bool {
-        const MAX_PATHS: usize = 2048;
+        static SHARED: LazyLock<RwLock<PathCrossings>> = LazyLock::new(RwLock::default);
+        const MAX_PATHS: usize = 512;
         const MAX_POINTS_PER_PATH: usize = 256;
-        if self.city != Some(city) {
-            self.paths.clear();
-            self.city = Some(city);
-        }
         if path.points().len() > MAX_POINTS_PER_PATH {
             return public_tunnel_query(city).needs_tunnel(path);
         }
         self.scratch.clear();
+        self.scratch.push([city.index() as u32, 0]);
         self.scratch
             .extend(path.points().iter().map(|p| [p.x.to_bits(), p.y.to_bits()]));
         if let Some(&crosses) = self.paths.get(self.scratch.as_slice()) {
             return crosses;
         }
-        let crosses = public_tunnel_query(city).needs_tunnel(path);
+        let cached = SHARED
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(self.scratch.as_slice())
+            .copied();
+        let crosses = cached.unwrap_or_else(|| {
+            let result = public_tunnel_query(city).needs_tunnel(path);
+            let mut paths = SHARED.write().unwrap_or_else(|e| e.into_inner());
+            if paths.len() >= 8192 {
+                paths.clear();
+            }
+            paths.insert(self.scratch.clone(), result);
+            result
+        });
         if self.paths.len() == MAX_PATHS {
             self.paths.clear();
         }
