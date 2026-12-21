@@ -82,9 +82,15 @@ class RailAttention(nn.Module):
 
     @staticmethod
     def _project_heads(x, basis):
-        if torch.is_grad_enabled() and x.device.type == "cpu":
-            # One matrix per head across the minibatch, without broadcasting the basis.
-            return torch.einsum("bhid,hdr->bhir", x, basis)
+        if x.device.type == "cpu":
+            if torch.is_grad_enabled():
+                return torch.einsum("bhid,hdr->bhir", x, basis)
+            if _APPLE_SILICON and x.dtype == torch.float32 and x.size(0) >= 4:
+                # Group the minibatch by head only where Accelerate retains the same
+                # reduction order as the broadcast product used to sample controls.
+                batch, _, n, d = x.shape
+                if d == 8 or (d == 48 and (n > 32 or (n <= 10 and n * batch > 32))):
+                    return torch.einsum("bhid,hdr->bhir", x, basis)
         return x @ basis
 
     def forward(self, x, padding, relations):
