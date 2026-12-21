@@ -1,5 +1,6 @@
 //! Per-advance event detection. Reading passenger messages never drains the audit stream.
 use crate::game::{
+    commands::{ActionPlan, GameCommand},
     passengers::{Onboard, PassengerEventKind, PassengerServiceEvent, PassengerStop},
     simulation::Train,
     state::Overcrowding,
@@ -8,7 +9,27 @@ use bevy::{ecs::message::MessageCursor, prelude::*};
 
 const CRITICAL: f32 = 0.75;
 
-pub(super) struct Window {
+/// Shared clock grammar for live commands and independent transcript verification.
+#[derive(Default, Clone, Copy)]
+pub struct PauseBudget(u8);
+
+impl PauseBudget {
+    pub fn next(self, plan: &ActionPlan, ticks: u64, weekly: bool) -> Option<Self> {
+        match plan.actions.as_slice() {
+            [GameCommand::Wait] if !weekly && matches!(ticks, 25 | 75 | 200) => Some(Self(0)),
+            [GameCommand::ChooseUpgrade { .. }] if weekly && ticks == 0 => Some(self),
+            [GameCommand::Wait | GameCommand::ChooseUpgrade { .. }] => None,
+            [_] if !weekly && ticks == 0 && self.0 < 4 => Some(Self(self.0 + 1)),
+            _ => None,
+        }
+    }
+
+    pub fn refused() -> Self {
+        Self(4)
+    }
+}
+
+pub struct Window {
     service: MessageCursor<PassengerServiceEvent>,
     stations: QueryState<(Entity, &'static Overcrowding)>,
     critical: Vec<Entity>,
