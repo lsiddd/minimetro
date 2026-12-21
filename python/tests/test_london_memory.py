@@ -95,3 +95,31 @@ def test_entity_feedback_targets_stable_ids_across_reordered_and_reused_slots():
     assert reordered.feedback[:, -1].tolist() == [0, 0, 0, 0, 0, 1]
     new_line = entity_step(f, {0: 1}, None, reordered)
     assert (2, 0, 1) in new_line.rows and (2, 0, 0) not in new_line.rows
+
+
+def test_control_forks_share_encoded_steps_and_isolate_mutable_episode_state():
+    from minimetro_agent.policy.london_control_state import ControlHistory
+
+    parent = ControlHistory()
+    parent.observe(2, {"actions": [dict(type="set_line", line=0, stops=[7, 8])]}, True)
+    parent.pending = EntityStep({}, np.zeros((1, D)), np.zeros((1, CONTEXT)))
+    child = parent.fork()
+    child.pending.raw[0, 0] = 1
+    child.pending.feedback[0, 0] = 1
+    child.previous_action[1]["stops"].append(9)
+    child.current[7] = 0.8
+    child.previous[7] = 0.4
+    child.observe(3, {"actions": [dict(type="set_line", line=0, stops=[])]}, True)
+    child.observe(4, {"actions": [dict(type="move_train_to", train=1, to=7)]}, True)
+    child.observe(5, {"actions": [dict(type="wait")]}, False)
+    assert not parent.pending.raw.any() and not parent.pending.feedback.any()
+    assert parent.previous_action[1]["stops"] == [7, 8]
+    assert not (parent.current or parent.previous or parent.generations or parent.blocked)
+    assert not parent.train and not parent.pickup and parent.line == {0: 2}
+    assert len(parent.orders) == 1 and parent.memory == ()
+    parent.pending.hidden = np.zeros((1, 16))
+    encoded = parent.fork()
+    assert encoded.pending is parent.pending
+    encoded.observe(6, {"actions": [dict(type="wait")]}, True)
+    assert encoded.memory[-1] is parent.pending
+    assert encoded.fork().memory is encoded.memory
