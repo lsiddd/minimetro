@@ -128,9 +128,10 @@ mod tests {
         for sim in [&mut fast, &mut reference] {
             let world = sim.app.world_mut();
             let mut platforms = world.query::<(&mut StationQueue, &mut Overcrowding)>();
-            for ((mut queue, mut pressure), (seconds, crowded)) in platforms
-                .iter_mut(world)
-                .zip([(33., true), (38., true), (34., false)])
+            for ((mut queue, mut pressure), (seconds, crowded)) in
+                platforms
+                    .iter_mut(world)
+                    .zip([(33., true), (38., true), (34., false)])
             {
                 if crowded {
                     queue.passengers.extend([Passenger::new(Shape::Square); 12]);
@@ -146,6 +147,13 @@ mod tests {
                 assert_eq!(actual.executed_ticks, step);
                 assert_eq!(actual.observation, expected.observation);
                 assert_eq!(fast.decision_window.as_ref().unwrap().critical.len(), 1);
+                // Neither of the two ongoing alerts should interrupt the next wait.
+                let resumed = fast.advance_until_event(60);
+                assert_eq!(resumed.executed_ticks, 60);
+                for _ in 0..60 {
+                    reference.advance_ticks(1);
+                }
+                assert_eq!(resumed.observation, reference.observe());
                 return;
             }
         }
