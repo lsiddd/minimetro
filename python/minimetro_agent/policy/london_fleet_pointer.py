@@ -58,10 +58,10 @@ class LondonFleetPointer(LondonAttention):
 
     def _sample_commands(self, frames, z, catalogs, fixed, greedy, uniforms, temperature, behavior):
         n = max(map(len, catalogs))
-        table = np.zeros((len(frames), n, 6), dtype=np.int64)
+        padded = np.zeros((len(frames), n, 6), dtype=np.int64)
         for i, catalog in enumerate(catalogs):
-            table[i, : len(catalog)] = catalog
-        table = torch.from_numpy(table)
+            padded[i, : len(catalog)] = catalog
+        table = torch.from_numpy(padded)
         rows = torch.arange(len(frames))[:, None]
         family, line, src, dst, train = table[:, :, :5].unbind(-1)
         ns = torch.tensor([f.ns for f in frames])[:, None]
