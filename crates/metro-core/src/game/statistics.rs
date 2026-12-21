@@ -202,12 +202,18 @@ fn sample(
         history.cached_track_length = length;
     }
     let track_length = history.cached_track_length;
-    let waiting = stations.iter().map(|queue| queue.passengers.len()).sum();
-    let largest = stations
-        .iter()
-        .map(|queue| queue.passengers.len())
-        .max()
-        .unwrap_or(0);
+    let (mut waiting, mut largest, mut station_count) = (0, 0, 0);
+    for queue in &stations {
+        let passengers = queue.passengers.len();
+        waiting += passengers;
+        largest = largest.max(passengers);
+        station_count += 1;
+    }
+    let (mut riding, mut capacity) = (0, 0);
+    for train in &trains {
+        riding += train.passengers.len();
+        capacity += train.capacity;
+    }
     history.record(
         DaySample {
             day: clock.day(),
@@ -217,9 +223,9 @@ fn sample(
             delivered_waiting: stats.delivered_waiting,
             delivered_transfers: stats.delivered_transfers,
             waiting,
-            riding: trains.iter().map(|train| train.passengers.len()).sum(),
-            stations: stations.iter().count(),
-            capacity: trains.iter().map(|train| train.capacity).sum(),
+            riding,
+            stations: station_count,
+            capacity,
             track_length,
         },
         largest,
