@@ -5,6 +5,22 @@ use bevy::prelude::*;
 
 const BANK_LANES: usize = 4;
 const PARALLEL_EPSILON: f32 = 0.00001;
+const SIDE_EPSILON: f32 = 0.0001;
+const CELL: i32 = 32;
+const RADIUS: i32 = 32;
+
+struct Candidates {
+    min: Vec2,
+    max: Vec2,
+    triangles: Vec<usize>,
+    banks: Vec<usize>,
+}
+
+impl Candidates {
+    fn covers(&self, point: Vec2) -> bool {
+        point.cmpge(self.min).all() && point.cmple(self.max).all()
+    }
+}
 
 struct BankBatch {
     x: Vec4,
@@ -29,6 +45,29 @@ impl BankBatch {
             dx: Vec4::from_array(directions.map(|point| point.x)),
             dy: Vec4::from_array(directions.map(|point| point.y)),
         }
+    }
+
+    fn side(&self, p: Vec2) -> Vec4 {
+        self.dx * (Vec4::splat(p.y) - self.y) - self.dy * (Vec4::splat(p.x) - self.x)
+    }
+
+    // Each side test is monotone in each coordinate, including the f32 rounding.
+    fn side_range(&self, min: Vec2, max: Vec2) -> (Vec4, Vec4) {
+        let a = self.side(min);
+        let b = self.side(max);
+        let c = self.side(Vec2::new(min.x, max.y));
+        let d = self.side(Vec2::new(max.x, min.y));
+        (a.min(b).min(c).min(d), a.max(b).max(c).max(d))
+    }
+
+    fn may_intersect(&self, min: Vec2, max: Vec2) -> bool {
+        // The numerator of t is side(start). Bound |denominator| for any two
+        // endpoints in this cell. Division retains the exact test's rounding at 1.
+        let (low, high) = self.side_range(min, max);
+        let span = max - min;
+        let bound = Vec4::splat(span.x) * self.dy.abs() + Vec4::splat(span.y) * self.dx.abs();
+        let nearest = low.max(-high).max(Vec4::ZERO);
+        (bound.cmpge(Vec4::splat(PARALLEL_EPSILON)) & (nearest / bound).cmple(Vec4::ONE)).any()
     }
 
     fn intersects(&self, start: Vec2, end: Vec2) -> bool {
@@ -68,13 +107,22 @@ impl RibbonTriangles {
         Self { sides, area }
     }
 
+    fn may_contain(&self, min: Vec2, max: Vec2) -> bool {
+        let epsilon = Vec4::splat(SIDE_EPSILON);
+        let mut positive = self.area.cmpge(Vec4::splat(0.00001));
+        let mut negative = positive;
+        for side in &self.sides {
+            let (low, high) = side.side_range(min, max);
+            positive &= high.cmpge(-epsilon);
+            negative &= low.cmple(epsilon);
+        }
+        (positive | negative).any()
+    }
+
     fn contains(&self, p: Vec2) -> bool {
-        let x = Vec4::splat(p.x);
-        let y = Vec4::splat(p.y);
-        let side = |s: &BankBatch| s.dx * (y - s.y) - s.dy * (x - s.x);
         let [ab, bc, ca] = &self.sides;
-        let (a, b, c) = (side(ab), side(bc), side(ca));
-        let epsilon = Vec4::splat(0.0001);
+        let (a, b, c) = (ab.side(p), bc.side(p), ca.side(p));
+        let epsilon = Vec4::splat(SIDE_EPSILON);
         let positive = a.cmpge(-epsilon) & b.cmpge(-epsilon) & c.cmpge(-epsilon);
         let negative = a.cmple(epsilon) & b.cmple(epsilon) & c.cmple(epsilon);
         ((!self.area.cmplt(Vec4::splat(0.00001))) & (positive | negative)).any()
@@ -85,6 +133,7 @@ pub struct TunnelQuery<'a> {
     river: Option<&'a River>,
     banks: Vec<BankBatch>,
     ribbon: Vec<RibbonTriangles>,
+    grid: Vec<Candidates>,
 }
 
 impl<'a> TunnelQuery<'a> {
@@ -112,15 +161,61 @@ impl<'a> TunnelQuery<'a> {
             river,
             banks: banks.chunks(BANK_LANES).map(BankBatch::new).collect(),
             ribbon,
+            grid: Vec::new(),
         }
+    }
+
+    /// Build a candidate index only for long-lived queries on the same terrain.
+    pub fn indexed(terrain: &'a Terrain) -> Self {
+        let mut query = Self::new(terrain);
+        if query.ribbon.is_empty()
+            || query.banks.iter().any(|b| {
+                [b.x, b.y, b.dx, b.dy]
+                    .into_iter()
+                    .any(|v| !v.is_finite() || v.abs().max_element() > 1e10)
+            })
+        {
+            return query;
+        }
+        for y in -RADIUS..RADIUS {
+            for x in -RADIUS..RADIUS {
+                // Overlap adjacent cells for the short segments of a rounded corner.
+                let min = Vec2::new((x * CELL) as f32, (y * CELL) as f32) - Vec2::splat(4.);
+                let max = min + Vec2::splat(CELL as f32 + 8.);
+                query.grid.push(Candidates {
+                    min,
+                    max,
+                    triangles: (0..query.ribbon.len())
+                        .filter(|&i| query.ribbon[i].may_contain(min, max))
+                        .collect(),
+                    banks: (0..query.banks.len())
+                        .filter(|&i| query.banks[i].may_intersect(min, max))
+                        .collect(),
+                });
+            }
+        }
+        query
+    }
+
+    fn candidates(&self, p: Vec2) -> Option<&Candidates> {
+        if self.grid.is_empty() || !p.abs().cmplt(Vec2::splat((RADIUS * CELL) as f32)).all() {
+            return None;
+        }
+        let x = (p.x as i32).div_euclid(CELL) + RADIUS;
+        let y = (p.y as i32).div_euclid(CELL) + RADIUS;
+        self.grid
+            .get((y * RADIUS * 2 + x) as usize)
+            .filter(|c| c.covers(p))
     }
 
     fn in_water(&self, river: &River, p: Vec2) -> bool {
         if self.ribbon.is_empty() {
             return river.contains(p);
         }
-        self.ribbon.iter().any(|triangles| triangles.contains(p))
-            && !river.islands.iter().any(|island| island.contains(p))
+        self.candidates(p).map_or_else(
+            || self.ribbon.iter().any(|triangles| triangles.contains(p)),
+            |c| c.triangles.iter().any(|&i| self.ribbon[i].contains(p)),
+        ) && !river.islands.iter().any(|island| island.contains(p))
     }
 
     pub fn needs_tunnel(&self, path: &TrackPath) -> bool {
@@ -129,9 +224,15 @@ impl<'a> TunnelQuery<'a> {
                 .iter()
                 .any(|point| self.in_water(river, *point))
                 || path.points().windows(2).any(|track| {
-                    self.banks
-                        .iter()
-                        .any(|banks| banks.intersects(track[0], track[1]))
+                    if let Some(c) = self.candidates(track[0]).filter(|c| c.covers(track[1])) {
+                        c.banks
+                            .iter()
+                            .any(|&i| self.banks[i].intersects(track[0], track[1]))
+                    } else {
+                        self.banks
+                            .iter()
+                            .any(|banks| banks.intersects(track[0], track[1]))
+                    }
                 })
         })
     }
@@ -266,6 +367,47 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn indexed_crossings_match_exhaustive_queries_at_cell_edges_and_tangencies() {
+        let terrain = CityMap::London.terrain();
+        let query = TunnelQuery::indexed(&terrain);
+        let exhaustive = TunnelQuery::new(&terrain);
+        let check = |path: TrackPath| {
+            assert_eq!(
+                query.needs_tunnel(&path),
+                exhaustive.needs_tunnel(&path),
+                "{path:?}"
+            );
+        };
+        for (a, b) in terrain.river.as_ref().unwrap().banks().step_by(5) {
+            for p in [a, (a + b) * 0.5] {
+                for y in [p.y.next_down(), p.y, p.y.next_up()] {
+                    let q = Vec2::new(p.x, y);
+                    check(TrackPath::from_points(vec![q, q]));
+                    check(TrackPath::from_points(vec![q, q + (b - a) * 0.1]));
+                }
+            }
+        }
+        for i in -RADIUS..=RADIUS {
+            let edge = (i * CELL) as f32;
+            for x in [edge.next_down(), edge, edge.next_up()] {
+                let p = Vec2::new(x, -edge);
+                check(TrackPath::from_points(vec![p, p - Vec2::splat(4.)]));
+            }
+        }
+        for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            check(TrackPath::from_points(vec![Vec2::splat(x), Vec2::ZERO]));
+        }
+        let mut state = 123_u64;
+        let mut point = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            Vec2::new((state >> 32) as i32 as f32, state as i32 as f32) * (1100. / i32::MAX as f32)
+        };
+        for _ in 0..1024 {
+            check(TrackPath::between(point(), point()));
         }
     }
 

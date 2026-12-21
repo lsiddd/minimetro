@@ -20,9 +20,9 @@ use std::{
 fn public_tunnel_query(city: CityMap) -> &'static TunnelQuery<'static> {
     static TERRAINS: LazyLock<[Terrain; CityMap::COUNT]> =
         LazyLock::new(|| CityMap::ALL.map(CityMap::terrain));
-    static QUERIES: LazyLock<[TunnelQuery<'static>; CityMap::COUNT]> =
-        LazyLock::new(|| std::array::from_fn(|i| TunnelQuery::new(&TERRAINS[i])));
-    &QUERIES[city.index()]
+    static QUERIES: [OnceLock<TunnelQuery<'static>>; CityMap::COUNT] =
+        [const { OnceLock::new() }; CityMap::COUNT];
+    QUERIES[city.index()].get_or_init(|| TunnelQuery::indexed(&TERRAINS[city.index()]))
 }
 
 /// The public terrains above are immutable. Cache only their exact intersection
