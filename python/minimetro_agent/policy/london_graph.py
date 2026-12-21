@@ -93,7 +93,9 @@ class RailAttention(nn.Module):
                 # Group the minibatch by head only where Accelerate retains the same
                 # reduction order as the broadcast product used to sample controls.
                 batch, _, n, d = x.shape
-                if d == 8 or (d == 48 and (n > 32 or (n <= 10 and n * batch > 32))):
+                values = d == 8 and basis.size(-1) % 4 == 0
+                queries = d == 48 and (n > 32 or (n <= 10 and n * batch > 32))
+                if values or queries:
                     return torch.einsum("bhid,hdr->bhir", x, basis)
         return x @ basis
 

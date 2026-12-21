@@ -207,7 +207,7 @@ def test_rollout_head_projection_preserves_broadcast_rounding_across_city_sizes(
         for n in (7, 8, 9, 10, 11, 16, 32, 33, 42):
             query = torch.randn(batch, n, 3, 4, 48)[:, :, 0].transpose(1, 2)
             values = torch.randn(batch, n, 4, 8).transpose(1, 2)
-            for source, output in ((query, 8), (values, 48)):
+            for source, output in ((query, 8), (values, 48), (values, 13)):
                 basis = torch.randn(4, source.size(-1), output)
                 actual = RailAttention._project_heads(source, basis)
                 assert torch.equal(actual, source @ basis)
