@@ -22,6 +22,7 @@ class _SpatialStack(nn.Module):
         self.norm = actor.norm
 
     def forward(self, x, padding, *graph):
+        relations: tuple[torch.Tensor, ...]
         if self.memory is None:
             z = self.input(x)
             relations = ()
