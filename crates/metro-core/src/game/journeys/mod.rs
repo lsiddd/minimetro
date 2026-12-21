@@ -319,16 +319,13 @@ impl Journeys {
         frontier.clear();
         distances.clear();
         arrivals.fill(None);
+        distances.insert((station, aboard), ready);
         frontier.push(Reverse((ready.to_bits(), station, aboard)));
         while let Some(Reverse((time, station, aboard))) = frontier.pop() {
             let time = f32::from_bits(time);
-            if distances
-                .get(&(station, aboard))
-                .is_some_and(|previous| *previous <= time)
-            {
+            if distances[&(station, aboard)] < time {
                 continue;
             }
-            distances.insert((station, aboard), time);
             if let Some(&shape) = self.shapes.get(&station) {
                 arrivals[shape as usize].get_or_insert(time);
                 if shape == destination {
@@ -346,11 +343,15 @@ impl Journeys {
                     };
                 if let Some(departure) = ride.departure_after(ready, continuing) {
                     let arrival = departure + ride.travel;
-                    if arrival.is_finite()
-                        && distances
-                            .get(&(ride.to, Some(ride.train)))
-                            .is_none_or(|previous| arrival < *previous)
-                    {
+                    if !arrival.is_finite() {
+                        continue;
+                    }
+                    // Reject dominated arrivals before they occupy the heap.
+                    let best = distances
+                        .entry((ride.to, Some(ride.train)))
+                        .or_insert(f32::INFINITY);
+                    if arrival < *best {
+                        *best = arrival;
                         frontier.push(Reverse((arrival.to_bits(), ride.to, Some(ride.train))));
                     }
                 }
