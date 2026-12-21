@@ -52,8 +52,8 @@ impl Lane {
 }
 
 /// Independent replacements of one line in the same displayed network.
-pub struct RouteEdits<'a, F> {
-    positions: &'a std::collections::HashMap<Entity, Vec2>,
+pub struct RouteEdits<F> {
+    positions: std::collections::HashMap<Entity, Vec2>,
     water: F,
     indices: HashMap<EdgeKey, usize>,
     edges: Vec<Edge>,
@@ -62,14 +62,14 @@ pub struct RouteEdits<'a, F> {
     active: Vec<Leg>,
 }
 
-impl<'a, F: FnMut(&TrackPath) -> bool> RouteEdits<'a, F> {
+impl<F: FnMut(&TrackPath) -> bool> RouteEdits<F> {
     pub fn new(
         network: &Network,
-        positions: &'a std::collections::HashMap<Entity, Vec2>,
+        positions: &std::collections::HashMap<Entity, Vec2>,
         water: F,
     ) -> Option<Self> {
         let mut batch = Self {
-            positions,
+            positions: positions.clone(),
             water,
             indices: HashMap::default(),
             edges: Vec::new(),
@@ -179,14 +179,7 @@ impl<'a, F: FnMut(&TrackPath) -> bool> RouteEdits<'a, F> {
                 }
             }
         }
-        for leg in &self.active {
-            let i = leg.index;
-            let radius = lane_radius(&self.edges, &self.lanes[i].peers);
-            if self.edges[i].radius != radius {
-                self.edges[i].radius = radius;
-                self.edges[i].base.take();
-            }
-        }
+        self.refresh_radii();
         for pos in start..next {
             let left = self.active[pos];
             self.resolve(left.index);
@@ -203,6 +196,31 @@ impl<'a, F: FnMut(&TrackPath) -> bool> RouteEdits<'a, F> {
                 }
             }
         }
+        Some(self.count_water(start, next))
+    }
+
+    pub fn displayed_tunnel_count(&mut self) -> usize {
+        self.active.clone_from(&self.base);
+        for leg in &self.active {
+            let lane = &mut self.lanes[leg.index];
+            lane.peers.clone_from(&lane.base_peers);
+        }
+        self.refresh_radii();
+        self.count_water(0, 0)
+    }
+
+    fn refresh_radii(&mut self) {
+        for leg in &self.active {
+            let i = leg.index;
+            let radius = lane_radius(&self.edges, &self.lanes[i].peers);
+            if self.edges[i].radius != radius {
+                self.edges[i].radius = radius;
+                self.edges[i].base.take();
+            }
+        }
+    }
+
+    fn count_water(&mut self, start: usize, next: usize) -> usize {
         let mut total = 0;
         for pos in 0..self.active.len() {
             let leg = self.active[pos];
@@ -221,6 +239,6 @@ impl<'a, F: FnMut(&TrackPath) -> bool> RouteEdits<'a, F> {
             };
             total += usize::from(wet);
         }
-        Some(total)
+        total
     }
 }

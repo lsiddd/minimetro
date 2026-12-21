@@ -1,7 +1,10 @@
 use metro_sim::application::agent::plan_cost::{PublicRoutePreview, RouteMaskKey};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use rayon::prelude::*;
-use std::{collections::VecDeque, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
 
 type LineEdit = (usize, Vec<u64>, bool);
 
@@ -15,7 +18,7 @@ struct Entry {
 static MASKS: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
 const CACHE_SLOTS: usize = 128;
 
-fn validate(preview: &PublicRoutePreview, edits: &[LineEdit]) -> Vec<bool> {
+fn validate(preview: PublicRoutePreview, edits: &[LineEdit]) -> Vec<bool> {
     let mut check = preview.line_validator();
     edits
         .iter()
@@ -29,7 +32,7 @@ fn city_mask((source, edits): (serde_json::Value, Vec<LineEdit>)) -> Result<Vec<
     let stops = edits.iter().map(|e| e.1.len()).sum::<usize>();
     let slots = edits.len().div_ceil(1024).max(stops.div_ceil(8192));
     if slots == 0 || slots > CACHE_SLOTS {
-        return Ok(validate(&preview, &edits));
+        return Ok(validate(preview, &edits));
     }
     let key = preview.mask_key();
     {
@@ -44,7 +47,7 @@ fn city_mask((source, edits): (serde_json::Value, Vec<LineEdit>)) -> Result<Vec<
             return Ok(mask);
         }
     }
-    let mask = validate(&preview, &edits);
+    let mask = validate(preview, &edits);
     let mut cache = MASKS.lock().unwrap_or_else(|e| e.into_inner());
     cache.push_front(Entry {
         key,
@@ -84,13 +87,45 @@ pub fn public_line_choices(
     .map_err(PyValueError::new_err)
 }
 
+struct Proposal {
+    edit: LineEdit,
+    family: u8,
+    source: u8,
+}
+
+#[pyclass(frozen)]
+pub struct LineEdits(Arc<[Proposal]>);
+
+#[pymethods]
+impl LineEdits {
+    #[new]
+    fn new(edits: Vec<LineEdit>, families: &[u8], sources: &[u8]) -> PyResult<Self> {
+        if families.len() != edits.len() || sources.len() != edits.len() {
+            return Err(PyValueError::new_err(
+                "expected a family and a source per line edit",
+            ));
+        }
+        Ok(Self(
+            edits
+                .into_iter()
+                .enumerate()
+                .map(|(i, edit)| Proposal {
+                    edit,
+                    family: families[i],
+                    source: sources[i],
+                })
+                .collect(),
+        ))
+    }
+}
+
+type Validator = Box<dyn FnMut(usize, &[u64], bool) -> bool + Send>;
+
 /// A sampled control needs only one legal witness per family until that family wins.
 #[pyclass]
 pub struct LineSupport {
-    preview: PublicRoutePreview,
-    edits: Vec<LineEdit>,
-    families: Vec<u8>,
-    sources: Vec<u8>,
+    check: Mutex<Validator>,
+    groups: Vec<Arc<[Proposal]>>,
     checked: Vec<Option<bool>>,
     #[pyo3(get)]
     representatives: Vec<usize>,
@@ -102,28 +137,23 @@ impl LineSupport {
     fn new(
         py: Python<'_>,
         observation: &Bound<'_, PyAny>,
-        edits: Vec<LineEdit>,
-        families: &[u8],
-        sources: &[u8],
+        edits: Vec<PyRef<'_, LineEdits>>,
     ) -> PyResult<Self> {
-        if families.len() != edits.len() || sources.len() != edits.len() {
-            return Err(PyValueError::new_err(
-                "expected a family and a source per line edit",
-            ));
-        }
         let source = crate::objects::extract(observation)?;
         let view =
             serde_json::from_value(source).map_err(|e| PyValueError::new_err(e.to_string()))?;
         let preview = PublicRoutePreview::with_visible_occupied_tracks(&view)
             .map_err(PyValueError::new_err)?;
-        let mut checked = vec![None; edits.len()];
+        let groups: Vec<_> = edits.iter().map(|group| group.0.clone()).collect();
+        let mut checked = vec![None; groups.iter().map(|g| g.len()).sum()];
         let mut representatives = Vec::new();
+        let mut check = preview.line_validator();
         py.detach(|| {
-            let mut check = preview.line_validator();
             let mut seen = [false; 256];
-            for (i, (line, stops, closed)) in edits.iter().enumerate() {
-                let family = families[i] as usize;
+            for (i, proposal) in groups.iter().flat_map(|g| g.iter()).enumerate() {
+                let family = proposal.family as usize;
                 if !seen[family] {
+                    let (line, stops, closed) = &proposal.edit;
                     let ok = check(*line, stops, *closed);
                     checked[i] = Some(ok);
                     if ok {
@@ -134,10 +164,8 @@ impl LineSupport {
             }
         });
         Ok(Self {
-            preview,
-            edits,
-            families: families.to_vec(),
-            sources: sources.to_vec(),
+            check: Mutex::new(Box::new(check)),
+            groups,
             checked,
             representatives,
         })
@@ -145,18 +173,16 @@ impl LineSupport {
 
     fn matching(&mut self, py: Python<'_>, family: u8, source: Option<u8>) -> Vec<usize> {
         py.detach(|| {
-            let mut check = None;
             let mut seen = [false; 256];
+            let check = self.check.get_mut().unwrap_or_else(|e| e.into_inner());
             let mut rows = Vec::new();
-            for (i, (line, stops, closed)) in self.edits.iter().enumerate() {
-                let src = self.sources[i];
-                if self.families[i] != family || source.map_or(seen[src as usize], |s| s != src) {
+            for (i, proposal) in self.groups.iter().flat_map(|g| g.iter()).enumerate() {
+                let src = proposal.source;
+                if proposal.family != family || source.map_or(seen[src as usize], |s| s != src) {
                     continue;
                 }
-                let ok = self.checked[i].get_or_insert_with(|| {
-                    let validate = check.get_or_insert_with(|| self.preview.line_validator());
-                    validate(*line, stops, *closed)
-                });
+                let (line, stops, closed) = &proposal.edit;
+                let ok = self.checked[i].get_or_insert_with(|| check(*line, stops, *closed));
                 if *ok {
                     seen[src as usize] = true;
                     rows.push(i);

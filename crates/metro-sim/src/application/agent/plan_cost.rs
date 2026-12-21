@@ -367,16 +367,17 @@ impl PublicRoutePreview {
     }
 
     /// Reuse geometry across independent alternatives on a single public frame.
-    pub fn line_validator(&self) -> impl FnMut(usize, &[u64], bool) -> bool + '_ {
-        let network = &self.view.base;
+    pub fn line_validator(self) -> impl FnMut(usize, &[u64], bool) -> bool {
+        let city = self.city;
         let mut batch = if self.view.complete && self.view.ids.len() <= 64 {
-            RouteEdits::new(network, &self.view.positions, |path| {
-                path_crosses_water(self.city, path)
+            RouteEdits::new(&self.view.base, &self.view.positions, move |path| {
+                path_crosses_water(city, path)
             })
         } else {
             None
         };
         move |index, stops, closed| {
+            let network = &self.view.base;
             let Some(batch) = &mut batch else {
                 return self.allows_line(index, stops, closed);
             };
@@ -387,9 +388,10 @@ impl PublicRoutePreview {
                 return false;
             }
             let retained = self.retained_crossings(network, index, &line);
-            let budget = *self
-                .displayed_budget
-                .get_or_init(|| self.free_tunnels.saturating_add(self.tunnels(network)));
+            let budget = *self.displayed_budget.get_or_init(|| {
+                self.free_tunnels
+                    .saturating_add(batch.displayed_tunnel_count())
+            });
             batch
                 .tunnel_count(index, &line)
                 .is_some_and(|total| total + retained <= budget)

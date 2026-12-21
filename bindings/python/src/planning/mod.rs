@@ -284,7 +284,7 @@ pub fn public_london_tracks_batch(
 }
 
 mod line_choices;
-pub use line_choices::{LineSupport, public_line_choices};
+pub use line_choices::{LineEdits, LineSupport, public_line_choices};
 
 /// Indices of plans passing the quantized public route preview, preserving
 /// caller priority. A bounded result can stop at the first playable proposal.

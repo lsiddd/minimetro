@@ -109,6 +109,17 @@ def control_plan(o, action):
     return {"actions": [cmd]}
 
 
+class _LineEdits(tuple):
+    _native = None
+
+    def packed(self, rows):
+        if self._native is None:
+            self._native = native_module().LineEdits(
+                self, rows[:, 0].astype(np.uint8).tobytes(), rows[:, 2].astype(np.uint8).tobytes()
+            )
+        return self._native
+
+
 def _route_proposals(ids, line, stops, closed):
     rows, edits = [], []
 
@@ -139,7 +150,7 @@ def _route_proposals(ids, line, stops, closed):
             add(Control.CLOSE)
     table = np.asarray(rows, dtype=np.int32).reshape(-1, 6)
     table.flags.writeable = False
-    return table, tuple(edits)
+    return table, _LineEdits(edits)
 
 
 _cached_routes = lru_cache(maxsize=96)(_route_proposals)
@@ -164,7 +175,7 @@ def _blocked_edits(orders):
 def _actions(f):
     C = Control
     actions = []
-    routes: list[tuple[int, np.ndarray, tuple, set | None]] = []
+    routes: list[tuple[int, np.ndarray, _LineEdits, set | None]] = []
     blocked, check_fleet = _blocked_edits(f.blocked)
 
     def add(op, line=0, src=0, dst=0, train=0, aux=0):
@@ -338,13 +349,8 @@ def sampled_catalogs(frames):
             rows, support, first = cache[shape]
         else:
             rows = np.concatenate([table for _, table, _, _ in routes])
-            edits = [edit for _, _, changes, _ in routes for edit in changes]
-            support = native_module().LineSupport(
-                f.public,
-                edits,
-                rows[:, 0].astype(np.uint8).tobytes(),
-                rows[:, 2].astype(np.uint8).tobytes(),
-            )
+            groups = [changes.packed(table) for _, table, changes, _ in routes]
+            support = native_module().LineSupport(f.public, groups)
             first = rows[support.representatives]
             cache[shape] = rows, support, first
             if len(cache) > 128:
