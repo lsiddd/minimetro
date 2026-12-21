@@ -51,3 +51,33 @@ def test_critic_is_asymmetric_with_no_gradient_or_observation_path_to_policy():
     actor.zero_grad(set_to_none=True)
     lp.sum().backward()
     assert all(p.grad is None for p in actor.critic.parameters())
+
+
+def test_prefix_values_cannot_see_later_operands_and_active_log_probs_reconstruct_the_action():
+    from minimetro_agent.policy.london_control_actions import Control
+
+    torch.manual_seed(18)
+    actor = LondonControlAttention(16, 4, 1)
+    batch = native_module().SimBatch([6501241], 1, "London")
+    try:
+        f = frame(batch.observe_objects(controls=True)[0], actor.new_history())
+    finally:
+        batch.close()
+    actions = [
+        [Control.OPEN, 0, 0, 1, 0, 0],
+        [Control.OPEN, 1, 0, 1, 0, 0],
+        [Control.ADVANCE, 0, 0, 0, 0, 1],
+    ]
+    _, lp, prefixes, entropy, active = actor.decide([f] * 3, actions, return_tokens=True)
+    _, joint, values, _ = actor.decide([f] * 3, actions)
+    assert prefixes.shape == (3, 6, 2, 101)
+    torch.testing.assert_close(joint, lp.sum(1))
+    torch.testing.assert_close(values, prefixes[:, 0])
+    torch.testing.assert_close(prefixes[0, :4], prefixes[1, :4])
+    assert not torch.equal(prefixes[0, 4], prefixes[1, 4])
+    assert active.tolist() == [[True, True, True, True, False, False]] * 2 + [
+        [True, False, False, False, False, True]
+    ]
+    assert lp[~active].count_nonzero() == 0
+    assert entropy[~active].count_nonzero() == 0
+    assert (entropy <= 1.00001).all()

@@ -146,6 +146,7 @@ class LondonControlAttention(LondonLinkAttention):
         actions_only=False,
         return_forecast=False,
         critic_state=None,
+        return_tokens=False,
     ):
         if not fs or return_forecast or not behavior_temperature > 0 or not temperature > 0:
             raise ValueError("expected public frames, positive temperatures and no forecast")
@@ -153,6 +154,8 @@ class LondonControlAttention(LondonLinkAttention):
             len(fs) != 1 or actions is not None or not (greedy or uniforms is not None)
         ):
             raise ValueError("fast decisions require one city and a fixed decoder")
+        if return_tokens and (actions_only or not self.config.get("control_version")):
+            raise ValueError("token statistics require a full control decision")
         fixed = None if actions is None else torch.as_tensor(actions, dtype=torch.long)
         if fixed is not None and fixed.shape != (len(fs), 6):
             raise ValueError("expected six control operands")
@@ -163,6 +166,7 @@ class LondonControlAttention(LondonLinkAttention):
         owners = None if len(fs) == 1 else np.repeat(np.arange(len(fs)), list(map(len, catalogs)))
         # Keep the stored six-column layout independent of the sampling order.
         out = [rows] * 6
+        token_logp, token_entropy, token_active = [], [], []
         logp = z.new_zeros(len(fs))
         entropy = z.new_zeros(len(fs))
 
@@ -175,14 +179,23 @@ class LondonControlAttention(LondonLinkAttention):
                 a = fixed[:, col] - offset
                 if ((a < 0) | (a >= logits.shape[1])).any() or not mask[rows, a].all():
                     raise ValueError(f"unsupported stored operand {col}")
-            if mask.sum(-1).max() == 1:
+            count = mask.sum(-1)
+            if return_tokens:
+                token_active.append(count > 1)
+            if count.max() == 1:
+                if return_tokens:
+                    token_logp.append(z[:, 0, 0] * 0.0)
+                    token_entropy.append(z.new_zeros(len(fs)))
                 a = mask.long().argmax(-1)
                 out[col] = a + offset
                 return a
             dist = Categorical(logits=(logits / behavior_temperature).masked_fill(~mask, -1e9))
             if fixed is None:
                 a = select_operand(dist, greedy, uniforms, col, temperature)
-            if not actions_only:
+            if return_tokens:
+                token_logp.append(dist.log_prob(a))
+                token_entropy.append(dist.entropy() / count.float().log().clamp_min(1.0))
+            elif not actions_only:
                 logp = logp + dist.log_prob(a)
                 entropy = entropy + dist.entropy()
             values = a + offset
@@ -308,5 +321,14 @@ class LondonControlAttention(LondonLinkAttention):
         result = torch.stack(out, dim=1)
         if actions_only:
             return (result,)
-        state = self.critic(raw, critic_state) if self.config.get("control_version") else g
+        if return_tokens:
+            prefixes = self.critic(raw, critic_state, fs, result)
+            return (
+                result,
+                torch.stack(token_logp, dim=1),
+                self.value(prefixes),
+                torch.stack(token_entropy, dim=1),
+                torch.stack(token_active, dim=1),
+            )
+        state = self.critic(raw, critic_state, fs) if self.config.get("control_version") else g
         return result, logp, self.value(state), entropy
