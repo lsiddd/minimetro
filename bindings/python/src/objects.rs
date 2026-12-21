@@ -1,7 +1,9 @@
 //! Direct Python/serde boundary. No text encoding on in-process batch calls.
 use pyo3::{
     exceptions::PyValueError,
+    intern,
     prelude::*,
+    sync::PyOnceLock,
     types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
 };
 use serde_json::Value;
@@ -80,7 +82,10 @@ pub fn convert<'py>(py: Python<'py>, value: Value) -> PyResult<Bound<'py, PyAny>
 
 use metro_sim::{
     application::agent::{PublicObservation, StepResult},
-    game::commands::{ActionPlan, CommandOutcome, GameCommand},
+    game::{
+        commands::{ActionPlan, CommandOutcome, GameCommand},
+        stations::Shape,
+    },
 };
 
 /// Decode command operands directly, preserving the serde boundary's strict keys.
@@ -198,8 +203,17 @@ pub fn plans(values: &Bound<'_, PyAny>) -> PyResult<Vec<ActionPlan>> {
 }
 
 pub fn observation<'py>(py: Python<'py>, row: &PublicObservation) -> PyResult<Bound<'py, PyDict>> {
+    static SHAPES: PyOnceLock<[Py<PyString>; Shape::ALL.len()]> = PyOnceLock::new();
+    let shapes = SHAPES.get_or_init(py, || {
+        Shape::ALL.map(|shape| PyString::intern(py, &format!("{shape:?}")).unbind())
+    });
+    let name = |shape: &Shape| shapes[*shape as usize].bind(py);
     let dict = PyDict::new(py);
-    macro_rules! fields { ($target:expr,$value:expr,$($field:ident),+) => {$( $target.set_item(stringify!($field), &$value.$field)?; )+} }
+    macro_rules! fields {
+        ($target:expr, $value:expr, $($field:ident),+) => {
+            $( $target.set_item(intern!(py, stringify!($field)), &$value.$field)?; )+
+        }
+    }
     fields!(
         dict,
         row,
@@ -212,8 +226,8 @@ pub fn observation<'py>(py: Python<'py>, row: &PublicObservation) -> PyResult<Bo
         upgrade_offers,
         revision
     );
-    dict.set_item("map", format!("{:?}", row.map))?;
-    dict.set_item("mode", format!("{:?}", row.mode))?;
+    dict.set_item(intern!(py, "map"), format!("{:?}", row.map))?;
+    dict.set_item(intern!(py, "mode"), format!("{:?}", row.mode))?;
     let stations = PyList::empty(py);
     for station in &row.stations {
         let d = PyDict::new(py);
@@ -227,28 +241,24 @@ pub fn observation<'py>(py: Python<'py>, row: &PublicObservation) -> PyResult<Bo
             pressure,
             interchange
         );
-        d.set_item("shape", format!("{:?}", station.shape))?;
+        d.set_item(intern!(py, "shape"), name(&station.shape))?;
         d.set_item(
-            "queue",
-            station
-                .queue
-                .iter()
-                .map(|shape| format!("{shape:?}"))
-                .collect::<Vec<_>>(),
+            intern!(py, "queue"),
+            PyList::new(py, station.queue.iter().map(name))?,
         )?;
         stations.append(d)?;
     }
-    dict.set_item("stations", stations)?;
+    dict.set_item(intern!(py, "stations"), stations)?;
     let lines = PyList::empty(py);
     for line in &row.lines {
         let d = PyDict::new(py);
         fields!(d, line, index, stops, closed);
         if let Some(room) = line.room {
-            d.set_item("room", room)?;
+            d.set_item(intern!(py, "room"), room)?;
         }
         lines.append(d)?;
     }
-    dict.set_item("lines", lines)?;
+    dict.set_item(intern!(py, "lines"), lines)?;
     let trains = PyList::empty(py);
     for train in &row.trains {
         let d = PyDict::new(py);
@@ -270,30 +280,26 @@ pub fn observation<'py>(py: Python<'py>, row: &PublicObservation) -> PyResult<Bo
                 eta
             );
             info.set_item(
-                "excluded",
+                intern!(py, "excluded"),
                 service
                     .excluded
                     .iter()
                     .map(|&(a, b)| [a, b])
                     .collect::<Vec<_>>(),
             )?;
-            d.set_item("service", info)?;
+            d.set_item(intern!(py, "service"), info)?;
         }
         d.set_item(
-            "passengers",
+            intern!(py, "passengers"),
             train
                 .passengers
                 .iter()
-                .map(|car| {
-                    car.iter()
-                        .map(|shape| format!("{shape:?}"))
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>(),
+                .map(|car| PyList::new(py, car.iter().map(name)))
+                .collect::<PyResult<Vec<_>>>()?,
         )?;
         trains.append(d)?;
     }
-    dict.set_item("trains", trains)?;
+    dict.set_item(intern!(py, "trains"), trains)?;
     let stock = PyDict::new(py);
     fields!(
         stock,
@@ -305,7 +311,7 @@ pub fn observation<'py>(py: Python<'py>, row: &PublicObservation) -> PyResult<Bo
         unlocked_lines,
         shinkansens
     );
-    dict.set_item("stock", stock)?;
+    dict.set_item(intern!(py, "stock"), stock)?;
     Ok(dict)
 }
 pub fn observations(py: Python<'_>, rows: &[PublicObservation]) -> PyResult<Py<PyAny>> {
