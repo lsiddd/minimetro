@@ -13,18 +13,29 @@ import torch
 from minimetro_agent.policy.london_search import evaluate_search, prepare_search
 
 _actor = None
+_snapshot = None
+_generation = -1
 
 
-def _initialize(actor, workers):
-    global _actor
+def _initialize(snapshot, workers):
+    global _snapshot
     os.environ.setdefault("RAYON_NUM_THREADS", str(workers))
     torch.set_num_threads(1)
     if torch.get_num_interop_threads() != 1:
         torch.set_num_interop_threads(1)
-    _actor = actor
+    _snapshot = snapshot
 
 
-def _evaluate(root, config):
+def _evaluate(root, config, generation):
+    global _actor, _generation
+    if _generation != generation:
+        # Shared storage has different alignment on macOS, which changes BLAS
+        # rounding. Use ordinary CPU weights for inference, once per collection.
+        if _actor is None:
+            _actor = deepcopy(_snapshot)
+        else:
+            _actor.load_state_dict(_snapshot.state_dict())
+        _generation = generation
     return evaluate_search(_actor, root, config)
 
 
@@ -33,6 +44,7 @@ class _Workers:
     executor: ProcessPoolExecutor
     processes: int
     snapshot: torch.nn.Module
+    generation: int = 0
 
 
 def _can_spawn():
@@ -61,6 +73,7 @@ def search_workers(model, config, games, *, reuse=None):
         # Every search from the preceding collection has joined. Copy the new
         # weights into the same storage mapped by the workers before submitting.
         reuse.snapshot.load_state_dict(model.state_dict())
+        reuse.generation += 1
         yield reuse
         return
     actor = deepcopy(model).eval().requires_grad_(False).share_memory()
@@ -87,6 +100,9 @@ def search_batch(model, requests, config, pool, *, temperature, compact):
     local = replace(config, workers=config.workers // active)
     # Submit each city as soon as its replay data is ready, then collect in
     # episode order. Each request owns a fresh, per-decision random stream.
-    futures = [pool.executor.submit(_evaluate, prepare(request), local) for request in requests]
+    futures = [
+        pool.executor.submit(_evaluate, prepare(request), local, pool.generation)
+        for request in requests
+    ]
     for future in futures:
         yield future.result()

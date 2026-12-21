@@ -75,6 +75,25 @@ def test_reused_workers_read_updated_critic_weights_before_the_next_collection()
         np.testing.assert_array_equal(expected.tree.q, result.tree.q)
 
 
+def test_inference_uses_local_storage_and_refreshes_once_per_generation(monkeypatch):
+    from minimetro_agent.learning import london_search_pool as pool
+
+    snapshot = torch.nn.Linear(4, 2).requires_grad_(False).share_memory()
+    monkeypatch.setattr(pool, "_snapshot", snapshot)
+    monkeypatch.setattr(pool, "_actor", None)
+    monkeypatch.setattr(pool, "_generation", -1)
+    monkeypatch.setattr(pool, "evaluate_search", lambda model, *_: model.weight)
+    first = pool._evaluate(None, None, 1)
+    assert not first.is_shared()
+    assert torch.equal(first, snapshot.weight)
+    snapshot.weight.add_(1)
+    assert pool._evaluate(None, None, 1) is first
+    assert not torch.equal(first, snapshot.weight)
+    refreshed = pool._evaluate(None, None, 2)
+    assert refreshed is first
+    assert torch.equal(refreshed, snapshot.weight)
+
+
 def test_stdin_entry_point_keeps_search_in_process(monkeypatch):
     import sys
 
@@ -92,12 +111,13 @@ def test_active_cities_share_workers_without_changing_the_current_search_budget(
 
     from minimetro_agent.learning import london_search_pool
 
-    def submit(fn, root, config):
+    def submit(fn, root, config, generation):
+        assert generation == 2
         result = Future()
         result.set_result(config)
         return result
 
-    pool = SimpleNamespace(processes=3, executor=SimpleNamespace(submit=submit))
+    pool = SimpleNamespace(processes=3, executor=SimpleNamespace(submit=submit), generation=2)
     config = SearchConfig(workers=6, simulations=19, seconds=30, scale=2.5)
     monkeypatch.setattr(london_search_pool, "prepare_search", lambda *a, **kw: None)
     for games, workers in ((8, 2), (2, 3)):
