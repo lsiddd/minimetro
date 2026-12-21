@@ -10,6 +10,7 @@ from pathlib import Path
 
 import torch
 from minimetro_agent.engine.native import native_module
+from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
 from minimetro_agent.policy.loading import load_policy, policy_for_model
 from minimetro_agent.policy.london_session import LondonAttentionSession
 
@@ -27,6 +28,7 @@ def audit(weights, output, seeds, workers, program):
     obs = env.observe_objects(controls=controls)
     live = list(range(len(seeds)))
     steps = [[] for _ in seeds]
+    metrics = [ControlMetrics() for _ in seeds] if controls else []
     try:
         while live:
             ds = LondonAttentionSession.act_batch(
@@ -41,6 +43,8 @@ def audit(weights, output, seeds, workers, program):
                 n = res["observations"][j]
                 ack = res["outcomes"][j]
                 delta = res["executed_ticks"][j]
+                if controls:
+                    metrics[i].record(obs[i], ds[j].plan, ack["accepted"], n)
                 histories[i].observe_transition(obs[i], ds[j], n, ack, delta)
                 if res["truncated"][j] or n["tick"] >= 1_000_000:
                     raise ValueError("episode truncated")
@@ -69,6 +73,8 @@ def audit(weights, output, seeds, workers, program):
         if check.stdout:
             row = json.loads(check.stdout)
             row["transcript_sha256"] = hashlib.sha256(content).hexdigest()
+            if controls:
+                row["controls"] = metrics[i].report()
             reports.append(row)
         if check.returncode:
             (output / "failed.json").write_text(
@@ -88,6 +94,7 @@ def audit(weights, output, seeds, workers, program):
         median=statistics.median(r["score"] for r in reports),
         n=len(reports),
         episodes=reports,
+        **control_summary(reports),
     )
     (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary

@@ -28,6 +28,7 @@ from minimetro_agent.learning.london_branches import (
 )
 from minimetro_agent.learning.london_curriculum import PrefixArchive, replay_prefixes
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
+from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
 from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
 from minimetro_agent.learning.london_returns import (
     HALF_LIVES,
@@ -80,6 +81,7 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
     result = [None] * len(obs)
     counts = [Counter() for _ in obs]
     waypoints = [Counter() for _ in obs]
+    metrics = [ControlMetrics() for _ in obs] if controls else []
     bad = [0] * len(obs)
     cached = {i: frame(o, H[i]) for i, o in enumerate(obs)}
     temp = getattr(c, "eval_temperature", 0.0) or 0.0
@@ -143,6 +145,8 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                 assert n["score"] - obs[i]["score"] == res["rewards"][j]
                 counts[i][a[0]] += 1
                 bad[i] += int(not ok)
+                if controls:
+                    metrics[i].record(obs[i], p, ok, n)
                 if len(a) == 7 and a[0] in (1, 2) and a[2] != a[3] and f.ns >= 3:
                     waypoints[i]["available"] += 1
                     if a[6]:
@@ -183,6 +187,7 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                         decisions=sum(counts[i].values()),
                         refusals=bad[i],
                         families=dict(counts[i]),
+                        **({"controls": metrics[i].report()} if controls else {}),
                         **(
                             {"independent_orders": sum(n for t, n in counts[i].items() if t >= 13)}
                             if getattr(c, "mixed_controls", False)
@@ -714,6 +719,8 @@ def main():
             _, r = play(net, list(range(group, min(group + c.games, hi))), c, False)
             rows += r
         atomic_json(d / "episodes.json", rows)
+        if c.controls:
+            atomic_json(d / "controls.json", control_summary(rows))
         print("mean", np.mean([r["score"] for r in rows]), "n", len(rows), flush=True)
         return
     if (
@@ -772,7 +779,7 @@ def main():
         nonlocal best
         _, v = play(net, dev, c, False)
         avg = float(np.mean([r["score"] for r in v]))
-        atomic_json(d / f"dev-{k:04}.json", dict(mean=avg, episodes=v))
+        atomic_json(d / f"dev-{k:04}.json", dict(mean=avg, episodes=v, **control_summary(v)))
         if avg > best:
             best = avg
             save("best.pt", k)
@@ -835,7 +842,12 @@ def main():
                     )
             score = float(np.mean([e["score"] for e in rows if e["start_tick"] == 0]))
             doc = dict(
-                update=k, training_episodes=rows, train_mean=score, **metrics, **root_metrics
+                update=k,
+                training_episodes=rows,
+                train_mean=score,
+                **metrics,
+                **root_metrics,
+                **control_summary(rows),
             )
             if k in (1, 3) or k % c.dev_every == 0:
                 doc["dev_mean"] = test(k)

@@ -351,3 +351,32 @@ def test_fresh_config_uses_controls_and_legacy_spatial_weights_remain_loadable()
     again = model_config({"architecture_version": 15, **net.config}).model()
     again.load_state_dict(net.state_dict())
     assert again.config == net.config
+
+
+def test_control_metrics_separate_trunk_lifetime_from_two_stop_redraws():
+    from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
+
+    stats = ControlMetrics()
+
+    def record(tick, kind="set_line", accepted=True, **fields):
+        stats.record(
+            dict(tick=tick, upgrade_offers=["Line", "Carriage"]),
+            {"actions": [dict(type=kind, line=0, **fields)]},
+            accepted,
+            dict(terminal=False),
+        )
+
+    record(0, stops=[1, 2])
+    record(195, stops=[1, 2, 3])
+    record(195, "deploy_train_at")
+    record(196, "move_train_to", accepted=False)
+    record(200, "move_train_to")
+    record(210, stops=[1, 2, 3, 4])
+    record(230, "choose_upgrade", index=1)
+    record(300, stops=[], accepted=False)
+    record(3795, stops=[1, 2])
+    result = control_summary([dict(controls=stats.report())])
+    assert result["move_refusal_rate"] == 0.5
+    assert result["weekly_choices"] == {"carriage": 1}
+    assert result["median_trunk_seconds"] == 60
+    assert result["median_two_stop_edit_seconds"] == 3.25
