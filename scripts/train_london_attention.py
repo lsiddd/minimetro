@@ -32,8 +32,10 @@ from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_
 from minimetro_agent.learning.london_returns import (
     discounts,
     episode_gae,
+    hl_gauss_loss,
     mix_advantages,
     short_weight,
+    value_estimates,
 )
 from minimetro_agent.policy.london_attention import (
     History,
@@ -115,6 +117,8 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                     act, prob, val, _ = net.decide(fs, behavior_temperature=c.train_temperature)
                 else:
                     act = frozen_decisions(net, fs, u, temp, actions_only=True)[0]
+            if training and controls:
+                val = value_estimates(val)
             acts = act.tolist()
             plans = [to_plan(obs[i], a) for i, a in zip(active, acts)]
             if controls:
@@ -302,7 +306,10 @@ def update(
                     "gate": float(gate.norm()),
                     "qkv": [float(m.norm()) for m in projections.chunk(3)],
                 }
-            loss = objective + 0.45 * F.smooth_l1_loss(v, targets[ix]) - c.entropy * ent.mean()
+            value_loss = (
+                hl_gauss_loss(v, targets[ix]) if controls else F.smooth_l1_loss(v, targets[ix])
+            )
+            loss = objective + 0.45 * value_loss - c.entropy * ent.mean()
             if forecast_targets is not None:
                 aux = forecast_loss(prediction[4], fs, forecast_targets)
                 loss = loss + c.forecast_weight * aux

@@ -21,6 +21,8 @@ from .london_control_actions import (
 from .london_control_state import ControlHistory
 from .london_links import LondonLinkAttention
 
+VALUE_BINS = 101
+
 
 class LondonControlAttention(LondonLinkAttention):
     """Use station, line, train and carriage pointers with common rollout and PPO support."""
@@ -31,7 +33,8 @@ class LondonControlAttention(LondonLinkAttention):
     def __init__(self, width=64, heads=4, depth=2, legality=False):
         super().__init__(width, heads, depth, legality)
         self.config["controls"] = True
-        self.value[2] = nn.Linear(width, 2)
+        self.value[2] = nn.Linear(width, 2 * VALUE_BINS)
+        self.value.append(nn.Unflatten(-1, (2, VALUE_BINS)))
         self.family = nn.Linear(width, len(Control))
         self.kinds = nn.Embedding(len(Control), width)
         self.advance_head = nn.Linear(width, len(ADVANCE_TICKS))
@@ -63,7 +66,7 @@ class LondonControlAttention(LondonLinkAttention):
                 if k == "family.bias":
                     w = w - w.new_tensor([math.log(source.count(s)) for s in source])
             elif k.startswith("value.2."):
-                w = weights[k].expand_as(v)
+                w = v  # Scalar regression weights cannot initialize a categorical support.
             elif k in weights:
                 w = weights[k]
             elif k.startswith(("carriage_", "stock_", "advance_")) or (

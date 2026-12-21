@@ -3,6 +3,8 @@
 import numpy as np
 import torch
 
+from minimetro_agent.policy.london_controls import VALUE_BINS
+
 HALF_LIVES = (90, 600)
 HALF_LIFE_TICKS = 60 * np.asarray(HALF_LIVES)
 # Preserve the trace decay of the original policy per 65 simulated ticks.
@@ -37,3 +39,29 @@ def mix_advantages(advantages, alpha):
     if alpha is None:
         return normalized
     return alpha * normalized[:, 0] + (1 - alpha) * normalized[:, 1]
+
+
+# Symlog centers span roughly +/- 2,980 units of scaled reward.
+LIMIT = 8.0
+BIN_WIDTH = 2 * LIMIT / (VALUE_BINS - 1)
+CENTERS = torch.linspace(-LIMIT, LIMIT, VALUE_BINS)
+EDGES = torch.linspace(-LIMIT - BIN_WIDTH / 2, LIMIT + BIN_WIDTH / 2, VALUE_BINS + 1)
+
+
+def value_estimates(logits):
+    """Return both baselines in reward units before computing GAE."""
+    mean = (logits.softmax(-1) * CENTERS.to(logits)).sum(-1)
+    return mean.sign() * mean.abs().expm1()
+
+
+def hl_gauss_targets(target):
+    y = (target.sign() * target.abs().log1p()).clamp(-LIMIT, LIMIT)
+    sigma = 0.75 * BIN_WIDTH
+    cdf = torch.special.ndtr((EDGES.to(y) - y.unsqueeze(-1)) / sigma)
+    mass = cdf.diff(dim=-1)
+    return mass / mass.sum(-1, keepdim=True)
+
+
+def hl_gauss_loss(logits, target):
+    """Gaussian mass integrated over each bin, normalized on the finite support."""
+    return -(hl_gauss_targets(target) * logits.log_softmax(-1)).sum(-1).mean()
