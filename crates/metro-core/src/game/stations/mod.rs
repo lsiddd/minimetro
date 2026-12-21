@@ -90,14 +90,14 @@ impl CityGenerator {
     /// Independent prior for a reconstructed public scenario, not a posterior.
     pub fn public_scenario_prior(
         seed: u64,
-        elapsed: f32,
+        elapsed: f64,
         city: crate::game::maps::CityMap,
         squares: u32,
     ) -> Self {
         let mut generator = Self::seeded(seed);
         generator
             .growth
-            .tick_for_city(f64::from(elapsed.max(0.)), city.rules().growth);
+            .tick_for_city(elapsed.max(0.), city.rules().growth);
         generator.square_spawns = squares;
         generator
     }

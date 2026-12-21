@@ -16,7 +16,7 @@ use crate::game::{
     modes::{Efficiency, GameMode},
     network::{Line, Network},
     passengers::{Passenger, PassengerDemand, PassengerStats, StationQueue, TRAIN_CAPACITY},
-    progression::{Upgrade, WEEK_SECONDS, WeeklyProgress},
+    progression::{Upgrade, WEEK_SECONDS, WEEKLY_GRACE_SECONDS, WeeklyProgress},
     random::Random,
     simulation::{RailLeg, Train},
     state::{GameClock, GameResult, GameState, Overcrowding},
@@ -190,16 +190,16 @@ impl ScenarioFactory {
                 .ok_or("scenario passenger total overflow")?,
             ..default()
         });
-        let elapsed = f64::from(observation.elapsed_seconds);
+        let elapsed = public_elapsed(observation);
         world.insert_resource(GameClock { elapsed });
         world.insert_resource(Efficiency::from_public_score(observation.score, elapsed));
         world.insert_resource(PassengerDemand::public_scenario_prior(
             own_seed ^ 0xe7037ed1a0b428db,
-            observation.elapsed_seconds,
+            elapsed,
         ));
         world.insert_resource(CityGenerator::public_scenario_prior(
             own_seed ^ 0x8ebc6af09c88c6e3,
-            observation.elapsed_seconds,
+            elapsed,
             observation.map,
             observation
                 .stations
@@ -208,7 +208,17 @@ impl ScenarioFactory {
                 .count() as u32,
         ));
         let mut weekly = WeeklyProgress::seeded(own_seed ^ 0x589965cc75374cc3);
-        weekly.week = (f64::from(observation.elapsed_seconds) / WEEK_SECONDS).floor() as u32 + 1;
+        weekly.week = (elapsed / WEEK_SECONDS).floor() as u32 + 1;
+        if observation.map == crate::game::maps::CityMap::London
+            && observation.mode == GameMode::Normal
+        {
+            weekly.chosen[Upgrade::Interchange.index()] =
+                world.resource::<InterchangeStock>().total;
+            if weekly.week > 1 && offers.is_none() {
+                weekly.grace_remaining =
+                    (WEEKLY_GRACE_SECONDS - (elapsed % WEEK_SECONDS) as f32).max(0.);
+            }
+        }
         weekly.offers = offers;
         if weekly.offers == Some([Upgrade::Locomotives, Upgrade::Shinkansen]) {
             // An independent scenario prior; the hidden upgrade draw is not observed.
@@ -236,15 +246,25 @@ impl ScenarioFactory {
                             .map(|(_, entity)| *entity)
                     }),
                 delivered: observation.score,
-                days: (f64::from(observation.elapsed_seconds) / crate::game::state::DAY_SECONDS)
-                    as u32
-                    + 1,
+                days: (elapsed / crate::game::state::DAY_SECONDS) as u32 + 1,
             });
         }
         sync_object_ids(world);
         Ok(simulator)
     }
 }
+// The sensor rounds seconds to tenths. A matching public tick resolves the
+// departure pulse and end-of-week boundary without reading any private clock.
+fn public_elapsed(obs: &PublicObservation) -> f64 {
+    let displayed = f64::from(obs.elapsed_seconds);
+    let elapsed = obs.tick as f64 * super::simulator::TICK_DURATION.as_secs_f64();
+    if (elapsed - displayed).abs() <= 0.05 + f64::from(f32::EPSILON) * displayed {
+        elapsed
+    } else {
+        displayed
+    }
+}
+
 /// Routes expose stop IDs even where the sensor cannot see position, shape or queue.
 /// Use a seeded prior for those stations, keeping shared stops and loop edges intact.
 fn add_offscreen_stops(
@@ -276,7 +296,7 @@ fn add_offscreen_stops(
         return Ok(());
     }
 
-    let scale = view_scale(obs.map, obs.mode, f64::from(obs.elapsed_seconds));
+    let scale = view_scale(obs.map, obs.mode, public_elapsed(obs));
     let mut occupied: Vec<_> = obs.stations.iter().map(|s| Vec2::new(s.x, s.y)).collect();
     let half = occupied.iter().fold(
         canonical_view_size(obs.map) * scale * 0.5,

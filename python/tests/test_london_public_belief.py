@@ -34,3 +34,23 @@ def test_public_beliefs_reject_invalid_batch_and_incompatible_rules():
             forks(root, seeds, workers)
     with pytest.raises(RuntimeError, match="rules"):
         forks(dict(root, rules_version=0), [1])
+
+
+def test_rounded_clock_before_week_boundary_does_not_skip_the_upgrade():
+    forks = native_module().fork_public_belief
+    root = dict(initial(), tick=8399, elapsed_seconds=140.0, score=78)
+    with closing(forks(root, [104])) as worlds:
+        step = worlds.step_active([0], [plan()], [25], controls=True, events=True)
+        next_obs = step["observations"][0]
+        assert step["executed_ticks"] == [1]
+        assert next_obs["tick"] == 8400 and next_obs["score"] == 78
+        assert len(next_obs["upgrade_offers"]) == 2
+    with closing(forks(next_obs, [34])) as worlds:
+        assert (
+            worlds.observe_objects(controls=True)[0]["upgrade_offers"] == next_obs["upgrade_offers"]
+        )
+        upgrade = plan([dict(type="choose_upgrade", index=0)])
+        assert worlds.step_active([0], [upgrade], [0])["outcomes"][0]["accepted"]
+    with closing(forks(dict(root, terminal=True), [104])) as worlds:
+        result = worlds.step_active([0], [plan()], [25], controls=True)
+        assert result["executed_ticks"] == [0] and result["observations"][0]["terminal"]
