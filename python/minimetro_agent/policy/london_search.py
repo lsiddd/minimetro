@@ -193,10 +193,12 @@ def public_search_rng(seed, decision):
 
 
 @torch.inference_mode()
-def search_control(model, root, history, rng, config, *, temperature=1.0):
+def search_control(model, root, history, rng, config, *, temperature=1.0, compact=False):
     if model.config.get("control_version") != 2 or root.public["terminal"]:
         raise ValueError("planning requires a live London graph control policy")
-    actions, logp, scores = model.gumbel_candidates(root, CANDIDATES, rng, temperature=temperature)
+    actions, logp, scores = model.gumbel_candidates(
+        root, CANDIDATES, rng, temperature=temperature, compact=compact
+    )
     search = _Search(model, root, history, actions, rng, config, temperature)
     tree = sequential_halving(logp, scores, config.simulations, search.evaluate)
     return SearchResult(actions, tree, search.simulated_ticks, search.decisions)

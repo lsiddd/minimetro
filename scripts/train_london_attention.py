@@ -217,6 +217,7 @@ def play(
                         stream,
                         search,
                         temperature=c.train_temperature if training else temp or 1.0,
+                        compact=training and compact,
                     )
                     prob.append(choice)
                     search_stats[i].update(
@@ -287,7 +288,10 @@ def play(
                     if late_from and switches[i] is None and f.public["score"] >= late_from:
                         switches[i] = [f.public["tick"], f.public["score"]]
                     if training and search:
-                        seq[i].append((f, a, prob[j]))
+                        snapshot = (
+                            control_replay_frame(f, a, candidates=prob[j].actions) if compact else f
+                        )
+                        seq[i].append((snapshot, a, prob[j]))
                     elif training and (not late_from or f.public["score"] >= late_from):
                         discount = (
                             discounts(elapsed, n["terminal"])

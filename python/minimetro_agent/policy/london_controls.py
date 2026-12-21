@@ -164,12 +164,12 @@ class LondonControlAttention(LondonLinkAttention):
         return self.norm(x), raw
 
     @torch.inference_mode()
-    def gumbel_candidates(self, f, k, rng, *, temperature=1.0):
+    def gumbel_candidates(self, f, k, rng, *, temperature=1.0, compact=False):
         """Return top-k controls, their full policy log probabilities and perturbed scores."""
         if not 0 < temperature < math.inf:
             raise ValueError("expected a finite positive sampling temperature")
         beam = GumbelBeam(k, rng)
-        (actions,) = self.decide([f], behavior_temperature=temperature, _beam=beam)
+        (actions,) = self.decide([f], behavior_temperature=temperature, _beam=beam, compact=compact)
         return actions.numpy(), beam.logp, beam.scores
 
     def decide(
@@ -199,7 +199,9 @@ class LondonControlAttention(LondonLinkAttention):
         if return_tokens and (actions_only or not self.config.get("control_version")):
             raise ValueError("token statistics require a full control decision")
         if compact and (
-            not return_tokens or actions is not None or len({id(f) for f in fs}) != len(fs)
+            (not return_tokens and _beam is None)
+            or actions is not None
+            or len({id(f) for f in fs}) != len(fs)
         ):
             raise ValueError("compact storage requires a sampled token decision")
         if logp_only and (actions is None or actions_only or return_tokens):
@@ -215,7 +217,7 @@ class LondonControlAttention(LondonLinkAttention):
             if fixed is None or z.shape[:2] != raw.shape[:2] or len(z) != len(fs):
                 raise ValueError("expected one shared encoding per replayed control")
         rows = torch.arange(len(fs))
-        recorded = {}
+        recorded: dict[int, np.ndarray] = {}
         if replay is None:
             catalogs = control_catalogs(fs, self.legality)
             current = catalogs[0] if len(fs) == 1 else np.concatenate(catalogs)
@@ -241,6 +243,11 @@ class LondonControlAttention(LondonLinkAttention):
                 a, current, owners = _beam.expand(
                     logits.double() / behavior_temperature, available, current, owners, col, offset
                 )
+                if compact and _beam.parents is not None:
+                    # Surviving children can share a prefix or reorder their parents.
+                    parents = _beam.parents.numpy()
+                    for column, support in recorded.items():
+                        recorded[column] = support[parents]
                 rows = torch.arange(len(a))
                 out[:] = _beam.gather(*out)
                 out[col] = a + offset
@@ -429,7 +436,7 @@ class LondonControlAttention(LondonLinkAttention):
             return (logp,)
         result = torch.stack(out, dim=1)
         if compact:
-            retain_control_masks(fs, self.legality, result, recorded)
+            retain_control_masks(fs, self.legality, result, recorded, search=_beam is not None)
         if actions_only or _beam is not None:
             return (result,)
         if return_tokens:

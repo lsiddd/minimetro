@@ -79,6 +79,16 @@ def test_candidate_beam_encodes_once_and_matches_full_autoregressive_support(mon
     assert np.all(np.diff(scores) < 0)
     replay = model.decide([f] * len(actions), actions, behavior_temperature=0.47)
     np.testing.assert_allclose(logp, replay[1].detach().numpy(), atol=2e-6)
+    compact = frame(o, model.new_history())
+    saved = model.gumbel_candidates(
+        compact, 16, np.random.default_rng(63), temperature=0.47, compact=True
+    )
+    np.testing.assert_array_equal(saved[0], actions)
+    assert ("london-controls", True) not in compact.legal
+    (lp,) = model.decide(
+        [compact] * 16, actions[::-1].copy(), behavior_temperature=0.47, logp_only=True
+    )
+    torch.testing.assert_close(lp, replay[1].flip(0))
 
     full, logp, scores = model.gumbel_candidates(f, 100, np.random.default_rng(1))
     assert set(map(tuple, full)) == set(map(tuple, catalog))
@@ -87,6 +97,12 @@ def test_candidate_beam_encodes_once_and_matches_full_autoregressive_support(mon
     assert np.all(np.diff(scores) < 0)
     replay = model.decide([f] * len(full), full)
     np.testing.assert_allclose(logp, replay[1].detach().numpy(), atol=2e-6)
+    compact = frame(o, model.new_history())
+    saved = model.gumbel_candidates(compact, 100, np.random.default_rng(1), compact=True)
+    np.testing.assert_array_equal(saved[0], full)
+    assert ("london-controls", True) not in compact.legal
+    (lp,) = model.decide([compact] * len(full), full[::-1].copy(), logp_only=True)
+    torch.testing.assert_close(lp, replay[1].flip(0))
 
 
 def test_gumbel_handles_forced_and_weekly_choices_and_reproduces_scores():

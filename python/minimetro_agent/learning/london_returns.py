@@ -32,12 +32,12 @@ class ControlSample:
     active: np.ndarray
 
 
-def control_replay_frame(f, action):
+def control_replay_frame(f, action, *, candidates=()):
     """Keep the public inputs still needed after geometry and command masks are recorded."""
     if f.rail_features is None:
         return f
     public = {"lines": f.public["lines"]}
-    if action[0] == Control.CARRIAGE:
+    if action[0] == Control.CARRIAGE or any(a[0] == Control.CARRIAGE for a in candidates):
         public["trains"] = f.public["trains"]
     return replace(f, public=public, blocked=frozenset(), orders=())
 
