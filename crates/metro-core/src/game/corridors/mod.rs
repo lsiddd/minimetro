@@ -247,6 +247,27 @@ struct Edge {
     radius: f32,
 }
 impl Edge {
+    fn new(line: usize, a_id: Entity, b_id: Entity, a: Vec2, b: Vec2) -> Self {
+        let reverse =
+            a.x.total_cmp(&b.x)
+                .then(a.y.total_cmp(&b.y))
+                .then(a_id.to_bits().cmp(&b_id.to_bits()))
+                .is_gt();
+        let (from, to, start, end) = if reverse {
+            (b_id, a_id, b, a)
+        } else {
+            (a_id, b_id, a, b)
+        };
+        Self {
+            line,
+            from,
+            to,
+            control: route_points(start, end),
+            base: OnceCell::new(),
+            radius: 16.,
+        }
+    }
+
     fn base(&self) -> &TrackPath {
         self.base
             .get_or_init(|| TrackPath::rounded(self.control[0], self.control[2], self.radius))
@@ -342,24 +363,7 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
             if !a.is_finite() || !b.is_finite() {
                 continue;
             }
-            let reverse =
-                a.x.total_cmp(&b.x)
-                    .then(a.y.total_cmp(&b.y))
-                    .then(a_id.to_bits().cmp(&b_id.to_bits()))
-                    .is_gt();
-            let (from, to, start, end) = if reverse {
-                (b_id, a_id, *b, *a)
-            } else {
-                (a_id, b_id, *a, *b)
-            };
-            edges.push(Edge {
-                line,
-                from,
-                to,
-                control: route_points(start, end),
-                base: OnceCell::new(),
-                radius: 16.,
-            });
+            edges.push(Edge::new(line, a_id, b_id, *a, *b));
         }
     }
     let mut candidates = vec![Vec::new(); edges.len()];
@@ -372,73 +376,13 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
         }
     }
     for (index, neighbours) in candidates.iter().enumerate() {
-        if neighbours.is_empty() {
-            continue;
-        }
-        let lines = neighbours
-            .iter()
-            .map(|other| edges[*other].line)
-            .chain([edges[index].line])
-            .collect::<BTreeSet<_>>();
-        let edge = &mut edges[index];
-        edge.radius = 16. + (lines.len() - 1) as f32 * 0.5 * LANE_SPACING;
-    }
-    let lanes: Vec<_> = candidates
-        .iter()
-        .enumerate()
-        .map(|(i, peers)| lane_cache::Lane::lookup(&edges, i, peers))
-        .collect();
-    let mut neighbours = (0..edges.len())
-        .map(|_| Vec::new())
-        .collect::<Vec<Vec<Neighbour>>>();
-    for a in 0..edges.len() {
-        for &b in candidates[a].iter().filter(|b| **b > a) {
-            if lanes[a].path.is_some() && lanes[b].path.is_some() {
-                continue;
-            }
-            let ab = lane_cache::overlaps(&edges[a], &edges[b]);
-            if ab.is_empty() {
-                continue;
-            }
-            let ba = lane_cache::overlaps(&edges[b], &edges[a]);
-            if !ba.is_empty() {
-                neighbours[a].push(Neighbour {
-                    index: b,
-                    ranges: ab,
-                });
-                neighbours[b].push(Neighbour {
-                    index: a,
-                    ranges: ba,
-                });
-            }
-        }
+        edges[index].radius = lane_radius(&edges, neighbours);
     }
     let mut layout = Layout {
         paths: bevy::platform::collections::HashMap::with_capacity(edges.len()),
     };
-    for (index, (edge, mut lane)) in edges.iter().zip(lanes).enumerate() {
-        let path = if let Some(path) = lane.path.take() {
-            path
-        } else if neighbours[index].is_empty() {
-            lane_cache::unshared(edge)
-        } else if neighbours[index]
-            .iter()
-            .all(|other| edge.same_connection(&edges[other.index]))
-        {
-            let peers = neighbours[index]
-                .iter()
-                .map(|other| edges[other.index].line)
-                .chain([edge.line])
-                .collect::<BTreeSet<_>>();
-            let rank = peers.iter().position(|line| *line == edge.line).unwrap();
-            Directions::new(
-                edge.base()
-                    .parallel((rank as f32 - (peers.len() - 1) as f32 * 0.5) * LANE_SPACING),
-            )
-        } else {
-            Directions::new(partial_path(index, &edges, &neighbours[index]))
-        };
-        lane.store(&path);
+    for (index, edge) in edges.iter().enumerate() {
+        let path = resolve_lane(index, &edges, &candidates[index]);
         layout.paths.insert(
             key(edge.line, edge.from, edge.to),
             CachedPath {
@@ -449,6 +393,55 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
     }
     layout
 }
+fn lane_radius(edges: &[Edge], peers: &[usize]) -> f32 {
+    let lines = peers
+        .iter()
+        .fold(0u32, |mask, &i| mask | (1 << edges[i].line));
+    16. + lines.count_ones() as f32 * 0.5 * LANE_SPACING
+}
+
+fn resolve_lane(index: usize, edges: &[Edge], peers: &[usize]) -> Arc<Directions> {
+    let edge = &edges[index];
+    if peers.is_empty() {
+        return lane_cache::unshared(edge);
+    }
+    let mut lane = lane_cache::Lane::lookup(edges, index, peers);
+    if let Some(path) = lane.path.take() {
+        return path;
+    }
+    let neighbours: Vec<_> = peers
+        .iter()
+        .filter_map(|&i| {
+            let other = &edges[i];
+            let ranges = lane_cache::overlaps(edge, other);
+            if ranges.is_empty() || lane_cache::overlaps(other, edge).is_empty() {
+                return None;
+            }
+            Some(Neighbour { index: i, ranges })
+        })
+        .collect();
+    let path = if neighbours.is_empty() {
+        lane_cache::unshared(edge)
+    } else if neighbours
+        .iter()
+        .all(|other| edge.same_connection(&edges[other.index]))
+    {
+        let own = 1u32 << edge.line;
+        let lines = neighbours
+            .iter()
+            .fold(own, |mask, n| mask | (1 << edges[n.index].line));
+        let rank = (lines & (own - 1)).count_ones();
+        Directions::new(
+            edge.base()
+                .parallel((rank as f32 - (lines.count_ones() - 1) as f32 * 0.5) * LANE_SPACING),
+        )
+    } else {
+        Directions::new(partial_path(index, edges, &neighbours))
+    };
+    lane.store(&path);
+    path
+}
+
 fn partial_path(index: usize, edges: &[Edge], neighbours: &[Neighbour]) -> TrackPath {
     let edge = &edges[index];
     let base = edge.base();
