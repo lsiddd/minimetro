@@ -164,10 +164,16 @@ class NativeBatch:
             for index, (proposal, count) in enumerate(zip(plans, ticks))
             if count or proposal != plan()
         ]
+        result: dict[str, list[Any]]
+        if len(active) == self.size:
+            result = inner.step_active(active, plans, ticks, events=events, controls=events)
+            del result["indices"]
+            result["observations"] = self._remember(result["observations"], controls=events)
+            return result
         cached_controls, observed = self._observed or (False, None)
-        if observed is None or (len(active) < self.size and cached_controls != events):
+        if observed is None or cached_controls != events:
             observed = inner.observe_objects(controls=events)
-        result: dict[str, list[Any]] = {
+        result = {
             "observations": list(observed),
             "rewards": [0.0] * self.size,
             "terminals": [row["terminal"] for row in observed],
@@ -180,7 +186,8 @@ class NativeBatch:
                 active,
                 [plans[i] for i in active],
                 [ticks[i] for i in active],
-                **({"events": True, "controls": True} if events else {}),
+                events=events,
+                controls=events,
             )
             for offset, index in enumerate(following.pop("indices")):
                 for key, values in following.items():
