@@ -1199,6 +1199,7 @@ def main():
     start = resume["policy"]["iteration"] if resume else 0
     main_decisions = resume["main_decisions"] if resume else 0
     branch_decisions = resume["branch_decisions"] if resume else 0
+    search_totals = Counter(resume.get("search_totals", {}) if resume else {})
     st = time.monotonic()
     save("initial.pt", start)
     archive = PrefixArchive(d / "natural-prefixes") if c.prefix_fraction else None
@@ -1233,6 +1234,7 @@ def main():
             runtime,
             main_decisions=main_decisions,
             branch_decisions=branch_decisions,
+            search_totals=search_totals,
         )
 
     if c.save_training_state:
@@ -1309,6 +1311,10 @@ def main():
                 metrics.setdefault("branch_decisions", 0)
             main_decisions += sum(row["decisions"] for row in rows)
             branch_decisions += metrics.get("branch_decisions", 0)
+            if c.search:
+                for row in rows:
+                    search_totals.update(row["search"])
+                metrics["search_totals"] = dict(search_totals)
             del eps, extras, ft
             score = float(np.mean([e["score"] for e in rows if e["start_tick"] == 0]))
             doc = dict(
@@ -1336,6 +1342,7 @@ def main():
                 save_training(k)
             print(
                 f"update={k} main_decisions={main_decisions} branch_decisions={branch_decisions} "
+                f"search_simulations={search_totals['simulations']} "
                 f"train={score:.1f} dev={doc.get('dev_mean')} best_dev={best:.1f} samples={metrics['samples']} dAttn={metrics['attention_weight_change']:.4f} qkv={metrics['policy_gradient_qkv']} wall={time.monotonic() - st:.0f}s",
                 flush=True,
             )

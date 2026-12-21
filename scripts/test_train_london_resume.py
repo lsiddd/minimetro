@@ -35,9 +35,22 @@ def test_atomic_state_restores_optimizer_streams_and_guarded_training_settings(t
     parameter.square().backward()
     optimizer.step()
     policy = {"iteration": 2, "model": {"example": parameter.detach()}}
-    write_training_state(src, settings, policy, optimizer, rng, 123, None, {"rules": 6})
+    totals = dict(decisions=1823, simulations=368, simulated_ticks=441600)
+    write_training_state(
+        src,
+        settings,
+        policy,
+        optimizer,
+        rng,
+        123,
+        None,
+        {"rules": 6},
+        main_decisions=23,
+        search_totals=totals,
+    )
     state, digest = read_training_state(src / "training.pt")
     assert len(digest) == 64
+    assert state["main_decisions"] == 23 and state["search_totals"] == totals
     expected = (rng.integers(1 << 32), random.random(), torch.rand(2))
     resumed_rng = np.random.default_rng(99)
     resumed_param = torch.nn.Parameter(state["policy"]["model"]["example"].clone())

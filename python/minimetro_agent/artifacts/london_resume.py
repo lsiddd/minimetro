@@ -54,6 +54,7 @@ def write_training_state(
     *,
     main_decisions=0,
     branch_decisions=0,
+    search_totals=None,
 ):
     device = getattr(config, "encoder_device", None) or ("mps" if config.ppo_mps_encoder else "cpu")
     state = dict(
@@ -71,6 +72,7 @@ def write_training_state(
         root_cursor=root_cursor,
         main_decisions=main_decisions,
         branch_decisions=branch_decisions,
+        search_totals=dict(search_totals or {}),
         runtime=runtime,
     )
     with atomic_writer(directory / "training.pt", replace=True) as stream:
