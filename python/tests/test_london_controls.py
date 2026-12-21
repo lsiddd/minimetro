@@ -123,7 +123,8 @@ def test_action_probabilities_replay_exactly_for_small_city_and_weekly_offers():
     model.transfer_parent(base.state_dict())
     o = initial()
     f = frame(o, History())
-    assert torch.equal(model.input[0].weight, base.input[0].weight)
+    for encoder, fields in zip(model.input.encoders, model.input.columns, strict=True):
+        assert torch.equal(encoder[0].weight, base.input[0].weight[:, fields])
     assert torch.equal(model.family.weight[int(C.OPEN) - int(C.ADVANCE)], base.family.weight[1])
     assert model.edge_gate.count_nonzero() == 0
     options = control_catalog(f)
@@ -380,3 +381,21 @@ def test_control_metrics_separate_trunk_lifetime_from_two_stop_redraws():
     assert result["weekly_choices"] == {"carriage": 1}
     assert result["median_trunk_seconds"] == 60
     assert result["median_two_stop_edit_seconds"] == 3.25
+
+
+def test_typed_control_inputs_preserve_padding_and_restore_original_checkpoint_format():
+    from minimetro_agent.policy.loading import model_config
+
+    old = LondonControlAttention(16, 4, 1, control_version=1)
+    checkpoint = model_config({"architecture_version": 15, **old.config}).model()
+    checkpoint.load_state_dict(old.state_dict())
+    assert not checkpoint.new_history().graph
+    actor = LondonControlAttention(16, 4, 1)
+    actor.transfer_parent(old.state_dict())
+    assert torch.equal(actor.family.weight, old.family.weight)
+    raw = torch.zeros(1, 5, 52)
+    raw[0, :4, :4] = torch.eye(4)
+    embeddings = actor.input(raw)
+    assert embeddings[0, 4].count_nonzero() == 0
+    embeddings[0, :4, 0].sum().backward()
+    assert all(m[0].bias.grad.norm() > 0 for m in actor.input.encoders)

@@ -31,8 +31,8 @@ class LondonLinkAttention(LondonAttention):
         self.config["links"] = True
         self.edge_ends = nn.Linear(2 * width, width)
         self.edge_line = nn.Linear(width, width, bias=False)
-        self.edge_shape = nn.Linear(4, width, bias=False)
-        self.edge_norm = nn.LayerNorm(width)
+        self.edge_shape: nn.Module = nn.Linear(4, width, bias=False)
+        self.edge_norm: nn.Module = nn.LayerNorm(width)
         self.edge_attention = nn.MultiheadAttention(width, heads, dropout=0.0, batch_first=True)
         self.edge_gate = nn.Parameter(torch.zeros(width))
 

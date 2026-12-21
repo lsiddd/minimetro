@@ -1,6 +1,8 @@
 """Attention actor that selects one independent public control per decision."""
 
 import math
+from collections.abc import Callable
+from functools import partial
 
 import numpy as np
 import torch
@@ -19,6 +21,7 @@ from .london_control_actions import (
     control_plan,
 )
 from .london_control_state import ControlHistory
+from .london_graph import EntityInputs
 from .london_links import LondonLinkAttention
 
 VALUE_BINS = 101
@@ -28,11 +31,22 @@ class LondonControlAttention(LondonLinkAttention):
     """Use station, line, train and carriage pointers with common rollout and PPO support."""
 
     to_plan = staticmethod(control_plan)
-    new_history = ControlHistory
+    new_history: Callable[[], ControlHistory] = ControlHistory
 
-    def __init__(self, width=64, heads=4, depth=2, legality=False):
+    def __init__(self, width=192, heads=4, depth=4, legality=False, *, control_version=2):
         super().__init__(width, heads, depth, legality)
         self.config["controls"] = True
+        if control_version not in (1, 2):
+            raise ValueError("unsupported control checkpoint")
+        if control_version == 1:
+            self.new_history = partial(ControlHistory, graph=False)
+        else:
+            self.config["control_version"] = 2
+            self.input = EntityInputs(width)
+            self.edge_shape = nn.Sequential(
+                nn.Linear(4, width, bias=False), nn.SiLU(), nn.Linear(width, width, bias=False)
+            )
+            self.edge_norm = nn.RMSNorm(width)
         self.value[2] = nn.Linear(width, 2 * VALUE_BINS)
         self.value.append(nn.Unflatten(-1, (2, VALUE_BINS)))
         self.family = nn.Linear(width, len(Control))
@@ -46,7 +60,9 @@ class LondonControlAttention(LondonLinkAttention):
     def transfer_parent(self, weights):
         """Inherit the v6 spatial/link policy (8 families) or editor policy (13)."""
         count = weights["family.bias"].shape[0]
-        if count == 8:
+        if "advance_head.weight" in weights:
+            source = list(range(len(Control)))
+        elif count == 8:
             # wait, stock, move, extend, pivot, carriage, interchange and weekly offer
             source = [0, 1, 1, 3, 3, 4, 4, 5, 5, 2, 6, 7, 4]
         elif count == 13:
@@ -56,7 +72,7 @@ class LondonControlAttention(LondonLinkAttention):
                 "expected an eight-family attention policy or its thirteen-family editor"
             )
         current = self.state_dict()
-        if set(weights) - set(current):
+        if not {"input.0.weight", "input.0.bias"} <= weights.keys():
             raise ValueError("unsupported parent encoder")
         converted = {}
         has_edges = any(k.startswith("edge_") for k in weights)
@@ -65,6 +81,19 @@ class LondonControlAttention(LondonLinkAttention):
                 w = weights[k][source]
                 if k == "family.bias":
                     w = w - w.new_tensor([math.log(source.count(s)) for s in source])
+            elif k.startswith("input.encoders."):
+                _, _, kind, layer, parameter = k.split(".")
+                fields = EntityInputs.columns[int(kind)]
+                if layer == "0":
+                    w = weights["input.0." + parameter]
+                    if parameter == "weight":
+                        w = w[:, fields]
+                else:
+                    w = v
+            elif k.startswith("edge_shape.0.") and "edge_shape.weight" in weights:
+                w = weights["edge_shape.weight"]
+            elif k.startswith("edge_shape.") and k not in weights:
+                w = v
             elif k.startswith("value.2."):
                 w = v  # Scalar regression weights cannot initialize a categorical support.
             elif k in weights:

@@ -14,6 +14,7 @@ class ControlHistory(History):
     previous: dict = field(default_factory=dict)
     current: dict = field(default_factory=dict)
 
+    graph: bool = True
     edit_tick: int = -1
     edits: int = 0
 
@@ -62,6 +63,8 @@ class ControlHistory(History):
             v = f.x[1 + f.ns + f.nl + i]
             speed = service["speed"]
             v[31:34] = (speed / 65, slope(train["id"], speed) / 55, service["progress"])
+            if self.graph:
+                v[49:52] = (train.get("shinkansen", False), v[32] > 0, v[32] < 0)
             v[41:49] = (
                 service["placement_pending"],
                 service["retired_track"],

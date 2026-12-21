@@ -41,7 +41,7 @@ class LondonMixedControlAttention(LondonAttention):
     def __init__(self, width=64, heads=4, depth=2, legality=False):
         super().__init__(width, heads, depth, legality)
         self.config["mixed_controls"] = True
-        self.controls = LondonControlAttention(width, heads, depth, legality)
+        self.controls = LondonControlAttention(width, heads, depth, legality, control_version=1)
         # There is one critic for both branches. Keep the imported independent checkpoint intact.
         self.controls.value.requires_grad_(False)
         self.control_gate = nn.Linear(width, 1)

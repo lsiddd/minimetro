@@ -412,9 +412,9 @@ def main():
     )
     for key, value in dict(
         seed=701339,
-        width=64,
+        width=192,
         heads=4,
-        depth=2,
+        depth=4,
         iterations=220,
         games=8,
         workers=4,
@@ -572,8 +572,6 @@ def main():
     )
     if c.edits:
         network = LondonEditorAttention
-    if c.controls:
-        network = LondonControlAttention
     if c.mixed_controls:
         network = LondonMixedControlAttention
     if c.forecast:
@@ -590,6 +588,9 @@ def main():
         if c.endgame_score < 0 or not (c.load or resume) or c.branches or c.prefix_fraction:
             raise ValueError("late-game training requires a learned opening from a fresh city")
         net = LondonEndgameAttention(c.width, c.heads, c.depth, c.legality, c.endgame_score)
+    elif c.controls:
+        version = state["config"].get("control_version", 1) if c.eval and state else 2
+        net = LondonControlAttention(c.width, c.heads, c.depth, c.legality, control_version=version)
     else:
         net = network(c.width, c.heads, c.depth, legality=c.legality)
     if resume:
@@ -615,12 +616,20 @@ def main():
         elif c.mixed_controls and not state["config"].get("mixed_controls"):
             assert state["config"] == {k: v for k, v in net.config.items() if k != "mixed_controls"}
             net.transfer_parent(state["model"])
-        elif c.controls and not state["config"].get("controls"):
+        elif (
+            c.controls
+            and net.config.get("control_version")
+            and not state["config"].get("control_version")
+        ):
             src = {
-                k: v for k, v in state["config"].items() if k not in ("links", "edits", "legality")
+                k: v
+                for k, v in state["config"].items()
+                if k not in ("links", "edits", "legality", "controls")
             }
             assert src == {
-                k: v for k, v in net.config.items() if k not in ("controls", "links", "legality")
+                k: v
+                for k, v in net.config.items()
+                if k not in ("controls", "links", "legality", "control_version")
             }
             net.transfer_parent(state["model"])
         elif c.edits and not state["config"].get("edits"):

@@ -15,9 +15,10 @@ from .options import PlanSession
 @dataclass(frozen=True)
 class LondonAttentionConfig:
     architecture_version: int = 15
-    width: int = 64
+    width: int = 192
     heads: int = 4
-    depth: int = 2
+    depth: int = 4
+    control_version: int = 2
     legality: bool = False
     temporal: bool = False
     links: bool = False
@@ -55,6 +56,8 @@ class LondonAttentionConfig:
                 object.__setattr__(self, "legality", True)
         if (
             self.architecture_version != 15
+            or type(self.control_version) is not int
+            or self.control_version not in (1, 2)
             or any(type(k) is not int or k < 1 for k in (self.width, self.heads, self.depth))
             or self.width < 4
             or self.width % self.heads
@@ -113,7 +116,13 @@ class LondonAttentionConfig:
         if self.controls:
             from .london_controls import LondonControlAttention
 
-            return LondonControlAttention(self.width, self.heads, self.depth, self.legality)
+            return LondonControlAttention(
+                self.width,
+                self.heads,
+                self.depth,
+                self.legality,
+                control_version=self.control_version,
+            )
         if self.endgame_score:
             from .london_endgame import LondonEndgameAttention
 

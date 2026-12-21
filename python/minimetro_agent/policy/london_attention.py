@@ -287,9 +287,9 @@ class EntityEncoder(nn.Module):
         if width % heads or depth < 1:
             raise ValueError("attention dimensions")
         d = width
-        self.input = nn.Sequential(nn.Linear(D, d), nn.LayerNorm(d))
+        self.input: nn.Module = nn.Sequential(nn.Linear(D, d), nn.LayerNorm(d))
         self.blocks = nn.ModuleList(Block(d, heads) for _ in range(depth))
-        self.norm = nn.LayerNorm(d)
+        self.norm: nn.Module = nn.LayerNorm(d)
 
     def encode(self, fs):
         z, raw = self._spatial_tokens(fs)

@@ -129,7 +129,9 @@ def test_control_actor_combines_metal_tokens_with_cpu_rail_features_and_gradient
         z, raw = actor.encode(fs)
         assert z.device.type == raw.device.type == "cpu"
         loss = (z[:, 0] * torch.arange(z.size(2))).mean()
-        return z, *torch.autograd.grad(loss, (actor.input[0].weight, actor.edge_ends.weight))
+        return z, *torch.autograd.grad(
+            loss, (actor.input.encoders[1][0].weight, actor.edge_ends.weight)
+        )
 
     expected = step(cpu)
     with MpsPpoEncoder(metal, batch_size=2).updates():
