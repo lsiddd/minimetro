@@ -258,7 +258,7 @@ impl SimBatch {
             .map_err(PyRuntimeError::new_err)?;
         objects::observations(py, &rows)
     }
-    #[pyo3(signature=(indices,plans,ticks,*,controls=false))]
+    #[pyo3(signature=(indices,plans,ticks,*,controls=false,events=false))]
     fn step_active(
         &self,
         py: Python<'_>,
@@ -266,6 +266,7 @@ impl SimBatch {
         plans: &Bound<'_, PyAny>,
         ticks: Vec<u64>,
         controls: bool,
+        events: bool,
     ) -> PyResult<Py<PyAny>> {
         let plans = objects::plans(plans)?;
         if indices.len() != plans.len()
@@ -296,7 +297,7 @@ impl SimBatch {
                 self.dispatch(
                     chunks
                         .into_iter()
-                        .map(|rows| Operation::Step(rows, controls))
+                        .map(|rows| Operation::Step(rows, controls, events))
                         .collect(),
                 )
             })

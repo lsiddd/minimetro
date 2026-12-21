@@ -1,0 +1,107 @@
+//! Per-advance event detection. Reading passenger messages never drains the audit stream.
+use crate::game::{
+    passengers::{Onboard, PassengerEventKind, PassengerServiceEvent, PassengerStop},
+    simulation::Train,
+    state::Overcrowding,
+};
+use bevy::{ecs::message::MessageCursor, prelude::*};
+
+const CRITICAL: f32 = 0.75;
+
+pub(super) struct Window {
+    service: MessageCursor<PassengerServiceEvent>,
+    stations: QueryState<(Entity, &'static Overcrowding)>,
+    critical: Vec<Entity>,
+    count: usize,
+    trains: QueryState<Entity, With<Train>>,
+    fleet: usize,
+}
+
+impl Window {
+    pub fn new(world: &mut World) -> Self {
+        let mut stations = world.query::<(Entity, &Overcrowding)>();
+        let critical = stations
+            .iter(world)
+            .filter_map(|(e, p)| (p.fraction() >= CRITICAL).then_some(e))
+            .collect();
+        let mut trains = world.query_filtered::<Entity, With<Train>>();
+        Self {
+            service: world
+                .resource::<Messages<PassengerServiceEvent>>()
+                .get_cursor_current(),
+            count: stations.iter(world).count(),
+            fleet: trains.iter(world).count(),
+            critical,
+            stations,
+            trains,
+        }
+    }
+
+    pub fn interrupted(&mut self, world: &World) -> bool {
+        // A station remaining above the threshold must not cause a one-tick polling loop.
+        let mut count = 0;
+        for (entity, pressure) in self.stations.iter(world) {
+            count += 1;
+            if pressure.fraction() >= CRITICAL {
+                if !self.critical.contains(&entity) {
+                    return true;
+                }
+            } else if !self.critical.is_empty() {
+                self.critical.retain(|&e| e != entity);
+            }
+        }
+        if count > self.count || self.trains.iter(world).count() < self.fleet {
+            return true;
+        }
+        self.service
+            .read(world.resource::<Messages<PassengerServiceEvent>>())
+            .any(|event| match event.kind {
+                PassengerEventKind::Boarded => world
+                    .get::<PassengerStop>(event.train)
+                    .is_none_or(|stop| !stop.relieving_queue()),
+                PassengerEventKind::Transferred | PassengerEventKind::Delivered => world
+                    .get::<Onboard>(event.train)
+                    .is_none_or(|load| load.passengers.is_empty()),
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::agent::Simulator;
+
+    #[test]
+    fn pressure_wakes_on_crossing_and_rearms_after_relief() {
+        let mut sim = Simulator::new(42);
+        let world = sim.app.world_mut();
+        let mut events = Window::new(world);
+        let station = events.stations.iter(world).next().unwrap().0;
+        for (seconds, expected) in [(34., true), (35., false), (20., false), (34., true)] {
+            world.get_mut::<Overcrowding>(station).unwrap().seconds = seconds;
+            assert_eq!(events.interrupted(world), expected);
+            if expected {
+                events = Window::new(world);
+            }
+        }
+    }
+
+    #[test]
+    fn station_spawn_interrupts_at_its_exact_tick() {
+        let mut sim = Simulator::new(42);
+        let n = sim.observe().stations.len();
+        let advance = sim.advance_until_event(8000);
+        assert_eq!(advance.observation.stations.len(), n + 1);
+        assert!((1..8000).contains(&advance.executed_ticks));
+        let mut reference = Simulator::new(42);
+        assert_eq!(
+            reference
+                .advance_ticks(advance.executed_ticks - 1)
+                .observation
+                .stations
+                .len(),
+            n
+        );
+        assert_eq!(reference.advance_ticks(1).observation, advance.observation);
+    }
+}

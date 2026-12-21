@@ -31,7 +31,7 @@ pub type Reply = Result<BatchData, String>;
 pub enum Operation {
     Reset(Vec<u64>, CityMap),
     Observe(bool),
-    Step(Vec<(usize, ActionPlan, u64)>, bool),
+    Step(Vec<(usize, ActionPlan, u64)>, bool, bool),
     StageScenario(Vec<PublicObservation>, Vec<u64>),
     FinishScenario { commit: bool },
     Checkpoint,
@@ -97,12 +97,16 @@ impl Partition {
                     })
                     .collect(),
             )),
-            Operation::Step(entries, controls) => {
+            Operation::Step(entries, controls, events) => {
                 let mut results = Vec::with_capacity(entries.len());
                 for (index, plan, ticks) in entries {
                     let slot = &mut self.slots[index];
                     let outcome = slot.simulator.apply_plan(&plan);
-                    let mut result = slot.simulator.advance_ticks(ticks);
+                    let mut result = if events {
+                        slot.simulator.advance_until_event(ticks)
+                    } else {
+                        slot.simulator.advance_ticks(ticks)
+                    };
                     slot.observation = Some(result.observation.clone());
                     if controls {
                         slot.simulator.add_controls(&mut result.observation);

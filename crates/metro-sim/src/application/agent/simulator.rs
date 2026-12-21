@@ -19,6 +19,7 @@ use std::time::Duration;
 
 pub const TICK_DURATION: Duration = Duration::from_nanos(16_666_667);
 mod entities;
+mod events;
 use entities::EntityHistory;
 
 #[derive(Resource, Default)]
@@ -117,6 +118,15 @@ impl Simulator {
         outcome
     }
     pub fn advance_ticks(&mut self, count: u64) -> StepResult {
+        self.advance(count, false)
+    }
+    /// Stop at the first relevant tick, preserving score and elapsed time for this transition.
+    pub fn advance_until_event(&mut self, count: u64) -> StepResult {
+        self.advance(count, true)
+    }
+    fn advance(&mut self, count: u64, interruptible: bool) -> StepResult {
+        let mut events =
+            (interruptible && count > 0).then(|| events::Window::new(self.app.world_mut()));
         let before = self.app.world().resource::<PassengerStats>().delivered;
         let started = self.tick();
         let remaining_ticks = u64::MAX - started;
@@ -151,6 +161,12 @@ impl Simulator {
                 crate::application::session::acknowledge_locomotive(self.app.world_mut());
             }
             commands::sync_object_ids(self.app.world_mut());
+            if events
+                .as_mut()
+                .is_some_and(|window| window.interrupted(self.app.world()))
+            {
+                break;
+            }
         }
         let reward = self
             .app
