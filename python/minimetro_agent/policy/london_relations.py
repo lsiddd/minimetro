@@ -16,13 +16,18 @@ from .london_attention import IDX, LondonAttention
 from .london_links import _segments
 
 
-def public_relations(frames, raw):
+def public_relations(frames, raw, *, topologies=None):
     """One directed feature vector for every query-key pair of public entities."""
     batch, count = raw.shape[:2]
     # The caller may reorder station tokens. Resolve rails through the frame's
     # public station indices; neither station IDs nor seed numbers are features.
     rails = np.zeros((batch, count, count, 2), np.float32)
     for i, f in enumerate(frames):
+        graph = topologies.get(id(f)) if topologies else None
+        end = 1 + f.ns + f.nl
+        if graph is not None and graph.rails is not None:
+            rails[i, 1:end, 1:end] = graph.rails
+            continue
         for j, route in enumerate(f.routes):
             if len(route.positions) < 2:
                 continue
@@ -33,6 +38,10 @@ def public_relations(frames, raw):
                 line = 1 + f.ns + j
                 ends = 1 + np.asarray(route.ends)
                 rails[i, line, ends, 1] = rails[i, ends, line, 1] = 1
+        if graph is not None:
+            mask = rails[i, 1:end, 1:end].copy()
+            mask.flags.writeable = False
+            graph.rails = mask
     travelers = raw[:, :, 1] + raw[:, :, 3]
     physical = travelers[:, :, None] * travelers[:, None, :]
     coordinates = raw[:, :, 24:26]
@@ -173,6 +182,7 @@ class _RailTopology:
     data: np.ndarray
     times: dict
     links: tuple[bool, np.ndarray, np.ndarray] | None = None
+    rails: np.ndarray | None = None
 
     @cached_property
     def packed(self):
@@ -254,7 +264,7 @@ def rail_relations(frames, raw, *, retain=False):
                 f.rail_features = graph.packed, zlib.compress(arrivals.tobytes(), level=1)
         if f.nt:
             data[: f.ns, size:, 27:] = arrivals.transpose(1, 0, 2)
-    base = public_relations(frames, raw)
+    base = public_relations(frames, raw, topologies=graphs)
     weighted = base[..., 3] * (raw[..., 27] * raw[..., 1])[:, :, None]
     return torch.cat(
         (
