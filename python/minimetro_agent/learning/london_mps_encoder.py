@@ -1,7 +1,8 @@
-"""Training-only offload for the London encoder. The optimizer and its state stay on CPU."""
+"""London rollout and PPO encoder offload with CPU policy heads and optimizer."""
 
 import copy
 from contextlib import contextmanager, nullcontext
+from functools import partial
 
 import numpy as np
 import torch
@@ -27,6 +28,8 @@ class _SpatialStack(nn.Module):
         if self.memory is None:
             z = self.input(x)
             relations = ()
+        elif len(graph) == 1:
+            z, relations = x, graph
         else:
             edges, signals, initial, active = graph
             hidden = self.memory.replay(x, signals, initial, active)
@@ -80,14 +83,26 @@ class PpoEncoder:
         if compile:
             self.prototype.compile(dynamic=True)
 
-    def encode(self, fs):
+    def encode(self, fs, *, rollout_weights=None):
         # Keep a partial final minibatch on CPU to avoid compiling a one-off graph.
-        if len(fs) != self.batch_size or not (self.actor.training and torch.is_grad_enabled()):
+        if not self.actor.training:
             return self.actor.encode_cpu(fs)
+        if rollout_weights is not None:
+            if len(fs) < 2 or torch.is_grad_enabled():
+                return self.actor.encode_cpu(fs)
+            if self.actor.config.get("control_version"):
+                # Commit the CPU GRU state exactly once before offloading attention.
+                tokens, mask, edges, raw = self.actor.graph_inputs(fs)
+                return self._encode(rollout_weights, tokens, mask, edges), raw
+        elif len(fs) != self.batch_size or not torch.is_grad_enabled():
+            return self.actor.encode_cpu(fs)
+
         if self.actor.config.get("control_version"):
             raw, mask, edges = graph_batch(fs)
             tokens, signals, initial, active = self.actor.memory.prepare(fs, raw, self.actor.input)
-            return self._encode(tokens, mask, edges, signals, initial, active), raw
+            return self._encode(
+                self._parameters(), tokens, mask, edges, signals, initial, active
+            ), raw
         n = max(len(f.x) for f in fs)
         data = np.zeros((len(fs), n, D), np.float32)
         padding = np.full((len(fs), n), -np.inf, np.float32)
@@ -95,7 +110,8 @@ class PpoEncoder:
             data[i, : len(f.x)] = f.x
             padding[i, : len(f.x)] = 0
         raw = torch.from_numpy(data)
-        return self._encode(raw, torch.from_numpy(padding)), raw
+        weights = self._parameters() if rollout_weights is None else rollout_weights
+        return self._encode(weights, raw, torch.from_numpy(padding)), raw
 
     def _parameters(self):
         if self.device.type == "cpu":
@@ -109,9 +125,9 @@ class PpoEncoder:
             for (name, p), part in zip(self.weights, packed.split(self.sizes))
         }
 
-    def _encode(self, *features):
+    def _encode(self, weights, *features):
         device_inputs = tuple(x.to(self.device, non_blocking=True) for x in features)
-        return functional_call(self.prototype, self._parameters(), device_inputs, strict=True)
+        return functional_call(self.prototype, weights, device_inputs, strict=True)
 
     def _backward_context(self):
         if self.compiled:
@@ -123,16 +139,26 @@ class PpoEncoder:
         return nullcontext()
 
     @contextmanager
-    def updates(self):
-        # Install only in the synchronous PPO update. Frozen evaluation and no-grad sampling
-        # still dispatch to the original encoder even if called inside this scope.
+    def _install(self, encode):
         previous = self.actor.update_encoder
-        self.actor.update_encoder = self.encode
+        self.actor.update_encoder = encode
         try:
-            with self._backward_context():
-                yield
+            yield
         finally:
             self.actor.update_encoder = previous
+
+    @contextmanager
+    def updates(self):
+        with self._install(self.encode), self._backward_context():
+            yield
+
+    @contextmanager
+    def rollout(self):
+        """Share one device copy while sampling batched cities from a fixed policy."""
+        with torch.no_grad():
+            weights = self._parameters()
+        with self._install(partial(self.encode, rollout_weights=weights)):
+            yield
 
 
 MpsPpoEncoder = PpoEncoder

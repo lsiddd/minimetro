@@ -238,3 +238,41 @@ def test_compiled_encoder_refreshes_parameters_and_supports_two_backward_passes(
             opt.step()
         assert getattr(config, "donated_buffer", None) == original
         assert actor.update_encoder is None
+
+
+@pytest.mark.parametrize("device", devices)
+def test_rollout_reuses_attention_weights_and_preserves_exact_cpu_memory(device):
+    torch.manual_seed(134)
+    actor = LondonControlAttention(16, 4, 1)
+    cpu = copy.deepcopy(actor)
+    encoder = PpoEncoder(actor, device=device)
+    layouts = [f.public for f in cities()]
+    histories = [actor.new_history() for _ in layouts]
+    expected_histories = [cpu.new_history() for _ in layouts]
+    copies = []
+    encoder.prototype.blocks[0].register_forward_hook(
+        lambda module, args, output: copies.append(module.expand.weight)
+    )
+
+    for episode in range(2):
+        with encoder.rollout(), torch.inference_mode():
+            for step in range(2):
+                tick = (episode * 2 + step) * 25
+                fs = [frame(dict(o, tick=tick), h) for o, h in zip(layouts, histories)]
+                refs = [frame(dict(o, tick=tick), h) for o, h in zip(layouts, expected_histories)]
+                actual = actor.encode(fs)[0]
+                torch.testing.assert_close(actual, cpu.encode(refs)[0], rtol=2e-4, atol=2e-5)
+                for f, expected in zip(fs, refs):
+                    np.testing.assert_array_equal(f.memory[-1].hidden, expected.memory[-1].hidden)
+                    assert f.rail_features is not None
+                for history in histories + expected_histories:
+                    history.observe(tick, {"actions": [{"type": "wait"}]}, True)
+            actor.eval()
+            actor.encode(fs)
+            actor.train()
+        assert actor.update_encoder is None
+        assert len(copies) == 2 * (episode + 1)
+        assert copies[-1] is copies[-2] and copies[-1].device.type == device
+        with torch.no_grad():
+            actor.blocks[0].expand.weight.add_(0.1)
+            cpu.load_state_dict(actor.state_dict())
