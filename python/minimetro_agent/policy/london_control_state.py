@@ -100,5 +100,6 @@ class ControlHistory(History):
                 if not target[49] or v[47] < target[33]:
                     target[33], target[49] = v[47], 1
         if self.graph:
-            self.pending = entity_step(f, self.generations, self.previous_action)
+            previous = self.memory[-1] if self.memory else None
+            self.pending = entity_step(f, self.generations, self.previous_action, previous)
             f.memory = (*self.memory, self.pending)

@@ -69,3 +69,29 @@ def test_packed_replay_matches_separate_cities_with_reordered_and_reused_entitie
         torch.autograd.grad(result, inputs, weights, allow_unused=True),
         torch.autograd.grad(expected, inputs, weights, allow_unused=True),
     )
+
+
+def test_entity_feedback_targets_stable_ids_across_reordered_and_reused_slots():
+    from minimetro_agent.policy.london_memory import entity_step
+
+    obs = dict(
+        stations=[{"id": 7}, {"id": 9}],
+        trains=[{"id": 7}, {"id": 11}],
+        lines=[{"index": 0}],
+        tick=25,
+    )
+    f = SimpleNamespace(public=obs, x=np.zeros((6, D)))
+    first = entity_step(f, {}, None)
+    command = dict(type="move_train_to", line=0, train=11, to=7, **{"from": 9})
+    moved = entity_step(f, {}, (25, command, True), first)
+    assert moved.rows is first.rows
+    assert moved.feedback[:, -2].tolist() == [0, 1, 1, 1, 0, 1]
+    assert moved.feedback[:, -1].tolist() == [0, 1, 0, 0, 0, 0]
+    obs["trains"].reverse()
+    command = dict(type="move_carriage", train=11, target=7, index=1)
+    reordered = entity_step(f, {}, (0, command, False), moved)
+    assert reordered.rows[3, 7] == 5
+    assert reordered.feedback[:, -2].tolist() == [0, 0, 0, 0, 1, 1]
+    assert reordered.feedback[:, -1].tolist() == [0, 0, 0, 0, 0, 1]
+    new_line = entity_step(f, {0: 1}, None, reordered)
+    assert (2, 0, 1) in new_line.rows and (2, 0, 0) not in new_line.rows

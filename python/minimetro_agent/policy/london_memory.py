@@ -39,13 +39,16 @@ class EntityStep:
         return src, dst
 
 
-def entity_step(f, generations, last):
+def entity_step(f, generations, last, previous=None):
     o = f.public
     keys: list[tuple] = [(0, 0)]
     keys.extend((1, s["id"]) for s in o["stations"])
     keys.extend((2, line["index"], generations.get(line["index"], 0)) for line in o["lines"])
     keys.extend((3, t["id"]) for t in o["trains"])
-    rows = {k: i for i, k in enumerate(keys)}
+    if previous is not None and list(previous.rows) == keys:
+        rows = previous.rows
+    else:
+        rows = {k: i for i, k in enumerate(keys)}
     feedback = np.zeros((len(keys), CONTEXT), np.float32)
     if last is not None:
         tick, command, accepted = last
@@ -54,17 +57,22 @@ def entity_step(f, generations, last):
             feedback[:, COMMANDS.index(kind)] = 1
         feedback[:, -4] = not accepted
         feedback[:, -3] = min(1.0, (o["tick"] - tick) / 200)
-        targets = set(command.get("stops", ()))
-        targets.update(command.get(k) for k in ("station", "to", "from"))
-        for i, (typ, key, *_) in enumerate(keys):
-            feedback[i, -2] = (
-                (typ == 1 and key in targets)
-                or (typ == 2 and key == command.get("line"))
-                or (typ == 3 and key in (command.get("train"), command.get("target")))
-            )
-            feedback[i, -1] = (typ == 1 and key == command.get("to")) or (
-                typ == 3 and key == command.get("target")
-            )
+
+        def mark(key, column=-2):
+            row = rows.get(key)
+            if row is not None:
+                feedback[row, column] = 1
+
+        for station in command.get("stops", ()):
+            mark((1, station))
+        for field in ("station", "to", "from"):
+            mark((1, command.get(field)))
+        line = command.get("line")
+        mark((2, line, generations.get(line, 0)))
+        mark((3, command.get("train")))
+        mark((3, command.get("target")))
+        mark((1, command.get("to")), -1)
+        mark((3, command.get("target")), -1)
     return EntityStep(rows, f.x, feedback)
 
 
