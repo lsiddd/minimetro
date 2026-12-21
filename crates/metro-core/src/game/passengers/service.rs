@@ -412,6 +412,19 @@ type ServiceContext<'w> = (
     ResMut<'w, PassengerDemand>,
     Res<'w, crate::game::modes::ModeSelection>,
 );
+
+#[derive(Default)]
+pub(super) struct ServiceScratch {
+    cache: crate::game::journeys::JourneyCache,
+    stopped: Vec<Entity>,
+    map: Vec<(Entity, Shape, Vec2)>,
+    queues: Vec<(Entity, usize)>,
+    interchanges: std::collections::HashSet<Entity>,
+    frame: crate::game::traffic::TrafficFrame,
+    services: Vec<crate::game::journeys::Service>,
+    due: Vec<(Entity, ServicePhase, Option<usize>, f32)>,
+}
+
 pub(super) fn service_trains(
     context: ServiceContext,
     facilities: Query<Entity, With<crate::game::interchanges::Interchange>>,
@@ -419,14 +432,24 @@ pub(super) fn service_trains(
     mut trains: Vehicles,
     mut stations: Query<(Entity, &Station, &mut StationQueue)>,
     mut events: MessageWriter<PassengerServiceEvent>,
-    mut cache: Local<crate::game::journeys::JourneyCache>,
+    mut scratch: Local<ServiceScratch>,
 ) {
     let (time, clock, network, mut demand, mode) = context;
     let parallel = matches!(
         mode.active,
         crate::game::modes::GameMode::Endless | crate::game::modes::GameMode::Creative
     );
-    let mut stopped = Vec::new();
+    let ServiceScratch {
+        cache,
+        stopped,
+        map,
+        queues,
+        interchanges,
+        frame,
+        services,
+        due,
+    } = &mut *scratch;
+    stopped.clear();
     for (id, train, leg, _, motion, _, mut stop, ..) in &mut trains {
         if motion.placement_departure_pending
             || motion.speed > 0.001
@@ -444,20 +467,26 @@ pub(super) fn service_trains(
     }
     stopped.sort_by_key(|id| id.to_bits());
     let dt = time.delta_secs();
-    let map = stations
-        .iter()
-        .map(|(id, s, _)| (id, s.shape, s.position))
-        .collect::<Vec<_>>();
-    let frame = crate::game::traffic::TrafficFrame(
-        trains
-            .iter()
-            .map(|(id, train, leg, _, _, stock, ..)| {
-                crate::game::traffic::VehiclePosition::new(id, train, leg, stock)
-            })
-            .collect(),
-    );
+    map.clear();
+    queues.clear();
+    for (id, station, queue) in &stations {
+        map.push((id, station.shape, station.position));
+        queues.push((id, queue.passengers.len()));
+    }
+    frame.0.clear();
+    services.clear();
+    for (id, train, leg, onboard, motion, stock, _, retiring, transfer) in &trains {
+        frame.0.push(crate::game::traffic::VehiclePosition::new(
+            id, train, leg, stock,
+        ));
+        if retiring.is_none() && transfer.is_none() && train.route(&network).is_some() {
+            services.push(crate::game::journeys::Service::new(
+                &network, id, train, leg, motion, onboard,
+            ));
+        }
+    }
     let holds = crate::game::departure::holds_with_releases(
-        &frame,
+        frame,
         &network,
         |id| {
             stations
@@ -498,31 +527,19 @@ pub(super) fn service_trains(
             },
         ),
     );
-    let mut services = trains
-        .iter()
-        .filter_map(
-            |(id, train, leg, onboard, motion, _, _, retiring, transfer)| {
-                if retiring.is_some() || transfer.is_some() || train.route(&network).is_none() {
-                    return None;
-                }
-                let mut service =
-                    crate::game::journeys::Service::new(&network, id, train, leg, motion, onboard);
-                service.dwell = holds.get(&id).copied().unwrap_or(train.dwell);
-                Some(service)
-            },
-        )
-        .collect::<Vec<_>>();
+    for service in services.iter_mut() {
+        if let Some(&hold) = holds.get(&service.entity) {
+            service.dwell = hold;
+        }
+    }
     services.sort_by_key(|service| service.entity.to_bits());
-    let interchanges = facilities.iter().collect();
-    let queues = stations
-        .iter()
-        .map(|(id, _, queue)| (id, queue.passengers.len()))
-        .collect::<Vec<_>>();
-    let journeys = cache.refresh_with_queues(&network, &map, &interchanges, &services, &queues);
+    interchanges.clear();
+    interchanges.extend(facilities.iter());
+    let journeys = cache.refresh_with_queues(&network, map, interchanges, services, queues);
     // Operations due in this tick are processed in phase order, then stable train
     // order. Transfers therefore reach the platform before any boarding decision.
-    let mut due = Vec::new();
-    for id in &stopped {
+    due.clear();
+    for id in stopped.iter() {
         let Ok((_, mut train, leg, mut onboard, motion, stock, mut stop, retiring, transfer)) =
             trains.get_mut(*id)
         else {
@@ -701,7 +718,7 @@ pub(super) fn service_trains(
             unit.unwrap_or(0),
         )
     });
-    for (id, expected_phase, unit, carry) in due {
+    for (id, expected_phase, unit, carry) in due.drain(..) {
         let Ok((_, mut train, leg, mut onboard, motion, _, mut stop, retiring, transfer)) =
             trains.get_mut(id)
         else {
@@ -821,7 +838,7 @@ pub(super) fn service_trains(
             s.full = onboard.passengers.len() >= onboard.capacity;
             s.load = onboard.passengers.len();
             s.unload_destinations = onboard.destinations();
-            journeys.refresh_services(&services);
+            journeys.refresh_services(services);
         }
         let current = services
             .iter()

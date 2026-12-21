@@ -59,6 +59,7 @@ impl RouteLengths {
         Some(length)
     }
 }
+#[derive(Default)]
 pub struct TrafficFrame(pub Vec<VehiclePosition>);
 impl TrafficFrame {
     /// Freeze occupancy for one fixed tick so entity iteration order cannot cause overtaking.
