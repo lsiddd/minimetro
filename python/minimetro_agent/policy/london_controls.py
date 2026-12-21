@@ -96,10 +96,10 @@ class LondonControlAttention(LondonLinkAttention):
 
         def draw(logits, col, offset=0):
             nonlocal current, logp, entropy
-            mask = np.zeros(logits.shape, bool)
+            available = np.zeros(logits.shape, bool)
             for i, table in enumerate(current):
-                mask[i, table[:, col] - offset] = True
-            mask = torch.from_numpy(mask)
+                available[i, table[:, col] - offset] = True
+            mask = torch.from_numpy(available)
             if fixed is not None:
                 a = fixed[:, col] - offset
                 if ((a < 0) | (a >= logits.shape[1])).any() or not mask[rows, a].all():
