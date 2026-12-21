@@ -168,15 +168,14 @@ fn update_overcrowding(
     }
     let mut defeated: Option<(Entity, Vec2)> = None;
     for (entity, station, queue, mut pressure) in &mut stations {
-        let dwelling = trains.iter().any(|(t, l, stop)| {
+        let change = if !queue.overcrowded() {
+            -time.delta_secs()
+        } else if trains.iter().any(|(t, l, stop)| {
             stop.relieving_queue()
                 && t.dwell > 0.0
                 && ((t.distance < 0.001 && l.from == entity)
                     || (t.distance >= l.path.length() && l.to == entity))
-        });
-        let change = if !queue.overcrowded() {
-            -time.delta_secs()
-        } else if dwelling {
+        }) {
             0.0
         } else {
             time.delta_secs()
