@@ -21,6 +21,7 @@ from .london_control_actions import (
     control_plan,
 )
 from .london_control_state import ControlHistory
+from .london_critic import ControlCritic
 from .london_graph import EntityInputs, RailBlock, graph_batch
 from .london_links import LondonLinkAttention
 from .london_memory import EntityMemory
@@ -46,6 +47,7 @@ class LondonControlAttention(LondonLinkAttention):
             del self.pairs
             self.input = EntityInputs(width)
             self.memory = EntityMemory(width)
+            self.critic = ControlCritic(width)
             self.blocks = nn.ModuleList(RailBlock(width, heads) for _ in range(depth))
             self.norm = nn.RMSNorm(width)
             self.edge_shape = nn.Sequential(
@@ -95,7 +97,7 @@ class LondonControlAttention(LondonLinkAttention):
                         w = w[:, fields]
                 else:
                     w = v
-            elif k.startswith(("blocks.", "memory.")) and k not in weights:
+            elif k.startswith(("blocks.", "memory.", "critic.")) and k not in weights:
                 w = v
             elif k.startswith("edge_shape.0.") and "edge_shape.weight" in weights:
                 w = weights["edge_shape.weight"]
@@ -143,6 +145,7 @@ class LondonControlAttention(LondonLinkAttention):
         behavior_temperature=1.0,
         actions_only=False,
         return_forecast=False,
+        critic_state=None,
     ):
         if not fs or return_forecast or not behavior_temperature > 0 or not temperature > 0:
             raise ValueError("expected public frames, positive temperatures and no forecast")
@@ -303,4 +306,7 @@ class LondonControlAttention(LondonLinkAttention):
             offers = torch.where(is_carriage, choices / math.sqrt(z.size(-1)), offers)
         draw(offers, 5)
         result = torch.stack(out, dim=1)
-        return (result,) if actions_only else (result, logp, self.value(g), entropy)
+        if actions_only:
+            return (result,)
+        state = self.critic(raw, critic_state) if self.config.get("control_version") else g
+        return result, logp, self.value(state), entropy

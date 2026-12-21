@@ -1,5 +1,8 @@
 import numpy as np
+import torch
 from minimetro_agent.engine.native import native_module
+from minimetro_agent.policy.london_attention import frame
+from minimetro_agent.policy.london_controls import LondonControlAttention
 
 
 def test_training_entities_preserve_the_public_observation_and_follow_slot_order():
@@ -22,3 +25,29 @@ def test_training_entities_preserve_the_public_observation_and_follow_slot_order
         assert any(row[1] and row[24] for row in second)
     finally:
         batch.close()
+
+
+def test_critic_is_asymmetric_with_no_gradient_or_observation_path_to_policy():
+    torch.manual_seed(720)
+    actor = LondonControlAttention(16, 4, 1)
+    batch = native_module().SimBatch([6501241], 1, "London")
+    try:
+        o = batch.observe_objects(controls=True)[0]
+        physical = np.asarray(batch.training_entities()[0], np.float32)
+    finally:
+        batch.close()
+    f = frame(o, actor.new_history())
+    chosen, lp, baseline, _ = actor.decide([f], greedy=True, critic_state=[physical])
+    physical[:, 31] = 1
+    _, lp2, changed, _ = actor.decide([f], chosen, critic_state=[physical])
+    assert torch.equal(lp, lp2) and not torch.equal(baseline, changed)
+    changed.square().mean().backward()
+    assert actor.critic.physical[0].weight.grad.norm() > 0
+    assert all(
+        p.grad is None
+        for name, p in actor.named_parameters()
+        if not name.startswith(("critic.", "value."))
+    )
+    actor.zero_grad(set_to_none=True)
+    lp.sum().backward()
+    assert all(p.grad is None for p in actor.critic.parameters())

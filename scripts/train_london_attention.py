@@ -32,6 +32,7 @@ from minimetro_agent.learning.london_metrics import ControlMetrics, control_summ
 from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
 from minimetro_agent.learning.london_returns import (
     HALF_LIVES,
+    ControlSample,
     discounts,
     episode_gae,
     hl_gauss_loss,
@@ -74,6 +75,7 @@ def atomic_json(p, v):
 def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=None):
     batch = native_module().SimBatch([int(s) for s in seeds], c.workers, "London")
     controls = isinstance(net, LondonControlAttention)
+    graph = controls and net.config.get("control_version") == 2
     obs = batch.observe_objects(controls=True) if controls else batch.observe_objects()
     active = list(range(len(obs)))
     H = [getattr(net, "new_history", History)() for _ in obs]
@@ -119,12 +121,19 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                     )
                     extras.extend(expanded)
             decision += 1
+            physics = None
+            if training and graph:
+                states = batch.training_entities()
+                physics = [np.asarray(states[i], np.float32) for i in active]
             with torch.no_grad():
                 u = np.asarray([streams[i].random(6) for i in active]) if streams else None
                 if training and late_from:
                     act, prob, val = net.training_decisions(fs, u, temp, c.train_temperature)
                 elif training:
-                    act, prob, val, _ = net.decide(fs, behavior_temperature=c.train_temperature)
+                    extra = {"critic_state": physics} if graph else {}
+                    act, prob, val, _ = net.decide(
+                        fs, behavior_temperature=c.train_temperature, **extra
+                    )
                 else:
                     if controls and net.legality and len(fs) > 1:
                         control_catalogs(fs, geometry=True)
@@ -178,7 +187,9 @@ def play(net, seeds, c, training, extras=None, starts=None, forecast_targets=Non
                     )
                     reward = (res["rewards"][j] + c.shaping * (discount * after - before)) / c.scale
                     value = val[j].numpy() if controls else val[j].item()
-                    step = (f, a, prob[j].item(), value, reward, discount)
+                    logp = prob[j].item()
+                    sample = ControlSample(logp, physics[j]) if physics is not None else logp
+                    step = (f, a, sample, value, reward, discount)
                     seq[i].append((*step, elapsed) if controls else step)
                 obs[i] = n
                 cached[i] = nf
@@ -228,6 +239,7 @@ def update(
     aa = []
     targets = []
     controls = isinstance(net, LondonControlAttention)
+    graph = controls and net.config.get("control_version") == 2
     for ep in eps:
         for f, a, p, adv, ret in episode_gae(ep, c.lam):
             flat.append((f, a, p))
@@ -271,6 +283,11 @@ def update(
     adapter = next(
         (name for name in ("order", "edge", "relation") if hasattr(net, name + "_gate")), None
     )
+    clip_groups = [list(net.parameters())]
+    if graph:
+        critic = list(net.critic.parameters()) + list(net.value.parameters())
+        ids = {id(p) for p in critic}
+        clip_groups = [[p for p in net.parameters() if id(p) not in ids], critic]
     for epoch in range(c.epochs):
         rng.shuffle(order)
         e = []
@@ -278,12 +295,15 @@ def update(
             ix = order[start : start + c.mini]
             fs = [flat[i][0] for i in ix]
             actions = [flat[i][1] for i in ix]
-            old = torch.tensor([flat[i][2] for i in ix])
+            samples = [flat[i][2] for i in ix]
+            old = torch.tensor([s.logp for s in samples] if graph else samples)
+            extra = {"critic_state": [s.physics for s in samples]} if graph else {}
             prediction = net.decide(
                 fs,
                 actions,
                 behavior_temperature=c.train_temperature,
                 return_forecast=forecast_targets is not None,
+                **extra,
             )
             _, lp, v, ent = prediction[:4]
             ratio = (lp - old).exp()
@@ -347,7 +367,8 @@ def update(
                 raise RuntimeError("non-finite PPO loss")
             opt.zero_grad(set_to_none=True)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(net.parameters(), 0.65, error_if_nonfinite=True)
+            for params in clip_groups:
+                torch.nn.utils.clip_grad_norm_(params, 0.65, error_if_nonfinite=True)
             opt.step()
             with torch.no_grad():
                 e.append(((ratio - 1) - (lp - old)).mean().item())
@@ -774,7 +795,10 @@ def main():
                 "carriage_",
                 "advance_head.",
                 "stock_query.",
-                "value.2.",
+                "value.",
+                "critic.",
+                "memory.",
+                "input.encoders.",
             )
         base = [p for n, p in net.named_parameters() if not n.startswith(adaptation)]
         module = [p for n, p in net.named_parameters() if n.startswith(adaptation)]

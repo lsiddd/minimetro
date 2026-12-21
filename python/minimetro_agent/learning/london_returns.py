@@ -1,5 +1,7 @@
 """Discount and trace decay in simulated time, shared by both service horizons."""
 
+from dataclasses import dataclass
+
 import numpy as np
 import torch
 
@@ -9,6 +11,12 @@ HALF_LIVES = (90, 600)
 HALF_LIFE_TICKS = 60 * np.asarray(HALF_LIVES)
 # Preserve the trace decay of the original policy per 65 simulated ticks.
 TRACE_TICKS = 65
+
+
+@dataclass
+class ControlSample:
+    logp: float
+    physics: np.ndarray
 
 
 def discounts(ticks, terminal):
