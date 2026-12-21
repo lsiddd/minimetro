@@ -9,6 +9,7 @@ use mini_metro::{
 use std::{
     path::PathBuf,
     process::{Child, Command},
+    time::Duration,
 };
 
 #[derive(Default)]
@@ -17,6 +18,7 @@ struct Options {
     socket: Option<PathBuf>,
     model: Option<PathBuf>,
     agent_city: Option<CityMap>,
+    agent_budget: Option<Duration>,
     python: Option<PathBuf>,
     replay: Option<PathBuf>,
     human_panel: Option<PathBuf>,
@@ -47,7 +49,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<Option
     while let Some(arg) = args.next() {
         if matches!(arg.as_str(), "--help" | "-h") {
             println!(
-                "mini-metro [--seed N] [--agent-model CHECKPOINT [--agent-python PYTHON] | --agent-socket PATH] [--agent-city CITY] [--replay EPISODE.jsonl] [--human-panel DIRECTORY --participant p001 --seed N]\nA alterna o agente durante a partida. Treino/painel: minimetro-agent --help"
+                "mini-metro [--seed N] [--agent-model CHECKPOINT [--agent-python PYTHON] | --agent-socket PATH] [--agent-city CITY] [--agent-budget-ms N] [--replay EPISODE.jsonl] [--human-panel DIRECTORY --participant p001 --seed N]\n--agent-budget-ms aceita de 1 a 60000 ms por decisão (padrão 200).\nA alterna o agente durante a partida. Treino/painel: minimetro-agent --help"
             );
             return Ok(None);
         }
@@ -65,6 +67,14 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<Option
                         .map_err(|e| format!("Invalid agent city: {e}"))?,
                 )
             }
+            "--agent-budget-ms" => {
+                let ms = value
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|v| (1..=60_000).contains(v))
+                    .ok_or("--agent-budget-ms requires an integer in 1..=60000")?;
+                options.agent_budget = Some(Duration::from_millis(ms));
+            }
             "--agent-model" => options.model = Some(value.into()),
             "--agent-socket" => options.socket = Some(value.into()),
             "--agent-python" => options.python = Some(value.into()),
@@ -79,6 +89,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<Option
                 || options.socket.is_some()
                 || options.replay.is_some()
                 || options.agent_city.is_some()
+                || options.agent_budget.is_some()
                 || options.python.is_some())
     {
         return Err("the volunteer panel requires --human-panel, --participant and --seed together, with manual controls".into());
@@ -93,6 +104,9 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Option<Option
     }
     if options.agent_city.is_some() && options.model.is_none() && options.socket.is_none() {
         return Err("--agent-city requires a live --agent-model or --agent-socket".into());
+    }
+    if options.agent_budget.is_some() && options.model.is_none() && options.socket.is_none() {
+        return Err("--agent-budget-ms requires a live --agent-model or --agent-socket".into());
     }
     Ok(Some(options))
 }
@@ -156,13 +170,17 @@ fn run() -> Result<(), String> {
         let seed = options.seed.unwrap_or(42);
         configure_seed(&mut app, seed);
         let city = options.agent_city.unwrap_or(CityMap::London);
+        let mut config = AgentConfig::at(socket);
+        if let Some(budget) = options.agent_budget {
+            config.budget = budget;
+        }
         app.insert_resource(MapSelection {
             selected: city,
             active: city,
         })
         .add_plugins((
             mini_metro::platform::preferences::PreferencesPlugin,
-            AgentPlugin(AgentConfig::at(socket)),
+            AgentPlugin(config),
         ))
         .add_systems(Startup, |mut actions: MessageWriter<SessionAction>| {
             actions.write(SessionAction::NewGame);
@@ -208,6 +226,26 @@ mod tests {
     }
 
     #[test]
+    fn live_agent_budget_matches_the_service_range() {
+        let parse = |args: &[&str]| parse_options(args.iter().map(|s| s.to_string()));
+        for option in ["--agent-model", "--agent-socket"] {
+            let defaults = parse(&[option, "path"]).unwrap().unwrap();
+            assert!(defaults.agent_budget.is_none());
+            for ms in [1, 3000, 60_000] {
+                let options = parse(&[option, "path", "--agent-budget-ms", &ms.to_string()])
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(options.agent_budget, Some(Duration::from_millis(ms)));
+            }
+            for ms in ["0", "-1", "0.5", "60001", "NaN"] {
+                assert!(parse(&[option, "path", "--agent-budget-ms", ms]).is_err());
+            }
+        }
+        assert!(parse(&["--agent-budget-ms", "500"]).is_err());
+        assert!(parse(&["--replay", "episode.jsonl", "--agent-budget-ms", "500"]).is_err());
+    }
+
+    #[test]
     fn human_panel_is_exclusive_to_unassisted_play() {
         let args = [
             "--human-panel",
@@ -220,6 +258,7 @@ mod tests {
         assert!(parse_options(args.iter().map(|s| s.to_string())).is_ok());
         for key in [
             "--agent-city",
+            "--agent-budget-ms",
             "--agent-python",
             "--agent-model",
             "--agent-socket",
