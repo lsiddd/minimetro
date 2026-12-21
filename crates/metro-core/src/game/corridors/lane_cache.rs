@@ -38,7 +38,7 @@ pub(super) fn overlaps(a: &Edge, b: &Edge) -> Vec<(f32, f32)> {
         if let Some(ranges) = cache.get(&key) {
             return ranges.clone();
         }
-        let ranges = overlap_ranges(&a.base, &b.base);
+        let ranges = overlap_ranges(a.base(), b.base());
         if ranges.len() <= 32 {
             if cache.len() >= 2048 {
                 cache.clear();

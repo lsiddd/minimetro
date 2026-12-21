@@ -8,6 +8,7 @@ use crate::game::{
 use bevy::prelude::*;
 use std::{
     borrow::Cow,
+    cell::OnceCell,
     collections::{BTreeSet, HashMap, VecDeque},
     sync::Arc,
 };
@@ -215,10 +216,15 @@ struct Edge {
     from: Entity,
     to: Entity,
     control: [Vec2; 3],
-    base: TrackPath,
+    base: OnceCell<TrackPath>,
     radius: f32,
 }
 impl Edge {
+    fn base(&self) -> &TrackPath {
+        self.base
+            .get_or_init(|| TrackPath::rounded(self.control[0], self.control[2], self.radius))
+    }
+
     fn same_connection(&self, other: &Self) -> bool {
         key(0, self.from, self.to) == key(0, other.from, other.to)
     }
@@ -324,7 +330,7 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
                 from,
                 to,
                 control: route_points(start, end),
-                base: TrackPath::between(start, end),
+                base: OnceCell::new(),
                 radius: 16.,
             });
         }
@@ -349,7 +355,6 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
             .collect::<BTreeSet<_>>();
         let edge = &mut edges[index];
         edge.radius = 16. + (lines.len() - 1) as f32 * 0.5 * LANE_SPACING;
-        edge.base = TrackPath::rounded(edge.control[0], edge.control[2], edge.radius);
     }
     let lanes: Vec<_> = candidates
         .iter()
@@ -385,8 +390,6 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
     for (index, (edge, mut lane)) in edges.iter().zip(lanes).enumerate() {
         let path = if let Some(path) = lane.path.take() {
             path
-        } else if candidates[index].is_empty() {
-            edge.base.clone()
         } else if neighbours[index].is_empty() {
             TrackPath::between(edge.control[0], edge.control[2])
         } else if neighbours[index]
@@ -399,7 +402,7 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
                 .chain([edge.line])
                 .collect::<BTreeSet<_>>();
             let rank = peers.iter().position(|line| *line == edge.line).unwrap();
-            edge.base
+            edge.base()
                 .parallel((rank as f32 - (peers.len() - 1) as f32 * 0.5) * LANE_SPACING)
         } else {
             partial_path(index, &edges, &neighbours[index])
@@ -425,8 +428,9 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
 }
 fn partial_path(index: usize, edges: &[Edge], neighbours: &[Neighbour]) -> TrackPath {
     let edge = &edges[index];
-    let samples = edge.base.sample_distances(6.);
-    let points: Vec<_> = samples.iter().map(|d| edge.base.position_at(*d)).collect();
+    let base = edge.base();
+    let samples = base.sample_distances(6.);
+    let points: Vec<_> = samples.iter().map(|d| base.position_at(*d)).collect();
     let offsets = samples
         .iter()
         .zip(&points)
@@ -445,18 +449,18 @@ fn partial_path(index: usize, edges: &[Edge], neighbours: &[Neighbour]) -> Track
                 let other = &edges[neighbour.index];
                 peers |= 1 << other.line;
                 if other.line <= reference.line {
-                    let (at, deviation) = other.base.project(*point);
+                    let (at, deviation) = other.base().project(*point);
                     if other.line < reference.line || deviation < error {
                         (reference, arc, error) = (other, at, deviation);
                     }
                 }
             }
             let rank = (peers & (own_bit - 1)).count_ones();
-            reference.base.tangent(arc).perp()
+            reference.base().tangent(arc).perp()
                 * ((rank as f32 - (peers.count_ones() - 1) as f32 * 0.5) * LANE_SPACING)
         })
         .collect::<Vec<_>>();
-    let fan = 48.0_f32.min(edge.base.length() * 0.4);
+    let fan = 48.0_f32.min(base.length() * 0.4);
     let (mut lo, mut hi) = (0, 0);
     TrackPath::from_points(
         samples
@@ -476,7 +480,7 @@ fn partial_path(index: usize, edges: &[Edge], neighbours: &[Neighbour]) -> Track
                     total += *offset * w;
                     weight += w;
                 }
-                let t = (distance.min(edge.base.length() - distance) / fan).clamp(0., 1.);
+                let t = (distance.min(base.length() - distance) / fan).clamp(0., 1.);
                 point + total / weight.max(0.001) * (t * t * (3. - 2. * t))
             })
             .collect(),
