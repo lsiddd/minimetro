@@ -2,6 +2,8 @@
 
 import zlib
 from collections import OrderedDict
+from dataclasses import dataclass
+from functools import cached_property
 from threading import Lock
 
 import numpy as np
@@ -160,7 +162,19 @@ def _arrivals(f, data, times):
 
 
 RELATION_DIM = 8 + 29 + 2
-_topologies: OrderedDict[tuple, tuple] = OrderedDict()
+
+
+@dataclass
+class _RailTopology:
+    data: np.ndarray
+    times: dict
+
+    @cached_property
+    def packed(self):
+        return zlib.compress(self.data.data, level=1)
+
+
+_topologies: OrderedDict[tuple, _RailTopology] = OrderedDict()
 _cache_lock = Lock()
 
 
@@ -194,7 +208,7 @@ def prepare_rail_features(frames):
         requests = [(points, routes) for points, _, routes in missing]
         tracks = native_module().public_london_tracks_batch(requests)
         fresh = {
-            key: _rail_features(*key, tracks=result)
+            key: _RailTopology(*_rail_features(*key, tracks=result))
             for key, result in zip(missing, tracks, strict=True)
         }
         graphs.update(fresh)
@@ -209,19 +223,22 @@ def rail_relations(frames, raw, *, retain=False):
     graphs = prepare_rail_features(frames)
     extra = np.zeros((*raw.shape[:2], raw.size(1), 29), np.float32)
     for i, f in enumerate(frames):
-        size = len(f.x)
-        data = extra[i, 1:size, 1:size]
+        size = f.ns + f.nl
+        data = extra[i, 1 : len(f.x), 1 : len(f.x)]
+        arrivals = data[size:, : f.ns, 27:]
         if f.rail_features is not None:
-            data[:] = np.frombuffer(zlib.decompress(f.rail_features), np.float32).reshape(
-                data.shape
+            packed, times = f.rail_features
+            data[:size, :size, :27] = np.frombuffer(zlib.decompress(packed), np.float32).reshape(
+                size, size, 27
             )
+            arrivals[:] = np.frombuffer(zlib.decompress(times), np.float32).reshape(arrivals.shape)
+            data[: f.ns, size:, 27:] = arrivals.transpose(1, 0, 2)
             continue
-        graph, times = graphs[id(f)]
-        data[: len(graph), : len(graph), :27] = graph
-        _arrivals(f, data, times)
+        graph = graphs[id(f)]
+        data[:size, :size, :27] = graph.data
+        _arrivals(f, data, graph.times)
         if retain:
-            # PPO revisits this exact snapshot with different padding after every shuffle.
-            f.rail_features = zlib.compress(np.ascontiguousarray(data).data, level=1)
+            f.rail_features = graph.packed, zlib.compress(arrivals.tobytes(), level=1)
     base = public_relations(frames, raw)
     weighted = base[..., 3] * (raw[..., 27] * raw[..., 1])[:, :, None]
     return torch.cat(

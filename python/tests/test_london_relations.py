@@ -192,3 +192,29 @@ def test_training_reuses_rail_geometry_after_shuffle_and_padding_changes(monkeyp
 
     monkeypatch.setattr(london_relations, "_rail_features", unexpected)
     assert torch.equal(expected, graph_batch([g, f])[2])
+
+
+def test_replay_shares_topology_without_sharing_train_arrivals():
+    from minimetro_agent.policy.london_graph import graph_batch
+
+    base, _ = maps()
+    a, b = base["lines"][0]["stops"][:2]
+    base["trains"] = [
+        dict(
+            id=501,
+            line=0,
+            x=0,
+            y=0,
+            angle=0,
+            carriages=0,
+            passengers=[[]],
+            service={"active": True, "retired_track": False, "from": a, "to": b, "eta": 12.0},
+        )
+    ]
+    later = copy.deepcopy(base)
+    later["trains"][0]["service"]["eta"] = 3.0
+    f, g = (frame(o, History()) for o in (base, later))
+    expected = graph_batch([f, g], retain=True)[2]
+    assert f.rail_features[0] is g.rail_features[0]
+    assert f.rail_features[1] != g.rail_features[1]
+    assert torch.equal(expected.flip(0), graph_batch([g, f])[2])
