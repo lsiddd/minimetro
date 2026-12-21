@@ -118,6 +118,10 @@ def test_gumbel_handles_forced_and_weekly_choices_and_reproduces_scores():
         assert len(actions) == len(offers)
         assert np.exp(logp).sum() == pytest.approx(1.0)
         assert np.isfinite(scores).all()
+        if len(actions) == 1:
+            (lp,) = model.decide([f], actions, logp_only=True)
+            (grad,) = torch.autograd.grad(lp.sum(), model.blocks[0].attention.in_proj_weight)
+            assert lp.item() == 0 and grad.count_nonzero() == 0
     with pytest.raises(ValueError, match="candidate"):
         model.gumbel_candidates(f, 0, np.random.default_rng(0))
     with pytest.raises(ValueError, match="temperature"):

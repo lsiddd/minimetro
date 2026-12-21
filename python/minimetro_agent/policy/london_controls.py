@@ -227,7 +227,8 @@ class LondonControlAttention(LondonLinkAttention):
         # Keep the stored six-column layout independent of the sampling order.
         out = [rows] * 6
         token_logp, token_entropy, token_active = [], [], []
-        logp = z.new_zeros(len(fs))
+        # A minibatch of forced choices has an exactly zero policy gradient.
+        logp = z[:, 0, 0] * 0.0 if logp_only else z.new_zeros(len(fs))
         entropy = z.new_zeros(len(fs))
 
         def draw(logits, col, offset=0):
