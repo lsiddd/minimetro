@@ -113,11 +113,36 @@ impl Simulator {
     /// Commands execute synchronously at the boundary before the next fixed tick.
     pub fn apply_plan(&mut self, plan: &ActionPlan) -> CommandOutcome {
         let outcome = commands::apply_plan(self.app.world_mut(), plan);
-        self.app
-            .world_mut()
-            .run_schedule(bevy::state::state::StateTransition);
+        Self::commit_state(self.app.world_mut());
         outcome
     }
+    fn commit_state(world: &mut World) {
+        if !matches!(
+            *world.resource::<NextState<GameState>>(),
+            NextState::Unchanged
+        ) {
+            world.run_schedule(StateTransition);
+        }
+    }
+
+    /// ManualDuration and the fixed timestep are identical after startup.
+    /// First advances the real and virtual clocks and rotates message buffers.
+    fn fixed_tick(world: &mut World) {
+        world.run_schedule(First);
+        let mut fixed = world.resource_mut::<Time<Fixed>>();
+        debug_assert_eq!(fixed.timestep(), TICK_DURATION);
+        fixed.advance_by(TICK_DURATION);
+        *world.resource_mut::<Time>() = fixed.as_generic();
+        world.run_schedule(FixedUpdate);
+        world.run_schedule(FixedPostUpdate);
+        *world.resource_mut::<Time>() = world.resource::<Time<Virtual>>().as_generic();
+        world.run_schedule(Update);
+        world.run_schedule(PostUpdate);
+        world.run_schedule(Last);
+        world.clear_trackers();
+        Self::commit_state(world);
+    }
+
     pub fn advance_ticks(&mut self, count: u64) -> StepResult {
         self.advance(count, false)
     }
@@ -148,16 +173,7 @@ impl Simulator {
                 .world_mut()
                 .resource_mut::<Time<Virtual>>()
                 .set_relative_speed(1.);
-            let previous = self.tick();
-            self.app.update();
-            let advanced = self.tick() - previous;
-            assert_eq!(
-                advanced, 1,
-                "headless update must execute exactly one fixed tick"
-            );
-            self.app
-                .world_mut()
-                .run_schedule(bevy::state::state::StateTransition);
+            Self::fixed_tick(self.app.world_mut());
             if *self.app.world().resource::<State<GameState>>().get() == GameState::Upgrade {
                 crate::application::session::acknowledge_locomotive(self.app.world_mut());
             }
@@ -316,6 +332,43 @@ mod tests {
         assert_eq!(result.executed_ticks, 60);
         assert!((simulator.app.world().resource::<GameClock>().elapsed - 1.).abs() < 0.00001);
     }
+    #[test]
+    fn fixed_advances_match_bevy_frames_including_hidden_checkpoint_state() {
+        fn compare(a: &mut Simulator, b: &mut Simulator) {
+            let x = a.exact_checkpoint();
+            let y = b.exact_checkpoint();
+            assert_eq!(x.tick, y.tick);
+            assert_eq!(x.state, y.state);
+            assert_eq!(x.result, y.result);
+            assert_eq!(x.real.elapsed(), y.real.elapsed());
+            assert_eq!(x.virtual_time.elapsed(), y.virtual_time.elapsed());
+            assert_eq!(x.fixed.elapsed(), y.fixed.elapsed());
+            assert_eq!(x.fixed.overstep(), y.fixed.overstep());
+            assert_eq!(x.generic.elapsed(), y.generic.elapsed());
+            assert_eq!(
+                serde_json::to_value(x.snapshot).unwrap(),
+                serde_json::to_value(y.snapshot).unwrap()
+            );
+        }
+
+        let mut fast = Simulator::new(42);
+        let mut reference = Simulator::new(42);
+        for sim in [&mut fast, &mut reference] {
+            connect(sim);
+        }
+        for amount in [1, 24, 149, 0, 413, 677] {
+            let actual = fast.advance_ticks(amount);
+            for _ in 0..amount {
+                reference.app.update();
+                let world = reference.app.world_mut();
+                world.run_schedule(StateTransition);
+                commands::sync_object_ids(world);
+            }
+            assert_eq!(actual.observation, reference.observe());
+            compare(&mut fast, &mut reference);
+        }
+    }
+
     #[test]
     fn an_in_memory_checkpoint_replays_a_moving_simulation_exactly() {
         let mut simulator = Simulator::new(42);
