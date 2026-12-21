@@ -204,6 +204,7 @@ fn refreshing_capacity_invalidates_choices_without_rebuilding_the_network_snapsh
 fn periodic_departures_have_no_fixed_prediction_horizon_and_a_full_initial_departure_can_be_skipped()
  {
     let ride = Ride {
+        arrival_slot: 0,
         train: ids()[0],
         to: ids()[1],
         departure: 1.,
@@ -230,6 +231,27 @@ fn periodic_departures_have_no_fixed_prediction_horizon_and_a_full_initial_depar
         None
     );
 }
+fn timetable<const N: usize>(
+    shapes: [(Entity, Shape); N],
+    rides: impl IntoIterator<Item = (Entity, Vec<Ride>)>,
+) -> Journeys {
+    let map = shapes.map(|(id, shape)| (id, shape, Vec2::ZERO));
+    let mut journeys = Journeys::build(&Network::default(), &map, &HashSet::new(), &[]);
+    let mut slots = HashMap::new();
+    for (from, mut departures) in rides {
+        for ride in &mut departures {
+            let next = slots.len() + 1;
+            ride.arrival_slot = *slots.entry((ride.to, ride.train)).or_insert(next);
+        }
+        journeys.rides.insert(from, departures);
+    }
+    journeys
+        .search
+        .distances
+        .resize(slots.len() + 1, f32::INFINITY);
+    journeys
+}
+
 #[test]
 fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
     let [a, x, c, _] = ids();
@@ -237,6 +259,7 @@ fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
     let two = Entity::from_bits(101);
     let direct = Entity::from_bits(102);
     let ride = |train, to, departure, travel| Ride {
+        arrival_slot: 0,
         train,
         to,
         departure,
@@ -245,23 +268,13 @@ fn tight_connections_are_penalized_but_continuing_on_the_same_train_is_not() {
         full_initial: false,
         no_known_vacancy: false,
     };
-    let mut journeys = Journeys {
-        platforms: EntityHashMap::new(),
-        rides: EntityHashMap::from([
+    let mut journeys = timetable(
+        [(a, Shape::Circle), (x, Shape::Triangle), (c, Shape::Square)],
+        [
             (a, vec![ride(one, x, 0., 30.), ride(direct, c, 0., 50.)]),
             (x, vec![ride(two, c, 31., 1.)]),
-        ]),
-        shapes: EntityHashMap::from([(a, Shape::Circle), (x, Shape::Triangle), (c, Shape::Square)]),
-        lines: default(),
-        interchanges: HashSet::new(),
-        lengths: HashMap::new(),
-        best: HashMap::new(),
-        decisions: EntityHashMap::new(),
-        search: SearchScratch::default(),
-        routes: Vec::new(),
-        visits: HashMap::new(),
-        forecast: Vec::new(),
-    };
+        ],
+    );
     assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 50.);
     journeys.rides.get_mut(&x).unwrap()[0].train = one;
     assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 32.);
@@ -272,6 +285,7 @@ fn converging_rides_choose_the_earliest_arrival_and_searches_do_not_leak_state()
     let [a, b, c, d] = ids();
     let train = Entity::from_bits(100);
     let ride = |to, departure, travel| Ride {
+        arrival_slot: 0,
         train,
         to,
         departure,
@@ -280,29 +294,19 @@ fn converging_rides_choose_the_earliest_arrival_and_searches_do_not_leak_state()
         full_initial: false,
         no_known_vacancy: false,
     };
-    let mut journeys = Journeys {
-        platforms: EntityHashMap::new(),
-        rides: EntityHashMap::from([
-            (a, vec![ride(b, 0., 30.), ride(c, 0., 5.)]),
-            (c, vec![ride(b, 6., 1.)]),
-            (b, vec![ride(d, 8., 1.)]),
-        ]),
-        shapes: EntityHashMap::from([
+    let mut journeys = timetable(
+        [
             (a, Shape::Circle),
             (b, Shape::Triangle),
             (c, Shape::Star),
             (d, Shape::Square),
-        ]),
-        lines: default(),
-        interchanges: default(),
-        lengths: default(),
-        best: default(),
-        decisions: default(),
-        search: default(),
-        routes: Vec::new(),
-        visits: HashMap::new(),
-        forecast: Vec::new(),
-    };
+        ],
+        [
+            (a, vec![ride(b, 0., 30.), ride(c, 0., 5.)]),
+            (c, vec![ride(b, 6., 1.)]),
+            (b, vec![ride(d, 8., 1.)]),
+        ],
+    );
     assert_eq!(journeys.earliest(a, None, 0., Shape::Square), 9.);
     assert_eq!(journeys.earliest(a, None, 0., Shape::Triangle), 7.);
     assert_eq!(journeys.earliest(b, None, 10., Shape::Square), 109.);
@@ -382,6 +386,22 @@ fn dense_fixture() -> (Network, Vec<(Entity, Shape, Vec2)>, Vec<Service>) {
         }
     }
     (network, map, services)
+}
+
+#[test]
+fn arrival_slots_identify_train_and_station_independently_of_direction() {
+    let (network, map, services) = dense_fixture();
+    let journeys = Journeys::build(&network, &map, &HashSet::new(), &services);
+    let mut by_stop = HashMap::new();
+    let mut by_slot = HashMap::new();
+    for ride in journeys.rides.values().flatten() {
+        let key = (ride.to, ride.train);
+        let slot = ride.arrival_slot;
+        assert!((1..journeys.search.distances.len()).contains(&slot));
+        assert_eq!(*by_stop.entry(key).or_insert(slot), slot);
+        assert_eq!(*by_slot.entry(slot).or_insert(key), key);
+    }
+    assert!(!by_stop.is_empty());
 }
 
 #[test]

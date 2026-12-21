@@ -64,6 +64,7 @@ impl Service {
 #[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct Ride {
+    arrival_slot: usize,
     train: Entity,
     to: Entity,
     departure: f32,
@@ -100,6 +101,7 @@ struct RouteKey {
 }
 
 struct ForecastLeg {
+    destination_index: usize,
     from: Entity,
     to: Entity,
     shape: Option<Shape>,
@@ -152,6 +154,11 @@ impl ForecastRoute {
             let boardable = depth > 0
                 || (service.active_link && lengths.contains_key(&(service.line, from, to)));
             self.legs.push(ForecastLeg {
+                destination_index: line
+                    .stops
+                    .iter()
+                    .position(|id| *id == to)
+                    .unwrap_or(line.stops.len()),
                 from,
                 to,
                 shape: shapes.get(&from).copied(),
@@ -236,12 +243,14 @@ impl JourneyCache {
     }
 }
 
+type SearchEntry = Reverse<(u32, Entity, Option<Entity>, usize)>;
+
 /// One search workspace per snapshot, reused for all present and future choices.
 /// Train identity is part of the state because staying aboard avoids transfer risk.
 #[derive(Default)]
 struct SearchScratch {
-    frontier: BinaryHeap<Reverse<(u32, Entity, Option<Entity>)>>,
-    distances: HashMap<(Entity, Option<Entity>), f32>,
+    frontier: BinaryHeap<SearchEntry>,
+    distances: Vec<f32>,
     arrivals: [Option<f32>; 10],
 }
 impl Journeys {
@@ -303,6 +312,9 @@ impl Journeys {
         self.routes
             .resize_with(services.len(), ForecastRoute::default);
         let forecast = &mut self.forecast;
+        // Reserve slot zero for the query origin. Each train gets one block
+        // of stop indices, including a spare for a leg retired after an edit.
+        let mut slots = 1;
         for (service, route) in services.iter().zip(&mut self.routes) {
             if !service.dwell.is_finite() {
                 continue;
@@ -315,6 +327,8 @@ impl Journeys {
                 continue;
             };
             route.refresh(service, line, &self.lengths, &self.shapes, &mut self.visits);
+            let offset = slots;
+            slots += line.stops.len() + 1;
             // Future demand is unknown: assume service at future stations.
             // The current approach uses the actual velocity, including braking.
             let mut departure = service.arrival() - route.legs[0].travel;
@@ -336,6 +350,7 @@ impl Journeys {
                     forecast.push((
                         leg.from,
                         Ride {
+                            arrival_slot: offset + leg.destination_index,
                             train: service.entity,
                             to: leg.to,
                             departure,
@@ -376,6 +391,7 @@ impl Journeys {
                 self.rides.entry(from).or_default().push(ride);
             }
         }
+        self.search.distances.resize(slots, f32::INFINITY);
     }
     fn earliest(
         &mut self,
@@ -390,13 +406,14 @@ impl Journeys {
             arrivals,
         } = &mut self.search;
         frontier.clear();
-        distances.clear();
+        distances.fill(f32::INFINITY);
         arrivals.fill(None);
-        distances.insert((station, aboard), ready);
-        frontier.push(Reverse((ready.to_bits(), station, aboard)));
-        while let Some(Reverse((time, station, aboard))) = frontier.pop() {
+        distances[0] = ready;
+        let origin = (station, aboard);
+        frontier.push(Reverse((ready.to_bits(), station, aboard, 0)));
+        while let Some(Reverse((time, station, aboard, slot))) = frontier.pop() {
             let time = f32::from_bits(time);
-            if distances[&(station, aboard)] < time {
+            if distances[slot] < time {
                 continue;
             }
             if let Some(&shape) = self.shapes.get(&station) {
@@ -419,13 +436,22 @@ impl Journeys {
                     if !arrival.is_finite() {
                         continue;
                     }
-                    // Reject dominated arrivals before they occupy the heap.
-                    let best = distances
-                        .entry((ride.to, Some(ride.train)))
-                        .or_insert(f32::INFINITY);
+                    // Returning to the initial train and station must compare
+                    // against the original ready time, including on loops.
+                    let slot = if origin == (ride.to, Some(ride.train)) {
+                        0
+                    } else {
+                        ride.arrival_slot
+                    };
+                    let best = &mut distances[slot];
                     if arrival < *best {
                         *best = arrival;
-                        frontier.push(Reverse((arrival.to_bits(), ride.to, Some(ride.train))));
+                        frontier.push(Reverse((
+                            arrival.to_bits(),
+                            ride.to,
+                            Some(ride.train),
+                            slot,
+                        )));
                     }
                 }
             }
