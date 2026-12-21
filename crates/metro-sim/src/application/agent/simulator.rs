@@ -90,10 +90,9 @@ impl Simulator {
         }
         app.world_mut().resource_mut::<MapSelection>().selected = map;
         app.world_mut().resource_mut::<ModeSelection>().selected = mode;
-        app.update();
         app.world_mut().write_message(SessionAction::NewGame);
         app.update();
-        app.update();
+        Self::commit_state(app.world_mut());
         commands::sync_object_ids(app.world_mut());
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK_DURATION));
         // Every restored world starts after the same initialization.
@@ -336,6 +335,31 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn session_is_ready_before_the_first_tick() {
+        use crate::game::{fleet::FleetUsage, statistics::SessionHistory, terrain::TunnelUsage};
+
+        let mut simulator = Simulator::new(42);
+        let observation = simulator.observe();
+        let world = simulator.app.world();
+        assert_eq!(
+            *world.resource::<State<GameState>>().get(),
+            GameState::Playing
+        );
+        assert_eq!(observation.tick, 0);
+        assert_eq!(
+            world.resource::<TunnelUsage>().available,
+            observation.stock.tunnels
+        );
+        assert_eq!(
+            world.resource::<FleetUsage>().locomotives_free,
+            observation.stock.locomotives
+        );
+        let days = &world.resource::<SessionHistory>().days;
+        assert_eq!(days.len(), 1);
+        assert_eq!(days[0].stations, observation.stations.len());
+    }
+
     #[test]
     fn applying_a_plan_and_zero_ticks_does_not_advance_the_clock() {
         let mut simulator = Simulator::new(42);
