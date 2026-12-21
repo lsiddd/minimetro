@@ -1,5 +1,5 @@
-use super::{Edge, TrackPath, overlap_ranges};
-use std::{cell::RefCell, collections::HashMap};
+use super::{Directions, Edge, TrackPath, overlap_ranges};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 #[derive(Hash, PartialEq, Eq)]
 struct Curve {
@@ -28,8 +28,24 @@ struct Shape {
 type Overlaps = HashMap<[Curve; 2], Vec<(f32, f32)>>;
 
 thread_local! {
-    static PATHS: RefCell<HashMap<Vec<Shape>, TrackPath>> = RefCell::default();
+    static PATHS: RefCell<HashMap<Vec<Shape>, Arc<Directions>>> = RefCell::default();
+    static SINGLE: RefCell<HashMap<Curve, Arc<Directions>>> = RefCell::default();
     static OVERLAPS: RefCell<Overlaps> = RefCell::default();
+}
+
+pub(super) fn unshared(edge: &Edge) -> Arc<Directions> {
+    SINGLE.with_borrow_mut(|cache| {
+        let key = Curve::from(edge);
+        if let Some(path) = cache.get(&key) {
+            return Arc::clone(path);
+        }
+        if cache.len() >= 1024 {
+            cache.clear();
+        }
+        let path = Directions::new(TrackPath::between(edge.control[0], edge.control[2]));
+        cache.insert(key, Arc::clone(&path));
+        path
+    })
 }
 
 pub(super) fn overlaps(a: &Edge, b: &Edge) -> Vec<(f32, f32)> {
@@ -51,7 +67,7 @@ pub(super) fn overlaps(a: &Edge, b: &Edge) -> Vec<(f32, f32)> {
 
 #[derive(Default)]
 pub(super) struct Lane {
-    pub path: Option<TrackPath>,
+    pub path: Option<Arc<Directions>>,
     key: Vec<Shape>,
 }
 
@@ -80,8 +96,8 @@ impl Lane {
         })
     }
 
-    pub fn store(self, path: &TrackPath) {
-        if !self.key.is_empty() && path.points().len() <= 256 {
+    pub fn store(self, path: &Arc<Directions>) {
+        if !self.key.is_empty() && path.forward.points().len() <= 256 {
             PATHS.with_borrow_mut(|cache| {
                 if cache.len() >= 512 {
                     cache.clear();

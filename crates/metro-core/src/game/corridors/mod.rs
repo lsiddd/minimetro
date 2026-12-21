@@ -10,7 +10,7 @@ use std::{
     borrow::Cow,
     cell::OnceCell,
     collections::{BTreeSet, HashMap, VecDeque},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 type EdgeKey = (usize, Entity, Entity);
 const LAYOUT_CACHE_CAPACITY: usize = 8;
@@ -67,8 +67,30 @@ struct Layout {
 }
 struct CachedPath {
     origin: Entity,
-    path: TrackPath,
+    path: Arc<Directions>,
+}
+
+struct Directions {
+    forward: TrackPath,
+    reverse: OnceLock<TrackPath>,
     reverse_length: f32,
+}
+
+impl Directions {
+    fn new(forward: TrackPath) -> Arc<Self> {
+        // Preserve the accumulation order of TrackPath::reversed without
+        // forcing cost-only callers to allocate the reverse polyline.
+        let reverse_length = forward
+            .points()
+            .windows(2)
+            .rev()
+            .fold(0., |length, pair| length + pair[1].distance(pair[0]));
+        Arc::new(Self {
+            forward,
+            reverse: OnceLock::new(),
+            reverse_length,
+        })
+    }
 }
 fn key(line: usize, a: Entity, b: Entity) -> EdgeKey {
     if a.to_bits() <= b.to_bits() {
@@ -148,8 +170,13 @@ impl<P: Fn(Entity) -> Option<Vec2>> TrackLayout<P> {
     pub fn curve(&self, line: usize, from: Entity, to: Entity) -> Option<Cow<'_, TrackPath>> {
         let (start, end) = self.endpoints(from, to)?;
         Some(match self.layout.paths.get(&key(line, from, to)) {
-            Some(cached) if cached.origin == from => Cow::Borrowed(&cached.path),
-            Some(cached) => Cow::Owned(cached.path.reversed()),
+            Some(cached) if cached.origin == from => Cow::Borrowed(&cached.path.forward),
+            Some(cached) => Cow::Borrowed(
+                cached
+                    .path
+                    .reverse
+                    .get_or_init(|| cached.path.forward.reversed()),
+            ),
             None => Cow::Owned(TrackPath::between(start, end)),
         })
     }
@@ -158,8 +185,8 @@ impl<P: Fn(Entity) -> Option<Vec2>> TrackLayout<P> {
     pub fn length_for(&self, line: usize, from: Entity, to: Entity) -> Option<f32> {
         let (start, end) = self.endpoints(from, to)?;
         Some(match self.layout.paths.get(&key(line, from, to)) {
-            Some(cached) if cached.origin == from => cached.path.length(),
-            Some(cached) => cached.reverse_length,
+            Some(cached) if cached.origin == from => cached.path.forward.length(),
+            Some(cached) => cached.path.reverse_length,
             None => TrackPath::between(start, end).length(),
         })
     }
@@ -391,7 +418,7 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
         let path = if let Some(path) = lane.path.take() {
             path
         } else if neighbours[index].is_empty() {
-            TrackPath::between(edge.control[0], edge.control[2])
+            lane_cache::unshared(edge)
         } else if neighbours[index]
             .iter()
             .all(|other| edge.same_connection(&edges[other.index]))
@@ -402,25 +429,19 @@ fn build(network: &Network, positions: &HashMap<Entity, Vec2>) -> Layout {
                 .chain([edge.line])
                 .collect::<BTreeSet<_>>();
             let rank = peers.iter().position(|line| *line == edge.line).unwrap();
-            edge.base()
-                .parallel((rank as f32 - (peers.len() - 1) as f32 * 0.5) * LANE_SPACING)
+            Directions::new(
+                edge.base()
+                    .parallel((rank as f32 - (peers.len() - 1) as f32 * 0.5) * LANE_SPACING),
+            )
         } else {
-            partial_path(index, &edges, &neighbours[index])
+            Directions::new(partial_path(index, &edges, &neighbours[index]))
         };
         lane.store(&path);
-        // Sum in reverse order to preserve the exact length produced by
-        // TrackPath::reversed, including floating point accumulation order.
-        let reverse_length = path
-            .points()
-            .windows(2)
-            .rev()
-            .fold(0., |length, pair| length + pair[1].distance(pair[0]));
         layout.paths.insert(
             key(edge.line, edge.from, edge.to),
             CachedPath {
                 origin: edge.from,
                 path,
-                reverse_length,
             },
         );
     }
