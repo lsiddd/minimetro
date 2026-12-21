@@ -105,18 +105,21 @@ class RailAttention(nn.Module):
         q, k, v = qkv.permute(2, 0, 3, 1, 4).unbind(0)
         edge_k, edge_v, bias = self.edges(relations).split((self.rank, self.rank, self.heads), -1)
         product: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = torch.matmul
-        message_product = product
+        relation_product = message_product = product
         if _APPLE_SILICON and q.device.type == "cpu" and q.dtype == torch.float32:
             if torch.is_grad_enabled():
                 if n >= 16 or batch >= 16:
-                    product = message_product = _HeadProduct.apply
+                    product = relation_product = message_product = _HeadProduct.apply
             elif n >= 16:
-                product = message_product = _head_product
-            elif batch >= 4 and self.head_dim == 48:
-                # Only the value products retain the original rounding for small city graphs.
-                message_product = _head_product
+                product = relation_product = message_product = _head_product
+            elif self.head_dim == 48:
+                if batch >= 4:
+                    message_product = _head_product
+                # At 4 × 8 × 13 the relation product also switches to BLAS rounding.
+                if self.heads == 4 and n >= 13:
+                    relation_product = _head_product
         query = self._project_heads(q, self.key_basis).transpose(1, 2)
-        score = product(q, k.mT) + product(query, edge_k.mT).transpose(1, 2)
+        score = product(q, k.mT) + relation_product(query, edge_k.mT).transpose(1, 2)
         score = (score + bias.permute(0, 3, 1, 2)) / math.sqrt(self.head_dim)
         weights = (score + padding[:, None, None, :]).softmax(-1)
         edges = message_product(weights.transpose(1, 2), edge_v).transpose(1, 2)

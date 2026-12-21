@@ -214,12 +214,12 @@ def test_rollout_head_projection_preserves_broadcast_rounding_across_city_sizes(
 
 
 @torch.inference_mode()
-def test_small_city_value_products_preserve_masked_attention_exactly(monkeypatch):
+def test_small_city_head_products_preserve_masked_attention_exactly(monkeypatch):
     from minimetro_agent.policy import london_graph as graph
 
     torch.manual_seed(291)
     layer = graph.RailAttention(192, 4)
-    for b, n in ((16, 7), (8, 12), (4, 15)):
+    for b, n in ((16, 7), (8, 12), (1, 13), (16, 13), (4, 15)):
         x = torch.randn(b, n, 192)
         links = torch.randn(b, n, n, graph.RELATION_DIM)
         padding = torch.zeros(b, n)
