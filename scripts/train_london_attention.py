@@ -137,10 +137,10 @@ def development(net, seeds, settings, pool, paired, live=None):
     try:
         for name, planner, temperature in modes:
             if live:
-                live.phase("validation", validation_mode=name)
+                live.validating(name, len(seeds))
             net.evaluation_search = planner
             config.eval_temperature = temperature
-            _, rows = play(net, seeds, config, False, search_pool=pool)
+            _, rows = play(net, seeds, config, False, search_pool=pool, live=live)
             if [r["seed"] for r in rows] != list(seeds):
                 raise RuntimeError("development returned a different city order")
             reports[name] = dict(
@@ -461,8 +461,10 @@ def play(
                             ),
                             **({"optional_station": dict(waypoints[i])} if waypoints[i] else {}),
                         )
-                if live:
+                if live and training:
                     live.observe(obs, counts, search_stats, bad, metrics, final=all(result))
+                elif live:
+                    live.validation_progress(result, counts)
         finally:
             if restore_training:
                 net.train()

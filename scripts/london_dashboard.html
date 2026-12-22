@@ -1481,11 +1481,20 @@
             ] || 'Validação',
           saving: 'Salvando',
         };
-        text('phase', data.running ? phases[l.phase] || 'Treinando' : $('state').textContent);
+        const validating = l.phase === 'validation' && num(l.validation_games);
+        const phase = validating
+          ? phases.validation + ' · ' + fmt(l.validation_completed) + '/' + fmt(l.validation_games)
+          : phases[l.phase];
+        text('phase', data.running ? phase || 'Treinando' : $('state').textContent);
         text('delivered', fmt(l.delivered));
         text('mean', fmt(l.mean, 2) + ' por cidade');
         text('decisions', fmt(l.decisions));
-        text('throughput', fmt(l.throughput, 2) + ' decisões/s no lote');
+        text(
+          'throughput',
+          validating
+            ? fmt(l.validation_decisions) + ' decisões de validação'
+            : fmt(l.throughput, 2) + ' decisões/s no lote',
+        );
         text('simulations', fmt(l.simulations));
         text(
           'budget',
@@ -1524,7 +1533,7 @@
           ['Média inicial', fmt(v.find((r) => r.update === 0)?.mean, 2)],
           ...(!paired ? [['Última média', fmt(test.mean, 2)]] : []),
           [paired ? 'Melhor média com busca' : 'Melhor média', v.length ? fmt(Math.max(...v.map((r) => r.mean)), 2) : '—'],
-          ['Última avaliação', test.update === 0 ? 'Antes do treino' : 'Atualização ' + fmt(test.update)],
+          ['Última avaliação', !v.length ? 'Em andamento' : test.update === 0 ? 'Antes do treino' : 'Atualização ' + fmt(test.update)],
           [
             'Próxima avaliação',
             l.status === 'completed' || (c.iterations && nextDev > c.iterations)

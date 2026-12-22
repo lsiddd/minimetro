@@ -179,7 +179,7 @@ def test_development_pairs_frozen_decoders_and_restores_search(monkeypatch):
     original = model.evaluation_search
     calls = []
 
-    def play(net, cities, options, training, *, search_pool):
+    def play(net, cities, options, training, *, search_pool, live):
         assert net is model and not training and search_pool == "pool"
         assert cities == seeds
         calls.append((net.evaluation_search, options.eval_temperature))

@@ -58,6 +58,27 @@ class LondonLive(AbstractContextManager):
             batch_started=time.time(),
         )
 
+    def validating(self, mode, games):
+        self.next_write = 0.0
+        self.phase(
+            "validation",
+            validation_mode=mode,
+            validation_games=games,
+            validation_completed=0,
+            validation_decisions=0,
+        )
+
+    def validation_progress(self, results, counts):
+        now = time.monotonic()
+        if now < self.next_write and not all(results):
+            return
+        self.next_write = now + 2
+        self.phase(
+            "validation",
+            validation_completed=len(results) - results.count(None),
+            validation_decisions=sum(c.total() for c in counts),
+        )
+
     def optimizing(self, epoch, step, total, loss):
         now = time.monotonic()
         if now >= self.next_write or step == total:

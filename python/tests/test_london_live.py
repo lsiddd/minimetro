@@ -48,6 +48,11 @@ def test_public_live_samples_separate_real_choices_from_simulations_and_pause(tm
         live.observe([obs], counts, searches, [2], stats, final=True)
         live.optimizing(2, 4, 4, 0.45)
         assert read()["batch_loss"] == 0.45
+        live.validating("sampled", 2)
+        live.validation_progress([dict(score=8), None], [Counter({13: 24}), Counter({13: 10})])
+        status = read()
+        assert status["validation_completed"] == 1 and status["validation_decisions"] == 34
+        assert status["decisions"] == 31 and status["simulations"] == 960
     assert read()["status"] == "completed"
     assert [
         json.loads(line)["decisions"]
