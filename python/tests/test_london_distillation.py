@@ -123,3 +123,14 @@ def test_fast_cap_only_supervises_value_and_forces_full_search_at_events():
         result = evaluate_search(model, root, SearchConfig(workers=1))
     assert not result.full and len(result.actions) == 4
     assert result.tree.visits.sum() == 6 and result.decisions <= 12
+
+
+def test_small_graph_round_trips_without_private_critic_or_prefix_parameters():
+    from minimetro_agent.policy.loading import model_config
+
+    actor = LondonControlAttention(96, 4, 3, True, self_play=True)
+    restored = model_config(dict(architecture_version=15, **actor.config)).model()
+    restored.load_state_dict(actor.state_dict())
+    assert 500000 <= sum(p.numel() for p in restored.parameters()) <= 750000
+    assert not hasattr(restored.critic, "physical")
+    assert not hasattr(restored.critic, "prefix")

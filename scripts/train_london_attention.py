@@ -718,7 +718,7 @@ def main():
         "--save-training-state",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="save AdamW, random streams and weights in training.pt (default for PPO without a prefix archive)",
+        help="save AdamW, random streams and weights in training.pt (default without a prefix archive)",
     )
     ap.add_argument(
         "--resume",
@@ -727,7 +727,7 @@ def main():
         help="continue in a new directory with the saved settings and a total training target",
     )
     limit = ap.add_mutually_exclusive_group()
-    limit.add_argument("--iterations", type=int, help="total PPO updates (default 220)")
+    limit.add_argument("--iterations", type=int, help="total training updates (default 220)")
     limit.add_argument(
         "--decisions",
         type=int,
@@ -902,7 +902,11 @@ def main():
     if c.live and (not c.controls or c.eval):
         ap.error("--live requires London control training")
     if c.search is None:
-        c.search = c.controls and not c.eval and not c.load
+        c.search = (
+            c.controls and not c.eval and (not c.load or state["config"].get("self_play", False))
+        )
+    if not c.eval and state and state["config"].get("self_play") and not c.search:
+        ap.error("self-play weights require --search for training")
     if c.search and not c.eval:
         if c.branches or c.branch_policy_share or c.prefix_fraction or c.group_size != 1:
             ap.error("AlphaZero requires fresh complete episodes without PPO or prefixes")
@@ -933,9 +937,9 @@ def main():
             "expected 1..256 workers and positive minibatch size, epochs and development interval"
         )
     if c.width is None:
-        c.width = 192 if c.controls else 64
+        c.width = 96 if c.search else 192 if c.controls else 64
     if c.depth is None:
-        c.depth = 4 if c.controls else 2
+        c.depth = 3 if c.search else 4 if c.controls else 2
     if c.branches is None:
         c.branches = 8 if c.controls and not c.eval else 0
     if c.branch_depth is None:
@@ -954,7 +958,7 @@ def main():
     if resume:
         check_resume_settings(c, resume)
     if c.save_training_state and (c.eval or c.prefix_fraction):
-        ap.error("training-state recovery supports PPO training without a prefix archive")
+        ap.error("training-state recovery supports training without a prefix archive")
     if not (c.group_size >= 1 and c.games % c.group_size == 0 and 0 <= c.terminal_weight <= 1):
         raise ValueError("invalid complete-trajectory group settings")
     if c.group_size > 1 and (c.prefix_fraction or (c.branches and not c.controls)):

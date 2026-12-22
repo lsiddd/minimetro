@@ -59,7 +59,7 @@ class LondonControlAttention(LondonLinkAttention):
                 self.config["self_play"] = True
                 self.pressure_head = nn.Linear(width, 1)
                 self.survival_head = nn.Linear(width, 1)
-            self.critic = ControlCritic(width)
+            self.critic = ControlCritic(width, public_only=self_play)
             self.blocks = nn.ModuleList(RailBlock(width, heads) for _ in range(depth))
             self.norm = nn.RMSNorm(width)
             self.edge_shape = nn.Sequential(

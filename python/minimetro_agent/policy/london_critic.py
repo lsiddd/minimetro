@@ -9,8 +9,13 @@ PHYSICS_WIDTH = 48
 
 
 class ControlCritic(nn.Module):
-    def __init__(self, width):
+    def __init__(self, width, *, public_only=False):
         super().__init__()
+        self.public_only = public_only
+        if public_only:
+            self.public = nn.Sequential(nn.Linear(D, width), nn.SiLU(), nn.RMSNorm(width))
+            self.state = nn.Sequential(nn.Linear(2 * width, width), nn.SiLU(), nn.RMSNorm(width))
+            return
         self.family = nn.Embedding(len(Control), width)
         self.stock = nn.Parameter(torch.zeros(width))
         self.role = nn.Embedding(5, width)
@@ -25,6 +30,12 @@ class ControlCritic(nn.Module):
         entities = self.public(raw.detach())
         valid = raw[:, :, :4].sum(-1, keepdim=True)
         overview = (entities * valid).sum(1) / valid.sum(1).clamp_min(1)
+        if self.public_only:
+            if physics is not None or actions is not None:
+                raise ValueError(
+                    "the self-play critic requires a public state without action prefixes"
+                )
+            return self.state(torch.cat((entities[:, 0], overview), -1))
         mean = peak = torch.zeros_like(overview)
         if physics is not None:
             if len(physics) != len(raw):
