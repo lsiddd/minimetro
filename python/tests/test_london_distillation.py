@@ -82,4 +82,7 @@ def test_real_returns_use_next_root_only_after_monte_carlo_warmup():
         episode[0][2].value_target,
         (0.6 + 0.7 * d) / 5 + d * (0.05 * np.array([3, 7]) + 0.95 * 4.3 / 5),
     )
+    np.testing.assert_allclose(
+        [s.survival_target for _, _, s in episode], np.log1p(np.array([100, 25]) / 60)
+    )
     assert return_lambda(200) == 0.95

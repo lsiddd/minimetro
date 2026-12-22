@@ -72,6 +72,7 @@ class SearchResult:
     transition: Transition | None = None
     value_target: np.ndarray | None = None
     pressure_target: np.ndarray | None = None
+    survival_target: float = 0.0
 
     @property
     def policy(self):

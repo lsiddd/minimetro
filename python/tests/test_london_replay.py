@@ -27,6 +27,7 @@ def test_replay_preserves_masks_hidden_history_and_gradients_across_save(tmp_pat
             )
             result.value_target = np.array([1.0, 3.0])
             result.pressure_target = np.full(f.ns, i / 12, np.float32)
+            result.survival_target = 6.0 - i / 10
             a = result.action
             episode.append((control_replay_frame(f, a, candidates=result.actions), a, result))
             plan = control_plan(obs, a)
@@ -42,6 +43,12 @@ def test_replay_preserves_masks_hidden_history_and_gradients_across_save(tmp_pat
     def losses(rows):
         aux = {}
         loss = sum(search_losses(actor, rows, 1.0, aux)) + sum(aux.values())
+        assert (
+            torch.autograd.grad(aux["survival"], actor.survival_head.weight, retain_graph=True)[
+                0
+            ].norm()
+            > 0
+        )
         assert (
             torch.autograd.grad(aux["pressure"], actor.pressure_head.weight, retain_graph=True)[
                 0

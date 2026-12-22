@@ -58,6 +58,7 @@ class LondonControlAttention(LondonLinkAttention):
             if self_play:
                 self.config["self_play"] = True
                 self.pressure_head = nn.Linear(width, 1)
+                self.survival_head = nn.Linear(width, 1)
             self.critic = ControlCritic(width)
             self.blocks = nn.ModuleList(RailBlock(width, heads) for _ in range(depth))
             self.norm = nn.RMSNorm(width)

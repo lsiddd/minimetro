@@ -1,5 +1,7 @@
 """Distill the searched policy and learn both values from completed self-play."""
 
+import math
+
 import numpy as np
 import torch
 
@@ -17,12 +19,15 @@ def assign_returns(episode, lam, shaping, scale):
     """The next root bootstraps only the part of the return outside the trace."""
     if not episode or not 0 <= lam <= 1 or scale <= 0:
         raise ValueError("invalid self-play episode or return parameters")
+    remaining = 0
     future = np.zeros(2)
     bootstrap = np.zeros(2)
     for offset, (_, _, result) in enumerate(reversed(episode)):
         t = result.transition
         if t is None or t.terminal != (offset == 0):
             raise ValueError("expected a single complete self-play trajectory")
+        remaining += t.elapsed
+        result.survival_target = math.log1p(remaining / 60)
         discount = discounts(t.elapsed, t.terminal)
         reward = (t.delivered + shaping * (discount * t.after - t.before)) / scale
         future = reward + discount * ((1 - lam) * bootstrap + lam * future)
@@ -37,6 +42,10 @@ def search_losses(model, samples, temperature, auxiliary=None):
         peaks = {id(f): r.pressure_target for f, r in zip(frames, searches, strict=True)}
         predictions = model.pressure_head(z[:, 1 : 1 + max(f.ns for f in frames)]).squeeze(-1)
         auxiliary["pressure"] = forecast_loss(predictions, frames, peaks)
+        duration = z.new_tensor([r.survival_target for r in searches])
+        auxiliary["survival"] = torch.nn.functional.smooth_l1_loss(
+            model.survival_head(z[:, 0]).squeeze(-1), duration
+        )
     lengths = [len(result.actions) for result in searches]
     owner = torch.from_numpy(np.repeat(np.arange(len(frames)), lengths))
     actions = np.concatenate([result.actions for result in searches])
@@ -75,7 +84,7 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
     actor = [p for p in model.parameters() if id(p) not in ids]
     batches = (count + config.mini - 1) // config.mini
     gradients = None
-    totals = np.zeros(4)
+    totals = np.zeros(5)
     for epoch in range(config.epochs):
         order = rng.choice(available, count, replace=False)
         for i, start in enumerate(range(0, count, config.mini)):
@@ -83,7 +92,8 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
             aux = {}
             policy, value = search_losses(model, samples, config.train_temperature, aux)
             pressure = aux.get("pressure", policy.new_zeros(()))
-            loss = policy + 0.45 * value + 0.15 * pressure
+            survival = aux.get("survival", policy.new_zeros(()))
+            loss = policy + 0.45 * value + 0.15 * pressure + 0.05 * survival
             if not torch.isfinite(loss):
                 raise RuntimeError("non-finite self-play loss")
             opt.zero_grad(set_to_none=True)
@@ -94,11 +104,11 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
                 torch.nn.utils.clip_grad_norm_(group, 0.65, error_if_nonfinite=True)
             opt.step()
             totals += len(samples) * np.array(
-                [loss.item(), policy.item(), value.item(), pressure.item()]
+                [loss.item(), policy.item(), value.item(), pressure.item(), survival.item()]
             )
             if live:
                 live.optimizing(epoch + 1, i + 1, batches, loss.item())
-    mean, ce, vl, pl = totals / (count * config.epochs)
+    mean, ce, vl, pl, sl = totals / (count * config.epochs)
     return dict(
         samples=count,
         replay_size=available,
@@ -119,6 +129,7 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
         search_policy_loss=ce,
         search_value_loss=vl,
         pressure_loss=pl,
+        survival_loss=sl,
         policy_gradient_qkv=gradients or [],
         attention_weight_change=float((attention.detach() - start_weight).norm()),
         search_simulations=sum(int(r.tree.visits.sum()) for _, _, r in fresh),

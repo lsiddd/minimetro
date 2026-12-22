@@ -19,6 +19,7 @@ class Label:
     policy: np.ndarray
     value_target: np.ndarray
     pressure_target: np.ndarray | None
+    survival_target: float
 
 
 def _encode(data):
@@ -42,6 +43,7 @@ def _record(f, action, result):
             candidates=result.actions.tolist(),
             policy=result.policy.tolist(),
             value=result.value_target.tolist(),
+            survival=result.survival_target,
             pressure=None if result.pressure_target is None else result.pressure_target.tolist(),
         ),
         separators=(",", ":"),
@@ -131,6 +133,7 @@ class Episode:
                 np.asarray(item["policy"]),
                 np.asarray(item["value"]),
                 None if item["pressure"] is None else np.asarray(item["pressure"], np.float32),
+                item["survival"],
             ),
         )
 
