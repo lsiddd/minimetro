@@ -155,3 +155,43 @@ def test_unseen_transfer_destinations_are_sampled_without_discarding_the_train()
         for obs in result["observations"]:
             assert [t["id"] for t in obs["trains"]] == [4]
             assert obs["trains"][0]["service"]["transferable"]
+
+
+def test_matched_public_futures_reproduce_service_pressure_and_shaping_across_workers():
+    with closing(native_module().SimBatch([6501241], 1, "London")) as city:
+        step(city, dict(type="set_line", line=0, closed=False, stops=[1, 2, 3]), 19)
+        deploy = {"type": "deploy_train_at", "line": 0, "from": 2, "to": 3, "fraction": 0.5}
+        root = step(city, deploy, 0)
+        assert root["trains"][-1]["service"]["placement_pending"]
+        source_phi = city.training_potentials()[0]
+        seeds = [56, 71, 56, 71]
+        with closing(native_module().fork_public_belief(root, seeds, 2)) as worlds:
+            # Hidden pressure is reconstructed inside each public quantization bin.
+            assert all(
+                abs(p - source_phi) <= len(root["stations"]) / 128**2
+                for p in worlds.training_potentials()
+            )
+            for ticks in [6, 1, 25, 75, 200, 400]:
+                actual = step(city, dict(type="wait"), ticks)
+                result = worlds.step_active(
+                    [0, 1, 2, 3],
+                    [plan()] * 4,
+                    [ticks] * 4,
+                    controls=True,
+                    events=False,
+                    potentials=True,
+                )
+                for field in (
+                    "observations",
+                    "rewards",
+                    "executed_ticks",
+                    "potentials",
+                    "outcomes",
+                ):
+                    assert result[field][:2] == result[field][2:]
+                for o in result["observations"]:
+                    assert o["tick"] == actual["tick"]
+                    assert (
+                        o["trains"][-1]["service"]["placement_pending"]
+                        == actual["trains"][-1]["service"]["placement_pending"]
+                    )

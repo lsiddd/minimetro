@@ -297,6 +297,7 @@ def test_clock_runs_each_edit_for_one_pulse_and_reserves_zero_for_offers():
         allowed = allowed[allowed[:, 0] == C.ADVANCE]
         assert list(map(control_ticks, allowed)) == [25, 75, 200]
         assert control_ticks(action(C.UPGRADE)) == 0
+        f = frame(o, h)
         f.edits_left = 0
         net = LondonControlAttention(16, 4, 1)
         _, lp, _, _ = net.decide([f] * 3, allowed.copy())
