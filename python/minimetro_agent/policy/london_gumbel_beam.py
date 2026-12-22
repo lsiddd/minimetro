@@ -5,10 +5,13 @@ import torch
 
 
 class GumbelBeam:
-    def __init__(self, k, rng):
+    def __init__(self, k, rng, advance=None):
         if type(k) is not int or k < 1:
             raise ValueError("expected a positive number of candidate controls")
         self.k = k
+        self.advance = advance
+        self.reserved = 0
+        self.waits: np.ndarray | None = None
         self.rng = rng
         self.logp = np.zeros(1)
         self.scores: np.ndarray | None = None
@@ -35,7 +38,22 @@ class GumbelBeam:
                 gap = -scores + np.log(-np.expm1(scores - peak[parents]))
             scores = -np.logaddexp(-self.scores[parents], gap)
 
-        keep = np.argsort(-scores, kind="stable")[: self.k]
+        order = np.argsort(-scores, kind="stable")
+        if self.advance is not None:
+            # Preserve the entire advance subtree. Its prefixes occupy one slot
+            # until the duration selector expands them into separate controls.
+            if self.waits is None:
+                self.reserved = int(np.count_nonzero(current[:, col] == self.advance))
+                waits = tokens + offset == self.advance
+                if self.reserved >= self.k and not waits.all():
+                    raise ValueError("candidate limit leaves no room for interventions")
+            else:
+                waits = self.waits[parents]
+            edits = np.cumsum(~waits[order])
+            keep = order[waits[order] | (edits <= self.k - self.reserved)]
+            self.waits = waits[keep]
+        else:
+            keep = order[: self.k]
         self.logp = logp[keep]
         self.scores = scores[keep]
         self.parents = torch.from_numpy(parents[keep])

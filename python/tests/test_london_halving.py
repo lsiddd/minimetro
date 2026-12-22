@@ -100,3 +100,14 @@ def test_bad_inputs_fail_before_rolling_out_and_invalid_returns_are_rejected():
     for values in ([1.0, 2.0], [[1, 2], [3, np.nan]]):
         with pytest.raises(ValueError, match="returns"):
             sequential_halving(prior, prior, 2, lambda _: values)
+
+
+@pytest.mark.parametrize("p", [0.01, 0.55, 0.999999])
+def test_equal_returns_preserve_original_advance_mass_across_strata(p):
+    for edits in (1, 13):
+        logp = np.log([p * 0.1, p * 0.6, p * 0.3] + [(1 - p) * 0.01] * edits)
+        result = sequential_halving(
+            logp, logp, 32, lambda ids: np.zeros((len(ids), 2)), advance=np.arange(len(logp)) < 3
+        )
+        np.testing.assert_allclose(result.policy[:3], np.exp(logp[:3]), atol=1e-10)
+        assert sum(result.policy[3:]) == pytest.approx(1 - p)

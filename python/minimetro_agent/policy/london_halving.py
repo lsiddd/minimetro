@@ -42,7 +42,19 @@ def sample_log_prior(logp):
     return np.log(weights)
 
 
-def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.5):
+def stratified_log_prior(logp, advance):
+    if advance is None or not np.any(advance) or np.all(advance):
+        return sample_log_prior(logp)
+    prior = logp.copy()
+    wait_mass = np.logaddexp.reduce(logp[advance])
+    # log(1 - exp(x)) stays accurate even with a dominant advance family.
+    other_mass = np.log(max(-np.expm1(wait_mass), np.finfo(float).tiny))
+    conditional = sample_log_prior(np.minimum(0.0, logp[~advance] - other_mass))
+    prior[~advance] = other_mass + conditional - np.logaddexp.reduce(conditional)
+    return prior
+
+
+def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.5, advance=None):
     """Rank by the original perturbed log probabilities plus two-horizon rollout values."""
     logp = np.asarray(logp, dtype=np.float64)
     scores = np.asarray(gumbel_scores, dtype=np.float64)
@@ -86,7 +98,7 @@ def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.
         if remaining == 0:
             break
 
-    target = sample_log_prior(logp) + improvement
+    target = stratified_log_prior(logp, advance) + improvement
     policy = np.exp(target - target.max())
     policy /= policy.sum()
     return HalvingResult(int(active[0]), policy, policy @ q, visits, q)

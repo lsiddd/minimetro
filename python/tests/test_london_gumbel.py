@@ -171,3 +171,18 @@ def test_indexed_search_candidates_match_expanded_inputs_and_gradients():
         torch.testing.assert_close(original, shared)
     with pytest.raises(ValueError, match="root index"):
         model.decide(frames, actions, encoded=(z, raw), encoded_rows=owner - 1, logp_only=True)
+
+
+@pytest.mark.parametrize("k", [4, 16])
+def test_rare_advance_durations_survive_with_full_joint_likelihood(k):
+    from minimetro_agent.policy.london_control_actions import Control
+
+    model = LondonControlAttention(16, 4, 1, True)
+    with torch.no_grad():
+        model.family.bias[0] = -40
+    f = frame(initial(), model.new_history())
+    actions, lp, scores = model.gumbel_candidates(f, k, np.random.default_rng(3), compact=True)
+    assert len(actions) == k and np.all(np.diff(scores) < 0)
+    assert sorted(actions[actions[:, 0] == Control.ADVANCE, 5]) == [0, 1, 2]
+    (joint,) = model.decide([f] * k, actions, logp_only=True)
+    np.testing.assert_allclose(lp, joint.detach().numpy(), atol=1e-5)

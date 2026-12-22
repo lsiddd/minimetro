@@ -171,7 +171,7 @@ class LondonControlAttention(LondonLinkAttention):
         """Return top-k controls, their full policy log probabilities and perturbed scores."""
         if not 0 < temperature < math.inf:
             raise ValueError("expected a finite positive sampling temperature")
-        beam = GumbelBeam(k, rng)
+        beam = GumbelBeam(k, rng, Control.ADVANCE if k > len(ADVANCE_TICKS) else None)
         (actions,) = self.decide([f], behavior_temperature=temperature, _beam=beam, compact=compact)
         return actions.numpy(), beam.logp, beam.scores
 

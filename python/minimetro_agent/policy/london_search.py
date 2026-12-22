@@ -14,7 +14,7 @@ from minimetro_agent.contracts import public_observation
 from minimetro_agent.engine.native import native_module
 
 from .london_attention import frame
-from .london_control_actions import EDIT_TICKS, control_plan, control_ticks
+from .london_control_actions import EDIT_TICKS, Control, control_plan, control_ticks
 from .london_control_state import ControlHistory
 from .london_halving import HalvingResult, q_improvement, sequential_halving
 from .london_values import discounts, value_estimates
@@ -292,7 +292,13 @@ def evaluate_search(model, root, config):
     parallel = config.workers > 1 and model.legality
     with ThreadPoolExecutor(1) if parallel else nullcontext() as catalog_pool:
         search = _Search(model, root, config, catalog_pool)
-        tree = sequential_halving(root.logp, root.scores, config.simulations, search.evaluate)
+        tree = sequential_halving(
+            root.logp,
+            root.scores,
+            config.simulations,
+            search.evaluate,
+            advance=root.actions[:, 0] == Control.ADVANCE,
+        )
     return SearchResult(root.actions, tree, search.simulated_ticks, search.decisions)
 
 
