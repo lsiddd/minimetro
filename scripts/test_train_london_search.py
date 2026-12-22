@@ -87,7 +87,7 @@ def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monk
     for ep, row in zip(eps, rows, strict=True):
         assert row["decisions"] == len(ep) == 1
         assert row["search"]["simulations"] == 16
-        assert row["search"]["simulated_ticks"] == 16 * 20 * 60
+        assert 0 < row["search"]["simulated_ticks"] <= 16 * 3 * 200
         _, action, result = ep[0]
         assert action == result.action.tolist()
         assert result.transition.terminal

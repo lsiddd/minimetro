@@ -787,7 +787,7 @@ def main():
     )
     ap.add_argument("--search-simulations", type=int, default=32, help="16..32 futures per control")
     ap.add_argument(
-        "--search-seconds", type=int, default=20, help="20..40 seconds simulated per future"
+        "--search-seconds", type=int, default=5, help="1..40 seconds maximum per future"
     )
     ap.add_argument(
         "--branches", type=int, help="independent futures per crisis (default 8, 0 disables)"
@@ -1116,7 +1116,7 @@ def main():
             protocol["search"] = dict(
                 **asdict(search_settings(c)),
                 candidates=CANDIDATES,
-                followup_controls=4,
+                followup_controls=search_settings(c).depth - 1,
                 self_play=c.search and not c.eval,
                 inference=c.eval_search,
                 bootstrap="public two-horizon critic",

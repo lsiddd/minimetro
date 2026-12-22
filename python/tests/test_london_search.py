@@ -26,7 +26,8 @@ def test_public_search_is_reproducible_without_the_parent_or_its_random_stream()
         )
         assert not h.memory and h.pending is f.memory[-1] and h.pending.hidden is not None
         assert h.previous_action is None and h.edits == 0
-        assert result.simulated_ticks == 32 * 20 * 60
+        assert 0 < result.simulated_ticks <= 32 * 5 * 60
+        assert result.decisions <= 32 * 3
         assert result.tree.visits.sum() == 32 and len(result.actions) == 16
         assert tuple(result.action) in set(map(tuple, control_catalog(f, True)))
         np.testing.assert_allclose(result.tree.value, result.tree.policy @ result.tree.q)
@@ -41,13 +42,13 @@ def test_public_search_services_weekly_offers_during_the_rollout():
     actor = LondonControlAttention(16, 4, 1, True)
     with closing(native_module().SimBatch([1])) as batch:
         public = batch.observe_objects(controls=True)[0]
-    public.update(tick=7300, elapsed_seconds=7300 / 60)
+    public.update(tick=8399, elapsed_seconds=8399 / 60)
     h = actor.new_history()
     result = search_control(
         actor, frame(public, h), h, np.random.default_rng(11), SearchConfig(simulations=16)
     )
-    assert result.simulated_ticks == 16 * 20 * 60
-    assert result.decisions == 16 * 6
+    assert 16 * 25 <= result.simulated_ticks <= 16 * 201
+    assert result.decisions == 16 * 3
 
 
 @pytest.mark.parametrize(
@@ -55,7 +56,8 @@ def test_public_search_services_weekly_offers_during_the_rollout():
     [
         dict(simulations=15),
         dict(simulations=33),
-        dict(seconds=19),
+        dict(seconds=0),
+        dict(depth=0),
         dict(seconds=41),
         dict(workers=0),
         dict(scale=0),
@@ -147,7 +149,7 @@ def test_interior_priors_are_needed_only_when_proposals_compete(monkeypatch, com
         assert kwargs["actions_only"]
         actions = torch.zeros(len(frames), 6, dtype=torch.long)
         actions[:, 0] = Control.ADVANCE
-        if competing and frames[0].public["tick"] == 0:
+        if competing and frames[0].public["tick"] == 25:
             actions[-1, 5] = 1
         return (actions,)
 

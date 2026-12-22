@@ -10,11 +10,11 @@ import numpy as np
 import torch
 from torch.nn.utils.rnn import pad_sequence
 
-from minimetro_agent.contracts import plan, public_observation
+from minimetro_agent.contracts import public_observation
 from minimetro_agent.engine.native import native_module
 
 from .london_attention import frame
-from .london_control_actions import control_plan, control_ticks
+from .london_control_actions import EDIT_TICKS, control_plan, control_ticks
 from .london_control_state import ControlHistory
 from .london_halving import HalvingResult, q_improvement, sequential_halving
 from .london_values import discounts, value_estimates
@@ -25,13 +25,19 @@ CANDIDATES = 16
 @dataclass(frozen=True)
 class SearchConfig:
     simulations: int = 32
-    seconds: int = 20
+    seconds: int = 5
+    depth: int = 3
     workers: int = 4
     scale: float = 5.0
     shaping: float = 1.0
 
     def __post_init__(self):
-        for name, low, high in (("simulations", 16, 32), ("seconds", 20, 40), ("workers", 1, 256)):
+        for name, low, high in (
+            ("simulations", 16, 32),
+            ("seconds", 1, 40),
+            ("depth", 1, 4),
+            ("workers", 1, 256),
+        ):
             value = getattr(self, name)
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"search {name} must be an integer in {low}..{high}")
@@ -162,53 +168,40 @@ class _Search:
         edges = [self.roots[i] for i in indices]
         phi = batch.training_potentials()
         depth = 0
-        while active:
-            # Search a full edit combination. Then let service run to the horizon,
-            # stopping for mandatory weekly choices and natural terminal states.
-            tail = depth > 4
+        while active and depth < self.config.depth:
             actions = {}
             if depth == 0:
                 actions = {i: self.actions[j] for i, j in enumerate(indices)}
             else:
-                work = [i for i in active if not tail or observations[i]["upgrade_offers"]]
-                if work:
-                    nodes = [edges[i].child(histories[i].refused, observations[i]) for i in work]
-                    # Tail waits don't have tree edges, so their feedback may differ
-                    # even if they reach the same mandatory weekly choice.
-                    fs = [
-                        (frame if tail else node.read)(observations[i], histories[i])
-                        for i, node in zip(work, nodes, strict=True)
-                    ]
-                    for f in fs:
-                        f.retain_for_replay = False
-                    (proposals,) = self.model.decide(
-                        fs,
-                        uniforms=self.rng.random((len(fs), 6)),
-                        temperature=self.temperature,
-                        actions_only=True,
-                        _catalog_pool=self.catalog_pool,
-                    )
-                    values = None
-                    for j, (i, node, proposal) in enumerate(
-                        zip(work, nodes, map(tuple, proposals.tolist()), strict=True)
-                    ):
-                        # Only competing proposals need a prior. Keep the full batch
-                        # shape for identical critic rounding, including repeated nodes.
-                        if values is None and node.needs_prior(proposal):
-                            values = self._values(fs)
-                        value = None if values is None else values[j]
-                        actions[i], edges[i] = node.choose(proposal, value)
-            commands, ticks = [], []
-            for i in active:
-                left = self.deadline - observations[i]["tick"]
-                if i in actions:
-                    commands.append(control_plan(observations[i], actions[i]))
-                    ticks.append(min(control_ticks(actions[i]), left))
-                else:
-                    commands.append(plan())
-                    ticks.append(left)
+                nodes = [edges[i].child(histories[i].refused, observations[i]) for i in active]
+                fs = [
+                    node.read(observations[i], histories[i])
+                    for i, node in zip(active, nodes, strict=True)
+                ]
+                for f in fs:
+                    f.retain_for_replay = False
+                (proposals,) = self.model.decide(
+                    fs,
+                    uniforms=self.rng.random((len(fs), 6)),
+                    temperature=self.temperature,
+                    actions_only=True,
+                    _catalog_pool=self.catalog_pool,
+                )
+                values = None
+                for j, (i, node, proposal) in enumerate(
+                    zip(active, nodes, map(tuple, proposals.tolist()), strict=True)
+                ):
+                    if values is None and node.needs_prior(proposal):
+                        values = self._values(fs)
+                    value = None if values is None else values[j]
+                    actions[i], edges[i] = node.choose(proposal, value)
+            commands = [control_plan(observations[i], actions[i]) for i in active]
+            ticks = [
+                min(control_ticks(actions[i]), self.deadline - observations[i]["tick"])
+                for i in active
+            ]
             result = batch.step_active(
-                active, commands, ticks, controls=True, events=not tail, potentials=True
+                active, commands, ticks, controls=True, events=True, potentials=True
             )
             if result["indices"] != active or any(result["truncated"]):
                 raise RuntimeError("incomplete public search transition")
@@ -220,21 +213,18 @@ class _Search:
                 elapsed = result["executed_ticks"][j]
                 accepted = result["outcomes"][j]["accepted"]
                 if (
-                    tail
-                    and not elapsed
+                    not elapsed
                     and not after["terminal"]
-                    and (not accepted or (i not in actions and not after["upgrade_offers"]))
+                    and not (accepted and observations[i]["upgrade_offers"])
                 ):
-                    raise RuntimeError("public search failed to advance the event clock")
+                    raise RuntimeError("public search did not advance the service clock")
                 self.simulated_ticks += elapsed
                 gamma = discounts(elapsed, after["terminal"])
                 reward = result["rewards"][j] + self.config.shaping * (gamma * next_phi[i] - phi[i])
-                paths[i].append(
-                    (edges[i] if i in actions else None, reward / self.config.scale, gamma)
-                )
+                paths[i].append((edges[i], reward / self.config.scale, gamma))
                 histories[i].observe(observations[i]["tick"], commands[j], accepted)
                 observations[i] = after
-                if not after["terminal"] and after["tick"] < self.deadline:
+                if not after["terminal"] and after["tick"] + EDIT_TICKS <= self.deadline:
                     keep.append(i)
             phi, active = next_phi, keep
             depth += 1
@@ -247,9 +237,8 @@ class _Search:
         for i, path in enumerate(paths):
             for edge, reward, gamma in reversed(path):
                 estimates[i] = reward + gamma * estimates[i]
-                if edge is not None:
-                    edge.total += estimates[i]
-                    edge.visits += 1
+                edge.total += estimates[i]
+                edge.visits += 1
         return estimates
 
 
