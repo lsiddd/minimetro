@@ -135,6 +135,20 @@ class SearchRoot:
     temperature: float
 
 
+def matched_seeds(indices, rng):
+    """Pair the nth visit of each surviving action within this halving round."""
+    counts: dict[int, int] = defaultdict(int)
+    seeds = []
+    result = []
+    for action in indices:
+        k = counts[action]
+        if k == len(seeds):
+            seeds.append(int(rng.integers(0, 2**63, dtype=np.uint64)))
+        result.append(seeds[k])
+        counts[action] += 1
+    return result
+
+
 class _Search:
     def __init__(self, model, root, config, catalog_pool=None):
         self.catalog_pool = catalog_pool
@@ -143,6 +157,7 @@ class _Search:
         self.history = root.history
         self.actions = root.actions
         self.rng = root.rng
+        self.world_rng = np.random.default_rng(root.rng.integers(2**63, dtype=np.uint64))
         self.config = config
         self.temperature = root.temperature
         self.deadline = self.observation["tick"] + config.seconds * 60
@@ -150,7 +165,7 @@ class _Search:
         self.simulated_ticks = self.decisions = 0
 
     def evaluate(self, indices):
-        seeds = self.rng.integers(0, 2**63, size=len(indices), dtype=np.uint64).tolist()
+        seeds = matched_seeds(indices, self.world_rng)
         workers = min(self.config.workers, len(indices))
         with closing(native_module().fork_public_belief(self.observation, seeds, workers)) as batch:
             return self._simulate(batch, indices)

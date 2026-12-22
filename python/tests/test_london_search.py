@@ -203,3 +203,15 @@ def test_search_keeps_the_encoded_root_and_leaves_the_full_window_for_ppo():
     np.testing.assert_array_equal(actual.tree.policy, expected.tree.policy)
     assert actual.simulated_ticks == expected.simulated_ticks
     assert len(history.memory) == 8
+
+
+def test_halving_pairs_futures_per_repetition_and_refreshes_each_round():
+    from minimetro_agent.policy.london_search import matched_seeds
+
+    rng = np.random.default_rng(412)
+    a = matched_seeds([3, 2, 1, 0], rng)
+    b = matched_seeds([3, 1, 3, 1], rng)
+    assert len(set(a)) == 1
+    assert b[0] == b[1] and b[2] == b[3]
+    assert len(set(a + b)) == 3
+    assert len(set(matched_seeds([9] * 16, rng))) == 16
