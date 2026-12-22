@@ -270,6 +270,7 @@ pub fn observation<'py>(py: Python<'py>, row: &PublicObservation) -> PyResult<Bo
                 service,
                 speed,
                 placement_pending,
+                passenger_service,
                 retired_track,
                 holds_tunnel,
                 active,

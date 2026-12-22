@@ -496,3 +496,25 @@ def test_action_only_batches_preserve_operand_choices_and_unused_columns(tempera
             frames, uniforms=uniforms, temperature=temperature, actions_only=True
         )
         assert torch.equal(full, fast)
+
+
+@pytest.mark.parametrize("lock", ["placement_pending", "passenger_service", "transfer"])
+def test_move_mask_keeps_busy_train_in_service_and_stock_available(lock):
+    from contextlib import closing
+
+    with closing(native_module().SimBatch([6501241], 1, "London")) as batch:
+        o = batch.step_active(
+            [0],
+            [{"actions": [dict(type="set_line", line=0, stops=[1, 2, 3], closed=False)]}],
+            [100],
+            controls=True,
+        )["observations"][0]
+    train = o["trains"][0]["service"]
+    train.update(
+        transferable=lock != "transfer",
+        placement_pending=lock == "placement_pending",
+        passenger_service=lock == "passenger_service",
+    )
+    rows = control_catalog(frame(o, LondonControlAttention.new_history()))
+    assert any(r[0] == C.ALLOCATE and not r[4] for r in rows)
+    assert not any(r[0] == C.ALLOCATE and r[4] or r[0] == C.RECALL for r in rows)

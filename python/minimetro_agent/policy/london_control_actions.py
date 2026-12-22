@@ -47,6 +47,12 @@ WITH_SOURCE = {
 WITH_DESTINATION = WITH_SOURCE - {Control.REMOVE, Control.INTERCHANGE}
 
 
+def movable(service):
+    return service.get("transferable", True) and not (
+        service.get("placement_pending") or service.get("passenger_service")
+    )
+
+
 def control_ticks(action):
     if action[0] == Control.ADVANCE:
         return ADVANCE_TICKS[int(action[5])]
@@ -237,7 +243,7 @@ def _actions(f, deferred=None):
             if not f.upgraded[i]:
                 add(C.INTERCHANGE, src=i)
     services = [t.get("service", {}) for t in f.public["trains"]]
-    eligible = [i for i, s in enumerate(services) if s.get("transferable", True)]
+    eligible = [i for i, s in enumerate(services) if movable(s)]
     ids = tuple(s["id"] for s in f.public["stations"])
     for line, route in enumerate(f.routes):
         r = f.public["lines"][line]
@@ -250,7 +256,12 @@ def _actions(f, deferred=None):
             continue
         resident = [t for t in eligible if f.sources[t] == line]
         if resident:
-            add(C.RECALL, line)
+            if all(
+                not s.get("transferable", True) or movable(s)
+                for i, s in enumerate(services)
+                if f.sources[i] == line
+            ):
+                add(C.RECALL, line)
             if f.carriages:
                 for t in resident:
                     add(C.ATTACH, line, train=t)

@@ -7,6 +7,7 @@ use crate::game::{
     modes::GameMode,
     motion::TrainMotion,
     network::Network,
+    passengers::PassengerStop,
     simulation::{RailLeg, RetiringTrain, Train},
     terrain::Terrain,
     transfers::{PendingTransfer, RailPlacement},
@@ -18,6 +19,8 @@ use serde::{Deserialize, Serialize};
 pub struct TrainService {
     pub speed: f32,
     pub placement_pending: bool,
+    #[serde(default)]
+    pub passenger_service: bool,
     pub retired_track: bool,
     pub holds_tunnel: bool,
     pub active: bool,
@@ -115,6 +118,9 @@ fn project_controls(world: &World, observation: &mut PublicObservation, vehicles
         observation.trains[i].service = Some(TrainService {
             speed: motion.speed,
             placement_pending: motion.placement_departure_pending,
+            passenger_service: world
+                .get::<PassengerStop>(entity)
+                .is_some_and(|stop| stop.pending.is_some() || stop.withdrawal.is_some()),
             retired_track,
             holds_tunnel: retired_track
                 && world.resource::<Terrain>().cached_needs_tunnel(&leg.path),

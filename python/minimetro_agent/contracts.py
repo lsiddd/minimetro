@@ -135,6 +135,7 @@ def public_observation(value: Observation, *, copy=True) -> Observation:
     service_fields = {
         "speed",
         "placement_pending",
+        "passenger_service",
         "retired_track",
         "holds_tunnel",
         "active",

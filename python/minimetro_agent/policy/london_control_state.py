@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
 from .london_attention import IDX, Frame, History
+from .london_control_actions import movable
 from .london_memory import WINDOW, EntityStep, entity_step
 
 
@@ -113,7 +114,7 @@ class ControlHistory(History):
                 service["placement_pending"],
                 service["retired_track"],
                 service["holds_tunnel"],
-                service["transferable"],
+                movable(service),
                 service["active"],
                 1 + train["carriages"] - v[26],
                 service["eta"] / 10,
