@@ -91,12 +91,14 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
     batches = (count + config.mini - 1) // config.mini
     gradients = None
     policy_count = 0
-    totals = np.zeros(5)
+    totals = np.zeros(4)
+    policy_total = 0.0
     for epoch in range(config.epochs):
         order = rng.choice(available, count, replace=False)
         for i, start in enumerate(range(0, count, config.mini)):
             samples = [pool[j] for j in order[start : start + config.mini]]
-            policy_count += sum(s.full for _, _, s in samples)
+            full = sum(s.full for _, _, s in samples)
+            policy_count += full
             aux: dict[str, torch.Tensor] = {}
             policy, value = search_losses(model, samples, config.train_temperature, aux)
             pressure = aux.get("pressure", policy.new_zeros(()))
@@ -105,20 +107,22 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
             if not torch.isfinite(loss):
                 raise RuntimeError("non-finite self-play loss")
             opt.zero_grad(set_to_none=True)
+            if gradients is None and policy.requires_grad:
+                (policy_grad,) = torch.autograd.grad(policy, attention, retain_graph=True)
+                gradients = [float(part.norm()) for part in policy_grad.chunk(3)]
             loss.backward()
-            if gradients is None and attention.grad is not None:
-                gradients = [float(part.norm()) for part in attention.grad.chunk(3)]
             for group in (actor, critic):
                 torch.nn.utils.clip_grad_norm_(group, 0.65, error_if_nonfinite=True)
             opt.step()
             if average is not None:
                 average.update(model)
+            policy_total += full * policy.item()
             totals += len(samples) * np.array(
-                [loss.item(), policy.item(), value.item(), pressure.item(), survival.item()]
+                [loss.item(), value.item(), pressure.item(), survival.item()]
             )
             if live:
                 live.optimizing(epoch + 1, i + 1, batches, loss.item())
-    mean, ce, vl, pl, sl = totals / (count * config.epochs)
+    mean, vl, pl, sl = totals / (count * config.epochs)
     return dict(
         samples=count,
         replay_size=available,
@@ -140,7 +144,7 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
         value_lambda=lam,
         next_q_std=advantage_std(model.q_moments),
         approx_kl=[],
-        search_policy_loss=ce,
+        search_policy_loss=policy_total / max(1, policy_count),
         search_value_loss=vl,
         pressure_loss=pl,
         survival_loss=sl,

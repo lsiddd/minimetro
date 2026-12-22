@@ -200,3 +200,25 @@ def test_development_pairs_frozen_decoders_and_restores_search(monkeypatch):
     with pytest.raises(RuntimeError, match="interrupted"):
         train.development(model, seeds, config, "pool", True)
     assert model.evaluation_search is original
+
+
+def test_fast_only_replay_does_not_report_auxiliary_signal_as_policy_gradient():
+    from minimetro_agent.policy.london_search import evaluate_search, prepare_search
+
+    actor = LondonControlAttention(16, 4, 1, True, self_play=True)
+    config = settings()
+    config.search = True
+    history = actor.new_history()
+    with closing(native_module().SimBatch([347])) as batch:
+        f = frame(batch.observe_objects(controls=True)[0], history)
+        root = prepare_search(
+            actor, f, history, np.random.default_rng(4), True, temperature=1, compact=True
+        )
+        r = evaluate_search(actor, root, SearchConfig(workers=1))
+    r.transition = Transition(2, 25, 0.0, 0.0, True, True)
+    r.pressure_target = np.ones(f.ns, np.float32)
+    opt = torch.optim.AdamW(actor.parameters(), lr=1e-4)
+    stats = update(actor, opt, [[(f, r.action, r)]], config, np.random.default_rng(17))
+    assert stats["attention_weight_change"] > 0 and stats["pressure_loss"] > 0
+    assert stats["search_policy_loss"] == stats["policy_samples"] == 0
+    assert stats["policy_gradient_qkv"] == []
