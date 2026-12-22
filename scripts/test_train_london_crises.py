@@ -46,7 +46,7 @@ def test_forked_control_tokens_replay_with_independent_histories_and_update_ppo(
                 )
             ]
         )
-        step = batch.step_active([0], [edit], [0], controls=True, events=True)
+        step = batch.step_active([0], [edit], [25], controls=True, events=True)
         assert step["outcomes"][0]["accepted"]
         history.observe(obs["tick"], edit, True)
         root = frame(step["observations"][0], history)
@@ -60,7 +60,7 @@ def test_forked_control_tokens_replay_with_independent_histories_and_update_ppo(
         assert group.decisions == 8 * c.branch_depth
     assert len(group.roots) == 8 and np.isfinite(group.returns).all()
     for f, _, _ in group.roots:
-        assert f.edits_left == 3
+        assert f.edits_left == 1
         np.testing.assert_array_equal(f.x, root.x)
         assert f.memory[0] is history.memory[0]
         assert f.memory[-1].hidden is not None

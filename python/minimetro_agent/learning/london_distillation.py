@@ -46,3 +46,55 @@ def search_losses(model, samples, temperature):
     # The root critic must also work from a public observation at planning time.
     logits = model.value(model.critic(raw, None, frames))
     return -(policy * logp).sum() / len(frames), hl_gauss_loss(logits, values)
+
+
+def train_search(model, opt, episodes, config, rng, iteration, live):
+    lam = return_lambda(iteration)
+    for ep in episodes:
+        assign_returns(ep, lam, config.shaping, config.scale)
+    fresh = [row for ep in episodes for row in ep]
+    count = len(fresh)
+    attention = model.blocks[0].attention.in_proj_weight
+    start_weight = attention.detach().clone()
+    critic = list(model.critic.parameters()) + list(model.value.parameters())
+    ids = {id(p) for p in critic}
+    actor = [p for p in model.parameters() if id(p) not in ids]
+    batches = (count + config.mini - 1) // config.mini
+    gradients = None
+    totals = np.zeros(3)
+    for epoch in range(config.epochs):
+        order = rng.permutation(count)
+        for i, start in enumerate(range(0, count, config.mini)):
+            samples = [fresh[j] for j in order[start : start + config.mini]]
+            policy, value = search_losses(model, samples, config.train_temperature)
+            loss = policy + 0.45 * value
+            if not torch.isfinite(loss):
+                raise RuntimeError("non-finite self-play loss")
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            if gradients is None and attention.grad is not None:
+                gradients = [float(part.norm()) for part in attention.grad.chunk(3)]
+            for group in (actor, critic):
+                torch.nn.utils.clip_grad_norm_(group, 0.65, error_if_nonfinite=True)
+            opt.step()
+            totals += len(samples) * np.array([loss.item(), policy.item(), value.item()])
+            if live:
+                live.optimizing(epoch + 1, i + 1, batches, loss.item())
+    mean, ce, vl = totals / (count * config.epochs)
+    return dict(
+        samples=count,
+        main_samples=count,
+        branch_samples=0,
+        epochs=config.epochs,
+        loss=mean,
+        search_roots=count,
+        value_lambda=lam,
+        approx_kl=[],
+        search_policy_loss=ce,
+        search_value_loss=vl,
+        policy_gradient_qkv=gradients or [],
+        attention_weight_change=float((attention.detach() - start_weight).norm()),
+        search_simulations=sum(int(r.tree.visits.sum()) for _, _, r in fresh),
+        search_decisions=sum(r.decisions for _, _, r in fresh),
+        search_simulated_ticks=sum(r.simulated_ticks for _, _, r in fresh),
+    )

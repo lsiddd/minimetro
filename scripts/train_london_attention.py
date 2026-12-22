@@ -1,4 +1,4 @@
-"""Train the London Transformer on event-driven control decisions with PPO and public search self-play."""
+"""Train the London Transformer by public AlphaZero self-play."""
 
 import argparse
 import hashlib
@@ -40,11 +40,7 @@ from minimetro_agent.learning.london_crises import (
     crisis_week,
 )
 from minimetro_agent.learning.london_curriculum import PrefixArchive
-from minimetro_agent.learning.london_distillation import (
-    assign_returns,
-    return_lambda,
-    search_losses,
-)
+from minimetro_agent.learning.london_distillation import train_search
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
 from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
 from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
@@ -192,7 +188,6 @@ def play(
             crisis_weeks[i] = week
 
         def request(i, group):
-            check_crisis(i, group)
             step = counts[i].total()
             stream = (
                 np.random.default_rng([c.policy_rng, 0x53454C46, search_iteration, i, step])
@@ -414,19 +409,17 @@ def update(
     previous_decisions=0,
     live=None,
 ):
+    if getattr(c, "search", False):
+        if extras or grouped_advantages is not None:
+            raise ValueError("AlphaZero requires complete self-play episodes without PPO branches")
+        return train_search(net, opt, eps, c, rng, iteration, live)
     flat = []
     aa = []
     targets = []
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
     gae = control_gae if graph else episode_gae
-    # Search choices are supervised targets. Only policy samples enter the PPO ratio.
-    searched = []
-    if getattr(c, "search", False):
-        for episode in eps:
-            assign_returns(episode, return_lambda(iteration), c.shaping, c.scale)
-            searched.extend(episode)
-    for ep in () if searched else eps:
+    for ep in eps:
         for f, a, p, adv, ret in gae(ep, c.lam):
             flat.append((f, a, p))
             aa.append(adv)
@@ -437,20 +430,15 @@ def update(
             alpha = short_weight(previous_decisions + 1, c.decisions + 1)
         else:
             alpha = short_weight(iteration, c.iterations)
-    if searched:
-        if not graph or (grouped_advantages is not None and c.terminal_weight):
-            raise ValueError("search distillation requires graph controls without terminal mixing")
-        active_heads = torch.empty((0, 6), dtype=torch.bool)
-        aa = torch.empty((0, 6))
-    elif graph:
+    if graph:
         active_heads = torch.from_numpy(np.stack([item[2].active for item in flat]))
         aa = mix_control_advantages(aa, active_heads, alpha)
     else:
         aa = mix_advantages(aa, alpha)
     main_ppo = len(flat)
-    main_samples = main_ppo + len(searched)
+    main_samples = main_ppo
     group_report = {}
-    if grouped_advantages is not None and not searched:
+    if grouped_advantages is not None:
         centered = grouped_advantages / max(25.0, grouped_advantages.std())
         per_action = torch.from_numpy(
             np.repeat(centered.clip(-3, 3), [len(ep) for ep in eps])
@@ -494,12 +482,7 @@ def update(
     pg_weights = branch_policy_weights(
         main_samples, branch_count, getattr(c, "branch_policy_share", 0.0)
     )
-    search_weight = 1.0
-    if searched and pg_weights is not None:
-        search_weight = pg_weights[0].item()
-        pg_weights = pg_weights[main_samples:]
-    order = np.arange(len(flat) + len(searched))
-    search_stats = []
+    order = np.arange(len(flat))
     W = net.blocks[0].attention.in_proj_weight
     previous_weights = W.detach().clone()
     kls = []
@@ -526,76 +509,54 @@ def update(
         rng.shuffle(order)
         e = []
         for start in range(0, len(order), c.mini):
-            batch = order[start : start + c.mini]
-            ix = batch[batch < len(flat)] if searched else batch
-            if len(ix):
-                fs = [flat[i][0] for i in ix]
-                actions = [flat[i][1] for i in ix]
-                samples = [flat[i][2] for i in ix]
-                old = (
-                    torch.from_numpy(np.stack([s.logp for s in samples]))
-                    if graph
-                    else torch.tensor(samples)
+            ix = order[start : start + c.mini]
+            fs = [flat[i][0] for i in ix]
+            actions = [flat[i][1] for i in ix]
+            samples = [flat[i][2] for i in ix]
+            old = (
+                torch.from_numpy(np.stack([s.logp for s in samples]))
+                if graph
+                else torch.tensor(samples)
+            )
+            extra = (
+                {"critic_state": [s.physics for s in samples], "return_tokens": True}
+                if graph
+                else {}
+            )
+            prediction = net.decide(
+                fs,
+                actions,
+                behavior_temperature=c.train_temperature,
+                return_forecast=forecast_targets is not None,
+                **extra,
+            )
+            _, lp, v, ent = prediction[:4]
+            ratio = (lp - old).exp()
+            adv = aa[ix]
+            clipped = torch.minimum(adv * ratio, adv * ratio.clamp(1 - c.clip, 1 + c.clip))
+            if graph:
+                enabled = active_heads[ix]
+                if not torch.equal(prediction[4], enabled):
+                    raise RuntimeError("PPO replay changed the control masks")
+                if pg_weights is not None:
+                    clipped = clipped * pg_weights[ix, None]
+                objective = -active_mean(clipped, enabled)
+                ent = active_mean(ent, enabled)
+            else:
+                objective = (
+                    -(clipped * pg_weights[ix]).mean()
+                    if pg_weights is not None
+                    else -clipped.mean()
                 )
-                extra = (
-                    {"critic_state": [s.physics for s in samples], "return_tokens": True}
-                    if graph
-                    else {}
+            if graph:
+                value_mask = enabled.clone()
+                value_mask[:, 0] = True
+                value_loss = hl_gauss_loss(v[value_mask], targets[ix][value_mask])
+            else:
+                value_loss = (
+                    hl_gauss_loss(v, targets[ix]) if controls else F.smooth_l1_loss(v, targets[ix])
                 )
-                prediction = net.decide(
-                    fs,
-                    actions,
-                    behavior_temperature=c.train_temperature,
-                    return_forecast=forecast_targets is not None,
-                    **extra,
-                )
-                _, lp, v, ent = prediction[:4]
-                ratio = (lp - old).exp()
-                adv = aa[ix]
-                clipped = torch.minimum(adv * ratio, adv * ratio.clamp(1 - c.clip, 1 + c.clip))
-                if graph:
-                    enabled = active_heads[ix]
-                    if not torch.equal(prediction[4], enabled):
-                        raise RuntimeError("PPO replay changed the control masks")
-                    if pg_weights is not None:
-                        clipped = clipped * pg_weights[ix, None]
-                    objective = -active_mean(clipped, enabled)
-                    ent = active_mean(ent, enabled)
-                else:
-                    objective = (
-                        -(clipped * pg_weights[ix]).mean()
-                        if pg_weights is not None
-                        else -clipped.mean()
-                    )
-                if graph:
-                    value_mask = enabled.clone()
-                    value_mask[:, 0] = True
-                    value_loss = hl_gauss_loss(v[value_mask], targets[ix][value_mask])
-                else:
-                    value_loss = (
-                        hl_gauss_loss(v, targets[ix])
-                        if controls
-                        else F.smooth_l1_loss(v, targets[ix])
-                    )
-            if len(ix) < len(batch):
-                rows = [searched[i - len(flat)] for i in batch if i >= len(flat)]
-                policy_ce, tree_loss = search_losses(net, rows, c.train_temperature)
-                search_stats.append(
-                    (len(rows), policy_ce.detach().item(), tree_loss.detach().item())
-                )
-                if len(ix):
-                    fraction = len(ix) / len(batch)
-                    objective = fraction * objective + (1 - fraction) * search_weight * policy_ce
-                    value_loss = fraction * value_loss + (1 - fraction) * tree_loss
-                    ent = fraction * ent
-                else:
-                    objective, value_loss, ent = (
-                        search_weight * policy_ce,
-                        tree_loss,
-                        policy_ce.new_zeros(()),
-                    )
-            policy_grads = None
-            if pg_att is None and len(ix):
+            if pg_att is None:
                 policy_grads = torch.autograd.grad(objective, probes, retain_graph=True)
             if hasattr(net, "waypoint_keys") and waypoint_grad is None:
                 grads = torch.autograd.grad(
@@ -634,11 +595,7 @@ def update(
             opt.zero_grad(set_to_none=True)
             loss.backward()
             if pg_att is None:
-                # Pure search batches have no entropy term and the public critic
-                # takes detached features. The policy owns the full encoder gradient.
-                attention, *other = (
-                    policy_grads if policy_grads is not None else [p.grad for p in probes]
-                )
+                attention, *other = policy_grads
                 pg_att = [float(y.norm()) for y in attention.chunk(3)]
                 if adapter:
                     gate, projections = other
@@ -667,17 +624,6 @@ def update(
             kls.append(float(np.mean(e)))
             if kls[-1] > 0.042:
                 break
-    if searched:
-        n, ce, vl = np.asarray(search_stats).T
-        group_report.update(
-            search_roots=len(searched),
-            value_lambda=return_lambda(iteration),
-            search_policy_loss=float(np.average(ce, weights=n)),
-            search_value_loss=float(np.average(vl, weights=n)),
-            search_simulations=sum(int(r.tree.visits.sum()) for _, _, r in searched),
-            search_decisions=sum(r.decisions for _, _, r in searched),
-            search_simulated_ticks=sum(r.simulated_ticks for _, _, r in searched),
-        )
     return dict(
         samples=len(order),
         **group_report,
@@ -830,7 +776,7 @@ def main():
     ap.add_argument(
         "--search",
         action=argparse.BooleanOptionalAction,
-        default=False,
+        default=None,
         help="play and distill public Gumbel search on every control decision",
     )
     ap.add_argument(
@@ -925,6 +871,12 @@ def main():
         c.controls = True
     if c.live and (not c.controls or c.eval):
         ap.error("--live requires London control training")
+    if c.search is None:
+        c.search = c.controls and not c.eval and not c.load
+    if c.search and not c.eval:
+        if c.branches or c.branch_policy_share or c.prefix_fraction or c.group_size != 1:
+            ap.error("AlphaZero requires fresh complete episodes without PPO or prefixes")
+        c.branches = 0
     if c.eval_search is None:
         c.eval_search = c.search
     if c.search or c.eval_search:

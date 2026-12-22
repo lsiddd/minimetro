@@ -13,7 +13,7 @@ from train_london_attention import update
 
 
 @pytest.mark.parametrize("crisis", [False, True])
-def test_search_imitation_and_private_crisis_ppo_use_separate_samples(crisis):
+def test_search_learns_only_from_complete_self_play_and_rejects_private_crisis_ppo(crisis):
     torch.manual_seed(942)
     actor = LondonControlAttention(16, 4, 1, True)
     config = settings()
@@ -39,18 +39,17 @@ def test_search_imitation_and_private_crisis_ppo_use_separate_samples(crisis):
     result.transition = Transition(2, 25, 0.0, 0.0, True, True)
     eps = [[(root, result.action, result)]]
     opt = torch.optim.AdamW(actor.parameters(), lr=1e-4)
+    if crisis:
+        with pytest.raises(ValueError, match="without PPO"):
+            update(actor, opt, eps, config, np.random.default_rng(24), extras)
+        return
     stats = update(actor, opt, eps, config, np.random.default_rng(24), extras)
     assert stats["search_simulations"] == 16
     assert stats["search_roots"] == stats["main_samples"] == 1
     assert stats["search_policy_loss"] > 0 and stats["search_value_loss"] > 0
     assert stats["attention_weight_change"] > 0
-    assert stats["branch_samples"] == (8 if crisis else 0)
-    assert stats["epochs"] == 2
-    if crisis:
-        assert stats["approx_kl"][0] == pytest.approx(0, abs=1e-6)
-        assert stats["branch_pg_share"] == 0.25
-    else:
-        assert stats["approx_kl"] == []
+    assert stats["branch_samples"] == 0
+    assert stats["epochs"] == 2 and stats["approx_kl"] == []
 
 
 def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monkeypatch, capsys):
@@ -99,7 +98,7 @@ def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monk
     assert stats["main_samples"] == 2 and stats["search_simulations"] == 32
 
 
-def test_out_of_order_search_preserves_trajectories_and_crisis_order(monkeypatch):
+def test_out_of_order_search_preserves_trajectories_and_never_mixes_crisis_ppo(monkeypatch):
     from concurrent.futures import Future
     from contextlib import nullcontext
     from queue import LifoQueue
@@ -164,7 +163,4 @@ def test_out_of_order_search_preserves_trajectories_and_crisis_order(monkeypatch
             np.testing.assert_array_equal(f.memory[-1].hidden, g.memory[-1].hidden)
             np.testing.assert_array_equal(p.tree.policy, q.tree.policy)
             np.testing.assert_array_equal(p.tree.q, q.tree.q)
-    assert len(groups) == 6
-    for group, extra in zip(groups, extras, strict=True):
-        np.testing.assert_array_equal(group.returns, extra.returns)
-        np.testing.assert_array_equal(group.values, extra.values)
+    assert groups == extras == []
