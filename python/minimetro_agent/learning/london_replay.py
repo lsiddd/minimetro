@@ -59,6 +59,7 @@ class Episode:
         self.offsets = state["offsets"].numpy()
         self.records = memoryview(state["records"].numpy())
         self.keys = [dict(zip(row, range(len(row)), strict=True)) for row in state["keys"]]
+        self.nbytes = self.features.nbytes + self.offsets.nbytes + self.records.nbytes
 
     @classmethod
     def pack(cls, episode):
@@ -148,18 +149,17 @@ class ReplayWindow:
         self._index()
 
     def _index(self):
+        self.nbytes = sum(ep.nbytes for _, ep in self.episodes)
+        while self.episodes and self.nbytes > self.max_bytes:
+            _, old = self.episodes.pop(0)
+            self.nbytes -= old.nbytes
         self.ends = np.cumsum([len(ep) for _, ep in self.episodes]).tolist()
         self.size = self.ends[-1] if self.ends else 0
-        self.nbytes = sum(
-            ep.features.nbytes + ep.offsets.nbytes + ep.records.nbytes for _, ep in self.episodes
-        )
 
     def extend(self, k, episodes):
         self.episodes = [(g, ep) for g, ep in self.episodes if g > k - self.limit]
-        self.episodes.extend((k, Episode.pack(ep)) for ep in episodes)
-        self._index()
-        while self.nbytes > self.max_bytes and self.episodes[0][0] < k:
-            self.episodes.pop(0)
+        for ep in episodes:
+            self.episodes.append((k, Episode.pack(ep)))
             self._index()
 
     def __getitem__(self, i):

@@ -218,7 +218,17 @@ def test_fast_only_replay_does_not_report_auxiliary_signal_as_policy_gradient():
     r.transition = Transition(2, 25, 0.0, 0.0, True, True)
     r.pressure_target = np.ones(f.ns, np.float32)
     opt = torch.optim.AdamW(actor.parameters(), lr=1e-4)
-    stats = update(actor, opt, [[(f, r.action, r)]], config, np.random.default_rng(17))
+    from minimetro_agent.learning.london_replay import ReplayWindow
+
+    stats = update(
+        actor,
+        opt,
+        [[(f, r.action, r)]],
+        config,
+        np.random.default_rng(17),
+        replay=ReplayWindow(max_bytes=1),
+    )
+    assert stats["replay_size"] == stats["replay_bytes"] == 0
     assert stats["attention_weight_change"] > 0 and stats["pressure_loss"] > 0
     assert stats["search_policy_loss"] == stats["policy_samples"] == 0
     assert stats["policy_gradient_qkv"] == []

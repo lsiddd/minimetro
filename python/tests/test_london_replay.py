@@ -61,6 +61,11 @@ def test_replay_preserves_masks_hidden_history_and_gradients_across_save(tmp_pat
     torch.testing.assert_close(
         losses([loaded[i] for i in (0, 5, 10)]), losses([episode[i] for i in (0, 5, 10)])
     )
+    small = ReplayWindow(loaded.state_dict(), max_bytes=loaded.nbytes - 1)
+    assert small.size == small.nbytes == 0
+    bounded = ReplayWindow(max_bytes=loaded.nbytes)
+    bounded.extend(2, [episode, episode])
+    assert bounded.size == len(episode) and bounded.nbytes == loaded.nbytes
     loaded.extend(2, [episode])
     loaded.extend(3, [episode])
     assert loaded.size == 22 and [k for k, _ in loaded.episodes] == [2, 3]

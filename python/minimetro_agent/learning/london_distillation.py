@@ -81,8 +81,11 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
     count = len(fresh)
     if replay is not None:
         replay.extend(iteration, episodes)
-    pool = replay if replay is not None else fresh
-    available = replay.size if replay is not None else count
+    # No old rows to mix on generation one or if this collection alone
+    # exceeds the replay budget. Keep the full fresh gradient budget in either case.
+    size = replay.size if replay is not None else count
+    pool = replay if size > count else fresh
+    available = max(count, size)
     attention = model.blocks[0].attention.in_proj_weight
     start_weight = attention.detach().clone()
     critic = list(model.critic.parameters()) + list(model.value.parameters())
@@ -125,11 +128,11 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
     mean, vl, pl, sl = totals / (count * config.epochs)
     return dict(
         samples=count,
-        replay_size=available,
+        replay_size=size,
         replay_bytes=replay.nbytes if replay is not None else 0,
         replay_mean_age=(
-            sum((iteration - k) * len(ep) for k, ep in replay.episodes) / available
-            if replay is not None
+            sum((iteration - k) * len(ep) for k, ep in replay.episodes) / size
+            if replay is not None and size
             else 0
         ),
         main_samples=count,
