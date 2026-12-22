@@ -46,22 +46,26 @@ def search_losses(model, samples, temperature, auxiliary=None):
         auxiliary["survival"] = torch.nn.functional.smooth_l1_loss(
             model.survival_head(z[:, 0]).squeeze(-1), duration
         )
-    lengths = [len(result.actions) for result in searches]
-    owner = torch.from_numpy(np.repeat(np.arange(len(frames)), lengths))
-    actions = np.concatenate([result.actions for result in searches])
-    policy = torch.as_tensor(np.concatenate([s.policy for s in searches]), dtype=z.dtype)
     values = torch.as_tensor(np.stack([s.value_target for s in searches]), dtype=z.dtype)
-    (logp,) = model.decide(
-        [frames[i] for i in owner.tolist()],
-        actions,
-        behavior_temperature=temperature,
-        encoded=(z, raw),
-        encoded_rows=owner,
-        logp_only=True,
-    )
+    active = [i for i, s in enumerate(searches) if s.full]
+    policy_loss = z.new_zeros(())
+    if active:
+        full = [searches[i] for i in active]
+        owner = torch.from_numpy(np.repeat(active, [len(s.actions) for s in full]))
+        actions = np.concatenate([s.actions for s in full])
+        target = torch.as_tensor(np.concatenate([s.policy for s in full]), dtype=z.dtype)
+        (logp,) = model.decide(
+            [frames[i] for i in owner.tolist()],
+            actions,
+            behavior_temperature=temperature,
+            encoded=(z, raw),
+            encoded_rows=owner,
+            logp_only=True,
+        )
+        policy_loss = -(target * logp).sum() / len(full)
     # The root critic must also work from a public observation at planning time.
     logits = model.value(model.critic(raw, None, frames))
-    return -(policy * logp).sum() / len(frames), hl_gauss_loss(logits, values)
+    return policy_loss, hl_gauss_loss(logits, values)
 
 
 def train_search(model, opt, episodes, config, rng, iteration, live, replay=None, average=None):
@@ -84,11 +88,13 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
     actor = [p for p in model.parameters() if id(p) not in ids]
     batches = (count + config.mini - 1) // config.mini
     gradients = None
+    policy_count = 0
     totals = np.zeros(5)
     for epoch in range(config.epochs):
         order = rng.choice(available, count, replace=False)
         for i, start in enumerate(range(0, count, config.mini)):
             samples = [pool[j] for j in order[start : start + config.mini]]
+            policy_count += sum(s.full for _, _, s in samples)
             aux = {}
             policy, value = search_losses(model, samples, config.train_temperature, aux)
             pressure = aux.get("pressure", policy.new_zeros(()))
@@ -125,6 +131,8 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
         epochs=config.epochs,
         loss=mean,
         search_roots=count,
+        full_roots=sum(s.full for _, _, s in fresh),
+        policy_samples=policy_count,
         value_lambda=lam,
         next_q_std=advantage_std(model.q_moments),
         approx_kl=[],

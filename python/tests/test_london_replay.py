@@ -27,6 +27,7 @@ def test_replay_preserves_masks_hidden_history_and_gradients_across_save(tmp_pat
             )
             result.value_target = np.array([1.0, 3.0])
             result.pressure_target = np.full(f.ns, i / 12, np.float32)
+            result.full = i % 2 == 0
             result.survival_target = 6.0 - i / 10
             a = result.action
             episode.append((control_replay_frame(f, a, candidates=result.actions), a, result))

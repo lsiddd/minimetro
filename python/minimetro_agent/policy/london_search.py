@@ -20,6 +20,8 @@ from .london_halving import HalvingResult, q_improvement, sequential_halving
 from .london_values import discounts, value_estimates
 
 CANDIDATES = 16
+FAST_CANDIDATES = 4
+FAST_SIMULATIONS = 6
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,7 @@ class SearchResult:
     value_target: np.ndarray | None = None
     pressure_target: np.ndarray | None = None
     survival_target: float = 0.0
+    full: bool = True
 
     @property
     def policy(self):
@@ -143,6 +146,7 @@ class SearchRoot:
     rng: np.random.Generator
     temperature: float
     baseline: np.ndarray | None = None
+    fast: bool = False
 
 
 def matched_seeds(indices, rng):
@@ -273,12 +277,12 @@ def public_search_rng(seed, decision):
 
 
 @torch.inference_mode()
-def prepare_search(model, root, history, rng, *, temperature, compact):
+def prepare_search(model, root, history, rng, fast=False, *, temperature, compact):
     """Record the root's recurrent state and replay masks in the owning episode."""
     if model.config.get("control_version") != 2 or root.public["terminal"]:
         raise ValueError("planning requires a live London graph control policy")
     actions, logp, scores = model.gumbel_candidates(
-        root, CANDIDATES, rng, temperature=temperature, compact=compact
+        root, FAST_CANDIDATES if fast else CANDIDATES, rng, temperature=temperature, compact=compact
     )
     # The first simulated command commits the encoded root. Its hidden state
     # already summarizes the replay window, which stays with the PPO episode.
@@ -295,6 +299,7 @@ def prepare_search(model, root, history, rng, *, temperature, compact):
         rng,
         temperature,
         baseline,
+        fast,
     )
 
 
@@ -302,19 +307,23 @@ def prepare_search(model, root, history, rng, *, temperature, compact):
 def evaluate_search(model, root, config):
     # The simulator owners are idle while the network chooses the next control.
     # Use one free core for legal masks alongside attention, within the search budget.
+    if root.fast:
+        config = replace(config, depth=min(config.depth, 2))
     parallel = config.workers > 1 and model.legality
     with ThreadPoolExecutor(1) if parallel else nullcontext() as catalog_pool:
         search = _Search(model, root, config, catalog_pool)
         tree = sequential_halving(
             root.logp,
             root.scores,
-            config.simulations,
+            FAST_SIMULATIONS if root.fast else config.simulations,
             search.evaluate,
             advance=root.actions[:, 0] == Control.ADVANCE,
             baseline=root.baseline,
             q_std=config.q_std,
         )
-    return SearchResult(root.actions, tree, search.simulated_ticks, search.decisions)
+    return SearchResult(
+        root.actions, tree, search.simulated_ticks, search.decisions, full=not root.fast
+    )
 
 
 def search_control(model, root, history, rng, config, *, temperature=1.0, compact=False):

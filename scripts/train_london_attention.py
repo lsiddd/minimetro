@@ -60,7 +60,14 @@ from minimetro_agent.learning.london_returns import (
     short_weight,
     value_estimates,
 )
-from minimetro_agent.learning.london_search_pool import search_batch, search_workers, submit_search
+from minimetro_agent.learning.london_search_pool import (
+    FULL_PROBABILITY,
+    fast_search,
+    pressure_crossing,
+    search_batch,
+    search_workers,
+    submit_search,
+)
 from minimetro_agent.policy.london_attention import (
     History,
     LondonAttention,
@@ -84,6 +91,8 @@ from minimetro_agent.policy.london_pressure import LondonPressureAttention
 from minimetro_agent.policy.london_relations import LondonRelationAttention
 from minimetro_agent.policy.london_search import (
     CANDIDATES,
+    FAST_CANDIDATES,
+    FAST_SIMULATIONS,
     SearchConfig,
     Transition,
     public_search_rng,
@@ -149,6 +158,8 @@ def play(
     ):
         obs = pool.observe(H, starts, c.interval, net.remember_prefix if controls else None)
         first = [(o["tick"], o["score"]) for o in obs]
+        random_caps = training and search is not None and net.config.get("self_play", False)
+        crossing = [pressure_crossing([], o["stations"]) for o in obs] if random_caps else []
         seq = [[] for _ in obs]
         result = [None] * len(obs)
         counts = [Counter() for _ in obs]
@@ -198,7 +209,10 @@ def play(
                 if training
                 else public_search_rng(c.policy_rng, step)
             )
-            return cached[i], H[i], stream
+            fast = random_caps and fast_search(
+                cached[i], crossing[i], c.policy_rng, search_iteration, i, step
+            )
+            return cached[i], H[i], stream, fast
 
         def submit(i, group, remaining):
             return submit_search(
@@ -251,6 +265,8 @@ def play(
                     prob.append(choice)
                     search_stats[i].update(
                         simulations=int(choice.tree.visits.sum()),
+                        full_roots=int(choice.full),
+                        fast_roots=int(not choice.full),
                         simulated_ticks=choice.simulated_ticks,
                         decisions=choice.decisions,
                     )
@@ -350,6 +366,8 @@ def play(
                         snapshot = control_replay_frame(f, a) if compact and graph else f
                         step = (snapshot, a, sample, value, reward, discount)
                         seq[i].append((*step, elapsed) if controls else step)
+                    if random_caps:
+                        crossing[i] = pressure_crossing(obs[i]["stations"], n["stations"])
                     obs[i] = n
                     cached[i] = nf
                     if n["terminal"]:
@@ -1148,6 +1166,14 @@ def main():
                 **asdict(search_settings(c)),
                 candidates=CANDIDATES,
                 followup_controls=search_settings(c).depth - 1,
+                random_caps=dict(
+                    full_probability=FULL_PROBABILITY,
+                    fast_candidates=FAST_CANDIDATES,
+                    fast_simulations=FAST_SIMULATIONS,
+                    fast_depth=2,
+                )
+                if c.search and not c.eval and net.config.get("self_play")
+                else None,
                 self_play=c.search and not c.eval,
                 inference=c.eval_search,
                 bootstrap="public two-horizon critic",

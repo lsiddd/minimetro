@@ -20,6 +20,7 @@ class Label:
     value_target: np.ndarray
     pressure_target: np.ndarray | None
     survival_target: float
+    full: bool
 
 
 def _encode(data):
@@ -44,6 +45,7 @@ def _record(f, action, result):
             policy=result.policy.tolist(),
             value=result.value_target.tolist(),
             survival=result.survival_target,
+            full=result.full,
             pressure=None if result.pressure_target is None else result.pressure_target.tolist(),
         ),
         separators=(",", ":"),
@@ -134,6 +136,7 @@ class Episode:
                 np.asarray(item["value"]),
                 None if item["pressure"] is None else np.asarray(item["pressure"], np.float32),
                 item["survival"],
+                item["full"],
             ),
         )
 

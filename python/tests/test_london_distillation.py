@@ -57,6 +57,16 @@ def test_public_distillation_reuses_one_encoding_and_supervises_both_heads():
     ):
         assert tensor.grad is not None and tensor.grad.norm() > 0
     assert model.critic.physical[0].weight.grad is None
+    samples[0][2].full = False
+    mixed, all_values = search_losses(model, samples, 0.8)
+    torch.testing.assert_close(mixed, expected[1][0].float())
+    torch.testing.assert_close(value, all_values)
+    samples[1][2].full = False
+    masked, all_values = search_losses(model, samples, 0.8)
+    assert masked.item() == 0
+    model.zero_grad(set_to_none=True)
+    (masked + all_values).backward()
+    assert model.family.weight.grad is None
     assert (model.value[2].weight.grad.view(2, -1).norm(dim=1) > 0).all()
 
 
@@ -86,3 +96,30 @@ def test_real_returns_use_next_root_only_after_monte_carlo_warmup():
         [s.survival_target for _, _, s in episode], np.log1p(np.array([100, 25]) / 60)
     )
     assert return_lambda(200) == 0.95
+
+
+def test_fast_cap_only_supervises_value_and_forces_full_search_at_events():
+    from types import SimpleNamespace
+
+    from minimetro_agent.learning.london_search_pool import fast_search, pressure_crossing
+    from minimetro_agent.policy.london_search import evaluate_search, prepare_search
+
+    crossing = pressure_crossing([dict(id=2, pressure=0.5)], [dict(id=2, pressure=0.6)])
+    assert crossing and not pressure_crossing(
+        [dict(id=2, pressure=0.6)], [dict(id=2, pressure=0.7)]
+    )
+    flags = [fast_search(SimpleNamespace(offers=[]), False, 3, 1, 0, k) for k in range(1000)]
+    assert 700 < sum(flags) < 800
+    k = flags.index(True)
+    assert not fast_search(SimpleNamespace(offers=[1]), False, 3, 1, 0, k)
+    assert not fast_search(SimpleNamespace(offers=[]), crossing, 3, 1, 0, k)
+    model = LondonControlAttention(16, 4, 1, True, self_play=True)
+    with closing(native_module().SimBatch([77])) as batch:
+        history = model.new_history()
+        f = frame(batch.observe_objects(controls=True)[0], history)
+        root = prepare_search(
+            model, f, history, np.random.default_rng(1), True, temperature=1, compact=True
+        )
+        result = evaluate_search(model, root, SearchConfig(workers=1))
+    assert not result.full and len(result.actions) == 4
+    assert result.tree.visits.sum() == 6 and result.decisions <= 12

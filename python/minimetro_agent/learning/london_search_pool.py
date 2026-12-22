@@ -8,11 +8,27 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
 
+import numpy as np
 import torch
 
 from minimetro_agent.policy.london_search import evaluate_search, prepare_search
 
 from .london_mps_encoder import RolloutEncoder
+
+FULL_PROBABILITY = 0.25
+
+
+def pressure_crossing(before, after):
+    previous = {s["id"]: s["pressure"] for s in before}
+    return any(previous.get(s["id"], 0) < 0.6 <= s["pressure"] for s in after)
+
+
+def fast_search(frame, crossing, seed, iteration, slot, step):
+    if frame.offers or crossing:
+        return False
+    stream = np.random.default_rng([seed, 0x504352, iteration, slot, step])
+    return bool(stream.random() >= FULL_PROBABILITY)
+
 
 _actor = None
 _snapshot = None
