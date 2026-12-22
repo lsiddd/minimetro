@@ -165,12 +165,11 @@ def test_matched_public_futures_reproduce_service_pressure_and_shaping_across_wo
         assert root["trains"][-1]["service"]["placement_pending"]
         source_phi = city.training_potentials()[0]
         seeds = [56, 71, 56, 71]
-        with closing(native_module().fork_public_belief(root, seeds, 2)) as worlds:
-            # Hidden pressure is reconstructed inside each public quantization bin.
-            assert all(
-                abs(p - source_phi) <= len(root["stations"]) / 128**2
-                for p in worlds.training_potentials()
-            )
+        with (
+            closing(native_module().fork_public_belief(root, seeds, 2)) as worlds,
+            closing(city.fork_training(0, seeds[:2], 1)) as reference,
+        ):
+            assert worlds.training_potentials() == [source_phi] * 4
             for ticks in [6, 1, 25, 75, 200, 400]:
                 actual = step(city, dict(type="wait"), ticks)
                 result = worlds.step_active(
@@ -181,6 +180,15 @@ def test_matched_public_futures_reproduce_service_pressure_and_shaping_across_wo
                     events=False,
                     potentials=True,
                 )
+                exact = reference.step_active(
+                    [0, 1], [plan()] * 2, [ticks] * 2, controls=True, potentials=True
+                )
+                for field in ("rewards", "executed_ticks", "potentials"):
+                    assert result[field][:2] == exact[field]
+                for obs, ref in zip(result["observations"][:2], exact["observations"], strict=True):
+                    assert [(s["id"], s["queue"], s["pressure"]) for s in obs["stations"]] == [
+                        (s["id"], s["queue"], s["pressure"]) for s in ref["stations"]
+                    ]
                 for field in (
                     "observations",
                     "rewards",

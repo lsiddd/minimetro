@@ -55,3 +55,16 @@ impl Default for Random {
         )
     }
 }
+
+/// Independent demand, placement, growth and weekly draws for one simulated future.
+pub fn future_seeds(mut seed: u64) -> [u64; 4] {
+    // SplitMix64 separates the four streams even for consecutive branch seeds.
+    let mut next_seed = || {
+        seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = seed;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    [next_seed(), next_seed(), next_seed(), next_seed()]
+}

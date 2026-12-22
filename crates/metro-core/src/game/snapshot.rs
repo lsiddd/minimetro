@@ -86,19 +86,19 @@ pub struct Snapshot {
 }
 impl Snapshot {
     /// Resample hidden futures on a private training copy, keeping all live entities and timers.
-    pub fn reseed_training(&mut self, mut seed: u64) {
-        // SplitMix64 separates the four streams even for consecutive branch seeds.
-        let mut next_seed = || {
-            seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut z = seed;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            z ^ (z >> 31)
-        };
+    pub fn reseed_training(&mut self, seed: u64) {
+        let [demand, placement, growth, weekly] = crate::game::random::future_seeds(seed);
         let city = self.maps.active;
         let rules = city.rules();
+        self.demand.order_forecast(|id| {
+            self.stations
+                .iter()
+                .find(|s| s.id == id)
+                .and_then(|s| s.object_id)
+                .unwrap_or(u64::MAX)
+        });
         self.demand
-            .reseed_training(next_seed(), self.modes.active, |id| {
+            .reseed_training(demand, self.modes.active, |id| {
                 let weight = self
                     .stations
                     .iter()
@@ -109,9 +109,9 @@ impl Snapshot {
                 weight as f32 * rules.passenger_scale
             });
         self.generator
-            .reseed_training(next_seed(), next_seed(), rules.growth);
+            .reseed_training(placement, growth, rules.growth);
         self.weekly
-            .reseed_training(next_seed(), city, self.network.unlocked);
+            .reseed_training(weekly, city, self.network.unlocked);
     }
 
     pub fn capture(world: &mut World) -> Self {

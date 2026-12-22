@@ -66,7 +66,9 @@ impl ScenarioFactory {
         let mut random = Random::seeded(own_seed ^ 0xa0761d6478bd642f);
         let mut ids = HashMap::new();
         for station in &observation.stations {
-            let pressure = if station.pressure >= 1. {
+            let pressure = if station.pressure == 0. && station.queue.is_empty() {
+                0.
+            } else if station.pressure >= 1. {
                 // The full ring censors the two-second rescue window.
                 45. + random.unit() * 2.
             } else {
@@ -183,12 +185,20 @@ impl ScenarioFactory {
         let elapsed = public_elapsed(observation);
         world.insert_resource(GameClock { elapsed });
         world.insert_resource(Efficiency::from_public_score(observation.score, elapsed));
-        world.insert_resource(PassengerDemand::public_scenario_prior(
-            own_seed ^ 0xe7037ed1a0b428db,
-            elapsed,
-        ));
+        let [demand, placement, growth, weekly_seed] = crate::game::random::future_seeds(own_seed);
+        let mut passengers = PassengerDemand::public_scenario_prior(demand, elapsed);
+        if observation.map == crate::game::maps::CityMap::London {
+            passengers.london_forecast(
+                demand,
+                observation.mode,
+                observation.map.rules().passenger_scale,
+                observation.stations.iter().map(|s| (ids[&s.id], s.shape)),
+            );
+        }
+        world.insert_resource(passengers);
         world.insert_resource(CityGenerator::public_scenario_prior(
-            own_seed ^ 0x8ebc6af09c88c6e3,
+            placement,
+            growth,
             elapsed,
             observation.map,
             observation
@@ -197,7 +207,7 @@ impl ScenarioFactory {
                 .filter(|s| s.shape == Shape::Square)
                 .count() as u32,
         ));
-        let mut weekly = WeeklyProgress::seeded(own_seed ^ 0x589965cc75374cc3);
+        let mut weekly = WeeklyProgress::seeded(weekly_seed);
         weekly.week = (elapsed / WEEK_SECONDS).floor() as u32 + 1;
         if observation.map == crate::game::maps::CityMap::London
             && observation.mode == GameMode::Normal

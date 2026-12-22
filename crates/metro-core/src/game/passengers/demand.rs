@@ -361,6 +361,34 @@ impl PassengerDemand {
             .fold(f64::INFINITY, f64::min)
     }
 
+    /// Rebuild the current day in public station order, including births drawn
+    /// earlier today whose service time is still in the future.
+    pub fn london_forecast(
+        &mut self,
+        seed: u64,
+        mode: GameMode,
+        scale: f32,
+        stations: impl Iterator<Item = (Entity, Shape)>,
+    ) {
+        let day = (self.elapsed / crate::game::state::DAY_SECONDS).floor() as u32;
+        self.calendar.agendas = stations
+            .map(|(station, origin)| StationAgenda {
+                station,
+                origin,
+                day,
+                service: 1.,
+                pending: Vec::new(),
+            })
+            .collect();
+        self.reseed_training(seed, mode, |_| scale);
+    }
+
+    pub(crate) fn order_forecast(&mut self, key: impl Fn(Entity) -> u64) {
+        self.calendar
+            .agendas
+            .sort_by_cached_key(|agenda| key(agenda.station));
+    }
+
     pub(crate) fn reseed_training(
         &mut self,
         seed: u64,
