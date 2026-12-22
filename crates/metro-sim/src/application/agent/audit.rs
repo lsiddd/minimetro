@@ -212,7 +212,6 @@ pub fn audit_london_ending(
         .add_systems(Last, (after_tick, check_fleet));
     let mut obs = sim.observe();
     let timed = replay.steps.first().is_some_and(|s| s.advance.is_some());
-    let mut budget = super::simulator::PauseBudget::default();
     for (index, step) in replay.steps.iter().enumerate() {
         if timed != step.advance.is_some() {
             return Err(format!("clock mode changed at {index}"));
@@ -241,13 +240,14 @@ pub fn audit_london_ending(
                 .accepted_stock_placements += deployments as u64;
         }
         obs = if let Some(ticks) = step.advance {
-            budget = budget
-                .next(&step.plan, ticks, !obs.upgrade_offers.is_empty())
-                .ok_or_else(|| format!("invalid action or pause budget at {index}"))?;
-            if !step.accepted {
-                budget = super::simulator::PauseBudget::refused();
+            if !super::simulator::valid_control(&step.plan, ticks, !obs.upgrade_offers.is_empty()) {
+                return Err(format!("invalid control clock at {index}"));
             }
-            sim.advance_until_event(ticks)
+            if super::simulator::interruptible(&step.plan) {
+                sim.advance_until_event(ticks)
+            } else {
+                sim.advance_ticks(ticks)
+            }
         } else {
             sim.advance_ticks(replay.interval)
         }

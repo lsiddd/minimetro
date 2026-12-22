@@ -27,7 +27,7 @@ pub const TICK_DURATION: Duration = Duration::from_nanos(16_666_667);
 mod entities;
 mod events;
 use entities::EntityHistory;
-pub use events::{PauseBudget, Window as DecisionWindow};
+pub use events::{Window as DecisionWindow, interruptible, valid_control};
 
 #[derive(Resource, Default)]
 struct HeadlessState {

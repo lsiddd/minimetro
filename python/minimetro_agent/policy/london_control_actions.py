@@ -31,7 +31,7 @@ class Control(IntEnum):
 
 
 ADVANCE_TICKS = (25, 75, 200)
-MAX_EDITS = 4
+EDIT_TICKS = 25
 FIRST_CONTROL = int(Control.ADVANCE)
 ROUTE = {Control.OPEN, Control.EXTEND, Control.INSERT, Control.REMOVE, Control.LOOP, Control.CLOSE}
 WITH_LINE = ROUTE | {Control.ALLOCATE, Control.ATTACH, Control.RECALL}
@@ -48,7 +48,9 @@ WITH_DESTINATION = WITH_SOURCE - {Control.REMOVE, Control.INTERCHANGE}
 
 
 def control_ticks(action):
-    return ADVANCE_TICKS[int(action[5])] if action[0] == Control.ADVANCE else 0
+    if action[0] == Control.ADVANCE:
+        return ADVANCE_TICKS[int(action[5])]
+    return 0 if action[0] == Control.UPGRADE else EDIT_TICKS
 
 
 def _line_edit(ids, stops, closed, op, src, dst):

@@ -268,7 +268,7 @@ def test_operational_tokens_preserve_slopes_while_paused_and_encode_the_leg():
         b.close()
 
 
-def test_clock_allows_four_edits_then_only_learned_advances_and_rearms():
+def test_clock_runs_each_edit_for_one_pulse_and_reserves_zero_for_offers():
     from minimetro_agent.policy.london_control_actions import control_ticks
 
     b = native_module().SimBatch([6501241], 1, "London")
@@ -284,16 +284,20 @@ def test_clock_allows_four_edits_then_only_learned_advances_and_rearms():
             )
         ):
             f = frame(o, h)
-            assert f.edits_left == 4 - k and contains(control_catalog(f), a)
+            assert f.edits_left == 1 and contains(control_catalog(f), a)
             cmd = control_plan(o, a)
             r = b.step_active([0], [cmd], [control_ticks(a)], controls=True, events=True)
-            assert r["executed_ticks"] == [0] and r["outcomes"][0]["accepted"]
+            assert r["executed_ticks"] == [25] and r["outcomes"][0]["accepted"]
             h.observe(o["tick"], cmd, True)
             o = r["observations"][0]
-        assert o["tick"] == 0 and o["trains"][-1]["service"]["placement_pending"]
+        assert o["tick"] == 100
         f = frame(o, h)
         allowed = control_catalog(f)
+        assert len(allowed) > 3
+        allowed = allowed[allowed[:, 0] == C.ADVANCE]
         assert list(map(control_ticks, allowed)) == [25, 75, 200]
+        assert control_ticks(action(C.UPGRADE)) == 0
+        f.edits_left = 0
         net = LondonControlAttention(16, 4, 1)
         _, lp, _, _ = net.decide([f] * 3, allowed.copy())
         torch.testing.assert_close(lp.exp().sum(), torch.tensor(1.0))
@@ -302,7 +306,7 @@ def test_clock_allows_four_edits_then_only_learned_advances_and_rearms():
         cmd = control_plan(o, allowed[0])
         r = b.step_active([0], [cmd], [25], controls=True, events=True)
         after = r["observations"][0]
-        assert after["tick"] == 25 and frame(after, h).edits_left == 4
+        assert after["tick"] == 125 and frame(after, h).edits_left == 1
         h.observe(after["tick"], control_plan(o, action(C.LOOP)), False)
         assert frame(after, h).edits_left == 0
         weekly = dict(after, upgrade_offers=["Carriage", "Line"])
@@ -311,7 +315,7 @@ def test_clock_allows_four_edits_then_only_learned_advances_and_rearms():
         b.close()
 
 
-def test_session_executes_edits_without_a_hold_and_caps_advance_at_episode_limit():
+def test_session_caps_both_edits_and_advances_at_episode_limit():
     from minimetro_agent.engine.native import NativeBatch
     from minimetro_agent.policy.london_session import LondonAttentionSession
     from minimetro_agent.runtime.collection import step_decisions
@@ -331,7 +335,7 @@ def test_session_executes_edits_without_a_hold_and_caps_advance_at_episode_limit
             result = step_decisions(b, o, [d], [15], 65)
             n = result["observations"]
             elapsed = result["executed_ticks"][0]
-            assert elapsed == (0 if k < 2 else 15)
+            assert elapsed == 15
             if k == 2:
                 assert "service" in n[0]["trains"][0]
             p.observe_transition(o[0], d, n[0], result["outcomes"][0], elapsed)

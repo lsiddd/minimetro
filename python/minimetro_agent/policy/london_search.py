@@ -14,7 +14,7 @@ from minimetro_agent.contracts import plan, public_observation
 from minimetro_agent.engine.native import native_module
 
 from .london_attention import frame
-from .london_control_actions import MAX_EDITS, control_plan, control_ticks
+from .london_control_actions import control_plan, control_ticks
 from .london_control_state import ControlHistory
 from .london_halving import HalvingResult, q_improvement, sequential_halving
 from .london_values import discounts, value_estimates
@@ -164,7 +164,7 @@ class _Search:
         while active:
             # Search a full edit combination. Then let service run to the horizon,
             # stopping for mandatory weekly choices and natural terminal states.
-            tail = depth > MAX_EDITS
+            tail = depth > 4
             actions = {}
             if depth == 0:
                 actions = {i: self.actions[j] for i, j in enumerate(indices)}

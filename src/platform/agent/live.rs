@@ -3,7 +3,7 @@ use crate::{
         agent::{
             PublicObservation, observe_world,
             operations::add_controls,
-            simulator::{DecisionWindow, PauseBudget},
+            simulator::{DecisionWindow, interruptible, valid_control},
         },
         agent_runtime::{AgentApplySet, AgentStatus},
         session::{SessionActionsSet, SessionReset},
@@ -102,8 +102,7 @@ struct Pending {
 struct PolicyClock {
     timed: bool,
     paused: bool,
-    budget: PauseBudget,
-    advance: Option<(u64, DecisionWindow)>,
+    advance: Option<(u64, Option<DecisionWindow>)>,
 }
 
 impl PolicyClock {
@@ -217,7 +216,7 @@ fn wake_on_event(world: &mut World) {
         let tick = runtime.tick;
         if let Some((until, window)) = &mut runtime.clock.advance
             && (tick >= *until
-                || window.interrupted(world)
+                || window.as_mut().is_some_and(|w| w.interrupted(world))
                 || world
                     .resource::<crate::game::progression::WeeklyProgress>()
                     .offers
@@ -303,20 +302,16 @@ fn receive(world: &mut World) {
                     };
                     let ticks = response.diagnostics.advance_ticks;
                     let stale = ticks.is_some() && response.observation_tick != runtime.tick;
-                    let budget = ticks.and_then(|n| {
-                        runtime.clock.budget.next(
-                            &response.plan,
-                            n,
-                            !observation.upgrade_offers.is_empty(),
-                        )
+                    let valid = ticks.is_none_or(|n| {
+                        valid_control(&response.plan, n, !observation.upgrade_offers.is_empty())
                     });
                     runtime.pending = None;
                     runtime.clock.timed = ticks.is_some();
                     // The first response negotiates timing. Re-request if playback has moved.
                     let reason = reason.or(if stale {
                         Some("relógio avançou durante a decisão")
-                    } else if ticks.is_some() && budget.is_none() {
-                        Some("ação fora do orçamento de pausa")
+                    } else if !valid {
+                        Some("intervalo inválido para o comando")
                     } else {
                         None
                     });
@@ -328,16 +323,10 @@ fn receive(world: &mut World) {
                         return;
                     }
                     let outcome = apply_plan(world, &response.plan);
-                    if let (Some(n), Some(next)) = (ticks, budget) {
-                        runtime.clock.budget = if outcome.accepted {
-                            next
-                        } else {
-                            PauseBudget::refused()
-                        };
-                        if n > 0 {
-                            runtime.clock.advance =
-                                Some((runtime.tick.saturating_add(n), DecisionWindow::new(world)));
-                        }
+                    if let Some(n) = ticks.filter(|n| *n > 0) {
+                        let window =
+                            interruptible(&response.plan).then(|| DecisionWindow::new(world));
+                        runtime.clock.advance = Some((runtime.tick.saturating_add(n), window));
                     }
                     let mut status = world.resource_mut::<AgentStatus>();
                     status.connected = true;
@@ -671,11 +660,11 @@ mod tests {
     }
 
     #[test]
-    fn timed_policy_pauses_between_edits_and_releases_on_advance_or_disconnect() {
+    fn timed_policy_runs_edit_pulse_then_releases_on_advance_or_disconnect() {
         let (mut app, requests, tx) = fixture();
         let mut response = arm(&mut app, Instant::now());
         let view = observe_world(app.world_mut(), 80);
-        response.diagnostics.advance_ticks = Some(0);
+        response.diagnostics.advance_ticks = Some(25);
         response.plan.actions = vec![GameCommand::SetLine {
             line: 0,
             stops: view.stations.iter().take(2).map(|s| s.id).collect(),
@@ -683,8 +672,14 @@ mod tests {
         }];
         deliver(&tx, response);
         app.update();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )));
+        for _ in 0..5 {
+            app.update();
+        }
         let request = requests.try_recv().unwrap();
-        assert_eq!(request.observation_tick, 80);
+        assert_eq!(request.observation_tick, 105);
         assert_eq!(request.previous_outcome, Some(PreviousOutcome::Accepted));
         assert_eq!(request.observation.lines[0].room, Some(true));
         assert!(app.world().resource::<Time<Virtual>>().is_paused());
@@ -692,7 +687,7 @@ mod tests {
             100,
         )));
         app.update();
-        assert_eq!(app.world().resource::<Runtime>().tick, 80);
+        assert_eq!(app.world().resource::<Runtime>().tick, 105);
         deliver(
             &tx,
             Response {
@@ -713,7 +708,7 @@ mod tests {
             app.update();
         }
         let next = requests.try_recv().unwrap();
-        assert_eq!(next.observation_tick, 105);
+        assert_eq!(next.observation_tick, 130);
         assert!(next.observation.trains[0].service.is_some());
         assert!(app.world().resource::<Time<Virtual>>().is_paused());
         app.world_mut().resource_mut::<AgentStatus>().enabled = false;

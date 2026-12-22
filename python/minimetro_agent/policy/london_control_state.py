@@ -4,7 +4,6 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
 from .london_attention import IDX, Frame, History
-from .london_control_actions import MAX_EDITS
 from .london_memory import WINDOW, EntityStep, entity_step
 
 
@@ -59,13 +58,8 @@ class ControlHistory(History):
             if ok and action["type"] == "set_line" and not action["stops"]:
                 line = action["line"]
                 self.generations[line] = self.generations.get(line, 0) + 1
-        if self.edit_tick != tick:
-            self.edit_tick, self.edits = tick, 0
-        if not ok:
-            # A refusal forces a clock decision, preventing retries indefinitely at t=0.
-            self.edits = MAX_EDITS
-        elif plan["actions"][0]["type"] not in ("wait", "choose_upgrade"):
-            self.edits += 1
+        self.edit_tick = tick
+        self.edits = int(plan["actions"][0]["type"] not in ("wait", "choose_upgrade"))
 
     def _enter_tick(self, tick):
         if tick != self.current_tick:
@@ -82,8 +76,8 @@ class ControlHistory(History):
     def enrich(self, f: Frame):
         o = f.public
         tick = o["tick"]
-        f.edits_left = max(0, MAX_EDITS - self.edits) if self.edit_tick == tick else MAX_EDITS
-        f.x[0, 42] = f.edits_left / MAX_EDITS
+        f.edits_left = 1 - self.edits if self.edit_tick == tick else 1
+        f.x[0, 42] = f.edits_left
         self._enter_tick(tick)
         seconds = (tick - self.previous_tick) / 60
 

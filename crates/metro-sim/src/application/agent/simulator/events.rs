@@ -9,24 +9,17 @@ use bevy::{ecs::message::MessageCursor, prelude::*};
 
 pub(super) const CRITICAL: f32 = 0.75;
 
-/// Shared clock grammar for live commands and independent transcript verification.
-#[derive(Default, Clone, Copy)]
-pub struct PauseBudget(u8);
-
-impl PauseBudget {
-    pub fn next(self, plan: &ActionPlan, ticks: u64, weekly: bool) -> Option<Self> {
-        match plan.actions.as_slice() {
-            [GameCommand::Wait] if !weekly && matches!(ticks, 25 | 75 | 200) => Some(Self(0)),
-            [GameCommand::ChooseUpgrade { .. }] if weekly && ticks == 0 => Some(self),
-            [GameCommand::Wait | GameCommand::ChooseUpgrade { .. }] => None,
-            [_] if !weekly && ticks == 0 && self.0 < 4 => Some(Self(self.0 + 1)),
-            _ => None,
-        }
+pub fn valid_control(plan: &ActionPlan, ticks: u64, weekly: bool) -> bool {
+    match plan.actions.as_slice() {
+        [GameCommand::Wait] => !weekly && matches!(ticks, 25 | 75 | 200),
+        [GameCommand::ChooseUpgrade { .. }] => weekly && ticks == 0,
+        [_] => !weekly && ticks == 25,
+        _ => false,
     }
+}
 
-    pub fn refused() -> Self {
-        Self(4)
-    }
+pub fn interruptible(plan: &ActionPlan) -> bool {
+    matches!(plan.actions.as_slice(), [GameCommand::Wait])
 }
 
 pub struct Window {

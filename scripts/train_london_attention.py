@@ -69,7 +69,7 @@ from minimetro_agent.policy.london_attention import (
 )
 from minimetro_agent.policy.london_control_actions import (
     ADVANCE_TICKS,
-    MAX_EDITS,
+    EDIT_TICKS,
     control_ticks,
 )
 from minimetro_agent.policy.london_controls import VALUE_BINS, LondonControlAttention
@@ -1155,13 +1155,13 @@ def main():
             protocol["search"] = dict(
                 **asdict(search_settings(c)),
                 candidates=CANDIDATES,
-                followup_controls=MAX_EDITS,
+                followup_controls=4,
                 self_play=c.search and not c.eval,
                 inference=c.eval_search,
                 bootstrap="public two-horizon critic",
             )
         protocol.update(
-            clock=dict(max_edits=MAX_EDITS, advance_ticks=ADVANCE_TICKS, interrupt_on_events=True),
+            clock=dict(edit_ticks=EDIT_TICKS, advance_ticks=ADVANCE_TICKS, interrupt_on_events=True),
             critic=dict(
                 loss="HL-Gauss",
                 symlog_bins=VALUE_BINS,

@@ -157,7 +157,10 @@ impl Partition {
                 for (index, plan, ticks) in entries {
                     let slot = &mut self.slots[index];
                     let outcome = slot.simulator.apply_plan(&plan);
-                    let mut result = if events {
+                    let mut result = if events
+                        && (!controls
+                            || metro_sim::application::agent::simulator::interruptible(&plan))
+                    {
                         slot.simulator.advance_until_event(ticks)
                     } else {
                         slot.simulator.advance_ticks(ticks)
