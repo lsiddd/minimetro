@@ -62,7 +62,7 @@ class Episode:
 
     @classmethod
     def pack(cls, episode):
-        keys = {}
+        keys: dict[tuple, int] = {}
         offsets, features = [], []
         records = bytearray()
         start = 0
@@ -125,7 +125,7 @@ class Episode:
             blocked=frozenset(),
             memory=tuple(memory),
             legal=legal,
-            rail_features=tuple(map(b64decode, item["rail"])),
+            rail_features=(b64decode(item["rail"][0]), b64decode(item["rail"][1])),
         )
         return (
             f,

@@ -152,7 +152,7 @@ class SearchRoot:
 def matched_seeds(indices, rng):
     """Pair the nth visit of each surviving action within this halving round."""
     counts: dict[int, int] = defaultdict(int)
-    seeds = []
+    seeds: list[int] = []
     result = []
     for action in indices:
         k = counts[action]

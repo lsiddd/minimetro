@@ -95,7 +95,7 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
         for i, start in enumerate(range(0, count, config.mini)):
             samples = [pool[j] for j in order[start : start + config.mini]]
             policy_count += sum(s.full for _, _, s in samples)
-            aux = {}
+            aux: dict[str, torch.Tensor] = {}
             policy, value = search_losses(model, samples, config.train_temperature, aux)
             pressure = aux.get("pressure", policy.new_zeros(()))
             survival = aux.get("survival", policy.new_zeros(()))
