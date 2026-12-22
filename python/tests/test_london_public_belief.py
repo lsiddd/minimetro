@@ -208,9 +208,43 @@ def test_matched_public_futures_reproduce_service_pressure_and_shaping_across_wo
 def test_public_fork_keeps_active_service_locked_until_the_passenger_pulse():
     with closing(native_module().SimBatch([6501241])) as city:
         root = step(city, dict(type="set_line", line=0, stops=[1, 2, 3], closed=False), 500)
+        actual = step(city, dict(type="wait"), 25)
+        potential = city.training_potentials()
     assert root["trains"][0]["service"]["passenger_service"]
     with closing(native_module().fork_public_belief(root, [42], 1)) as public:
         service = public.observe_objects(controls=True)[0]["trains"][0]["service"]
         assert service["passenger_service"]
         after = step(public, dict(type="wait"), 25)
-        assert after["trains"][0]["passengers"] != root["trains"][0]["passengers"]
+        assert not after["trains"][0]["service"]["passenger_service"]
+        assert (
+            root["stations"][2]["queue"]
+            and after["stations"][2]["queue"] == actual["stations"][2]["queue"] == []
+        )
+        assert public.training_potentials() == potential
+
+
+def test_clipped_queue_preserves_pressure_trend_over_the_full_search_horizon():
+    f = native_module()
+    with closing(f.SimBatch([6501241])) as parent:
+        root = step(parent, dict(type="wait"), 4800)
+        crowded = root["stations"][2]
+        assert crowded["pressure"] > 0 and len(crowded["queue"]) < 6
+        seeds = [56, 71]
+        with (
+            closing(parent.fork_training(0, seeds, 2)) as exact,
+            closing(f.fork_public_belief(root, seeds, 1)) as public,
+        ):
+            for o in public.observe_objects(controls=True):
+                assert o["stations"][2]["queue"] == crowded["queue"]
+            for ticks in [25, 75, 200]:
+                actual, forecast = [
+                    b.step_active([0, 1], [plan()] * 2, [ticks] * 2, controls=True, potentials=True)
+                    for b in (exact, public)
+                ]
+                for i in range(2):
+                    expected = actual["observations"][i]["stations"][2]["pressure"]
+                    pressure = forecast["observations"][i]["stations"][2]["pressure"]
+                    assert pressure == pytest.approx(expected, abs=1 / 64)
+                    assert forecast["potentials"][i] == pytest.approx(
+                        actual["potentials"][i], abs=2 / 64
+                    )

@@ -242,7 +242,7 @@ pub(super) fn view_scale(map: CityMap, mode: GameMode, elapsed: f64) -> f32 {
     }
 }
 
-fn in_view(point: Vec2, scale: f32, viewport: PublicViewport) -> bool {
+pub(super) fn in_view(point: Vec2, scale: f32, viewport: PublicViewport) -> bool {
     let screen = point / scale;
     screen.x.abs() <= viewport.width * 0.5 && screen.y.abs() <= viewport.height * 0.5
 }

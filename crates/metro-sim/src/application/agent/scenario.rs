@@ -7,8 +7,11 @@ mod trains;
 
 use super::{
     Simulator,
-    observation::{PublicObservation, canonical_view_size, view_scale},
+    observation::{
+        PublicObservation, PublicStation, PublicViewport, canonical_view_size, in_view, view_scale,
+    },
 };
+use crate::application::passenger_view::{queue_glyph_position_for, queue_visible_limit};
 use crate::game::{
     commands::{ActionPlan, ObjectId, sync_object_ids, validate_plan},
     fleet::Fleet,
@@ -65,6 +68,15 @@ impl ScenarioFactory {
         }
         let mut random = Random::seeded(own_seed ^ 0xa0761d6478bd642f);
         let mut ids = HashMap::new();
+        let mut waiting = 0;
+        let elapsed = public_elapsed(observation);
+        let scale = view_scale(observation.map, observation.mode, elapsed);
+        let size = canonical_view_size(observation.map);
+        let view = PublicViewport {
+            width: size.x,
+            height: size.y,
+            mobile: false,
+        };
         for station in &observation.stations {
             let pressure = if station.pressure == 0. && station.queue.is_empty() {
                 0.
@@ -76,20 +88,28 @@ impl ScenarioFactory {
                 let high = ((station.pressure + 1. / 128.).min(1.)) * 45.;
                 low + random.unit() * (high - low)
             };
+            let rules = observation.map.rules();
+            let capacity = if station.interchange {
+                rules.interchange_capacity
+            } else {
+                rules.station_capacity
+            };
+            let queue = public_queue(
+                station,
+                capacity,
+                rules.station_capacity,
+                scale,
+                view,
+                &mut random,
+            );
+            waiting += queue.passengers.len();
             let mut entity = world.spawn((
                 ObjectId(station.id),
                 Station {
                     shape: station.shape,
                     position: Vec2::new(station.x, station.y),
                 },
-                StationQueue::from_passengers(
-                    station.queue.iter().copied().map(Passenger::new).collect(),
-                    if station.interchange {
-                        observation.map.rules().interchange_capacity
-                    } else {
-                        observation.map.rules().station_capacity
-                    },
-                ),
+                queue,
                 Overcrowding { seconds: pressure },
             ));
             if station.interchange {
@@ -163,11 +183,6 @@ impl ScenarioFactory {
                     .count(),
             )?,
         });
-        let waiting = observation
-            .stations
-            .iter()
-            .map(|s| s.queue.len())
-            .sum::<usize>();
         let riding = observation
             .trains
             .iter()
@@ -182,7 +197,6 @@ impl ScenarioFactory {
                 .ok_or("scenario passenger total overflow")?,
             ..default()
         });
-        let elapsed = public_elapsed(observation);
         world.insert_resource(GameClock { elapsed });
         world.insert_resource(Efficiency::from_public_score(observation.score, elapsed));
         let [demand, placement, growth, weekly_seed] = crate::game::random::future_seeds(own_seed);
@@ -253,6 +267,42 @@ impl ScenarioFactory {
         Ok(simulator)
     }
 }
+fn public_queue(
+    station: &PublicStation,
+    capacity: usize,
+    base: usize,
+    scale: f32,
+    view: PublicViewport,
+    random: &mut Random,
+) -> StationQueue {
+    if station.pressure <= 0. || station.queue.is_empty() {
+        return StationQueue::from_passengers(
+            station.queue.iter().copied().map(Passenger::new).collect(),
+            capacity,
+        );
+    }
+    // At the edge of the map some FIFO slots are outside the sensor. Fill
+    // only clipped slots up to the first overflow, preserving every visible glyph.
+    let mut visible = station.queue.iter().copied();
+    let mut passengers = std::collections::VecDeque::with_capacity(station.queue.len());
+    for i in 0..queue_visible_limit(capacity, base, view.mobile) {
+        if i > capacity && visible.len() == 0 {
+            break;
+        }
+        let point = Vec2::new(station.x, station.y)
+            + queue_glyph_position_for(i, station.interchange, capacity, view.mobile);
+        let dest = if in_view(point, scale, view) {
+            let Some(glyph) = visible.next() else { break };
+            glyph
+        } else {
+            station.queue[random.index(station.queue.len())]
+        };
+        passengers.push_back(Passenger::new(dest));
+    }
+    passengers.extend(visible.map(Passenger::new));
+    StationQueue::from_passengers(passengers, capacity)
+}
+
 // The sensor rounds seconds to tenths. A matching public tick resolves the
 // departure pulse and end-of-week boundary without reading any private clock.
 fn public_elapsed(obs: &PublicObservation) -> f64 {
