@@ -111,3 +111,13 @@ def test_equal_returns_preserve_original_advance_mass_across_strata(p):
         )
         np.testing.assert_allclose(result.policy[:3], np.exp(logp[:3]), atol=1e-10)
         assert sum(result.policy[3:]) == pytest.approx(1 - p)
+
+
+def test_visit_shrinkage_and_scale_keep_a_single_noisy_win_smaller():
+    from minimetro_agent.policy.london_halving import q_improvement
+
+    q = np.array([[1.0, 1.0], [1.0, 1.0], [-1.0, -1.0]])
+    visits = np.array([1, 5, 6])
+    score = q_improvement(q, visits, baseline=np.zeros(2))
+    assert 0 < score[0] < score[1] and score[2] < 0
+    np.testing.assert_allclose(score / 2, q_improvement(q, visits, q_std=2))

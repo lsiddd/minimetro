@@ -30,6 +30,7 @@ class SearchConfig:
     workers: int = 4
     scale: float = 5.0
     shaping: float = 1.0
+    q_std: float = 1.0
 
     def __post_init__(self):
         for name, low, high in (
@@ -44,9 +45,10 @@ class SearchConfig:
         if (
             any(
                 type(x) not in (float, int) or not math.isfinite(x)
-                for x in (self.scale, self.shaping)
+                for x in (self.scale, self.shaping, self.q_std)
             )
             or self.scale <= 0
+            or self.q_std <= 0
         ):
             raise ValueError("search needs a finite shaping coefficient and positive reward scale")
 
@@ -111,7 +113,7 @@ class _Node:
     def needs_prior(self, proposed):
         return len(self.edges) > 1 or (len(self.edges) == 1 and proposed not in self.edges)
 
-    def choose(self, proposed, prior_value):
+    def choose(self, proposed, prior_value, q_std=1.0):
         self.edges[proposed].proposals += 1
         if len(self.edges) == 1:
             return proposed, self.edges[proposed]
@@ -119,7 +121,8 @@ class _Node:
         visits = np.array([e.visits for e in edges])
         completed = (prior_value + sum(e.total for e in edges)) / (1 + visits.sum())
         q = np.array([e.total / e.visits if e.visits else completed for e in edges])
-        weights = np.array([e.proposals for e in edges]) * np.exp(q_improvement(q, visits))
+        bonus = q_improvement(q, visits, baseline=prior_value, q_std=q_std)
+        weights = np.array([e.proposals for e in edges]) * np.exp(bonus - bonus.max())
         index = int(np.argmax(weights / weights.sum() - visits / (1 + visits.sum())))
         return list(self.edges)[index], edges[index]
 
@@ -133,6 +136,7 @@ class SearchRoot:
     scores: np.ndarray
     rng: np.random.Generator
     temperature: float
+    baseline: np.ndarray | None = None
 
 
 def matched_seeds(indices, rng):
@@ -209,7 +213,7 @@ class _Search:
                     if values is None and node.needs_prior(proposal):
                         values = self._values(fs)
                     value = None if values is None else values[j]
-                    actions[i], edges[i] = node.choose(proposal, value)
+                    actions[i], edges[i] = node.choose(proposal, value, self.config.q_std)
             commands = [control_plan(observations[i], actions[i]) for i in active]
             ticks = [
                 min(control_ticks(actions[i]), self.deadline - observations[i]["tick"])
@@ -274,6 +278,8 @@ def prepare_search(model, root, history, rng, *, temperature, compact):
     # already summarizes the replay window, which stays with the PPO episode.
     if history.memory and history.pending is not None and history.pending.hidden is not None:
         history = replace(history, memory=())
+    state = model.critic(torch.from_numpy(root.x)[None], None, [root])
+    baseline = value_estimates(model.value(state))[0].numpy()
     return SearchRoot(
         public_observation(root.public, copy=False),
         history,
@@ -282,6 +288,7 @@ def prepare_search(model, root, history, rng, *, temperature, compact):
         scores,
         rng,
         temperature,
+        baseline,
     )
 
 
@@ -298,6 +305,8 @@ def evaluate_search(model, root, config):
             config.simulations,
             search.evaluate,
             advance=root.actions[:, 0] == Control.ADVANCE,
+            baseline=root.baseline,
+            q_std=config.q_std,
         )
     return SearchResult(root.actions, tree, search.simulated_ticks, search.decisions)
 

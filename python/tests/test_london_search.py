@@ -124,7 +124,7 @@ def test_one_visit_per_candidate_evaluates_only_the_leaf_critic():
         )
     finally:
         handle.remove()
-    assert sizes == [16]
+    assert sizes == [1, 16]
 
 
 @pytest.mark.parametrize("competing", [False, True])

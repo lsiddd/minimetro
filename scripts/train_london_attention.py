@@ -75,6 +75,7 @@ from minimetro_agent.policy.london_control_actions import (
 from minimetro_agent.policy.london_controls import VALUE_BINS, LondonControlAttention
 from minimetro_agent.policy.london_editor import LondonEditorAttention
 from minimetro_agent.policy.london_endgame import LondonEndgameAttention
+from minimetro_agent.policy.london_halving import advantage_std
 from minimetro_agent.policy.london_links import LondonLinkAttention
 from minimetro_agent.policy.london_mixed_controls import LondonMixedControlAttention
 from minimetro_agent.policy.london_pressure import LondonPressureAttention
@@ -90,9 +91,10 @@ from minimetro_agent.policy.london_waypoint import LondonWaypointAttention
 from torch.nn import functional as F
 
 
-def search_settings(c):
+def search_settings(c, model=None):
     return SearchConfig(
         simulations=c.search_simulations,
+        q_std=advantage_std(getattr(model, "q_moments", (0.0, 1.0))),
         seconds=c.search_seconds,
         workers=c.workers,
         scale=c.scale,
@@ -125,7 +127,7 @@ def play(
     controls = isinstance(net, LondonControlAttention)
     graph = controls and net.config.get("control_version") == 2
     if training:
-        search = search_settings(c) if getattr(c, "search", False) else None
+        search = search_settings(c, net) if getattr(c, "search", False) else None
     else:
         search = getattr(net, "evaluation_search", None)
     if starts and not training:
@@ -1062,11 +1064,13 @@ def main():
         c.policy_rng = 362983
     assert np.isfinite(c.eval_temperature) and c.eval_temperature >= 0
 
-    net.evaluation_search = search_settings(c) if c.eval_search else None
+    net.q_moments = (resume["policy"] if resume else state or {}).get("q_moments", (0.0, 1.0))
+    net.evaluation_search = search_settings(c, net) if c.eval_search else None
 
     def policy_checkpoint(k):
         return dict(
             model=net.state_dict(),
+            q_moments=net.q_moments,
             config=net.config,
             architecture="london_attention_v1",
             rules=6,
@@ -1350,6 +1354,8 @@ def main():
                         previous_decisions=main_decisions,
                         live=live,
                     )
+            if c.eval_search:
+                net.evaluation_search = search_settings(c, net)
             if c.controls:
                 metrics["crisis_active"] = crisis_active
                 metrics.setdefault("crisis_roots", 0)

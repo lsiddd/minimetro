@@ -3,6 +3,8 @@
 import numpy as np
 import torch
 
+from minimetro_agent.policy.london_halving import advantage_std, update_moments
+
 from .london_returns import discounts, hl_gauss_loss
 
 
@@ -53,6 +55,9 @@ def train_search(model, opt, episodes, config, rng, iteration, live):
     for ep in episodes:
         assign_returns(ep, lam, config.shaping, config.scale)
     fresh = [row for ep in episodes for row in ep]
+    model.q_moments = update_moments(
+        getattr(model, "q_moments", (0.0, 1.0)), (r.tree for _, _, r in fresh)
+    )
     count = len(fresh)
     attention = model.blocks[0].attention.in_proj_weight
     start_weight = attention.detach().clone()
@@ -89,6 +94,7 @@ def train_search(model, opt, episodes, config, rng, iteration, live):
         loss=mean,
         search_roots=count,
         value_lambda=lam,
+        next_q_std=advantage_std(model.q_moments),
         approx_kl=[],
         search_policy_loss=ce,
         search_value_loss=vl,

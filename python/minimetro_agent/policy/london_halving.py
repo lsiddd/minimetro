@@ -16,14 +16,42 @@ class HalvingResult:
     value: np.ndarray
     visits: np.ndarray
     q: np.ndarray
+    baseline: np.ndarray
+    improvement: np.ndarray
+    prior: np.ndarray
 
 
-def q_improvement(q, visits, short_weight=0.5):
-    """Use the same value scale at the root and at interior search nodes."""
+def q_improvement(q, visits, short_weight=0.5, *, baseline=None, q_std=1.0):
     mixed = short_weight * q[:, 0] + (1 - short_weight) * q[:, 1]
-    # A one-unit floor avoids amplifying noise between near-tied actions.
-    scaled = (mixed - mixed.max()) / max(1.0, np.ptp(mixed))
-    return (50 + visits.max()) * 0.1 * scaled
+    if np.ptp(mixed) == 0:
+        return np.zeros_like(mixed)
+    total = mixed @ visits
+    n = visits.sum()
+    if baseline is not None:
+        total += short_weight * baseline[0] + (1 - short_weight) * baseline[1]
+        n += 1
+    center = total / max(1, n)
+    return 1.25 * (visits / (visits + 3.0)) * (mixed - center) / max(0.1, q_std)
+
+
+def advantage_std(moments):
+    mean, second = moments
+    return max(0.1, max(0.0, second - mean * mean) ** 0.5)
+
+
+def update_moments(moments, trees):
+    # Fold a whole generation at once, independent of actor completion order.
+    deviations = []
+    for tree in trees:
+        q = tree.q.mean(axis=1)
+        center = (q @ tree.visits + tree.baseline.mean()) / (1 + tree.visits.sum())
+        deviations.append(q - center)
+    samples = np.concatenate(deviations)
+    mean, second = moments
+    return (
+        float(0.9 * mean + 0.1 * samples.mean()),
+        float(0.9 * second + 0.1 * np.square(samples).mean()),
+    )
 
 
 def sample_log_prior(logp):
@@ -54,7 +82,17 @@ def stratified_log_prior(logp, advance):
     return prior
 
 
-def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.5, advance=None):
+def sequential_halving(
+    logp,
+    gumbel_scores,
+    budget,
+    evaluate,
+    *,
+    short_weight=0.5,
+    advance=None,
+    baseline=None,
+    q_std=1.0,
+):
     """Rank by the original perturbed log probabilities plus two-horizon rollout values."""
     logp = np.asarray(logp, dtype=np.float64)
     scores = np.asarray(gumbel_scores, dtype=np.float64)
@@ -92,13 +130,23 @@ def sequential_halving(logp, gumbel_scores, budget, evaluate, *, short_weight=0.
         remaining -= count
 
         q = totals / visits[:, None]
-        improvement = q_improvement(q, visits, short_weight)
+        improvement = q_improvement(q, visits, short_weight, baseline=baseline, q_std=q_std)
         ranking = np.argsort(-(scores + improvement)[active], kind="stable")
         active = active[ranking[: (size + 1) // 2]]
         if remaining == 0:
             break
 
-    target = stratified_log_prior(logp, advance) + improvement
+    prior = stratified_log_prior(logp, advance)
+    target = prior + improvement
     policy = np.exp(target - target.max())
     policy /= policy.sum()
-    return HalvingResult(int(active[0]), policy, policy @ q, visits, q)
+    return HalvingResult(
+        int(active[0]),
+        policy,
+        policy @ q,
+        visits,
+        q,
+        baseline if baseline is not None else np.zeros(2),
+        improvement,
+        np.exp(prior - np.logaddexp.reduce(prior)),
+    )
