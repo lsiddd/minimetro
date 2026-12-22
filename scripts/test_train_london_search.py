@@ -166,3 +166,37 @@ def test_out_of_order_search_preserves_trajectories_and_never_mixes_crisis_ppo(m
             np.testing.assert_array_equal(p.tree.policy, q.tree.policy)
             np.testing.assert_array_equal(p.tree.q, q.tree.q)
     assert groups == extras == []
+
+
+def test_development_pairs_frozen_decoders_and_restores_search(monkeypatch):
+    from types import SimpleNamespace
+
+    import train_london_attention as train
+
+    seeds = list(range(850001, 850007))
+    config = SimpleNamespace(eval_temperature=0.0)
+    model = SimpleNamespace(evaluation_search=SearchConfig())
+    original = model.evaluation_search
+    calls = []
+
+    def play(net, cities, options, training, *, search_pool):
+        assert net is model and not training and search_pool == "pool"
+        assert cities == seeds
+        calls.append((net.evaluation_search, options.eval_temperature))
+        return None, [dict(seed=seed, score=len(calls)) for seed in cities]
+
+    monkeypatch.setattr(train, "play", play)
+    report = train.development(model, seeds, config, "pool", True)
+    assert calls == [(None, 0.0), (None, 0.25), (original, 1.0)]
+    assert report["greedy_mean"] == 1 and report["sampled_mean"] == 2
+    assert report["mean"] == report["search_mean"] == 3
+    assert model.evaluation_search is original and config.eval_temperature == 0
+    assert [k for k in range(17) if train.development_due(k, 8, True)] == [0, 1, 3, 5, 10, 15, 16]
+
+    def interrupted(*args, **kwargs):
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(train, "play", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        train.development(model, seeds, config, "pool", True)
+    assert model.evaluation_search is original

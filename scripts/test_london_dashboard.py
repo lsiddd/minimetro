@@ -125,3 +125,16 @@ def test_server_exposes_only_page_and_strict_status_on_loopback(tmp_path, monkey
         finally:
             server.shutdown()
             thread.join(timeout=3)
+
+
+def test_validation_keeps_paired_scores_but_omits_per_city_payload(tmp_path):
+    write(
+        tmp_path / "dev-0005.json",
+        mean=21,
+        greedy_mean=8,
+        sampled_mean=12,
+        search_mean=21,
+        paired={"greedy": dict(episodes=[{}])},
+    )
+    row = dashboard.Dashboard(tmp_path).status()["validation"][0]
+    assert row == dict(update=5, mean=21, greedy_mean=8, sampled_mean=12, search_mean=21)

@@ -8,6 +8,7 @@ import random
 import time
 from collections import Counter
 from contextlib import closing, nullcontext
+from copy import copy
 from dataclasses import asdict
 from itertools import count
 from pathlib import Path
@@ -110,6 +111,53 @@ def search_settings(c, model=None):
         workers=c.workers,
         scale=c.scale,
         shaping=c.shaping,
+    )
+
+
+DEVELOPMENT_UPDATES = (0, 1, 3, 5, 10, 15)
+
+
+def development_due(k, every, paired):
+    if paired and k <= DEVELOPMENT_UPDATES[-1]:
+        return k in DEVELOPMENT_UPDATES
+    return k in (0, 1, 3) or k % every == 0
+
+
+def development(net, seeds, settings, pool, paired, live=None):
+    search = net.evaluation_search
+    config = copy(settings)
+    reports = {}
+    modes = [("deployment", search, settings.eval_temperature)]
+    if paired:
+        modes = [
+            ("greedy", None, 0.0),
+            ("sampled", None, 0.25),
+            ("search", search, settings.eval_temperature or 1.0),
+        ]
+    try:
+        for name, planner, temperature in modes:
+            if live:
+                live.phase("validation", validation_mode=name)
+            net.evaluation_search = planner
+            config.eval_temperature = temperature
+            _, rows = play(net, seeds, config, False, search_pool=pool)
+            if [r["seed"] for r in rows] != list(seeds):
+                raise RuntimeError("development returned a different city order")
+            reports[name] = dict(
+                mean=float(np.mean([r["score"] for r in rows])),
+                episodes=rows,
+                **control_summary(rows),
+            )
+    finally:
+        net.evaluation_search = search
+    if not paired:
+        return reports["deployment"]
+    return dict(
+        **reports["search"],
+        paired=reports,
+        greedy_mean=reports["greedy"]["mean"],
+        sampled_mean=reports["sampled"]["mean"],
+        search_mean=reports["search"]["mean"],
     )
 
 
@@ -1141,6 +1189,7 @@ def main():
         torch.save(policy_checkpoint(k, frozen=True), t)
         os.replace(t, p)
 
+    paired = bool(c.search and c.eval_search and not c.eval and net.config.get("self_play"))
     dev = list(range(850001, 850001 + c.dev_count))
     m = native_module()
 
@@ -1169,6 +1218,14 @@ def main():
     )
     if c.eval_search:
         protocol["evaluation"] = "public Gumbel search, fixed per-decision stream, raw passengers"
+    if paired:
+        protocol["paired_evaluation"] = dict(
+            updates=DEVELOPMENT_UPDATES,
+            temperatures=[0.0, 0.25],
+            search_temperature=c.eval_temperature or 1.0,
+            best_by="search_mean",
+            weights="ema",
+        )
     if c.controls:
         if c.search or c.eval_search:
             protocol["search"] = dict(
@@ -1301,12 +1358,12 @@ def main():
     save("initial.pt", start)
     archive = PrefixArchive(d / "natural-prefixes") if c.prefix_fraction else None
 
-    def test(k, search_pool=None):
+    def test(k, search_pool, live):
         nonlocal best
         with collection_weights():
-            _, v = play(net, dev, c, False, search_pool=search_pool)
-        avg = float(np.mean([r["score"] for r in v]))
-        atomic_json(d / f"dev-{k:04}.json", dict(mean=avg, episodes=v, **control_summary(v)))
+            report = development(net, dev, c, search_pool, paired, live)
+        avg = report["mean"]
+        atomic_json(d / f"dev-{k:04}.json", report)
         if avg > best:
             best = avg
             save("best.pt", k)
@@ -1314,12 +1371,11 @@ def main():
 
     replay = ReplayWindow(resume["replay"] if resume else ()) if c.search else None
     root_cursor = resume["root_cursor"] if resume else None
+    resumed = bool(resume)
     if resume:
         restore_training_state(d, resume, opt, rng)
         del resume
         print("resumed_update", start, "best_development", best, flush=True)
-    else:
-        print("initial_development", test(0), flush=True)
 
     def save_training(k):
         write_training_state(
@@ -1338,8 +1394,6 @@ def main():
             average=average.state_dict() if average is not None else None,
         )
 
-    if c.save_training_state:
-        save_training(start)
     root_context = nullcontext()
     if c.endgame_reuses:
         from minimetro_agent.learning.london_endgame_roots import grouped_root_batches
@@ -1351,6 +1405,12 @@ def main():
         LondonLive(d) if c.live else nullcontext() as live,
         search_workers(net, parallel_search, c.games, streaming=True) as search_pool,
     ):
+        if not resumed:
+            if live:
+                live.phase("validation", update=0, decisions=0, simulations=0)
+            print("initial_development", test(0, search_pool, live), flush=True)
+        if c.save_training_state:
+            save_training(start)
         for k in count(start + 1):
             completed, target = (
                 (main_decisions, c.decisions) if c.decisions else (k - 1, c.iterations)
@@ -1467,10 +1527,8 @@ def main():
                 **control_summary(rows),
             )
             validation_start = time.perf_counter()
-            if k in (1, 3) or k % c.dev_every == 0:
-                if live:
-                    live.phase("validation")
-                doc["dev_mean"] = test(k, search_pool)
+            if development_due(k, c.dev_every, paired):
+                doc["dev_mean"] = test(k, search_pool, live)
             doc["validation_seconds"] = time.perf_counter() - validation_start
             if live:
                 live.phase("saving")

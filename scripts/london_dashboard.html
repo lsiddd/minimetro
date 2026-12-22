@@ -1175,6 +1175,13 @@
         const dev = (key, label) => ({ label, points: vs.map((d) => [d.update, d[key]]) });
         switch ($('metric').value) {
           case 'score':
+            if (data.protocol.paired_evaluation)
+              return [
+                train('train_mean', 'Treino'),
+                dev('greedy_mean', 'Sem busca · τ 0'),
+                dev('sampled_mean', 'Sem busca · τ 0,25'),
+                dev('search_mean', 'Busca completa'),
+              ];
             return [train('train_mean', 'Treino'), dev('mean', 'Validação')];
           case 'loss':
             return [
@@ -1468,7 +1475,10 @@
           initializing: 'Iniciando',
           collecting: 'Coleta de partidas',
           learning: 'Otimização · época ' + (l.epoch || 1),
-          validation: 'Validação',
+          validation:
+            { greedy: 'Validação · τ 0', sampled: 'Validação · τ 0,25', search: 'Validação · busca completa' }[
+              l.validation_mode
+            ] || 'Validação',
           saving: 'Salvando',
         };
         text('phase', data.running ? phases[l.phase] || 'Treinando' : $('state').textContent);
@@ -1497,25 +1507,29 @@
         );
         text('learnFoot', 'Eixo horizontal · atualização');
         text('learnCount', fmt(u.length) + ' ' + (u.length === 1 ? 'concluída' : 'concluídas'));
-        text('devMode', c.eval_search ? 'Com busca' : 'Sem busca');
+        const paired = p.paired_evaluation;
+        const validated = test.update ?? -1;
+        const milestones = paired?.updates || [0, 1, 3];
+        const nextDev = milestones.find((k) => k > validated) ?? (Math.floor(validated / c.dev_every) + 1) * c.dev_every;
+        text('devMode', paired ? 'Mesmos mapas' : c.eval_search ? 'Com busca' : 'Sem busca');
         list('devResults', [
-          ['Partidas por avaliação', fmt(c.dev_count)],
+          [paired ? 'Mapas por modo' : 'Partidas por avaliação', fmt(c.dev_count)],
+          ...(paired
+            ? [
+                ['Sem busca · τ 0', fmt(test.greedy_mean, 2)],
+                ['Sem busca · τ 0,25', fmt(test.sampled_mean, 2)],
+                ['Busca completa', fmt(test.search_mean, 2)],
+              ]
+            : []),
           ['Média inicial', fmt(v.find((r) => r.update === 0)?.mean, 2)],
-          ['Última média', fmt(test.mean, 2)],
-          ['Melhor média', v.length ? fmt(Math.max(...v.map((r) => r.mean)), 2) : '—'],
+          ...(!paired ? [['Última média', fmt(test.mean, 2)]] : []),
+          [paired ? 'Melhor média com busca' : 'Melhor média', v.length ? fmt(Math.max(...v.map((r) => r.mean)), 2) : '—'],
           ['Última avaliação', test.update === 0 ? 'Antes do treino' : 'Atualização ' + fmt(test.update)],
           [
             'Próxima avaliação',
-            l.status === 'completed'
+            l.status === 'completed' || (c.iterations && nextDev > c.iterations)
               ? '—'
-              : 'Atualização ' +
-                fmt(
-                  Math.min(
-                    ...[1, 3, (Math.floor(test.update / c.dev_every) + 1) * c.dev_every].filter(
-                      (x) => x > test.update,
-                    ),
-                  ),
-                ),
+              : nextDev === 0 ? 'Antes do treino' : 'Atualização ' + fmt(nextDev),
           ],
         ]);
         text(
@@ -1654,6 +1668,9 @@
           'otimizacao_s',
           'validacao_s',
           'atualizacao_s',
+          'sem_busca_tau_0',
+          'sem_busca_tau_025',
+          'busca_completa',
         ];
         const rows = data.history.map((r) => [
           'coleta',
@@ -1667,9 +1684,13 @@
           r.throughput,
           r.pressure,
         ]);
-        const dev = new Map(data.validation.map((d) => [d.update, d.mean]));
-        if (dev.has(0))
-          rows.unshift(['referencia', 0, null, 0, 0, null, null, null, null, null, null, dev.get(0)]);
+        const dev = new Map(data.validation.map((d) => [d.update, d]));
+        const modes = (d) => [d?.greedy_mean, d?.sampled_mean, d?.search_mean];
+        if (dev.has(0)) {
+          const baseline = ['referencia', 0, null, 0, 0, null, null, null, null, null, null, dev.get(0).mean];
+          baseline.length = cols.length - 3;
+          rows.unshift([...baseline, ...modes(dev.get(0))]);
+        }
         data.updates.forEach((r) =>
           rows.push([
             'treino',
@@ -1683,7 +1704,7 @@
             r.decisions_per_second,
             null,
             r.train_mean,
-            r.dev_mean ?? dev.get(r.update),
+            r.dev_mean ?? dev.get(r.update)?.mean,
             r.loss,
             r.search_policy_loss,
             r.search_value_loss,
@@ -1705,6 +1726,7 @@
             r.optimization_seconds,
             r.validation_seconds,
             r.update_seconds,
+            ...modes(dev.get(r.update)),
           ]),
         );
         const csv = [cols, ...rows]
