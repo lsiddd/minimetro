@@ -70,7 +70,7 @@ def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monk
     original = london_collection._Collection.steps
 
     def one_decision(pool, decide):
-        assert not pool.potentials and not pool.physics
+        assert pool.potentials and not pool.physics
         for active, payload, result, phi, after in original(pool, decide):
             for obs in result["observations"]:
                 obs["terminal"] = True
@@ -90,6 +90,9 @@ def test_self_play_keeps_search_simulations_out_of_the_main_decision_budget(monk
         assert row["search"]["simulated_ticks"] == 16 * 20 * 60
         _, action, result = ep[0]
         assert action == result.action.tolist()
+        assert result.transition.terminal
+        assert result.transition.elapsed == row["ticks"]
+        assert result.transition.delivered == row["score"]
     opt = torch.optim.AdamW(actor.parameters(), lr=1e-4)
     stats = update(actor, opt, eps, config, np.random.default_rng(8))
     assert stats["main_samples"] == 2 and stats["search_simulations"] == 32
@@ -156,6 +159,7 @@ def test_out_of_order_search_preserves_trajectories_and_crisis_order(monkeypatch
     for left, right in zip(actual, expected, strict=True):
         for (f, a, p), (g, b, q) in zip(left, right, strict=True):
             assert a == b and f.public == g.public
+            assert p.transition == q.transition
             np.testing.assert_array_equal(f.memory[-1].hidden, g.memory[-1].hidden)
             np.testing.assert_array_equal(p.tree.policy, q.tree.policy)
             np.testing.assert_array_equal(p.tree.q, q.tree.q)

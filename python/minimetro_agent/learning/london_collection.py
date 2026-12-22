@@ -34,12 +34,12 @@ class SimulationGroup:
 
 
 class _Collection:
-    def __init__(self, groups, executor, controls, training, graph):
+    def __init__(self, groups, executor, controls, training, graph, search=False):
         self.groups = groups
         self.executor = executor
         self.controls = controls
         self.potentials = training and controls
-        self.physics = training and graph
+        self.physics = training and graph and not search
 
     def observe(self, histories, starts, interval, remember=None):
         observations = []
@@ -56,10 +56,12 @@ class _Collection:
             observations.extend(rows)
         return observations
 
-    def _inputs(self, group, active):
+    def _inputs(self, group, active, potentials=None):
         phi = physics = None
         if self.potentials:
-            phi = dict(enumerate(group.batch.training_potentials(), group.offset))
+            if potentials is None:
+                potentials = group.batch.training_potentials()
+            phi = dict(enumerate(potentials, group.offset))
         if self.physics and active:
             physics = control_physics(group.batch, active, group.offset)
         return phi, physics
@@ -67,7 +69,9 @@ class _Collection:
     def _step(self, group, active, plans, ticks):
         local = [i - group.offset for i in active]
         if self.controls:
-            result = group.batch.step_active(local, plans, ticks, controls=True, events=True)
+            result = group.batch.step_active(
+                local, plans, ticks, controls=True, events=True, potentials=self.potentials
+            )
         else:
             result = group.batch.step_active(local, plans, ticks)
         if result["indices"] != local:
@@ -76,7 +80,7 @@ class _Collection:
         keep = [
             i for i, obs in zip(active, result["observations"], strict=True) if not obs["terminal"]
         ]
-        phi, physics = self._inputs(group, keep)
+        phi, physics = self._inputs(group, keep, result.get("potentials"))
         return result, keep, phi, physics
 
     def steps(self, decide):
@@ -108,6 +112,11 @@ class _Collection:
         """Keep one search per city in flight. Only the owner updates the episodes."""
         ready: SimpleQueue = SimpleQueue()
         pending = {}
+        before = {}
+        for group in self.groups:
+            phi, _ = self._inputs(group, [])
+            if phi is not None:
+                before.update(phi)
 
         def launch(group, slot, remaining):
             future = submit(slot, group, remaining)
@@ -124,8 +133,10 @@ class _Collection:
                 group, slot = pending.pop(future)
                 active = [slot]
                 plans, ticks, payload = decide(active, None, group, [future.result()])
-                result, keep, _, _ = self._step(group, active, plans, ticks)
-                yield active, payload, result, None, None
+                result, keep, after, _ = self._step(group, active, plans, ticks)
+                yield active, payload, result, before if self.potentials else None, after
+                if after is not None:
+                    before[slot] = after[slot]
                 if keep:
                     launch(group, slot, len(pending) + 1)
         finally:
@@ -155,4 +166,4 @@ def london_collection(seeds, workers, *, asynchronous, controls, training, graph
         if len(groups) > 1:
             executor = ThreadPoolExecutor(max_workers=len(groups), thread_name_prefix="london-step")
             stack.callback(executor.shutdown, wait=True, cancel_futures=True)
-        yield _Collection(groups, executor, controls, training and not search, graph)
+        yield _Collection(groups, executor, controls, training, graph, search)

@@ -45,12 +45,23 @@ class SearchConfig:
             raise ValueError("search needs a finite shaping coefficient and positive reward scale")
 
 
+@dataclass(slots=True)
+class Transition:
+    delivered: int
+    elapsed: int
+    before: float
+    after: float
+    terminal: bool
+    accepted: bool
+
+
 @dataclass
 class SearchResult:
     actions: np.ndarray
     tree: HalvingResult
     simulated_ticks: int
     decisions: int
+    transition: Transition | None = None
 
     @property
     def action(self):

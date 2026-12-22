@@ -82,6 +82,7 @@ from minimetro_agent.policy.london_relations import LondonRelationAttention
 from minimetro_agent.policy.london_search import (
     CANDIDATES,
     SearchConfig,
+    Transition,
     public_search_rng,
 )
 from minimetro_agent.policy.london_temporal import LondonTemporalAttention
@@ -316,6 +317,9 @@ def play(
                     if training and search:
                         snapshot = (
                             control_replay_frame(f, a, candidates=prob[j].actions) if compact else f
+                        )
+                        prob[j].transition = Transition(
+                            res["rewards"][j], elapsed, phi[i], next_phi[i], n["terminal"], ok
                         )
                         seq[i].append((snapshot, a, prob[j]))
                     elif training and (not late_from or f.public["score"] >= late_from):
