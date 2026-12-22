@@ -203,3 +203,14 @@ def test_matched_public_futures_reproduce_service_pressure_and_shaping_across_wo
                         o["trains"][-1]["service"]["placement_pending"]
                         == actual["trains"][-1]["service"]["placement_pending"]
                     )
+
+
+def test_public_fork_keeps_active_service_locked_until_the_passenger_pulse():
+    with closing(native_module().SimBatch([6501241])) as city:
+        root = step(city, dict(type="set_line", line=0, stops=[1, 2, 3], closed=False), 500)
+    assert root["trains"][0]["service"]["passenger_service"]
+    with closing(native_module().fork_public_belief(root, [42], 1)) as public:
+        service = public.observe_objects(controls=True)[0]["trains"][0]["service"]
+        assert service["passenger_service"]
+        after = step(public, dict(type="wait"), 25)
+        assert after["trains"][0]["passengers"] != root["trains"][0]["passengers"]

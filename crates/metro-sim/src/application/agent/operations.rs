@@ -7,7 +7,7 @@ use crate::game::{
     modes::GameMode,
     motion::TrainMotion,
     network::Network,
-    passengers::PassengerStop,
+    passengers::{PassengerStop, ServicePhase},
     simulation::{RailLeg, RetiringTrain, Train},
     terrain::Terrain,
     transfers::{PendingTransfer, RailPlacement},
@@ -118,9 +118,15 @@ fn project_controls(world: &World, observation: &mut PublicObservation, vehicles
         observation.trains[i].service = Some(TrainService {
             speed: motion.speed,
             placement_pending: motion.placement_departure_pending,
-            passenger_service: world
-                .get::<PassengerStop>(entity)
-                .is_some_and(|stop| stop.pending.is_some() || stop.withdrawal.is_some()),
+            passenger_service: world.get::<PassengerStop>(entity).is_some_and(|stop| {
+                stop.withdrawal.is_some()
+                    || matches!(
+                        stop.phase,
+                        ServicePhase::Boarding
+                            | ServicePhase::Transferring
+                            | ServicePhase::Unloading
+                    )
+            }),
             retired_track,
             holds_tunnel: retired_track
                 && world.resource::<Terrain>().cached_needs_tunnel(&leg.path),

@@ -6,7 +6,9 @@ use crate::game::{
     fleet::{RollingStock, TrainTrail},
     motion::{TrainMotion, VehicleKind},
     network::Network,
-    passengers::{Onboard, Passenger, TRAIN_CAPACITY},
+    passengers::{
+        Onboard, PASSENGER_SERVICE_SECONDS, Passenger, PassengerStop, ServicePhase, TRAIN_CAPACITY,
+    },
     random::Random,
     simulation::{RailLeg, RetiringTrain, Train},
     stations::Station,
@@ -156,6 +158,28 @@ pub(super) fn restore(
     } else {
         0.
     };
+    // The next service tick recomputes the operation from the visible platform
+    // and seats. Only its clock and the lock survive the public projection.
+    let stop = service
+        .filter(|s| s.passenger_service && at_station)
+        .map(|_| {
+            let station = if distance < 0.001 { leg.from } else { leg.to };
+            let interval = if world
+                .get::<crate::game::interchanges::Interchange>(station)
+                .is_some()
+            {
+                PASSENGER_SERVICE_SECONDS * 0.5
+            } else {
+                PASSENGER_SERVICE_SECONDS
+            };
+            PassengerStop {
+                station: Some(station),
+                phase: ServicePhase::Boarding,
+                remaining: random.unit() * interval,
+                interval,
+                ..Default::default()
+            }
+        });
     let mut vehicle = world.spawn((
         ObjectId(train.id),
         Train {
@@ -194,6 +218,9 @@ pub(super) fn restore(
         trail,
         Transform::from_xyz(train.x, train.y, 4.).with_rotation(Quat::from_rotation_z(train.angle)),
     ));
+    if let Some(stop) = stop {
+        vehicle.insert(stop);
+    }
     if let Some(service) = service {
         if !service.active {
             vehicle.insert(RetiringTrain { redeploy: false });
