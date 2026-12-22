@@ -1042,6 +1042,13 @@
               <select id="metric" aria-label="Comparar métricas por atualização">
                 <option value="score">Entregas médias</option>
                 <option value="loss">Perdas</option>
+                <option value="advance">Probabilidade de avançar</option>
+                <option value="efficiency">Decisões por entrega</option>
+                <option value="trunk">Duração dos troncos (s)</option>
+                <option value="time">Tempo por atualização (s)</option>
+                <option value="caps">Buscas completas</option>
+                <option value="critic">Erro de valor</option>
+                <option value="aux">Perdas auxiliares</option>
                 <option value="attention">Atenção</option>
                 <option value="moves">Recusas de mover</option>
                 <option value="ring">Tempo em anel</option>
@@ -1175,6 +1182,29 @@
               train('search_policy_loss', 'Política'),
               train('search_value_loss', 'Valor'),
             ];
+          case 'advance':
+            return [
+              train('advance_prior', 'Rede'),
+              train('advance_target', 'Alvo da busca'),
+              train('advances_fraction', 'Executado'),
+            ];
+          case 'efficiency':
+            return [train('decisions_per_delivery', 'Treino'), dev('decisions_per_delivery', 'Validação')];
+          case 'trunk':
+            return [train('median_trunk_seconds', 'Treino'), dev('median_trunk_seconds', 'Validação')];
+          case 'time':
+            return [
+              train('update_seconds', 'Total'),
+              train('collection_seconds', 'Coleta'),
+              train('optimization_seconds', 'Otimização'),
+              train('validation_seconds', 'Validação'),
+            ];
+          case 'caps':
+            return [train('full_fraction', 'Buscas completas')];
+          case 'critic':
+            return [train('value_mae_90', 'Erro absoluto · 90 s'), train('value_mae_600', 'Erro absoluto · 600 s')];
+          case 'aux':
+            return [train('pressure_loss', 'Pressão'), train('survival_loss', 'Sobrevivência')];
           case 'attention':
             return [train('attention_weight_change', 'Variação dos pesos de atenção')];
           case 'moves':
@@ -1377,7 +1407,7 @@
       function drawCharts() {
         if (!data) return;
         chart('curve', 'liveLegend', liveSeries(), liveKey === 'pressure');
-        chart('trend', 'learnLegend', learnedSeries(), ['moves', 'ring'].includes($('metric').value));
+        chart('trend', 'learnLegend', learnedSeries(), ['moves', 'ring', 'advance', 'caps'].includes($('metric').value));
       }
       function tick() {
         if (!data) return;
@@ -1421,7 +1451,7 @@
         const budget = c.decisions || c.iterations;
         const progress = c.decisions ? l.decisions : l.update;
         text('updated', 'Atualizado às ' + clock(l.time));
-        text('model', c.search ? 'Transformer · Fase 4' : 'Transformer');
+        text('model', p.search?.random_caps ? 'Graph Transformer' : c.search ? 'Transformer · Fase 4' : 'Transformer');
         text('algorithm', c.search ? 'Busca Gumbel AlphaZero' : 'PPO');
         text(
           'source',
@@ -1447,7 +1477,12 @@
         text('decisions', fmt(l.decisions));
         text('throughput', fmt(l.throughput, 2) + ' decisões/s no lote');
         text('simulations', fmt(l.simulations));
-        text('budget', c.search ? fmt(c.search_simulations) + ' por decisão' : 'Busca desativada');
+        text(
+          'budget',
+          c.search
+            ? fmt(l.simulations_per_root ?? c.search_simulations, 1) + ' por decisão'
+            : 'Busca desativada',
+        );
         text('started', 'Início em ' + stamp(l.started));
         if (!selected && cities.length)
           selected = cities.reduce((best, c) => (c.lines.length > best.lines.length ? c : best)).slot;
@@ -1502,10 +1537,27 @@
           ],
           ['Minilote', fmt(c.mini)],
           ['Épocas por atualização', fmt(c.epochs)],
+          ...(p.search?.random_caps
+            ? [
+                ['Replay', fmt(last.replay_size) + ' decisões'],
+                ['Memória do replay', fmt(last.replay_bytes / 1048576, 1) + ' MB'],
+                ['Idade média', fmt(last.replay_mean_age, 1) + ' atualizações'],
+                ['Taxa de aprendizado', fmt(last.learning_rate, 6)],
+              ]
+            : []),
         ]);
         list('search', [
           ['Planos candidatos', fmt(p.search?.candidates)],
-          ['Simulações por decisão', fmt(p.search?.simulations)],
+          ...(p.search?.random_caps
+            ? [
+                ['Simulações rápidas / completas', fmt(p.search.random_caps.fast_simulations) + ' / ' + fmt(p.search.simulations)],
+                ['Buscas completas no lote', pct(l.full_fraction)],
+                ['Cobertura de avançar', pct(last.advance_coverage)],
+                ['Entropia da busca', fmt(last.search_entropy, 2)],
+                ['Desvio das vantagens', fmt(last.q_std, 3)],
+                ['Duração da atualização', num(last.update_seconds) ? duration(last.update_seconds) : '—'],
+              ]
+            : [['Simulações por decisão', fmt(p.search?.simulations)]]),
           ['Horizonte', fmt(p.search?.seconds) + ' s'],
           ['Workers Rust', fmt(c.workers)],
           ['Futuros por crise', fmt(c.branches)],
@@ -1588,6 +1640,20 @@
           'taxa_recusas_mover',
           'tempo_em_anel',
           'crises',
+          'fracao_busca_completa',
+          'simulacoes_por_decisao',
+          'avancar_rede',
+          'avancar_busca',
+          'avancar_executado',
+          'decisoes_por_entrega',
+          'mediana_tronco_s',
+          'perda_pressao',
+          'perda_sobrevivencia',
+          'replay_decisoes',
+          'coleta_s',
+          'otimizacao_s',
+          'validacao_s',
+          'atualizacao_s',
         ];
         const rows = data.history.map((r) => [
           'coleta',
@@ -1614,7 +1680,7 @@
             null,
             null,
             null,
-            null,
+            r.decisions_per_second,
             null,
             r.train_mean,
             r.dev_mean ?? dev.get(r.update),
@@ -1625,6 +1691,20 @@
             r.move_refusal_rate,
             r.ring_time_fraction,
             r.crisis_roots,
+            r.full_fraction,
+            r.simulations_per_root,
+            r.advance_prior,
+            r.advance_target,
+            r.advances_fraction,
+            r.decisions_per_delivery,
+            r.median_trunk_seconds,
+            r.pressure_loss,
+            r.survival_loss,
+            r.replay_size,
+            r.collection_seconds,
+            r.optimization_seconds,
+            r.validation_seconds,
+            r.update_seconds,
           ]),
         );
         const csv = [cols, ...rows]

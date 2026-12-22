@@ -29,7 +29,7 @@ def test_public_live_samples_separate_real_choices_from_simulations_and_pause(tm
     )
     stats = [SimpleNamespace(moves=3, refused=1)]
     counts = [Counter({14: 10})]
-    searches = [Counter(simulations=320)]
+    searches = [Counter(simulations=320, full_roots=3)]
 
     def read():
         return json.loads((tmp_path / "live.json").read_text())
@@ -41,6 +41,7 @@ def test_public_live_samples_separate_real_choices_from_simulations_and_pause(tm
         assert sample["decisions"] == 30 and sample["batch_decisions"] == 10
         assert sample["simulations"] == 960 and sample["batch_simulations"] == 320
         assert sample["pressure"] == 0.75 and sample["mean"] == 20
+        assert sample["full_fraction"] == 0.3 and sample["simulations_per_root"] == 32
         city = sample["cities"][0]
         assert city["waiting"] == 3 and "seed" not in city and "passengers" not in city["trains"][0]
         counts[0][14] += 1

@@ -45,6 +45,8 @@ def test_search_learns_only_from_complete_self_play_and_rejects_private_crisis_p
         return
     stats = update(actor, opt, eps, config, np.random.default_rng(24), extras)
     assert stats["search_simulations"] == 16
+    assert stats["full_fraction"] == 1 and stats["advance_coverage"] == 1
+    assert 0 <= stats["advance_prior"] <= 1 and 0 <= stats["advance_target"] <= 1
     assert stats["search_roots"] == stats["main_samples"] == 1
     assert stats["search_policy_loss"] > 0 and stats["search_value_loss"] > 0
     assert stats["attention_weight_change"] > 0

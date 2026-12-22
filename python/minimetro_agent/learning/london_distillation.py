@@ -7,6 +7,7 @@ import torch
 
 from minimetro_agent.policy.london_halving import advantage_std, update_moments
 
+from .london_metrics import search_summary
 from .london_pressure import forecast_loss
 from .london_returns import discounts, hl_gauss_loss
 
@@ -73,6 +74,7 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
     for ep in episodes:
         assign_returns(ep, lam, config.shaping, config.scale)
     fresh = [row for ep in episodes for row in ep]
+    previous_std = advantage_std(getattr(model, "q_moments", (0.0, 1.0)))
     model.q_moments = update_moments(
         getattr(model, "q_moments", (0.0, 1.0)), (r.tree for _, _, r in fresh)
     )
@@ -131,6 +133,8 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
         epochs=config.epochs,
         loss=mean,
         search_roots=count,
+        q_std=previous_std,
+        **search_summary(fresh),
         full_roots=sum(s.full for _, _, s in fresh),
         policy_samples=policy_count,
         value_lambda=lam,

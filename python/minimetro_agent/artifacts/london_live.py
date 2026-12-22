@@ -50,6 +50,8 @@ class LondonLive(AbstractContextManager):
             crisis_active=crises,
             batch_decisions=0,
             batch_simulations=0,
+            full_fraction=None,
+            simulations_per_root=None,
             cities=[],
             epoch=0,
             minibatch=0,
@@ -99,6 +101,7 @@ class LondonLive(AbstractContextManager):
             )
         steps = sum(c["decisions"] for c in cities)
         sims = sum(c["simulations"] for c in cities)
+        full = sum(s.get("full_roots", 0) for s in searches)
         delivered = sum(c["score"] for c in cities)
         sample = dict(
             time=time.time(),
@@ -106,6 +109,8 @@ class LondonLive(AbstractContextManager):
             decisions=self.base[0] + steps,
             simulations=self.base[1] + sims,
             delivered=delivered,
+            full_fraction=full / steps if sims and steps else None,
+            simulations_per_root=sims / steps if sims and steps else None,
             mean=delivered / len(cities),
             best=max(c["score"] for c in cities),
             pressure=max(c["pressure"] for c in cities),

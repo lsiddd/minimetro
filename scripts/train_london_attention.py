@@ -1357,6 +1357,7 @@ def main():
             )
             if completed >= target:
                 break
+            update_start = time.perf_counter()
             extras = []
             crisis_active = bool(c.controls and c.branches and completed / target >= c.branch_start)
             if live:
@@ -1399,6 +1400,7 @@ def main():
                     for i, seed in enumerate(seeds):
                         if starts[i] is None:
                             archive.add(seed, eps[i])
+            collected = time.perf_counter()
             if c.search:
                 factor = learning_rate_factor(
                     k, completed, target, decisions=c.decisions is not None
@@ -1434,6 +1436,7 @@ def main():
                         average=average,
                         live=live,
                     )
+            optimized = time.perf_counter()
             if c.eval_search:
                 net.evaluation_search = search_settings(c, net)
             if c.controls:
@@ -1453,20 +1456,25 @@ def main():
                 update=k,
                 main_decisions_total=main_decisions,
                 branch_decisions_total=branch_decisions,
+                collection_seconds=collected - update_start,
+                optimization_seconds=optimized - collected,
+                decisions_per_second=sum(r["decisions"] for r in rows)
+                / max(1e-6, collected - update_start),
                 training_episodes=rows,
                 train_mean=score,
                 **metrics,
                 **root_metrics,
                 **control_summary(rows),
             )
+            validation_start = time.perf_counter()
             if k in (1, 3) or k % c.dev_every == 0:
                 if live:
                     live.phase("validation")
                 doc["dev_mean"] = test(k, search_pool)
+            doc["validation_seconds"] = time.perf_counter() - validation_start
             if live:
                 live.phase("saving")
             save("last.pt", k)
-            atomic_json(d / f"update-{k:04}.json", doc)
             if c.save_training_state:
                 completed = root_metrics.get("completions_per_city_so_far", 0)
                 root_cursor = None
@@ -1476,6 +1484,8 @@ def main():
                         completed=completed,
                     )
                 save_training(k)
+            doc["update_seconds"] = time.perf_counter() - update_start
+            atomic_json(d / f"update-{k:04}.json", doc)
             print(
                 f"update={k} main_decisions={main_decisions} branch_decisions={branch_decisions} "
                 f"search_simulations={search_totals['simulations']} "
