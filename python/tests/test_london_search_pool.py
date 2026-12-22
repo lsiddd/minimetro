@@ -2,6 +2,7 @@ from contextlib import closing
 from dataclasses import replace
 
 import numpy as np
+import pytest
 import torch
 from minimetro_agent.engine.native import native_module
 from minimetro_agent.learning.london_search_pool import search_batch, search_workers
@@ -10,10 +11,11 @@ from minimetro_agent.policy.london_controls import LondonControlAttention
 from minimetro_agent.policy.london_search import SearchConfig, public_search_rng, search_control
 
 
+@pytest.mark.parametrize("self_play", [True, False])
 @torch.inference_mode()
-def test_parallel_search_keeps_parent_memory_and_replays_in_submission_order():
+def test_parallel_search_keeps_parent_memory_and_replays_in_submission_order(self_play):
     torch.manual_seed(30)
-    model = LondonControlAttention(16, 4, 1, True)
+    model = LondonControlAttention(16, 4, 1, True, self_play=self_play)
     config = SearchConfig(workers=4)
     with closing(native_module().SimBatch([23, 42, 73])) as source:
         cities = source.observe_objects(controls=True)
@@ -44,6 +46,7 @@ def test_parallel_search_keeps_parent_memory_and_replays_in_submission_order():
         assert result.decisions == expected.decisions
         saved, owner, _ = requests[i]
         assert saved.legal.keys() == root.legal.keys()
+        assert saved.rail_features == root.rail_features and saved.rail_features
         assert owner.pending is not None and owner.pending.hidden is not None
         np.testing.assert_array_equal(owner.pending.hidden, history.pending.hidden)
     assert torch.equal(torch.get_rng_state(), rng)

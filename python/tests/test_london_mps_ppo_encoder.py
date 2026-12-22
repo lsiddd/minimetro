@@ -325,3 +325,28 @@ def test_interrupted_rollout_restores_encoder_and_preserves_master_parameters():
     assert actor.update_encoder is None
     assert all(a is b for a, b in zip(master, actor.parameters(), strict=True))
     assert all(a is b for a, b in zip(previous, encoder.prototype.parameters(), strict=True))
+
+
+@torch.inference_mode()
+def test_batched_rollout_pads_different_city_sizes_and_returns_unpadded_tokens():
+    from concurrent.futures import Future
+
+    from minimetro_agent.learning.london_mps_encoder import RolloutEncoder
+
+    actor = LondonControlAttention(16, 4, 1, True, self_play=True)
+    encoder = PpoEncoder(actor, device="cpu")
+    with encoder.rollout():
+        service = RolloutEncoder(encoder)
+        pending = []
+        expected = []
+        for n in (5, 7):
+            x = torch.randn(1, n, 16)
+            mask = torch.zeros(1, n)
+            edges = torch.randn(1, n, n, actor.blocks[0].attention.edges.in_features)
+            pending.append((Future(), x, mask, edges))
+            expected.append(encoder._encode(None, x, mask, edges))
+        service._pending[1] = pending
+        service._run(1)
+        assert service.stats["batches"] == 1 and service.stats["requests"] == 2
+        for req, reference in zip(pending, expected, strict=True):
+            torch.testing.assert_close(req[0].result(), reference)

@@ -1,6 +1,7 @@
-"""London rollout and PPO encoder offload with CPU policy heads and optimizer."""
+"""London rollout and training encoder offload with CPU policy heads and optimizer."""
 
 import copy
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from threading import Lock
@@ -175,6 +176,7 @@ class RolloutEncoder:
     def __init__(self, encoder):
         self.encoder = encoder
         self._lock = Lock()
+        self.stats = dict(batches=0, rows=0, requests=0, seconds=0.0)
         self._pending: dict[int, list] = {}
         self._executor: ThreadPoolExecutor | None = None
 
@@ -192,13 +194,19 @@ class RolloutEncoder:
     def __call__(self, frames):
         actor = self.encoder.actor
         executor = self._executor
-        if executor is None or len(frames) < 2 or not actor.training or torch.is_grad_enabled():
+        if (
+            executor is None
+            or (len(frames) < 2 and not actor.config.get("self_play"))
+            or not actor.training
+            or torch.is_grad_enabled()
+        ):
             return self.encoder.encode(frames, rollout=True)
         tokens, mask, edges, raw = actor.graph_inputs(frames)
         result: Future = Future()
-        # Keep the original padding dimension. Coalesce only requests already
-        # waiting for the same device, without delaying a lone city.
+        # Bound padding overhead without holding up a lone city.
         width = mask.size(1)
+        if actor.config.get("self_play"):
+            width = (width + 7) // 8
         with self._lock:
             waiting = self._pending.setdefault(width, [])
             waiting.append((result, tokens, mask, edges))
@@ -211,18 +219,36 @@ class RolloutEncoder:
         with self._lock:
             batch = self._pending.pop(width)
         try:
+            start = time.perf_counter()
+            sizes = [r[2].size(1) for r in batch]
+            n = max(sizes)
             if len(batch) == 1:
                 inputs = batch[0][1:]
-            else:
+            elif min(sizes) == n:
                 inputs = tuple(torch.cat(parts) for parts in zip(*(r[1:] for r in batch)))
+            else:
+                rows = sum(len(r[1]) for r in batch)
+                tokens = batch[0][1].new_zeros((rows, n, batch[0][1].size(-1)))
+                mask = tokens.new_full((rows, n), -torch.inf)
+                edges = tokens.new_zeros((rows, n, n, batch[0][3].size(-1)))
+                offset = 0
+                for (_, x, m, e), size in zip(batch, sizes, strict=True):
+                    slot = slice(offset, offset + len(x))
+                    tokens[slot, :size], mask[slot, :size], edges[slot, :size, :size] = x, m, e
+                    offset += len(x)
+                inputs = tokens, mask, edges
             output = self.encoder._encode(None, *inputs).cpu()
+            self.stats["batches"] += 1
+            self.stats["requests"] += len(batch)
+            self.stats["rows"] += len(output)
+            self.stats["seconds"] += time.perf_counter() - start
             chunks = output.split([len(r[1]) for r in batch])
         except BaseException as exc:
             for result, *_ in batch:
                 result.set_exception(exc)
         else:
-            for (result, *_), chunk in zip(batch, chunks, strict=True):
-                result.set_result(chunk)
+            for (result, *_), chunk, size in zip(batch, chunks, sizes, strict=True):
+                result.set_result(chunk[:, :size])
 
 
 MpsPpoEncoder = PpoEncoder

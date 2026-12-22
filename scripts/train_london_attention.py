@@ -739,7 +739,7 @@ def main():
         heads=4,
         depth=None,
         games=8,
-        workers=4,
+        workers=None,
         interval=100,
         epochs=4,
         mini=128,
@@ -760,11 +760,12 @@ def main():
     ap.add_argument(
         "--encoder-device",
         choices=("cpu", "mps", "cuda"),
-        help="run the encoder on this device in full PPO minibatches (default cpu)",
+        help="run the encoder on this device in full minibatches (default cpu)",
     )
     ap.add_argument(
         "--rollout-encoder",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=None,
         help="also use the selected encoder during batched training collection",
     )
     ap.add_argument(
@@ -911,6 +912,8 @@ def main():
         if c.branches or c.branch_policy_share or c.prefix_fraction or c.group_size != 1:
             ap.error("AlphaZero requires fresh complete episodes without PPO or prefixes")
         c.branches = 0
+    if c.workers is None:
+        c.workers = 6 if c.search else 4
     if c.eval_search is None:
         c.eval_search = c.search
     if c.search or c.eval_search:
@@ -925,6 +928,8 @@ def main():
     if c.ppo_mps_encoder and c.encoder_device not in (None, "mps"):
         ap.error("--ppo-mps-encoder conflicts with --encoder-device")
     c.encoder_device = c.encoder_device or ("mps" if c.ppo_mps_encoder else "cpu")
+    if c.rollout_encoder is None:
+        c.rollout_encoder = bool(c.search and c.encoder_device != "cpu")
     if c.decisions is not None:
         if c.iterations is not None or c.decisions < 1 or not c.controls or c.eval:
             ap.error("--decisions requires a positive control training target without --iterations")
@@ -1373,6 +1378,7 @@ def main():
                     collection_weights(),
                     accelerator.rollout() if c.rollout_encoder else nullcontext(),
                 ):
+                    service = net.update_encoder if c.rollout_encoder else None
                     eps, rows = play(
                         net,
                         seeds,
@@ -1387,6 +1393,8 @@ def main():
                         search_pool=search_pool,
                         live=live,
                     )
+                if service is not None:
+                    root_metrics["rollout_encoder"] = service.stats
                 if archive:
                     for i, seed in enumerate(seeds):
                         if starts[i] is None:

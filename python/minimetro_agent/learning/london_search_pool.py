@@ -44,7 +44,7 @@ def _initialize(snapshot, workers):
     _snapshot = snapshot
 
 
-def _evaluate(root, config, generation):
+def _load_actor(generation):
     global _actor, _generation
     if _generation != generation:
         # Shared storage has different alignment on macOS, which changes BLAS
@@ -54,7 +54,56 @@ def _evaluate(root, config, generation):
         else:
             _actor.load_state_dict(_snapshot.state_dict())
         _generation = generation
-    return evaluate_search(_actor, root, config)
+    return _actor
+
+
+def _evaluate(root, config, generation):
+    return evaluate_search(_load_actor(generation), root, config)
+
+
+def _plan(actor, request, config, temperature, compact):
+    root = prepare_search(actor, *request, temperature=temperature, compact=compact)
+    return evaluate_search(actor, root, config)
+
+
+def _plan_remote(request, config, generation, temperature, compact):
+    actor = _load_actor(generation)
+    if actor.training != compact:
+        actor.train(compact)
+    frame = request[0]
+    result = _plan(actor, request, config, temperature, compact)
+    return (result, frame.memory[-1].hidden, frame.legal if compact else None, frame.rail_features)
+
+
+def _submit_remote(pool, request, config, temperature, compact):
+    frame, history, *args = request
+    # Only the preceding GRU state is needed for an incremental forward pass.
+    # The owner keeps the full differentiable window for later replay.
+    memory = frame.memory
+    if len(memory) > 2 and memory[-2].hidden is not None:
+        memory = memory[-2:]
+    payload = (replace(frame, memory=memory), replace(history, memory=()), *args)
+    future: Future = Future()
+
+    def receive(done):
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            result, hidden, legal, features = done.result()
+            frame.memory[-1].hidden = hidden
+            if compact:
+                frame.legal = legal
+                frame.rail_features = features
+        except BaseException as exc:
+            future.set_exception(exc)
+        else:
+            future.set_result(result)
+
+    remote = pool.executor.submit(
+        _plan_remote, payload, config, pool.generation, temperature, compact
+    )
+    remote.add_done_callback(receive)
+    return future
 
 
 @dataclass
@@ -93,7 +142,7 @@ def search_workers(model, config, games, *, reuse=None, streaming=False):
             yield None
             return
         # Search threads share the single device copy owned by this rollout.
-        processes = min(4, processes)
+        processes = min(6, processes)
         with (
             encoder.parallel(),
             ThreadPoolExecutor(processes, thread_name_prefix="london-search") as threads,
@@ -121,15 +170,21 @@ def search_workers(model, config, games, *, reuse=None, streaming=False):
 
 
 def submit_search(model, request, config, pool, remaining, *, temperature, compact):
-    root = prepare_search(model, *request, temperature=temperature, compact=compact)
     if pool is None or remaining == 1:
         choice: Future = Future()
-        choice.set_result(evaluate_search(model, root, config))
+        choice.set_result(_plan(model, request, config, temperature, compact))
         return choice
     active = min(pool.processes, remaining)
     local = replace(config, workers=config.workers // active)
     if isinstance(pool.executor, ThreadPoolExecutor):
-        return pool.executor.submit(evaluate_search, model, root, local)
+        return pool.executor.submit(_plan, model, request, local, temperature, compact)
+    if (
+        isinstance(pool.executor, ProcessPoolExecutor)
+        and model.config.get("self_play")
+        and request[0].memory
+    ):
+        return _submit_remote(pool, request, local, temperature, compact)
+    root = prepare_search(model, *request, temperature=temperature, compact=compact)
     return pool.executor.submit(_evaluate, root, local, pool.generation)
 
 
