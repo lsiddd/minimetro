@@ -37,6 +37,11 @@ def control_replay_frame(f, action, *, candidates=()):
     if f.rail_features is None:
         return f
     public = {"lines": f.public["lines"]}
+    if len(candidates):
+        public["tick"] = f.public["tick"]
+        public["stations"] = [
+            {"id": s["id"], "pressure": s["pressure"]} for s in f.public["stations"]
+        ]
     if action[0] == Control.CARRIAGE or any(a[0] == Control.CARRIAGE for a in candidates):
         public["trains"] = f.public["trains"]
     return replace(f, public=public, blocked=frozenset(), orders=())

@@ -5,6 +5,7 @@ import torch
 
 from minimetro_agent.policy.london_halving import advantage_std, update_moments
 
+from .london_pressure import forecast_loss
 from .london_returns import discounts, hl_gauss_loss
 
 
@@ -29,9 +30,13 @@ def assign_returns(episode, lam, shaping, scale):
         bootstrap = result.tree.value
 
 
-def search_losses(model, samples, temperature):
+def search_losses(model, samples, temperature, auxiliary=None):
     frames, _, searches = zip(*samples, strict=True)
     z, raw = model.encode(frames)
+    if auxiliary is not None and model.config.get("self_play"):
+        peaks = {id(f): r.pressure_target for f, r in zip(frames, searches, strict=True)}
+        predictions = model.pressure_head(z[:, 1 : 1 + max(f.ns for f in frames)]).squeeze(-1)
+        auxiliary["pressure"] = forecast_loss(predictions, frames, peaks)
     lengths = [len(result.actions) for result in searches]
     owner = torch.from_numpy(np.repeat(np.arange(len(frames)), lengths))
     actions = np.concatenate([result.actions for result in searches])
@@ -70,13 +75,15 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
     actor = [p for p in model.parameters() if id(p) not in ids]
     batches = (count + config.mini - 1) // config.mini
     gradients = None
-    totals = np.zeros(3)
+    totals = np.zeros(4)
     for epoch in range(config.epochs):
         order = rng.choice(available, count, replace=False)
         for i, start in enumerate(range(0, count, config.mini)):
             samples = [pool[j] for j in order[start : start + config.mini]]
-            policy, value = search_losses(model, samples, config.train_temperature)
-            loss = policy + 0.45 * value
+            aux = {}
+            policy, value = search_losses(model, samples, config.train_temperature, aux)
+            pressure = aux.get("pressure", policy.new_zeros(()))
+            loss = policy + 0.45 * value + 0.15 * pressure
             if not torch.isfinite(loss):
                 raise RuntimeError("non-finite self-play loss")
             opt.zero_grad(set_to_none=True)
@@ -86,10 +93,12 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
             for group in (actor, critic):
                 torch.nn.utils.clip_grad_norm_(group, 0.65, error_if_nonfinite=True)
             opt.step()
-            totals += len(samples) * np.array([loss.item(), policy.item(), value.item()])
+            totals += len(samples) * np.array(
+                [loss.item(), policy.item(), value.item(), pressure.item()]
+            )
             if live:
                 live.optimizing(epoch + 1, i + 1, batches, loss.item())
-    mean, ce, vl = totals / (count * config.epochs)
+    mean, ce, vl, pl = totals / (count * config.epochs)
     return dict(
         samples=count,
         replay_size=available,
@@ -109,6 +118,7 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
         approx_kl=[],
         search_policy_loss=ce,
         search_value_loss=vl,
+        pressure_loss=pl,
         policy_gradient_qkv=gradients or [],
         attention_weight_change=float((attention.detach() - start_weight).norm()),
         search_simulations=sum(int(r.tree.visits.sum()) for _, _, r in fresh),

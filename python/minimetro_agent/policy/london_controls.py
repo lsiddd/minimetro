@@ -41,10 +41,12 @@ class LondonControlAttention(LondonLinkAttention):
     to_plan = staticmethod(control_plan)
     new_history: Callable[[], ControlHistory] = ControlHistory
 
-    def __init__(self, width=192, heads=4, depth=4, legality=False, *, control_version=2):
+    def __init__(
+        self, width=192, heads=4, depth=4, legality=False, *, control_version=2, self_play=False
+    ):
         super().__init__(width, heads, depth, legality)
         self.config["controls"] = True
-        if control_version not in (1, 2):
+        if control_version not in (1, 2) or (self_play and control_version != 2):
             raise ValueError("unsupported control checkpoint")
         if control_version == 1:
             self.new_history = partial(ControlHistory, graph=False)
@@ -53,6 +55,9 @@ class LondonControlAttention(LondonLinkAttention):
             del self.pairs
             self.input = EntityInputs(width)
             self.memory = EntityMemory(width)
+            if self_play:
+                self.config["self_play"] = True
+                self.pressure_head = nn.Linear(width, 1)
             self.critic = ControlCritic(width)
             self.blocks = nn.ModuleList(RailBlock(width, heads) for _ in range(depth))
             self.norm = nn.RMSNorm(width)

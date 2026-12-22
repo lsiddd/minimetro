@@ -33,6 +33,7 @@ class LondonAttentionConfig:
     relations: bool = False
     waypoint: bool = False
     endgame_score: int = 0
+    self_play: bool = False
 
     def __post_init__(self):
         if self.controls is None:
@@ -62,6 +63,8 @@ class LondonAttentionConfig:
             or any(type(k) is not int or k < 1 for k in (self.width, self.heads, self.depth))
             or self.width < 4
             or self.width % self.heads
+            or type(self.self_play) is not bool
+            or (self.self_play and (not self.controls or self.control_version != 2))
             or type(self.temporal) is not bool
             or type(self.links) is not bool
             or type(self.mixed_controls) is not bool
@@ -123,6 +126,7 @@ class LondonAttentionConfig:
                 self.depth,
                 self.legality,
                 control_version=self.control_version,
+                self_play=self.self_play,
             )
         if self.endgame_score:
             from .london_endgame import LondonEndgameAttention

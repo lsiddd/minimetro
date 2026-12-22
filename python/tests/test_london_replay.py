@@ -14,7 +14,7 @@ from minimetro_agent.policy.london_search import SearchConfig, search_control
 
 def test_replay_preserves_masks_hidden_history_and_gradients_across_save(tmp_path):
     torch.manual_seed(15)
-    actor = LondonControlAttention(16, 4, 1, True)
+    actor = LondonControlAttention(16, 4, 1, True, self_play=True)
     history = actor.new_history()
     rng = np.random.default_rng(33)
     episode = []
@@ -26,6 +26,7 @@ def test_replay_preserves_masks_hidden_history_and_gradients_across_save(tmp_pat
                 actor, f, history, rng, SearchConfig(simulations=16, workers=1), compact=True
             )
             result.value_target = np.array([1.0, 3.0])
+            result.pressure_target = np.full(f.ns, i / 12, np.float32)
             a = result.action
             episode.append((control_replay_frame(f, a, candidates=result.actions), a, result))
             plan = control_plan(obs, a)
@@ -39,7 +40,14 @@ def test_replay_preserves_masks_hidden_history_and_gradients_across_save(tmp_pat
     loaded = ReplayWindow(torch.load(path, weights_only=True), limit=2)
 
     def losses(rows):
-        loss = sum(search_losses(actor, rows, 1.0))
+        aux = {}
+        loss = sum(search_losses(actor, rows, 1.0, aux)) + sum(aux.values())
+        assert (
+            torch.autograd.grad(aux["pressure"], actor.pressure_head.weight, retain_graph=True)[
+                0
+            ].norm()
+            > 0
+        )
         return loss, torch.autograd.grad(loss, actor.memory.cell.weight_ih)[0]
 
     torch.testing.assert_close(

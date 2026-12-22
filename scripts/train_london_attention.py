@@ -352,6 +352,12 @@ def play(
                     obs[i] = n
                     cached[i] = nf
                     if n["terminal"]:
+                        if training and search and net.config.get("self_play"):
+                            peaks = future_peak_pressures(
+                                [z[0] for z in seq[i]], nf, horizon=30 * 60, lead=1
+                            )
+                            for obs_frame, _, root in seq[i]:
+                                root.pressure_target = peaks[id(obs_frame)]
                         if training and forecast_targets is not None:
                             forecast_targets.update(
                                 future_peak_pressures([z[0] for z in seq[i]], nf)
@@ -989,7 +995,15 @@ def main():
         net = LondonEndgameAttention(c.width, c.heads, c.depth, c.legality, c.endgame_score)
     elif c.controls:
         version = state["config"].get("control_version", 1) if c.eval and state else 2
-        net = LondonControlAttention(c.width, c.heads, c.depth, c.legality, control_version=version)
+        source = resume["policy"] if resume else state
+        net = LondonControlAttention(
+            c.width,
+            c.heads,
+            c.depth,
+            c.legality,
+            control_version=version,
+            self_play=source["config"].get("self_play", False) if source else c.search,
+        )
     else:
         net = network(c.width, c.heads, c.depth, legality=c.legality)
     if resume:
@@ -1055,6 +1069,7 @@ def main():
             c.eval_temperature = state.get("evaluation_temperature", 0.0)
         if c.policy_rng is None:
             c.policy_rng = state.get("evaluation_rng", 362983)
+    net.q_moments = (resume["policy"] if resume else state or {}).get("q_moments", (0.0, 1.0))
     del state
     if c.forecast and (c.branches or c.forecast_weight <= 0):
         raise ValueError(
@@ -1066,7 +1081,6 @@ def main():
         c.policy_rng = 362983
     assert np.isfinite(c.eval_temperature) and c.eval_temperature >= 0
 
-    net.q_moments = (resume["policy"] if resume else state or {}).get("q_moments", (0.0, 1.0))
     net.evaluation_search = search_settings(c, net) if c.eval_search else None
 
     def policy_checkpoint(k):

@@ -18,6 +18,7 @@ class Label:
     actions: np.ndarray
     policy: np.ndarray
     value_target: np.ndarray
+    pressure_target: np.ndarray | None
 
 
 def _encode(data):
@@ -41,6 +42,7 @@ def _record(f, action, result):
             candidates=result.actions.tolist(),
             policy=result.policy.tolist(),
             value=result.value_target.tolist(),
+            pressure=None if result.pressure_target is None else result.pressure_target.tolist(),
         ),
         separators=(",", ":"),
     ).encode()
@@ -124,7 +126,12 @@ class Episode:
         return (
             f,
             item["action"],
-            Label(candidates, np.asarray(item["policy"]), np.asarray(item["value"])),
+            Label(
+                candidates,
+                np.asarray(item["policy"]),
+                np.asarray(item["value"]),
+                None if item["pressure"] is None else np.asarray(item["pressure"], np.float32),
+            ),
         )
 
 
