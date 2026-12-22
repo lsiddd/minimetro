@@ -62,6 +62,7 @@ class SearchResult:
     simulated_ticks: int
     decisions: int
     transition: Transition | None = None
+    value_target: np.ndarray | None = None
 
     @property
     def action(self):

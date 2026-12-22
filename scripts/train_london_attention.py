@@ -40,7 +40,11 @@ from minimetro_agent.learning.london_crises import (
     crisis_week,
 )
 from minimetro_agent.learning.london_curriculum import PrefixArchive
-from minimetro_agent.learning.london_distillation import search_losses
+from minimetro_agent.learning.london_distillation import (
+    assign_returns,
+    return_lambda,
+    search_losses,
+)
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
 from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
 from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
@@ -417,7 +421,11 @@ def update(
     graph = controls and net.config.get("control_version") == 2
     gae = control_gae if graph else episode_gae
     # Search choices are supervised targets. Only policy samples enter the PPO ratio.
-    searched = [item for ep in eps for item in ep] if getattr(c, "search", False) else []
+    searched = []
+    if getattr(c, "search", False):
+        for episode in eps:
+            assign_returns(episode, return_lambda(iteration), c.shaping, c.scale)
+            searched.extend(episode)
     for ep in () if searched else eps:
         for f, a, p, adv, ret in gae(ep, c.lam):
             flat.append((f, a, p))
@@ -663,6 +671,7 @@ def update(
         n, ce, vl = np.asarray(search_stats).T
         group_report.update(
             search_roots=len(searched),
+            value_lambda=return_lambda(iteration),
             search_policy_loss=float(np.average(ce, weights=n)),
             search_value_loss=float(np.average(vl, weights=n)),
             search_simulations=sum(int(r.tree.visits.sum()) for _, _, r in searched),
@@ -1161,7 +1170,9 @@ def main():
                 bootstrap="public two-horizon critic",
             )
         protocol.update(
-            clock=dict(edit_ticks=EDIT_TICKS, advance_ticks=ADVANCE_TICKS, interrupt_on_events=True),
+            clock=dict(
+                edit_ticks=EDIT_TICKS, advance_ticks=ADVANCE_TICKS, interrupt_on_events=True
+            ),
             critic=dict(
                 loss="HL-Gauss",
                 symlog_bins=VALUE_BINS,

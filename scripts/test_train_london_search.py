@@ -7,7 +7,7 @@ from minimetro_agent.engine.native import native_module
 from minimetro_agent.learning.london_crises import crisis_rollouts, crisis_seeds
 from minimetro_agent.policy.london_attention import frame
 from minimetro_agent.policy.london_controls import LondonControlAttention
-from minimetro_agent.policy.london_search import SearchConfig, search_control
+from minimetro_agent.policy.london_search import SearchConfig, Transition, search_control
 from test_train_london_crises import settings
 from train_london_attention import update
 
@@ -36,6 +36,7 @@ def test_search_imitation_and_private_crisis_ppo_use_separate_samples(crisis):
             SearchConfig(simulations=16),
             temperature=config.train_temperature,
         )
+    result.transition = Transition(2, 25, 0.0, 0.0, True, True)
     eps = [[(root, result.action, result)]]
     opt = torch.optim.AdamW(actor.parameters(), lr=1e-4)
     stats = update(actor, opt, eps, config, np.random.default_rng(24), extras)
