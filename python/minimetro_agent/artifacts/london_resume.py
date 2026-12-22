@@ -10,6 +10,7 @@ import torch
 from minimetro_agent.artifacts.atomic import atomic_bytes, atomic_writer
 
 FORMAT = "london_ppo_training_v1"
+SEARCH_FORMAT = "london_self_play_v1"
 RUN_ARGUMENTS = {"output", "resume", "live", "save_training_state", "load", "eval"}
 
 
@@ -22,8 +23,12 @@ def read_training_state(path):
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
         stream.seek(0)
         state = torch.load(stream, map_location="cpu", weights_only=True)
-    if not isinstance(state, dict) or state.get("format") != FORMAT:
-        raise ValueError("expected a London PPO training.pt written with --save-training-state")
+    if not isinstance(state, dict) or state.get("format") not in (FORMAT, SEARCH_FORMAT):
+        raise ValueError("expected a London training.pt written with --save-training-state")
+    if state["settings"].get("search") and state["format"] != SEARCH_FORMAT:
+        raise ValueError(
+            "legacy search state has no replay or averaged weights. Use --load with the policy checkpoint"
+        )
     return state, digest
 
 
@@ -56,10 +61,12 @@ def write_training_state(
     branch_decisions=0,
     search_totals=None,
     replay=None,
+    average=None,
 ):
     device = getattr(config, "encoder_device", None) or ("mps" if config.ppo_mps_encoder else "cpu")
     state = dict(
-        format=FORMAT,
+        format=SEARCH_FORMAT if average is not None else FORMAT,
+        average=average,
         replay=replay,
         settings=training_settings(config),
         policy=policy,

@@ -24,6 +24,7 @@ from minimetro_agent.artifacts.london_resume import (
     write_training_state,
 )
 from minimetro_agent.engine.native import native_module
+from minimetro_agent.learning.london_average import Average, learning_rate_factor
 from minimetro_agent.learning.london_branches import (
     branch_advantages,
     branch_policy_weights,
@@ -417,12 +418,13 @@ def update(
     iteration=1,
     previous_decisions=0,
     replay=None,
+    average=None,
     live=None,
 ):
     if getattr(c, "search", False):
         if extras or grouped_advantages is not None:
             raise ValueError("AlphaZero requires complete self-play episodes without PPO branches")
-        return train_search(net, opt, eps, c, rng, iteration, live, replay)
+        return train_search(net, opt, eps, c, rng, iteration, live, replay, average)
     flat = []
     aa = []
     targets = []
@@ -1083,9 +1085,18 @@ def main():
 
     net.evaluation_search = search_settings(c, net) if c.eval_search else None
 
-    def policy_checkpoint(k):
+    average = (
+        Average(net, resume["average"] if resume else None) if c.search and not c.eval else None
+    )
+
+    def collection_weights():
+        return average.apply(net) if average is not None else nullcontext()
+
+    def policy_checkpoint(k, *, frozen=False):
         return dict(
-            model=net.state_dict(),
+            model={**net.state_dict(), **average.weights}
+            if frozen and average is not None
+            else net.state_dict(),
             q_moments=net.q_moments,
             config=net.config,
             architecture="london_attention_v1",
@@ -1100,7 +1111,7 @@ def main():
     def save(name, k):
         p = d / name
         t = d / (name + ".tmp")
-        torch.save(policy_checkpoint(k), t)
+        torch.save(policy_checkpoint(k, frozen=True), t)
         os.replace(t, p)
 
     dev = list(range(850001, 850001 + c.dev_count))
@@ -1257,7 +1268,8 @@ def main():
 
     def test(k, search_pool=None):
         nonlocal best
-        _, v = play(net, dev, c, False, search_pool=search_pool)
+        with collection_weights():
+            _, v = play(net, dev, c, False, search_pool=search_pool)
         avg = float(np.mean([r["score"] for r in v]))
         atomic_json(d / f"dev-{k:04}.json", dict(mean=avg, episodes=v, **control_summary(v)))
         if avg > best:
@@ -1288,6 +1300,7 @@ def main():
             branch_decisions=branch_decisions,
             search_totals=search_totals,
             replay=replay.state_dict() if replay is not None else None,
+            average=average.state_dict() if average is not None else None,
         )
 
     if c.save_training_state:
@@ -1326,7 +1339,10 @@ def main():
                     chosen = archive.sample(int(c.games * c.prefix_fraction), rng)
                     starts = chosen + [None] * (c.games - len(chosen))
                     seeds = [r.seed for r in chosen] + seeds[len(chosen) :]
-                with accelerator.rollout() if c.rollout_encoder else nullcontext():
+                with (
+                    collection_weights(),
+                    accelerator.rollout() if c.rollout_encoder else nullcontext(),
+                ):
                     eps, rows = play(
                         net,
                         seeds,
@@ -1345,7 +1361,13 @@ def main():
                     for i, seed in enumerate(seeds):
                         if starts[i] is None:
                             archive.add(seed, eps[i])
-            if c.adapter_warmup:
+            if c.search:
+                factor = learning_rate_factor(
+                    k, completed, target, decisions=c.decisions is not None
+                )
+                for group in opt.param_groups:
+                    group["lr"] = group.setdefault("base_lr", group["lr"]) * factor
+            elif c.adapter_warmup:
                 opt.param_groups[0]["lr"] = 0.0 if k <= c.adapter_warmup else c.lr
             grouped = leave_one_out_returns(rows, c.group_size) if c.group_size > 1 else None
             if c.endgame_score and not any(eps):
@@ -1371,6 +1393,7 @@ def main():
                         iteration=k,
                         previous_decisions=main_decisions,
                         replay=replay,
+                        average=average,
                         live=live,
                     )
             if c.eval_search:
@@ -1385,6 +1408,7 @@ def main():
                 for row in rows:
                     search_totals.update(row["search"])
                 metrics["search_totals"] = dict(search_totals)
+                metrics.update(learning_rate=opt.param_groups[0]["lr"], ema_steps=average.steps)
             del eps, extras, ft
             score = float(np.mean([e["score"] for e in rows if e["start_tick"] == 0]))
             doc = dict(

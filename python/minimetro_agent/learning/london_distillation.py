@@ -64,7 +64,7 @@ def search_losses(model, samples, temperature, auxiliary=None):
     return -(policy * logp).sum() / len(frames), hl_gauss_loss(logits, values)
 
 
-def train_search(model, opt, episodes, config, rng, iteration, live, replay=None):
+def train_search(model, opt, episodes, config, rng, iteration, live, replay=None, average=None):
     lam = return_lambda(iteration)
     for ep in episodes:
         assign_returns(ep, lam, config.shaping, config.scale)
@@ -103,6 +103,8 @@ def train_search(model, opt, episodes, config, rng, iteration, live, replay=None
             for group in (actor, critic):
                 torch.nn.utils.clip_grad_norm_(group, 0.65, error_if_nonfinite=True)
             opt.step()
+            if average is not None:
+                average.update(model)
             totals += len(samples) * np.array(
                 [loss.item(), policy.item(), value.item(), pressure.item(), survival.item()]
             )

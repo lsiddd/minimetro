@@ -92,3 +92,27 @@ def test_decision_budget_counts_only_main_actions_and_resumes_in_the_same_unit()
     config.iterations, config.decisions = 5, None
     with pytest.raises(ValueError, match="iterations"):
         check_resume_settings(config, state)
+
+
+def test_frozen_average_restores_online_parameters_and_continues_after_save(tmp_path):
+    from minimetro_agent.learning.london_average import Average, learning_rate_factor
+
+    model = torch.nn.Linear(3, 2)
+    average = Average(model)
+    for k in (2.0, 4.0):
+        model.weight.data.fill_(k)
+        average.update(model)
+    path = tmp_path / "average.pt"
+    torch.save(average.state_dict(), path)
+    restored = Average(model, torch.load(path, weights_only=True))
+    with pytest.raises(RuntimeError), restored.apply(model):
+        assert (model.weight == 3).all()
+        raise RuntimeError()
+    assert (model.weight == 4).all()
+    for a in (average, restored):
+        a.update(model)
+    torch.testing.assert_close(average.weights, restored.weights)
+    factors = [learning_rate_factor(i, i - 1, 100) for i in range(1, 101)]
+    assert factors[0] < factors[4] == 1
+    assert factors[-1] == pytest.approx(0.1)
+    assert factors[4:] == sorted(factors[4:], reverse=True)
