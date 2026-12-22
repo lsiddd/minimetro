@@ -97,8 +97,8 @@ def test_overlap_keeps_slot_order_and_closes_each_batch_after_pending_work(monke
                 np.full(PHYSICS_WIDTH, x, np.float32).tobytes() for x in self.training_potentials()
             ]
 
-        def step_active(self, indices, plans, ticks, *, controls, events):
-            assert controls and events
+        def step_active(self, indices, plans, ticks, *, controls, events, potentials):
+            assert controls and events and potentials
             assert (current_thread() is caller) == (self.round == 3)
             assert not self.busy and not self.closed
             self.busy = True
@@ -111,7 +111,9 @@ def test_overlap_keeps_slot_order_and_closes_each_batch_after_pending_work(monke
                 assert plans == [self.seeds[i] for i in indices]
                 self.round += 1
                 rows = [{"terminal": self.round == 1 + s % (4 if s < 33 else 2)} for s in plans]
-                return dict(indices=indices, observations=rows)
+                return dict(
+                    indices=indices, observations=rows, potentials=self.training_potentials()
+                )
             finally:
                 self.busy = False
 
