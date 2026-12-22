@@ -35,7 +35,7 @@ def search_losses(model, samples, temperature):
     lengths = [len(result.actions) for result in searches]
     owner = torch.from_numpy(np.repeat(np.arange(len(frames)), lengths))
     actions = np.concatenate([result.actions for result in searches])
-    policy = torch.as_tensor(np.concatenate([s.tree.policy for s in searches]), dtype=z.dtype)
+    policy = torch.as_tensor(np.concatenate([s.policy for s in searches]), dtype=z.dtype)
     values = torch.as_tensor(np.stack([s.value_target for s in searches]), dtype=z.dtype)
     (logp,) = model.decide(
         [frames[i] for i in owner.tolist()],
@@ -50,7 +50,7 @@ def search_losses(model, samples, temperature):
     return -(policy * logp).sum() / len(frames), hl_gauss_loss(logits, values)
 
 
-def train_search(model, opt, episodes, config, rng, iteration, live):
+def train_search(model, opt, episodes, config, rng, iteration, live, replay=None):
     lam = return_lambda(iteration)
     for ep in episodes:
         assign_returns(ep, lam, config.shaping, config.scale)
@@ -59,6 +59,10 @@ def train_search(model, opt, episodes, config, rng, iteration, live):
         getattr(model, "q_moments", (0.0, 1.0)), (r.tree for _, _, r in fresh)
     )
     count = len(fresh)
+    if replay is not None:
+        replay.extend(iteration, episodes)
+    pool = replay if replay is not None else fresh
+    available = replay.size if replay is not None else count
     attention = model.blocks[0].attention.in_proj_weight
     start_weight = attention.detach().clone()
     critic = list(model.critic.parameters()) + list(model.value.parameters())
@@ -68,9 +72,9 @@ def train_search(model, opt, episodes, config, rng, iteration, live):
     gradients = None
     totals = np.zeros(3)
     for epoch in range(config.epochs):
-        order = rng.permutation(count)
+        order = rng.choice(available, count, replace=False)
         for i, start in enumerate(range(0, count, config.mini)):
-            samples = [fresh[j] for j in order[start : start + config.mini]]
+            samples = [pool[j] for j in order[start : start + config.mini]]
             policy, value = search_losses(model, samples, config.train_temperature)
             loss = policy + 0.45 * value
             if not torch.isfinite(loss):
@@ -88,6 +92,13 @@ def train_search(model, opt, episodes, config, rng, iteration, live):
     mean, ce, vl = totals / (count * config.epochs)
     return dict(
         samples=count,
+        replay_size=available,
+        replay_bytes=replay.nbytes if replay is not None else 0,
+        replay_mean_age=(
+            sum((iteration - k) * len(ep) for k, ep in replay.episodes) / available
+            if replay is not None
+            else 0
+        ),
         main_samples=count,
         branch_samples=0,
         epochs=config.epochs,

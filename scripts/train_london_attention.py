@@ -44,6 +44,7 @@ from minimetro_agent.learning.london_distillation import train_search
 from minimetro_agent.learning.london_group_returns import leave_one_out_returns, training_seeds
 from minimetro_agent.learning.london_metrics import ControlMetrics, control_summary
 from minimetro_agent.learning.london_pressure import forecast_loss, future_peak_pressures
+from minimetro_agent.learning.london_replay import ReplayWindow
 from minimetro_agent.learning.london_returns import (
     HALF_LIVES,
     ControlSample,
@@ -409,12 +410,13 @@ def update(
     grouped_advantages=None,
     iteration=1,
     previous_decisions=0,
+    replay=None,
     live=None,
 ):
     if getattr(c, "search", False):
         if extras or grouped_advantages is not None:
             raise ValueError("AlphaZero requires complete self-play episodes without PPO branches")
-        return train_search(net, opt, eps, c, rng, iteration, live)
+        return train_search(net, opt, eps, c, rng, iteration, live, replay)
     flat = []
     aa = []
     targets = []
@@ -1249,6 +1251,7 @@ def main():
             save("best.pt", k)
         return avg
 
+    replay = ReplayWindow(resume["replay"] if resume else ()) if c.search else None
     root_cursor = resume["root_cursor"] if resume else None
     if resume:
         restore_training_state(d, resume, opt, rng)
@@ -1270,6 +1273,7 @@ def main():
             main_decisions=main_decisions,
             branch_decisions=branch_decisions,
             search_totals=search_totals,
+            replay=replay.state_dict() if replay is not None else None,
         )
 
     if c.save_training_state:
@@ -1352,6 +1356,7 @@ def main():
                         grouped_advantages=grouped,
                         iteration=k,
                         previous_decisions=main_decisions,
+                        replay=replay,
                         live=live,
                     )
             if c.eval_search:

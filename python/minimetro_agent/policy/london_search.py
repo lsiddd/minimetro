@@ -73,6 +73,10 @@ class SearchResult:
     value_target: np.ndarray | None = None
 
     @property
+    def policy(self):
+        return self.tree.policy
+
+    @property
     def action(self):
         return self.actions[self.tree.selected]
 

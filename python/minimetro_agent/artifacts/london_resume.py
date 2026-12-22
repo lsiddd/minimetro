@@ -1,4 +1,4 @@
-"""Portable PPO recovery state, separate from public inference checkpoints."""
+"""Portable recovery state, separate from public inference checkpoints."""
 
 import hashlib
 import random
@@ -55,10 +55,12 @@ def write_training_state(
     main_decisions=0,
     branch_decisions=0,
     search_totals=None,
+    replay=None,
 ):
     device = getattr(config, "encoder_device", None) or ("mps" if config.ppo_mps_encoder else "cpu")
     state = dict(
         format=FORMAT,
+        replay=replay,
         settings=training_settings(config),
         policy=policy,
         optimizer=optimizer.state_dict(),
