@@ -59,7 +59,7 @@ jobs:
       - name: Python contracts and real simulator regressions
         run: |
           uv run --no-sync pytest -q
-          python -B -m unittest discover -s scripts -p 'test_*.py'
+          uv run --no-sync pytest -q scripts
           uv run --no-sync python scripts/agent_smoke.py
       - name: Install and run the wheel built from the source distribution
         env:

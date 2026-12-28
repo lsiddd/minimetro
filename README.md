@@ -284,7 +284,7 @@ uv run --no-sync mypy
 python scripts/check_architecture.py
 python scripts/check_native_dependencies.py
 uv run --no-sync pytest -q
-python -B -m unittest discover -s scripts -p 'test_*.py'
+uv run --no-sync pytest -q scripts
 uv run --no-sync python scripts/agent_smoke.py
 ```
 
