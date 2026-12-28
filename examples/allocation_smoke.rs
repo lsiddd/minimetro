@@ -28,7 +28,7 @@ use mini_metro::{
 };
 #[derive(Resource, Default)]
 struct Scenario {
-    ids: Vec<Entity>,
+    target_leg: Option<(Entity, Entity)>,
     red: Option<Entity>,
     yellow: Option<Entity>,
     captured: bool,
@@ -147,31 +147,32 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             *world.resource_mut::<Terrain>() = Terrain { river: None };
             world.resource_mut::<PassengerDemand>().enabled = false;
             world.resource_mut::<Fleet>().locomotives = 12;
-            let ids = [
+            // A train on A→B ignores drops on A→B and B→C. Aim all three drags at C→D.
+            let [a, b, c, d, yellow_end] = [
                 (Shape::Circle, Vec2::new(-300., 0.)),
                 (Shape::Triangle, Vec2::new(300., 0.)),
+                (Shape::Circle, Vec2::new(300., -160.)),
+                (Shape::Triangle, Vec2::new(0., -160.)),
                 (Shape::Square, Vec2::new(0., 160.)),
             ]
-            .into_iter()
-            .map(|(shape, position)| world.spawn(Station { shape, position }).id())
-            .collect::<Vec<_>>();
-            world.resource_mut::<Network>().lines[0].stops = ids[..2].to_vec();
-            world.resource_mut::<Network>().lines[1].stops = vec![ids[0], ids[2]];
+            .map(|(shape, position)| world.spawn(Station { shape, position }).id());
+            world.resource_mut::<Network>().lines[0].stops = vec![a, b, c, d];
+            world.resource_mut::<Network>().lines[1].stops = vec![a, yellow_end];
             for distance in [80., 180., 280., 380., 480.] {
                 world.write_message(VehicleCommand::Deploy(RailPlacement {
                     line: 0,
-                    from: ids[0],
-                    to: ids[1],
+                    from: a,
+                    to: b,
                     distance,
                 }));
             }
             world.write_message(VehicleCommand::Deploy(RailPlacement {
                 line: 1,
-                from: ids[0],
-                to: ids[2],
+                from: a,
+                to: yellow_end,
                 distance: 80.,
             }));
-            world.resource_mut::<Scenario>().ids = ids;
+            world.resource_mut::<Scenario>().target_leg = Some((c, d));
         }
         "verify state" => {
             verify(world);
@@ -198,7 +199,9 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
             );
         }
         "begin drag" => press_stock(world),
-        "aim pointer" | "aim pointer (2)" | "aim pointer (3)" => point(world, Vec2::new(150., 0.)),
+        "aim pointer" | "aim pointer (2)" | "aim pointer (3)" => {
+            point(world, Vec2::new(150., -160.))
+        }
         "capture line limit" => {
             await_condition!(
                 flow,
@@ -268,13 +271,16 @@ fn advance_scenario(world: &mut World, flow: &mut scenario::Flow) {
         ),
         "verify state (6)" => {
             verify(world);
+            let scenario = world.resource::<Scenario>();
             await_condition!(
                 flow,
-                world
-                    .get::<PendingTransfer>(world.resource::<Scenario>().red.unwrap())
-                    .is_some()
+                matches!(
+                    world.get::<PendingTransfer>(scenario.red.unwrap()),
+                    Some(PendingTransfer::Locomotive(Some(target), _, _))
+                        if target.line == 0 && Some((target.from, target.to)) == scenario.target_leg
+                )
             );
-            await_condition!(flow, world.resource::<Scenario>().captured);
+            await_condition!(flow, scenario.captured);
             flow.finish();
         }
         _ => return,
